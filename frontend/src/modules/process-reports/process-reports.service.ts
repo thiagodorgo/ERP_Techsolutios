@@ -37,12 +37,13 @@ function buildQuery(filters: ProcessMovementFilters | RemovalFilters, movements:
   return query;
 }
 
-export function buildExportPath(report: ProcessReportKind, filters: ProcessMovementFilters | RemovalFilters, format: "csv" | "xlsx"): string {
+export function buildExportPath(report: ProcessReportKind, filters: ProcessMovementFilters | RemovalFilters, format: "csv" | "xlsx", layout?: "processes"): string {
   const query = buildQuery(filters, report === "movements");
   // O arquivo leva o conjunto filtrado inteiro: a página da lista não vai para a exportação.
   query.delete("limit");
   query.delete("offset");
   query.set("format", format);
+  if (layout && report === "movements") query.set("layout", layout);
   return `${PROCESS_REPORT_API[report]}/export?${query.toString()}`;
 }
 
@@ -57,6 +58,11 @@ export function canExportProcessReport(permissions: readonly string[]): boolean 
 /** Tirar Entradas e saídas da tela, em arquivo ou em papel: as DUAS chaves que a rota de exportação cobra. */
 export function canOutputMovements(permissions: readonly string[]): boolean {
   return permissions.includes("reports:read") && canExportProcessReport(permissions);
+}
+
+/** A Planilha de Processos traz lacre, chassi e fotos: o servidor cobra também a leitura de Processos. */
+export function canExportProcessSheet(permissions: readonly string[]): boolean {
+  return canOutputMovements(permissions) && permissions.includes("impound:read");
 }
 
 export async function fetchProcessMovements(filters: ProcessMovementFilters): Promise<ProcessMovementsReport> {
@@ -88,9 +94,9 @@ export type ReportFile = { readonly blob: Blob; readonly fileName: string };
  * Exportar pelo servidor (`…/export?format=csv|xlsx` com os mesmos filtros da lista). 200 traz o arquivo; 202 põe na fila e a
  * tela consulta `…/exports/<id>` a cada 3 s, no máximo 20 vezes (U3). A planilha nunca é montada no cliente.
  */
-export function downloadExport(report: ProcessReportKind, filters: ProcessMovementFilters | RemovalFilters, format: "csv" | "xlsx", wait: (ms: number) => Promise<void> = sleep): Promise<ReportFile> {
-  const fallbackName = `${report === "movements" ? "entradas-e-saidas" : "remocoes-e-guarda"}.${format}`;
-  return downloadReportFile(buildExportPath(report, filters, format), (jobId) => buildExportJobPath(report, jobId), fallbackName, wait);
+export function downloadExport(report: ProcessReportKind, filters: ProcessMovementFilters | RemovalFilters, format: "csv" | "xlsx", wait: (ms: number) => Promise<void> = sleep, layout?: "processes"): Promise<ReportFile> {
+  const fallbackName = `${layout ? "processos" : report === "movements" ? "entradas-e-saidas" : "remocoes-e-guarda"}.${format}`;
+  return downloadReportFile(buildExportPath(report, filters, format, layout), (jobId) => buildExportJobPath(report, jobId), fallbackName, wait);
 }
 
 /** O caminho de arquivo de qualquer relatório do servidor: baixa na hora ou acompanha a fila até o arquivo ficar pronto. */

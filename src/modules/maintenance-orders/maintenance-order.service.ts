@@ -4,7 +4,7 @@ import { Prisma } from "@prisma/client";
 import { deriveCompetencia } from "../../config/business-time.js";
 
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
-import { assertFleetSourceTitleAccess, reconcileFleetCostInUnit } from "../fleet-finance/fleet-cost-link.js";
+import { assertFleetSourceTitleAccess, newFleetYardAccess, reconcileFleetCostInUnit } from "../fleet-finance/fleet-cost-link.js";
 import {
   confirmReviewedPayable, fleetPayableSnapshot, isFleetPayableReviewPending, parseFleetPayableSelection, requireFleetPayableReview,
 } from "../fleet-finance/fleet-payable-review.js";
@@ -199,6 +199,7 @@ export class MaintenanceOrderService {
   async list(actor: MaintenanceOrderActorContext, query: RawRecord): Promise<ListMaintenanceOrdersResult> {
     const input: ListMaintenanceOrdersInput = {
       tenantId: actor.tenantId,
+      visibleTo: actor.userId,
       vehicleId: parseOptionalUuid(query.vehicle_id ?? query.vehicleId, "vehicleId"),
       type: parseOptionalMaintenanceType(query.type),
       status: parseOptionalMaintenanceStatus(query.status),
@@ -564,7 +565,8 @@ export class MaintenanceOrderService {
           : { ...actualCost, postLateAt: closesOrder ? new Date() : undefined };
         const outcome = await reconcileFleetCostInUnit(finance, actor, {
           ...postingCost, recreateAfterReactivation: !locked.isActive && saved.isActive,
-        }, (title) => assertFleetSourceTitleAccess(title, scope, actor.userId, locked.createdBy));
+        }, (title) => assertFleetSourceTitleAccess(title, scope, actor.userId, locked.createdBy),
+        newFleetYardAccess(scope, () => new MaintenanceOrderError(404, "MAINTENANCE_ORDER_NOT_FOUND", "not_found", "Maintenance order was not found.")));
         const incurredPeriod = deriveCompetencia(actualCost.incurredAt);
         // Reenvio sem mudança não devolve o título: o mês lançado é o da conta que já existe.
         const posted = outcome.kind === "unchanged" ? existing : "title" in outcome && outcome.kind !== "removed" ? outcome.title : undefined;
@@ -870,7 +872,7 @@ export class MaintenanceOrderService {
   }
 
   private async getEntity(actor: MaintenanceOrderActorContext, maintenanceOrderId: string, repo = this.repository): Promise<MaintenanceOrder> {
-    const order = await repo.findById(actor.tenantId, parseRequiredUuid(maintenanceOrderId, "maintenanceOrderId"));
+    const order = await repo.findById(actor.tenantId, parseRequiredUuid(maintenanceOrderId, "maintenanceOrderId"), actor.userId);
 
     if (!order) {
       throw new MaintenanceOrderError(404, "MAINTENANCE_ORDER_NOT_FOUND", "not_found", "Maintenance order was not found.");
@@ -1045,7 +1047,7 @@ function maintenancePayableCost(order: MaintenanceOrder, lines: readonly Mainten
   const amount = lines.length === 0 ? order.cost ?? 0 : computeTotals(lines.filter((line) => line.itemType !== "stock")).total;
   const incurredAt = order.completedAt ?? order.createdAt;
   return {
-    sourceType: "maintenance_order", sourceId: order.id, legacy,
+    sourceType: "maintenance_order", sourceId: order.id, vehicleId: order.vehicleId, legacy,
     active: order.isActive, eligible: !order.expenseItemId && order.status === "concluida" && order.completedAt !== undefined,
     amount, partyId: order.supplierId, partyName: order.supplier ?? "Oficina não informada",
     incurredAt, dueDate: incurredAt, description: "Manutenção da frota",
@@ -1202,10 +1204,11 @@ function createDefaultReferenceResolvers(): MaintenanceOrderReferenceResolvers {
       const { createDefaultSupplierService } = await import("../suppliers/supplier.service.js");
       return createDefaultSupplierService();
     }),
+    // Abrir manutenção tira a viatura de uso e a sugestão mostra a quilometragem dela: só no alcance da pessoa.
     resolveVehicle: async (actor, id) => {
       try {
         const service = await createDefaultVehicleService();
-        await service.get(actor, id);
+        await service.getVisible(actor, id);
 
         return true;
       } catch {

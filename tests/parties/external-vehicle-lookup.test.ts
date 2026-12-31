@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { InMemoryExternalLookupRepository } from "../../src/modules/parties/external-lookup/external-lookup.repository.js";
+import { planExternalRestrictions } from "../../src/modules/parties/external-lookup/external-vehicle-lookup.apply.js";
 import { ExternalVehicleLookupService } from "../../src/modules/parties/external-lookup/external-vehicle-lookup.service.js";
 import { ExternalLookupService } from "../../src/modules/parties/external-lookup/external-lookup.service.js";
 import { ExternalLookupError } from "../../src/modules/parties/external-lookup/external-lookup.types.js";
@@ -100,6 +101,47 @@ test("[S10] históricos de veículo e proprietário ficam separados", async () =
   await owner.lookupOwner(actor, processId); await service.lookupVehicle(actor, processId, action());
   assert.equal((await repository.listCallsByProcess(tenant, processId, { limit: 20 })).items.length, 1);
   assert.equal((await service.listVehicleCalls(actor, processId, undefined, undefined)).items.length, 1);
+});
+const observedAt = new Date("2026-12-07T00:00:00Z"), now = new Date("2026-12-08T00:00:00Z");
+const found = (restrictions: { code: string; description?: string }[], at = observedAt) =>
+  ({ status: "FOUND" as const, vehicle: { brand: null, model: null, color: null, year: null, chassis: null, renavam: null }, restrictions, observedAt: at });
+test("[13r-1] cada restrição é classificada, a desconhecida vira bloqueio e o texto do provedor não é gravado", () => {
+  const drafts = planExternalRestrictions(found([
+    { code: "outrasRestricoes1", description: "Restrição RENAJUD - Fulano Sintético" }, { code: "outrasRestricoes2", description: "Alienação fiduciária ao Banco Sintético" },
+    { code: "outrasRestricoes3", description: "ROUBO/FURTO" }, { code: "outrasRestricoes4", description: "penhora" },
+    { code: "restricaoAdminisrativa", description: "Texto novo do órgão" }, { code: "codigoSemTexto" },
+    { code: "comunicacaoVenda", description: "Comunicada em 01/12/2026" },
+  ]), now);
+  assert.deepEqual(drafts, [
+    { type: "RENAJUD", reason: "Informado pela consulta externa: Renajud.", validFrom: observedAt },
+    { type: "FINANCING", reason: "Informado pela consulta externa: financiamento.", validFrom: observedAt },
+    { type: "THEFT", reason: "Informado pela consulta externa: furto ou roubo.", validFrom: observedAt },
+    { type: "JUDICIAL_CASE", reason: "Informado pela consulta externa: processo judicial.", validFrom: observedAt },
+    { type: "BLOCK", reason: "Informado pela consulta externa: restrição a conferir.", validFrom: observedAt },
+  ]);
+  assert.deepEqual(planExternalRestrictions(found([{ code: "RENAJUD TRANSFERENCIA" }, { code: "ALIENACAO FIDUCIARIA" }]), now).map(({ type }) => type), ["RENAJUD", "FINANCING"], "código que já diz a restrição");
+  assert.deepEqual(planExternalRestrictions({ status: "NOT_FOUND" }, now), []);
+  assert.deepEqual(planExternalRestrictions(found([{ code: "comunicacaoVenda", description: "Comunicada" }]), now), [], "comunicação de venda não é restrição");
+  assert.deepEqual(planExternalRestrictions(found([{ code: "outrasRestricoes1", description: "Nada consta de RENAJUD" }, { code: "outrasRestricoes2", description: "Sem restrição de roubo" }]), now), []);
+  assert.deepEqual(planExternalRestrictions(found([{ code: "x" }], new Date("2027-01-01T00:00:00Z")), now)[0]?.validFrom, now, "data à frente do relógio não deixa a restrição inativa");
+});
+test("[13r-2] a consulta grava a restrição uma vez; repetir não duplica e não encontrar não apaga", async () => {
+  const { repository } = fixture(); await repository.setDailyLimit(tenant, user, 5, user);
+  let answer: Awaited<ReturnType<VehicleRegistryProvider["lookupVehicleByPlate"]>> = found([{ code: "outrasRestricoes1", description: "RENAJUD" }]);
+  const service = new ExternalVehicleLookupService(repository, { ready: true, source: "synthetic", unitCost: "1", vehicleUnitCost: "2", currency: "BRL",
+    lookupOwnerByPlate: async () => ({ status: "NOT_FOUND", opaqueResult: {} }), lookupVehicleByPlate: async () => answer }, scopes);
+  const saved = () => repository.externalRestrictions.map((item) => [item.tenantId, item.processId, item.type]);
+  const result = await service.lookupVehicle(actor, processId, action());
+  assert.deepEqual(result.restrictions, [{ code: "outrasRestricoes1" }], "a resposta segue só com o código");
+  await service.lookupVehicle(actor, processId, action());
+  answer = { status: "NOT_FOUND" }; await service.lookupVehicle(actor, processId, action());
+  answer = found([]); await service.lookupVehicle(actor, processId, action());
+  assert.deepEqual(saved(), [[tenant, processId, "RENAJUD"]]);
+});
+test("[13r-3] provedor desligado não grava restrição", async () => {
+  const { repository, service, counter } = fixture("FOUND", false); await repository.setDailyLimit(tenant, user, 1, user);
+  await assert.rejects(() => service.lookupVehicle(actor, processId, action()), errorIs(503, "provider_unavailable"));
+  assert.deepEqual([counter.vehicle, repository.externalRestrictions.length], [0, 0]);
 });
 test("[S11] módulo de consulta não acessa identidade agregadora", () => {
   for (const file of ["external-vehicle-lookup.service.ts", "external-vehicle-lookup.apply.ts", "external-vehicle-lookup.types.ts", "external-lookup-prisma.repository.ts", "external-lookup.repository.ts"]) {

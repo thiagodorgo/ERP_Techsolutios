@@ -21,11 +21,18 @@ export function createPrismaImpoundLedgerInputs(tx: Prisma.TransactionClient): I
   const tariffs = new ProviderTariffService(new PrismaProviderTariffRepository(tx));
   return {
     async resolve({ tenantId, yardId, serviceDueCents, method, at }): Promise<ImpoundLedgerInputsResolution> {
-      // O Checkout atual ainda não fornece região e parcelas verificadas antes da cobrança.
-      if (method !== "pix") return { ok: false, reason: "provider_tariff_dimensions_unresolved" };
+      // D-DONO-3012-CARTAO-A-VISTA (30/12): cartão no pagamento público é aceito SÓ À VISTA
+      // (uma parcela) e só cartão brasileiro — o portal não oferece parcelamento, e a fonte resolve
+      // a dimensão única (doméstico, 1 parcela). Qualquer outra dimensão (mais parcelas ou cartão
+      // de fora) não tem tarifa nesta fonte e é recusada com motivo claro da lista fechada
+      // (LEDGER_REFUSAL_REASONS): `provider_tariff_dimensions_unresolved`/`provider_tariff_not_configured`.
+      if (method !== "pix" && method !== "credit_card") return { ok: false, reason: "provider_tariff_dimensions_unresolved" };
+      const tariffDimensions = method === "pix"
+        ? { cardRegion: "not_applicable", installmentCount: 0 } as const
+        : { cardRegion: "domestic", installmentCount: 1 } as const;
       try {
         const tariff = await tariffs.resolve({
-          provider: "stripe", currency: "BRL", paymentMethod: method, cardRegion: "not_applicable", installmentCount: 0,
+          provider: "stripe", currency: "BRL", paymentMethod: method, ...tariffDimensions,
         }, at);
 
         const store = new PrismaPayoutRepository(tx);

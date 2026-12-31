@@ -5,6 +5,7 @@ import { useSearchParams } from "react-router-dom";
 import { usePaletteSource } from "../../../../components/command-palette/sources";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { ApiError } from "../../../../services/api/client";
+import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { cancelAuctionEvent, createAuctionEvent, getAuctionEvent, listAuctionEvents, listAuctionLots, updateAuctionEvent } from "../auction.service";
 import type { FunnelQuery } from "../useAuctionEvents";
@@ -30,6 +31,7 @@ import type {
 } from "../auction.types";
 import { EnviarLoteModal, MontarLoteModal } from "./EnvioLeiloeiroModais";
 import { LeilaoCadastroModal, LeilaoCancelarModal, LeilaoCorrigirModal } from "./LeilaoModais";
+import { RetornoLeilaoPage } from "./RetornoLeilaoPage";
 import { formatDateBr, todayInSaoPaulo } from "./views/leiloes.shared";
 import type { ActiveFilter, EnvioRequest, LeiloesTab, LeiloesViewModel, OpenEventDetail } from "./views/leiloes.view-model";
 import { LeiloesViewB } from "./views/LeiloesViewB";
@@ -53,9 +55,17 @@ function readTab(raw: string | null): LeiloesTab {
   return raw === "cancelados" || raw === "veiculos" || raw === "liberados" || raw === "retirados" ? raw : "ativos";
 }
 
+/** `?retorno=<leilão>` abre o retorno daquele leilão no lugar da lista, com a mesma porta de acesso. */
 export function LeiloesPage() {
+  const [searchParams] = useSearchParams();
+  const returnEventId = searchParams.get("retorno");
+  return returnEventId ? <RetornoLeilaoPage key={returnEventId} eventId={returnEventId} /> : <LeiloesListPage />;
+}
+
+function LeiloesListPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { can } = usePermissions();
+  const { session } = useAuth();
 
   const tab = readTab(searchParams.get("aba"));
   const funnelStage = searchParams.get("etapa");
@@ -456,6 +466,7 @@ export function LeiloesPage() {
       onRetry: () => void envio.refresh(envio.status === "ready"),
     },
     access: { manage: canManage, sendLot: canSendLot },
+    portalAccess: can("authority_credentials:manage") && session?.user.backendRoles?.includes("tenant_admin") ? context : undefined,
     lotAccess: { context, canRecordResult, canWithdraw: canWithdrawLot, onChanged: onRetryLots },
     headerActions,
     filterCard,

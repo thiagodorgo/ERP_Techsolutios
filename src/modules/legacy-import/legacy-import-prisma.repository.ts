@@ -483,6 +483,15 @@ function m03CatalogTerm(payload: Readonly<Record<string, unknown>>, column: "it_
   return new Prisma.Decimal(cents).div(100);
 }
 
+// J3-02 (CA-13): o mesmo total cobrindo mais dias é prova nova e não pede revisão do valor. Todo o resto pede.
+function onlyExtendsReceipt(previous: unknown, current: unknown): boolean {
+  const [before, after] = [previous, current].map((payload) => (payload as Record<string, unknown>).batchReceipt as
+    { entryDay?: unknown; billedThrough?: unknown; settledAmount?: unknown } | null | undefined);
+  return typeof before?.billedThrough === "string" && typeof after?.billedThrough === "string"
+    && before.entryDay === after.entryDay && before.settledAmount === after.settledAmount
+    && after.billedThrough > before.billedThrough;
+}
+
 const HELD_TERM_TEMPLATE_REASONS = {
   term_template_branch_shared: "A filial recebe mais de uma empresa do sistema antigo: escolha o modelo do termo no cadastro da filial.",
   term_template_company_unmapped: "A empresa do modelo da Polícia Rodoviária Federal não tem filial definida.",
@@ -503,6 +512,7 @@ const HELD_MEMBER_REASONS = {
 import { OPEN_PROCESS_STATUSES, type ImpoundStatus } from "../impound/impound.types.js";
 import { conferenceCompletenessError } from "./importers/m03-conference-evidence.js";
 import { projectConferenceEvidence, type M03ConferenceProjectionInput } from "./importers/m03-conference-evidence.import.js";
+import { readConferenceEvidenceAmount } from "../release/legacy-settled-amount.js";
 import { PrismaLegacyUserReconciliationRepository } from "./legacy-user-reconciliation-prisma.repository.js";
 
 /**
@@ -2704,17 +2714,53 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         archive: async ({ sourceKey, ...payload }) => {
           assertLegacyArchiveProjection("conferencia_evidencia", payload);
           const integrity = createHash("sha256").update(JSON.stringify(payload), "utf8").digest("hex");
-          const saved = await tx.historicalRecord.upsert({
-            where: { tenant_id_source_table_source_key: { tenant_id: tenantId, source_table: "conferencia_evidencia", source_key: sourceKey } },
+          const where = { tenant_id_source_table_source_key: { tenant_id: tenantId, source_table: "conferencia_evidencia", source_key: sourceKey } };
+          const saved = await tx.historicalRecord.findUnique({ where }) ?? await tx.historicalRecord.upsert({
+            where,
             create: { tenant_id: tenantId, source_system: input.sourceSystem, source_table: "conferencia_evidencia", source_key: sourceKey,
               record_class: "historical", period_state: "open", branch_id: branches.get(sourceKey) ?? null, business_date: null,
               payload: payload as unknown as Prisma.InputJsonValue, payload_schema_version: "conferencia_evidencia@1", integrity_sha256: integrity,
               import_batch_id: input.importBatchId, created_by: input.actorUserId ?? null, updated_by: input.actorUserId ?? null },
             update: {},
           });
-          if (saved.source_system !== input.sourceSystem || saved.integrity_sha256 !== integrity) {
+          if (saved.source_system === input.sourceSystem && saved.integrity_sha256 === integrity) return;
+          if (saved.source_system !== input.sourceSystem || saved.payload_schema_version !== "conferencia_evidencia@1" || saved.integrity_sha256 === null) {
             throw new Error("legacy_import_checkpoint_identity_mismatch:conferencia_evidencia");
           }
+          // Todo conteúdo diferente da mesma origem é versão nova, sem lista de formas aceitas. O anterior fica guardado;
+          // o piso do motor lê os dois, então uma carga menor nunca devolve dia já pago.
+          const processId = mapped.get(sourceKey)![0]!;
+          // A decisão e a recarga usam a mesma trava antes de comparar o hash gravado.
+          await tx.$queryRaw`SELECT id FROM impound_processes WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid FOR UPDATE`;
+          const updated = await tx.historicalRecord.updateMany({
+            where: { id: saved.id, tenant_id: tenantId, integrity_sha256: saved.integrity_sha256 },
+            data: {
+              payload: payload as unknown as Prisma.InputJsonValue, integrity_sha256: integrity,
+              import_batch_id: input.importBatchId, updated_by: input.actorUserId ?? null,
+            },
+          });
+          if (updated.count !== 1) {
+            const latest = await tx.historicalRecord.findUnique({ where, select: { integrity_sha256: true } });
+            if (latest?.integrity_sha256 === integrity) return;
+            throw new Error("legacy_import_checkpoint_identity_mismatch:conferencia_evidencia");
+          }
+          await tx.historicalRecordVersion.create({ data: {
+            tenant_id: tenantId, historical_record_id: saved.id, payload: saved.payload as Prisma.InputJsonValue,
+            payload_schema_version: saved.payload_schema_version, integrity_sha256: saved.integrity_sha256,
+            import_batch_id: saved.import_batch_id, created_by: input.actorUserId ?? null,
+          } }); // EVIDENCE_VERSION
+          const previousAmount = readConferenceEvidenceAmount(saved.payload);
+          if (previousAmount === undefined || onlyExtendsReceipt(saved.payload, payload)) return;
+          await tx.$executeRaw`
+            UPDATE legacy_billed_period_checks
+            SET previous_evidence_settled_amount = ${previousAmount}::numeric
+            WHERE tenant_id = ${tenantId}::uuid AND previous_evidence_settled_amount IS NULL
+              AND id = (
+                SELECT id FROM legacy_billed_period_checks
+                WHERE tenant_id = ${tenantId}::uuid AND impound_process_id = ${processId}::uuid
+                ORDER BY seq DESC LIMIT 1
+              )
+          `;
         },
       });
     }, { timeout: 600_000 });

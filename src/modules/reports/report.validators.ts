@@ -2,6 +2,7 @@ import type { CashFlowProjectionFilters, FinancialReportFilters, FinancialReport
 import { ReportError, STOCK_ORDERS } from "./report.types.js";
 import type { NotificationEdictFilters, NotificationEdictStatus } from "./notification-edict.types.js";
 import { NOTIFICATION_EDICT_STATUSES } from "./notification-edict.types.js";
+import { PAYMENT_RECEIPT_METHODS, PAYMENT_RECEIPT_STATUSES, type PaymentReceiptFilters, type PaymentReceiptMethod, type PaymentReceiptStatus } from "./payment-receipts.types.js";
 
 const VIEWS = new Set<FinancialReportView>(["receivable_open", "receivable_paid", "payable_open", "payable_paid"]);
 const DATE_TYPES = new Set<ReportDateType>(["issue", "due", "payment"]);
@@ -24,6 +25,28 @@ export function parseCashFlowProjectionFilters(query: Record<string, unknown>): 
   const currency = query.currency ?? "BRL";
   if (typeof currency !== "string" || !/^[A-Z]{3}$/.test(currency)) invalid("currency_invalid");
   return { from, to, currency, ...optionalUuid(query.branch_id ?? query.branchId, "branch_id_invalid", "branchId"), ...optionalUuid(query.yard_id ?? query.yardId, "yard_id_invalid", "yardId") };
+}
+
+// B-LEG-M13-05c — período de EMISSÃO obrigatório (datas civis no fuso do pátio, até 366 dias) e filtros fechados.
+const PAYMENT_RECEIPT_KEYS = new Set(["from", "to", "branch_id", "branchId", "yard_id", "yardId", "recipient_id", "method", "status", "search", "limit", "offset", "format"]);
+
+export function parsePaymentReceiptFilters(query: Record<string, unknown>): PaymentReceiptFilters {
+  if (Object.keys(query).some((key) => !PAYMENT_RECEIPT_KEYS.has(key))) invalid("unexpected_filter");
+  const { from, to, branchId, yardId } = parseCashFlowProjectionFilters({
+    from: query.from, to: query.to, branch_id: query.branch_id ?? query.branchId, yard_id: query.yard_id ?? query.yardId,
+  });
+  const rawSearch = optionalSearch(query.search);
+  const search = rawSearch?.replace(/[\s-]/g, "").toUpperCase();
+  if (search !== undefined && !/^[A-Z0-9]{1,10}$/.test(search)) invalid("search_invalid");
+  const { recipient_id: recipientId, method, status } = query;
+  if (recipientId !== undefined && (typeof recipientId !== "string" || !UUID.test(recipientId))) invalid("recipient_id_invalid");
+  if (method !== undefined && !(PAYMENT_RECEIPT_METHODS as readonly unknown[]).includes(method)) invalid("method_invalid");
+  if (status !== undefined && !(PAYMENT_RECEIPT_STATUSES as readonly unknown[]).includes(status)) invalid("status_invalid");
+  return {
+    from, to, ...(branchId ? { branchId } : {}), ...(yardId ? { yardId } : {}), ...(recipientId ? { recipientId: recipientId as string } : {}),
+    ...(search ? { search } : {}),
+    ...(method ? { method: method as PaymentReceiptMethod } : {}), ...(status ? { status: status as PaymentReceiptStatus } : {}),
+  };
 }
 
 export function parseFinancialReportFilters(query: Record<string, unknown>): FinancialReportFilters {

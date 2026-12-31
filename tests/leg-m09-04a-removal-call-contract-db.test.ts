@@ -12,7 +12,8 @@ const connectionString = process.env.DATABASE_URL;
 // B-LEG-M09-04a — contrato completo E-204 contra o PostgreSQL VIVO. Só o banco real prova: (a) T-02 chamado
 // completo origina a OS com TODAS as colunas na MESMA transação; (b) T-03 sem catálogo o pedido é
 // recusado sem gravar nada; (c) T-05 coordenada Decimal(10,7) ida-e-volta exata; (d) T-07
-// authority_unit_id vem da CREDENCIAL (nunca do corpo) e é NULL fail-closed sem unidade. O CI é a autoridade.
+// authority_unit_id vem da CREDENCIAL (nunca do corpo); credencial sem unidade o banco recusa (F13), e unidade sem
+// pátio padrão deixa o pedido sem pátio. O CI é a autoridade.
 
 if (!connectionString) {
   test("leg-m09-04a contrato E-204 exige DATABASE_URL e banco migrado", {
@@ -160,13 +161,16 @@ if (!connectionString) {
     }
   });
 
-  test("T-07 authority_unit_id vem da CREDENCIAL; corpo é ignorado e sem unidade o pedido entra sem pátio", async () => {
+  test("T-07 authority_unit_id vem da CREDENCIAL; corpo é ignorado e com unidade sem pátio o pedido entra sem pátio", async () => {
     const { client, buildService } = await bootstrap(connectionString);
     const suffix = uniq();
     const ctx = await seedTenant(client, suffix, { withCustodyCatalog: true });
     const unitId = await insertAuthorityUnit(client, ctx.tenantId, `Unidade ${suffix}`);
     const credWithUnit = await insertCredential(client, ctx.tenantId, `orgao-u-${suffix}`, unitId);
-    const credWithoutUnit = await insertCredential(client, ctx.tenantId, `orgao-n-${suffix}`, null);
+    // Órgão e unidade são obrigatórios na credencial (D-DONO-1812-CREDENCIAL-AUTORIDADE; 20270118090000).
+    await assert.rejects(insertCredential(client, ctx.tenantId, `orgao-n-${suffix}`, null), /23502|null value/i);
+    const unitWithoutYard = await insertAuthorityUnit(client, ctx.tenantId, `Unidade sem pátio ${suffix}`, false);
+    const credWithoutYard = await insertCredential(client, ctx.tenantId, `orgao-p-${suffix}`, unitWithoutYard);
     try {
       const { service, sessionFor } = buildService(ctx.tenantId);
       const hostile = "11111111-1111-1111-1111-111111111111";
@@ -175,19 +179,21 @@ if (!connectionString) {
         body: { plate: "EEE5E55", authorityUnitId: hostile } as never,
         ip: "203.0.113.14",
       });
-      const withoutUnit = await service.requestRemoval({
-        authorization: `Bearer ${await sessionFor(credWithoutUnit)}`,
+      const withoutYard = await service.requestRemoval({
+        authorization: `Bearer ${await sessionFor(credWithoutYard)}`,
         body: { plate: "FFF6F66", authorityUnitId: hostile } as never,
         ip: "203.0.113.14",
       });
       assert.equal(withUnit.kind, "ok");
-      assert.equal(withoutUnit.kind, "ok"); // decisoes-dono.md:3034
+      assert.equal(withoutYard.kind, "ok"); // decisoes-dono.md:3034
 
       const byPlate = new Map((await selectRequests(client, ctx.tenantId)).map((row) => [row.plate, row] as const));
       const fromUnit = byPlate.get("EEE5E55");
-      const fromNoUnit = byPlate.get("FFF6F66");
+      const fromNoYard = byPlate.get("FFF6F66");
       assert.ok(fromUnit, "a solicitação com unidade persistida");
-      assert.deepEqual([fromNoUnit?.authority_unit_id, fromNoUnit?.status], [null, "OPEN"], "sem unidade entra pendente, e nunca com a unidade do corpo");
+      assert.deepEqual([fromNoYard?.authority_unit_id, fromNoYard?.status], [unitWithoutYard, "OPEN"], "sem pátio entra pendente, e nunca com a unidade do corpo");
+      const yards = await client.authorityRemovalRequest.findMany({ where: { tenant_id: ctx.tenantId, plate: "FFF6F66" }, select: { yard_id: true } });
+      assert.deepEqual(yards, [{ yard_id: null }], "o pedido fica sem pátio");
       assert.equal(fromUnit.authority_unit_id, unitId, "a unidade gravada é a da CREDENCIAL (nunca a do corpo)");
 
       const osUnit = await selectWorkOrder(client, ctx.tenantId, await completarEAceitar(client, ctx.tenantId, fromUnit.id as string));
@@ -207,7 +213,8 @@ if (!connectionString) {
     const tenantB = await seedTenant(admin, `${suffix}-b`, { withCustodyCatalog: false });
     const unitA = await insertAuthorityUnit(admin, tenantA.tenantId, `Unidade A ${suffix}`);
     const credentialA = await insertCredential(admin, tenantA.tenantId, `orgao-a-${suffix}`, unitA);
-    const credentialB = await insertCredential(admin, tenantB.tenantId, `orgao-b-${suffix}`, null);
+    const unitB = await insertAuthorityUnit(admin, tenantB.tenantId, `Unidade B ${suffix}`);
+    const credentialB = await insertCredential(admin, tenantB.tenantId, `orgao-b-${suffix}`, unitB);
     const roleName = `m0904a_${Date.now()}_${Math.random().toString(16).slice(2)}`;
     const rolePassword = `m0904a-${Date.now()}-${Math.random().toString(16).slice(2)}`;
     let roleClient: ReturnType<typeof createPrismaClient> | undefined;
@@ -346,9 +353,9 @@ async function insertCustodyCatalog(client: BootstrapClient, tenantId: string, n
   });
 }
 
-async function insertAuthorityUnit(client: BootstrapClient, tenantId: string, name: string): Promise<string> {
+async function insertAuthorityUnit(client: BootstrapClient, tenantId: string, name: string, withYard = true): Promise<string> {
   const { withTenantRls } = await import("../src/database/rls.js");
-  const { yardId } = await garantirPatioDaOs(client, tenantId);
+  const yardId = withYard ? (await garantirPatioDaOs(client, tenantId)).yardId : null;
   return withTenantRls(client, tenantId, async (tx) => {
     const rows = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO authority_units (tenant_id, kind, name, default_yard_id) VALUES (${tenantId}::uuid, 'ORGAO', ${name}, ${yardId}::uuid) RETURNING id

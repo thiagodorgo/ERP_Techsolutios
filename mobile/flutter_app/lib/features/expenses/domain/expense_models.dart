@@ -244,6 +244,8 @@ class ExpenseReport extends Equatable {
     this.advance,
     this.createdAt,
     this.updatedAt,
+    this.reviewReason,
+    this.statusCheckedAt,
   });
 
   final String localId;
@@ -257,6 +259,12 @@ class ExpenseReport extends Equatable {
   final ExpenseAdvance? advance;
   final DateTime? createdAt;
   final DateTime? updatedAt;
+
+  /// Por que o relatório foi devolvido ou recusado, nas palavras de quem avaliou.
+  final String? reviewReason;
+
+  /// Quando a situação foi lida no servidor pela última vez.
+  final DateTime? statusCheckedAt;
 
   bool belongsToTenant(String activeTenantId) => tenantId == activeTenantId;
 
@@ -272,6 +280,9 @@ class ExpenseReport extends Equatable {
     ExpenseAdvance? advance,
     DateTime? createdAt,
     DateTime? updatedAt,
+    String? reviewReason,
+    bool clearReviewReason = false,
+    DateTime? statusCheckedAt,
   }) {
     return ExpenseReport(
       localId: localId ?? this.localId,
@@ -285,6 +296,27 @@ class ExpenseReport extends Equatable {
       advance: advance ?? this.advance,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
+      reviewReason: clearReviewReason
+          ? null
+          : (reviewReason ?? this.reviewReason),
+      statusCheckedAt: statusCheckedAt ?? this.statusCheckedAt,
+    );
+  }
+
+  /// A situação lida no servidor. O motivo só vale para o devolvido e o recusado.
+  ExpenseReport withSituation(
+    ExpenseReportStatus status, {
+    required DateTime checkedAt,
+    String? reason,
+  }) {
+    final explained =
+        status == ExpenseReportStatus.returned ||
+        status == ExpenseReportStatus.rejected;
+    return copyWith(
+      status: status,
+      reviewReason: reason,
+      clearReviewReason: !explained || reason == null,
+      statusCheckedAt: checkedAt,
     );
   }
 
@@ -301,6 +333,8 @@ class ExpenseReport extends Equatable {
     advance,
     createdAt,
     updatedAt,
+    reviewReason,
+    statusCheckedAt,
   ];
 }
 
@@ -343,18 +377,41 @@ class PolicyViolation extends Equatable {
   List<Object?> get props => [code, message, severity, itemLocalId];
 }
 
+/// O nome do tipo de gasto na tela, igual ao do servidor.
+String expenseCategoryLabel(String id) => switch (id) {
+  'fuel' => 'Combustível',
+  'meal' => 'Alimentação',
+  'hotel' => 'Hotel',
+  'toll' => 'Pedágio',
+  'parking' => 'Estacionamento',
+  'transport' => 'Transporte',
+  'materials' => 'Materiais emergenciais',
+  'damage' => 'Dano',
+  'maintenance' => 'Manutenção',
+  _ => 'Outros',
+};
+
 extension ExpenseReportStatusLabels on ExpenseReportStatus {
+  /// Só estas situações aceitam item, comprovante e envio, aqui e no servidor.
+  bool get isEditable => switch (this) {
+    ExpenseReportStatus.draft ||
+    ExpenseReportStatus.syncPending ||
+    ExpenseReportStatus.readyToSubmit ||
+    ExpenseReportStatus.returned => true,
+    _ => false,
+  };
+
   String get label {
     return switch (this) {
       ExpenseReportStatus.draft => 'Rascunho',
       ExpenseReportStatus.syncPending => 'Sync pendente',
       ExpenseReportStatus.readyToSubmit => 'Pronto',
       ExpenseReportStatus.submitted => 'Enviado',
-      ExpenseReportStatus.underReview => 'Em analise',
+      ExpenseReportStatus.underReview => 'Em análise',
       ExpenseReportStatus.returned => 'Devolvido',
       ExpenseReportStatus.approvedManager => 'Aprovado pelo gestor',
       ExpenseReportStatus.approvedFinance => 'Aprovado pelo financeiro',
-      ExpenseReportStatus.rejected => 'Rejeitado',
+      ExpenseReportStatus.rejected => 'Recusado',
       ExpenseReportStatus.scheduledForPayment => 'Pagamento agendado',
       ExpenseReportStatus.paid => 'Pago',
       ExpenseReportStatus.cancelled => 'Cancelado',

@@ -29,6 +29,7 @@ import {
 import type { AuctionActorContext } from "../src/modules/auction/auction.types.js";
 import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 import { getMemoryChargeRepositoryForTests, resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
+import { SAIDA_POR_STATUS } from "../src/modules/impound/impound-renajud.js";
 import { resetNotificationRuntimeForTests } from "../src/modules/impound/impound.notifications.service.js";
 import { InMemoryImpoundRepository } from "../src/modules/impound/impound.repository.js";
 import { getMemoryImpoundRepositoryForTests, ImpoundService, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
@@ -255,8 +256,11 @@ test("RENAJUD-07: a trava é do módulo de liberação; o leilão não a importa
     assert.deepEqual(sources(dir).filter(({ text }) => text.includes("release-renajud-guard")).map(({ name }) => name), [], `${dir} não herda a trava da liberação`);
   }
   // No leilão a guarda única aparece na reciclagem e na retirada do arrematante (B-LEG-M06-05a): encerrar o leilão não a chama.
+  // A correção de resultado grava a situação por SQL cru, e o censo (RENAJUD-15) exige a guarda antes de todo SQL cru. Ali
+  // ela não recusa nada: em lote e arrematado são "livre", porque veículo com Renajud ativo pode ir a leilão, com aviso.
   const calls = sources("src/modules/auction").flatMap(({ text }) => text.split("\n").filter((line) => line.includes("await assertPhysicalExitAllowedTx(")));
-  assert.deepEqual(calls.map((line) => line.split("//").at(-1)?.trim()).sort(), ["renajud auction pickup prisma", "renajud recycling prisma", "renajud scrap prisma", "renajud unrecoverable prisma"]);
+  assert.deepEqual(calls.map((line) => line.split("//").at(-1)?.trim()).sort(), ["renajud auction pickup prisma", "renajud recycling prisma", "renajud result correction auctioned prisma", "renajud result correction lotted prisma", "renajud scrap prisma", "renajud unrecoverable prisma"]);
+  assert.deepEqual([SAIDA_POR_STATUS.LOTTED, SAIDA_POR_STATUS.AUCTIONED], ["livre", "livre"], "a trava não impede vender com Renajud");
 
   resetAll();
   const tenantId = randomUUID();

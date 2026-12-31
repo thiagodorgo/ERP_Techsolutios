@@ -41,9 +41,15 @@ if (!connectionString) {
     username: string,
     status = "ACTIVE",
   ) => {
+    // F13 (credential_unit_not_null): credencial só nasce com unidade; a unidade sintética é dado de fixture.
+    const [unit] = await admin.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO authority_units (tenant_id, kind, name)
+      VALUES (${tenantId}::uuid, 'ORGAO', 'Unidade sintetica')
+      RETURNING id
+    `;
     const [row] = await admin.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash, status, access_status)
-      VALUES (${tenantId}::uuid, 'Orgao sintetico', ${username}, 'scrypt$n$r$p$salt$hash-sintetico', ${status}::text, 'PASSWORD_SET')
+      INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash, status, access_status, authority_unit_id)
+      VALUES (${tenantId}::uuid, 'Orgao sintetico', ${username}, 'scrypt$n$r$p$salt$hash-sintetico', ${status}::text, 'PASSWORD_SET', ${unit!.id}::uuid)
       RETURNING id
     `;
     return row!.id;
@@ -65,6 +71,7 @@ if (!connectionString) {
         await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
         await tx.$executeRaw`DELETE FROM portal_access_logs WHERE tenant_id = ANY(${tenantIds}::uuid[])`;
         await tx.$executeRaw`DELETE FROM authority_credentials WHERE tenant_id = ANY(${tenantIds}::uuid[])`;
+        await tx.$executeRaw`DELETE FROM authority_units WHERE tenant_id = ANY(${tenantIds}::uuid[])`;
       });
       await admin.tenant.deleteMany({ where: { id: { in: tenantIds } } });
     }

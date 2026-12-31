@@ -431,7 +431,7 @@ test("T-02C0-TOMADOR: emissão preserva o 422 e não grava documento na recusa",
     [fixtures.noAddress, { ...incomplete, message: "Recipient fiscal data is missing or invalid: address." }],
     [fixtures.foreign, {
       statusCode: 422, code: "FISCAL_RECIPIENT_PENDING_REVIEW", reason: "foreign_recipient_fiscal_review",
-      message: "Foreign recipients require fiscal review before issuing an NFS-e.",
+      message: "A emissão de NFS-e para tomador estrangeiro aguarda orientação fiscal.",
     }],
   ] as const;
 

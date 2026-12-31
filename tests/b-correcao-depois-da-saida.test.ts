@@ -221,8 +221,8 @@ test("comprovante da saida vigente mostra a data corrigida e conserva os valores
 });
 
 // ── Toda via que REABRE a passagem encerrada tem de soltar a data presa no mesmo ato ─────────────────────────────────────
-// Medido no código: UMA via reabre, e solta a data presa: o estorno da quitação de saída indevida (RELEASED → ACTIVE_CUSTODY
-// com a vaga), que esvazia frozen_at, billing_entry_locked_at e billing_entered_at na mesma escrita e em seguida lança as
+// Medido no código: a correção do resultado do leilão reabre a venda encerrada e solta a data presa (abaixo), e o estorno da quitação de saída indevida (RELEASED → ACTIVE_CUSTODY
+// com a vaga) esvazia frozen_at, billing_entry_locked_at e billing_entered_at na mesma escrita e em seguida lança as
 // diárias devidas; provado no banco em b-leg-m03-08a-reversal-db ("estorno após saída indevida…"). As demais escritas abaixo põem a passagem numa situação aberta (ou decidida na hora),
 // e cada uma exige, sob a trava, uma origem aberta. Escrita nova aqui: se ela parte de passagem encerrada, esvazie
 // billing_entry_locked_at e billing_entered_at na MESMA transação, acerte as diárias a partir da data presa e prove no banco.
@@ -234,6 +234,8 @@ const REOPENING_WRITES: Readonly<Record<string, number>> = {
   "src/modules/auction/auction-prisma.repository.ts → DIRECT_RECYCLING": 2, // AUCTION_ELIGIBLE; ACTIVE_CUSTODY
   "src/modules/auction/auction-prisma.repository.ts → LOTTED": 3, // lote e inadimplência; entrega L5 sob trava a partir de custódia aberta
   "src/modules/auction/auction-prisma.repository.ts → decision.to": 1, // AUCTION_CLOSED → TRANSFERRED_OUT (retirada)
+  "src/modules/auction/auction-result-difference-prisma.repository.ts → AUCTIONED": 1, // LOTTED ou ACTIVE_CUSTODY, conferidas sob a trava
+  "src/modules/auction/auction-result-difference-prisma.repository.ts → LOTTED": 1, // AUCTIONED ou AUCTION_CLOSED (venda corrigida para sem lance): solta a data presa e acerta as diárias (leilao-correcao-resultado)
   "src/modules/auction/auction-settled-withdrawal-prisma.ts → ACTIVE_CUSTODY": 1, // ELIGIBLE/PREP (quitado)
   "src/modules/charging/charge-prisma.repository.ts → ACTIVE_CUSTODY": 1, // RELEASED (estorno de saída indevida; solta a data presa)
   "src/modules/impound/impound-prisma.repository.ts → active.origin_status": 1, // JUDICIAL_HOLD → a origem, aberta

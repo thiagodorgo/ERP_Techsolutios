@@ -18,6 +18,7 @@ export type DenseColumnAlign = "left" | "right";
 export type DenseColumn<T> = {
   readonly key: string;
   readonly header: string;
+  readonly headerContent?: ReactNode;
   readonly render: (row: T) => ReactNode;
   // Colunas sem `sortable` renderizam cabeçalho estático (ex.: Ações).
   readonly sortable?: boolean;

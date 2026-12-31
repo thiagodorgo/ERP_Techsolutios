@@ -106,9 +106,14 @@ test("T-N3A linha de reversão anterior à 05b sobrevive à migração com clien
   const tenant = await db.tenant.create({ data: { name: `M0105P ${suffix}`, slug: `m0105p-${suffix}` } });
   const approver = await db.user.create({ data: { tenant_id: tenant.id, name: "Aprovador", email: `a-${suffix}@example.invalid` } });
   const revoker = await db.user.create({ data: { tenant_id: tenant.id, name: "Revogador", email: `r-${suffix}@example.invalid` } });
+  // F13 (credential_unit_not_null): o rewind deste drill volta só a 20261220072525 (impound_reentry_revert);
+  // a coluna authority_unit_id segue NOT NULL — a credencial nasce com unidade sintética (dado de fixture).
+  const unit = await db.authorityUnit.create({ data: {
+    tenant_id: tenant.id, kind: "ORGAO", name: `Unidade ${suffix}`,
+  } });
   const credential = await db.authorityCredential.create({ data: {
     tenant_id: tenant.id, authority_name: "Autoridade", username: `cred-${suffix}`,
-    password_hash: "scrypt$1024$8$1$c2FsdA$aGFzaA",
+    password_hash: "scrypt$1024$8$1$c2FsdA$aGFzaA", authority_unit_id: unit.id,
   } });
   const profile = await db.jurisdictionProfile.create({ data: { tenant_id: tenant.id, name: "Perfil", scope: "PUBLIC_AGREEMENT" } });
   const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(db, tenant.id);

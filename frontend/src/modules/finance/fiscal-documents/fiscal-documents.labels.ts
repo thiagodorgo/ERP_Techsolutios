@@ -1,3 +1,4 @@
+import { newActionId } from "../../../lib/action-id";
 import type { FiscalDocument, FiscalDocumentsPage, FiscalDocumentStatus, FiscalRecipientRole } from "./fiscal-documents.types";
 
 // B-NFSE-TELA — rótulos, tons, formato de dinheiro, mensagens de recusa e os PREDICADOS de permissão da tela (CA-03).
@@ -192,8 +193,7 @@ export function issueUnknownOutcome(page: FiscalDocumentsPage | null, chargeId: 
 
 /** Chave de idempotência nova para um pedido de emissão (reusada nas novas tentativas do MESMO pedido). */
 export function newClientActionId(): string {
-  const random = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-  return `nfse-web-${random}`;
+  return `nfse-web-${newActionId()}`;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

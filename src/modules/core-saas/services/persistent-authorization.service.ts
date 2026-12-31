@@ -120,6 +120,12 @@ function isAllowBlockedForAdmin(
   );
 }
 
+// Tela derivada de módulo e ação também passa pelo portão: chave pós-marco sem aprovação nominal não nasce na conta da
+// plataforma. Os perfis da organização seguem derivando (a tela abre para quem tem as ações dela).
+function isBornBlockedForPlatform(validRoles: readonly Role[], permission: Permission): boolean {
+  return validRoles.some((role) => isPlatformRole(role) && isAdminRole(role) && !isAdminPermissionAllowedForRole(role, permission));
+}
+
 export class PersistentAuthorizationService {
   constructor(
     private readonly userRoles: UserRoleRepositoryLike,
@@ -256,7 +262,7 @@ export class PersistentAuthorizationService {
     if (this.tenantModules) {
       const activeModules = await this.tenantModules(input.tenantId);
       for (const key of deriveScreenPermissions([...effective], activeModules)) {
-        if (isValidPermission(key) && !denied.has(key)) {
+        if (isValidPermission(key) && !denied.has(key) && !isBornBlockedForPlatform(validRoles, key as Permission)) {
           effective.add(key as Permission);
         }
       }

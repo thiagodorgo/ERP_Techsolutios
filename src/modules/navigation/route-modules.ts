@@ -114,6 +114,8 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "stock-movements": ["inventory"],
   "cycle-counts": ["inventory"],
   "fuel-logs": ["vehicles"],
+  // B-FROTA-INTERLIGADA F3 — cadastro e faturas do cartão da frota são do Financeiro; a escolha no abastecimento, da Frota.
+  "fleet-cards": ["finance"],
   "maintenance-orders": ["vehicles"],
   // B-FROTA-COMPRAS fatia (b) — cotação de compra da frota: mesmo módulo da manutenção (Frota).
   "purchase-quotes": ["vehicles"],
@@ -201,6 +203,7 @@ export const ROUTE_MODULE_OVERRIDES: readonly RouteOverride[] = [
   { pattern: "/reports/stock", modules: ["finance"] },
   { pattern: "/reports/billing", modules: ["finance"] },
   { pattern: "/reports/monthly-authority-information", modules: ["finance"] },
+  { pattern: "/reports/payment-receipts", modules: ["finance"] },
   // B-LEG-M13-05a — edital mensal (leitura pura, sem money): operação de Pátios, como os relatórios de
   // movimentação/remoção acima. O /print é o mesmo conjunto-fonte, então o mesmo padrão cobre as duas rotas.
   { pattern: "/reports/notification-edicts", modules: ["patios"] },
@@ -208,6 +211,7 @@ export const ROUTE_MODULE_OVERRIDES: readonly RouteOverride[] = [
   { pattern: "/work-orders/:id/financial-items", modules: ["finance"] },
   { pattern: "/work-orders/:id/invoice", modules: ["finance"] },
   { pattern: "/fuel-logs/:id/payable", modules: ["finance"] },
+  { method: "GET", pattern: "/fleet-cards/options", modules: ["vehicles"] },
   { pattern: "/maintenance-orders/:id/payable", modules: ["finance"] },
   { pattern: "/fines/:id/payable", modules: ["finance"] },
   { pattern: "/insurance-policies/:id/payable", modules: ["finance"] },

@@ -186,6 +186,8 @@ export const CUSTODY_EVENT_TYPES = [
   // Ω5P PR-14a — AUCTION_SETTLEMENT: registro da LIQUIDAÇÃO em cascata §6º (I7) na cadeia hash. type é TEXT livre
   // no banco; a union é a allowlist da APP. Aditivo (mesmo padrão dos AUCTION_* acima); PR-14a é o único que EMITE.
   "AUCTION_SETTLEMENT",
+  // B-LEILAO-ENVIO-E-RETORNO (V2) — correção do resultado confirmada por outra pessoa: o valor antigo fica aqui.
+  "AUCTION_RESULT_CORRECTED",
   "ADJUSTMENT",
   // B-LEG-M06-08 08g (conserto d16leofix) — regularização de venda importada em DOIS atos: o PEDIDO grava a
   // identidade de quem pediu (actor_id) e a ação/motivo; a APROVAÇÃO referencia o seq do pedido consumido.

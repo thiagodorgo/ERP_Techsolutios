@@ -1,3 +1,4 @@
+import { maskName } from "../../parties/party.dto.js";
 import { buildXlsx } from "../report.export.js";
 import { formatCents, parseCents, sumCanonicalMoney } from "./billing.money.js";
 import type { BillingRow } from "./billing.types.js";
@@ -34,7 +35,7 @@ function groupKey(row: BillingRow, group: GroupBy): string {
   }
 }
 
-function buildGroups(rows: readonly BillingRow[], group: GroupBy): BillingItem[] {
+function buildGroups(rows: readonly BillingRow[], group: GroupBy, printIdentity?: "full" | "masked"): BillingItem[] {
   const groups = new Map<string, BillingRow[]>();
   for (const row of rows) {
     const key = groupKey(row, group);
@@ -50,9 +51,13 @@ function buildGroups(rows: readonly BillingRow[], group: GroupBy): BillingItem[]
       yardId: first.yardId, yardName: first.yardName, branchId: first.branchId, branchName: first.branchName,
       enteredAt: first.enteredAt, exitedAt: first.exitedAt, source: first.source,
       date: first.date, paymentDate: first.paymentDate,
+      ...(printIdentity ? {
+        removalDocumentNumber: first.removalDocumentNumber,
+        ownerName: printIdentity === "full" ? first.ownerName : maskName(first.ownerName ?? undefined),
+      } : {}),
       ...(first.vehicleTypeName === undefined ? {} : { vehicleTypeName: first.vehicleTypeName }),
     } : group === "item" ? { description: first.description, serviceCatalogId: first.serviceCatalogId }
-      : group === "yard" ? { yardId: first.yardId, yardName: first.yardName }
+      : group === "yard" ? { yardId: first.yardId, yardName: first.yardName, branchName: first.branchName }
       : { branchId: first.branchId, branchName: first.branchName };
     const publicDfeReference = [...new Set(lines.flatMap((row) => row.publicDfeReference ?? []))];
     const days = lines.some((row) => row.days !== undefined)
@@ -62,7 +67,7 @@ function buildGroups(rows: readonly BillingRow[], group: GroupBy): BillingItem[]
       ...dimensions,
       processId: group === "vehicle" ? first.processId : key,
       amount: totals.total, currency: totals.currency!,
-      groupKey: key, processCount: totals.processCount, lines,
+      groupKey: key, processCount: totals.processCount, lines: lines.map(publicBillingRow),
       ...(publicDfeReference.length ? { publicDfeReference } : {}),
       ...(days !== undefined ? { days } : {}),
       adjusted: lines.some((row) => row.adjusted),
@@ -95,12 +100,12 @@ function sumServiceQuantity(rows: readonly BillingRow[]): string {
 export function buildBillingReport(
   rows: readonly BillingRow[],
   pagination?: { limit: number; offset: number },
-  options?: { view?: BillingReportQuery["view"]; groupBy?: GroupBy; pendingReviewCount?: number },
+  options?: { view?: BillingReportQuery["view"]; groupBy?: GroupBy; pendingReviewCount?: number; printIdentity?: "full" | "masked" },
 ) {
   if (pagination && (!Number.isSafeInteger(pagination.limit) || pagination.limit < 1 || !Number.isSafeInteger(pagination.offset) || pagination.offset < 0)) throw new Error("INVALID_BILLING_QUERY");
   const totals = sumCanonicalMoney(rows);
   const publicRows = rows.map(publicBillingRow);
-  const items: BillingItem[] = options?.groupBy ? buildGroups(publicRows, options.groupBy) : publicRows;
+  const items: BillingItem[] = options?.groupBy ? buildGroups(rows, options.groupBy, options.printIdentity) : publicRows;
   const pendingReviewCount = options?.pendingReviewCount ?? 0;
   return {
     ...pagination,

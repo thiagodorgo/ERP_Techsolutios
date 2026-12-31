@@ -247,9 +247,14 @@ async function seedApprovedReleaseWithFiscal(tenantId: string): Promise<{ revoke
   const profileId = await seedProfile(tenantId);
   const yardId = await seedYard(tenantId);
   const config = await seedFiscalConfig(tenantId, yardId, approverId);
+  // F13 (credential_unit_not_null): credencial só nasce com unidade; unidade sintética é dado de fixture.
+  const [unit] = await admin.$queryRaw<Array<{ id: string }>>`
+    INSERT INTO authority_units (tenant_id, kind, name)
+    VALUES (${tenantId}::uuid, 'ORGAO', 'Unidade de Teste')
+    RETURNING id`;
   const [credential] = await admin.$queryRaw<Array<{ id: string }>>`
-    INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash)
-    VALUES (${tenantId}::uuid, 'Orgao de Teste', ${`cred-${suffix}`}, 'scrypt$1024$8$1$c2FsdA$aGFzaA')
+    INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash, authority_unit_id)
+    VALUES (${tenantId}::uuid, 'Orgao de Teste', ${`cred-${suffix}`}, 'scrypt$1024$8$1$c2FsdA$aGFzaA', ${unit!.id}::uuid)
     RETURNING id`;
   const [catalog] = await admin.$queryRaw<Array<{ id: string }>>`
     INSERT INTO service_catalog (tenant_id, name, service_type, custody_profile_id)

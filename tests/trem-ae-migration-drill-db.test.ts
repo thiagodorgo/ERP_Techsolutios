@@ -14,6 +14,14 @@ const purgeLiveReferences = "20270114070100_attachment_purge_live_references";
 
 /** O que cada migração instala no catálogo. A concessão do CT-e não muda o catálogo, só os dados. */
 const drills = new Map<string, readonly string[]>([
+  ["20270117090100_payout_refund_observations", [
+    "column:payout_outbox_events.refund_observation_tokens",
+    "function:payout_check_refusal_dispatch()",
+  ]],
+  ["20270117090200_payout_refund_recovery_evidence", [
+    "column:payout_outbox_events.refund_recovery_evidence",
+    "function:payout_check_refusal_dispatch()",
+  ]],
   ["20270114070000_attachment_pending_purge", [
     "column:attachments.purge_requested_at",
     "constraint:attachments.attachments_pending_purge_non_fiscal_check",
@@ -52,6 +60,7 @@ const drills = new Map<string, readonly string[]>([
     "constraint:party_write_receipts.party_write_receipts_key_chk",
   ]],
   ["20270117090000_register_vehicle_margin_screen", ["permission:screen:reports.vehicleMargin"]],
+  ["20270118130000_register_payment_receipts_screen", ["permission:screen:reports.paymentReceipts"]],
 ]);
 
 async function snapshot(db: Client) {
@@ -92,7 +101,7 @@ async function snapshot(db: Client) {
   return new Map(rows.map(({ key, definition }) => [key, definition]));
 }
 
-test("AE: cada prefixo abortado restaura o catálogo e as concessões", { timeout: 900_000 }, async (context) => {
+test("AE e AF: cada prefixo abortado restaura o catálogo e as concessões", { timeout: 900_000 }, async (context) => {
   const databaseUrl = process.env.DATABASE_URL;
   assert.ok(databaseUrl, "DATABASE_URL é necessária no backend-postgres");
   const database = `trem_ae_drill_${randomUUID().replaceAll("-", "")}`;
@@ -177,6 +186,9 @@ test("AE: cada prefixo abortado restaura o catálogo e as concessões", { timeou
             assert.deepEqual(grants("screen:patios:processo:cte"), ["finance:sistema", "manager:sistema", "tenant_admin:sistema"]);
             assert.ok(after.has("permission:fiscal_documents:manual_entry"));
             assert.deepEqual(grants("fiscal_documents:manual_entry"), [], "o lançamento manual nasce bloqueado");
+          }
+          if (name === "20270118130000_register_payment_receipts_screen") {
+            assert.deepEqual([...after.keys()].filter((key) => key.startsWith("grant:screen:reports.paymentReceipts:")), [], "a chave nasce sem papel");
           }
           if (after.has("table:party_write_receipts")) {
             assert.equal(after.get("table:party_write_receipts"), '["r", true, true]');

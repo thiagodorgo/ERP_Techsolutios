@@ -33,12 +33,20 @@ type AccessNotice = {
 };
 
 const NAME_COLLATOR = new Intl.Collator("pt-BR");
-const HINT = { margin: 0, fontSize: 12.5, color: "var(--text-secondary)" } as const;
 
 const rolesText = (person: FleetAccessPerson) => person.roles.map(roleLabel).join(", ") || "Sem perfil";
 const screensText = (keys: readonly string[]) => keys.map(fleetScreenLabel).join(", ") || "Nenhuma";
 
-export function FleetAccessPanel({ tenantId, canManage, enabledModules }: { readonly tenantId: string; readonly canManage: boolean; readonly enabledModules: readonly string[] }) {
+type FleetAccessPanelProps = { readonly tenantId: string; readonly canManage: boolean; readonly enabledModules: readonly string[] };
+
+export function FleetAccessPanel(props: FleetAccessPanelProps) {
+  const { session } = useAuth();
+  const { activeContext } = useTenantContext();
+  const owner = JSON.stringify([props.tenantId, session?.user.id, activeContext?.tenantId, activeContext?.branchId]);
+  return <FleetAccessPanelContent key={owner} {...props} />;
+}
+
+function FleetAccessPanelContent({ tenantId, canManage, enabledModules }: FleetAccessPanelProps) {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const context = useMemo(
@@ -52,6 +60,7 @@ export function FleetAccessPanel({ tenantId, canManage, enabledModules }: { read
   const [expanded, setExpanded] = useState<string | null>(null);
   const [notice, setNotice] = useState<AccessNotice | null>(null);
   const round = useRef(0);
+  const active = useRef(true);
 
   // Cada organização recomeça o painel: resposta atrasada de outra é descartada.
   const load = useCallback(async () => {
@@ -61,12 +70,17 @@ export function FleetAccessPanel({ tenantId, canManage, enabledModules }: { read
   }, [tenantId, context]);
 
   useEffect(() => {
+    active.current = true;
     setFilter(null);
     setScreen("");
     setRole("");
     setExpanded(null);
     setNotice(null);
     void load();
+    return () => {
+      active.current = false;
+      round.current += 1;
+    };
   }, [load]);
 
   const view = data?.tenant === tenantId ? data : null;
@@ -128,7 +142,9 @@ export function FleetAccessPanel({ tenantId, canManage, enabledModules }: { read
             onChange={async (operation, screens, reason) => {
               setNotice(null);
               await changeFleetAccess(operation, tenantId, person.userId, { screens, reason }, context);
+              if (!active.current) return;
               await load();
+              if (!active.current) return;
               setNotice({ operation, userId: person.userId, name: person.name, screens });
             }}
           />
@@ -230,7 +246,7 @@ function FleetAccessDetail({ person, canManage, onChange }: { readonly person: F
       {canManage ? (
         <>
           <fieldset className="fleet-access__screens" disabled={busy}>
-            <legend style={{ ...HINT, marginBottom: 6 }}>Marque as telas para liberar ou revogar</legend>
+            <legend className="platform-fleet-hint">Marque as telas para liberar ou revogar</legend>
             {FLEET_ACCESS_SCREENS.map((screen) => {
               const granted = person.grantedScreens.includes(screen.key);
               const revocable = person.revocableScreens.includes(screen.key);
@@ -247,12 +263,12 @@ function FleetAccessDetail({ person, canManage, onChange }: { readonly person: F
             })}
           </fieldset>
           {needsVehicles ? (
-            <p style={HINT}>
+            <p className="platform-fleet-hint">
               Essa tela escolhe a viatura: sem a tela de Viaturas o seletor abre vazio.{" "}
               <button type="button" className="pat-link" onClick={() => setChosen((current) => [...current, VEHICLES_SCREEN])}>Marcar Viaturas também</button>
             </p>
           ) : null}
-          {outOfReach.length > 0 ? <p style={HINT}>O perfil desta pessoa não alcança: {screensText(outOfReach)}. A liberação não vai abrir a tela.</p> : null}
+          {outOfReach.length > 0 ? <p className="platform-fleet-hint">O perfil desta pessoa não alcança: {screensText(outOfReach)}. A liberação não vai abrir a tela.</p> : null}
           <label className="ui-field" style={{ marginTop: 8 }}>
             <span>Motivo *</span>
             <input className="ui-input" value={reason} maxLength={500} disabled={busy} onChange={(event) => setReason(event.target.value)} />
@@ -268,7 +284,7 @@ function FleetAccessDetail({ person, canManage, onChange }: { readonly person: F
           </div>
         </>
       ) : (
-        <p style={HINT}>Seu perfil consulta o acesso, mas não libera nem revoga.</p>
+        <p className="platform-fleet-hint">Seu perfil consulta o acesso, mas não libera nem revoga.</p>
       )}
     </div>
   );

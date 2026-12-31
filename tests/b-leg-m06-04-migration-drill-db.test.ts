@@ -229,6 +229,8 @@ test("B-LEG-M06-04 T-15: drill da migração 20261213000000_add_auction_result_a
 
     // ── 10. Down transacional manual + redeploy ─────────────────────────────────
     await db.$executeRawUnsafe(`
+      -- Trem AF (20270118130200): a diferença de resultado aponta para a importação; sai antes.
+      DROP TABLE IF EXISTS auction_result_differences;
       DROP TABLE IF EXISTS auction_result_import_rows;
       DROP TABLE IF EXISTS auction_result_imports;
       ALTER TABLE auction_attempts DROP CONSTRAINT IF EXISTS auction_attempts_debt_snapshot_nonnegative_ck;

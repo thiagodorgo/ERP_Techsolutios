@@ -21,7 +21,7 @@ import { getProviderCatalogEntry } from "../providers/provider.catalog.js";
 import { createDefaultVaultRuntime } from "../vault/vault.factory.js";
 import { createPatioRecoveryIngress } from "./patio-recovery-ingress.js";
 import { InMemoryWebhookEventRepository, type WebhookEventRepository } from "./webhook-events.repository.js";
-import type { BillingWebhookEvent } from "./webhook-events.types.js";
+import { isUnboundStripeAdjustment, type BillingWebhookEvent } from "./webhook-events.types.js";
 import { createWebhookRateLimiter, type WebhookRateLimiter } from "./webhook.rate-limit.js";
 import { createSubscriptionBillingWebhookRouter, webhookClientIp, type WebhookTarget } from "./subscription-billing.webhook.routes.js";
 
@@ -56,7 +56,8 @@ export async function resolveWebhookTargetFromRuntime(provider: string): Promise
         provider: entry.id,
         verify: async (input) => {
           const result = await adapter.verifyWebhook({ headers: input.headers, rawBody: input.rawBody, query: flatQuery(input.query) });
-          if (entry.id === "stripe" && (!result.externalReference?.startsWith("patio:") ||
+          if (entry.id === "stripe" && !isUnboundStripeAdjustment(result.kind, result.externalReference, result.chargeId) &&
+              (!result.externalReference?.startsWith("patio:") ||
               !(result.chargeId?.startsWith("cs_") || result.chargeId?.startsWith("pi_")))) {
             return { ok: false };
           }

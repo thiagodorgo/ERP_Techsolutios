@@ -16,6 +16,26 @@ export class ProviderListIncompleteError extends Error {
   }
 }
 
+/** Mais de uma cobrança do provedor com a mesma referência. O sistema não escolhe: a linha para e espera revisão. */
+export class AmbiguousChargeReferenceError extends Error {
+  readonly code = "ambiguous_charge_reference" as const;
+
+  constructor() {
+    super("More than one provider charge has the same reference.");
+    this.name = "AmbiguousChargeReferenceError";
+  }
+}
+
+/** Falta menos que a validade mínima do provedor. Repetir não resolve: a cobrança precisa ser emitida de novo. */
+export class CheckoutWindowTooShortError extends Error {
+  readonly code = "checkout_window_too_short" as const;
+
+  constructor() {
+    super("The charge expires too soon to open a Checkout.");
+    this.name = "CheckoutWindowTooShortError";
+  }
+}
+
 // B-LEG-M05-11 · F1 — erros fail-closed do contrato de split (plano §5; nomes finais declarados no diário do dev).
 // Nenhum deles carrega corpo, token ou qualquer referência opaca do provedor na mensagem pública: só o bastante
 // para o despacho/handler ler o `.code` e decidir, como em qualquer erro da porta.

@@ -20,6 +20,7 @@ const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
 const { setStoredSessionPermissions } = await import("./helpers/session-permissions");
 const { mockSession } = await import("../src/mocks/auth/context");
+const { useLegacyPayoutHistory } = await import("../src/modules/legacy-archive/useLegacyPayoutHistory");
 type Props = import("../src/modules/legacy-archive/components/LegacyPayoutHistoryPanel").LegacyPayoutHistoryContentProps;
 
 const act = React.act;
@@ -212,6 +213,97 @@ test("o período do repasse antigo começa recolhido e abre pelo comando Filtrar
     assert.equal(opened, 1);
     assert.equal(elements(dialog, (item) => propsOf(item).type === "date").length, 2);
   } finally {
+    await view.close();
+  }
+});
+
+function pendingPage() {
+  let resolve!: (response: Response) => void;
+  const promise = new Promise<Response>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+const payoutResponse = (id = group.id, cursor: string | null = "abc") => new Response(JSON.stringify({
+  data: [{ ...group, id }], meta: { total: 3, nextCursor: cursor },
+}), { status: 200, headers: { "content-type": "application/json" } });
+
+/** Exercita o hook real com respostas controladas, sem temporizador nem provedor. */
+async function historyHook(reply: (path: string) => Promise<Response>) {
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = ((input: RequestInfo | URL) => reply(String(input))) as typeof fetch;
+  dom.storage.clear();
+  const context = { tenantId: "org-teste", tenantName: "Organização Sintética", tenantStatus: "active", branchId: "fil-01", branchName: "Matriz", role: "Financeiro", permissions: [...service.LEGACY_PAYOUT_PERMISSIONS], enabledModules: ["patios"], scope: "tenant" };
+  setStoredSessionPermissions({ ...mockSession, tenant: { id: context.tenantId, name: context.tenantName }, user: { ...mockSession.user, roles: [] } }, context.permissions);
+  dom.win.localStorage.setItem("erp-techsolutions.active-context", JSON.stringify(context));
+  let current!: ReturnType<typeof useLegacyPayoutHistory>;
+  function Probe() {
+    current = useLegacyPayoutHistory({}, true);
+    return null;
+  }
+  const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+  const root = createRoot(container as unknown as Element);
+  await act(async () => root.render(h(AuthProvider, null, h(TenantProvider, null, h(Probe)))));
+  assert.equal(current.status, "ready");
+  return {
+    model: () => current,
+    close: async () => {
+      await act(async () => root.unmount());
+      dom.doc.body.removeChild(container);
+      globalThis.fetch = previousFetch;
+    },
+  };
+}
+
+test("CA-05/04b · repetir Carregar mais durante a mesma página consulta e acrescenta uma vez", async () => {
+  const next = pendingPage();
+  const requests: string[] = [];
+  const secondId = "22222222-2222-4222-8222-222222222222";
+  const view = await historyHook(async (path) => {
+    requests.push(path);
+    return path.includes("cursor=") ? next.promise.then((response) => response.clone()) : payoutResponse();
+  });
+  try {
+    await act(async () => {
+      const first = view.model().loadMore();
+      const repeated = view.model().loadMore();
+      next.resolve(payoutResponse(secondId, null));
+      await Promise.all([first, repeated]);
+    });
+    assert.deepEqual(view.model().page?.groups.map(({ id }) => id), [group.id, secondId]);
+    assert.equal(requests.filter((path) => path.includes("cursor=")).length, 1);
+    assert.equal(view.model().loadingMore, false);
+  } finally { await view.close(); }
+});
+
+test("CA-05/04b · atualizar invalida a página pendente e impede paginar o retrato anterior", async () => {
+  const oldPage = pendingPage(), refreshed = pendingPage(), newPage = pendingPage();
+  const requests: string[] = [];
+  const freshId = "33333333-3333-4333-8333-333333333333";
+  const nextId = "44444444-4444-4444-8444-444444444444";
+  let roots = 0, cursors = 0;
+  const view = await historyHook(async (path) => {
+    requests.push(path);
+    if (!path.includes("cursor=")) return roots++ === 0 ? payoutResponse() : refreshed.promise;
+    return cursors++ === 0 ? oldPage.promise : newPage.promise;
+  });
+  try {
+    let old!: Promise<void>, refresh!: Promise<void>, more!: Promise<void>;
+    await act(async () => { old = view.model().loadMore(); });
+    await act(async () => { refresh = view.model().refresh(); });
+    await act(async () => { void view.model().loadMore(); });
+    assert.equal(requests.filter((path) => path.includes("cursor=")).length, 1, "durante atualização não pede o cursor antigo");
+    await act(async () => { refreshed.resolve(payoutResponse(freshId, "novo")); await refresh; });
+    await act(async () => { more = view.model().loadMore(); });
+    await act(async () => { oldPage.resolve(payoutResponse(group.id, null)); await old; });
+    assert.equal(view.model().loadingMore, true, "resposta antiga não encerra o carregamento da página atual");
+    assert.deepEqual(view.model().page?.groups.map(({ id }) => id), [freshId]);
+    await act(async () => { newPage.resolve(payoutResponse(nextId, null)); await more; });
+    assert.deepEqual(view.model().page?.groups.map(({ id }) => id), [freshId, nextId]);
+    assert.equal(view.model().loadingMore, false);
+  } finally {
+    oldPage.resolve(payoutResponse());
+    refreshed.resolve(payoutResponse());
+    newPage.resolve(payoutResponse());
     await view.close();
   }
 });

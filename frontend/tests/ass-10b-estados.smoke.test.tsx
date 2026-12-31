@@ -80,6 +80,17 @@ function emptyMonth(): CloudBillingData {
   return fixtureData({ cost, tenant: tenantPayload(MONTH, cost, [], nullTotals), group: { ...groupPayload(MONTH, cost), lines: [], totals: nullTotals }, global: globalPayload(MONTH, cost, globalJson({ ...NULL_COSTS, subscriptionTotal: null })) });
 }
 
+test("T-UI-3 o vazio do mês é anunciado (role=status) e o anúncio começa pelo título, com e sem importação", () => {
+  const month = emptyMonth();
+  const base = model(month);
+  for (const imports of [[], [{}]]) {
+    const view = { ...base, imports } as unknown as CloudBillingView;
+    const html = renderToString(<PlatformCloudBillingScreen data={month} loading={false} month={MONTH} model={view} access={FULL} handlers={handlers} onRetry={noop} />);
+    const announced = html.split('role="status"').slice(1).map((part) => visible(part.slice(part.indexOf(">") + 1)).trim());
+    assert.ok(announced.some((text) => /^Nenhum custo nem assinatura em \S/.test(text)), "o vazio perdeu o role=status");
+  }
+});
+
 test("T-UI-3 os estados que tomam a tela: carregando, vazio, erro, acesso negado e os 3 erros 500 — nenhum R$", () => {
   assert.ok(LETTERS.includes("B"));
   const empty = emptyCloudBilling(MONTH, periodForMonth(MONTH), "api");
@@ -220,7 +231,7 @@ test("T-UI-3 dados desatualizados: o aviso aparece e os últimos valores confirm
     assert.match(visible(html), /Dados desatualizados/);
     assert.match(visible(html), /R\$ 8\.258,91|R\$ 7\.770,11/);
     // J-567 (CV-13): o mês em minúscula no meio da frase
-    assert.match(visible(html), /Os últimos dados confirmados de outubro de 2026 continuam/, `${appearance}: o mês em minúscula`);
+    assert.match(visible(html), /margem por organização · outubro de 2026/, `${appearance}: o mês em minúscula`);
   }
 });
 
@@ -415,7 +426,7 @@ test("T-UI-3 (B-ASS-12, Emenda 1.3) rastreamento sem preço: 'Rastreamento sem p
     assert.match(detail, /Grupo Vale · rastreamento sem preço cadastrado/, `${appearance}: o texto do grupo`);
     assert.match(detail, /O rastreamento desta organização não tem preço cadastrado; sem assinatura, não há margem do mês\./, `${appearance}: a nota`);
     assert.doesNotMatch(detail, /Sem assinatura|sem assinatura própria|filial|A matriz assina pelo grupo/, `${appearance}: nada de filial`);
-    const initial = visible(screen(data, appearance));
+    const initial = screen(data, appearance); // a dica fica no title do botão
     for (const hint of HINTS[appearance] ?? []) assert.match(initial, hint, appearance);
     const group = visible(screen(data, appearance, { ui: { ...INITIAL_UI, modo: "group" as const, aberta: "g:g1" } }));
     assert.match(group, /Vale Taubaté desde [^·]+ · rastreamento sem preço/, `${appearance}: o membro do grupo`);

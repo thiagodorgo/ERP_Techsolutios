@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  aceitarRevisado, COMPLETO, desmontarMundoTriagem, linhasDa, montarMundoTriagem, noConsole, novaCredencial, novaPlaca, pedir, pessoa,
+  aceitarRevisado, COMPLETO, desmontarMundoTriagem, linhasDa, montarMundoTriagem, noConsole, novaCredencial, novaPlaca, novaUnidade, pedir, pessoa,
 } from "./helpers/triagem-mundo.js";
 
 const connectionString = process.env.DATABASE_URL;
@@ -20,7 +20,9 @@ if (!connectionString) {
 
     const leitor = await pessoa(m, "operator", { patios: [m.p1] });
     const credencial = await novaCredencial(m, m.unidade);
-    const credencialFora = await novaCredencial({ h: m.h, org: m.outraOrg }, null);
+    // F13 (credential_unit_not_null): a credencial de fora nasce com unidade da MESMA organização (outraOrg);
+    // o caso medido é o isolamento entre organizações, não a ausência de unidade (dado de fixture).
+    const credencialFora = await novaCredencial({ h: m.h, org: m.outraOrg }, await novaUnidade(m.h.admin, m.outraOrg, m.fora));
     const placa = novaPlaca();
     const primeiro = await pedir(m, credencial, { ...COMPLETO, plate: placa });
     assert.equal(primeiro.status, 200, JSON.stringify(primeiro.body));

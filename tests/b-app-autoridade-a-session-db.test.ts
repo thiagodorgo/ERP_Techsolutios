@@ -83,12 +83,17 @@ if (!connectionString) {
 
     const credentials = new PrismaAuthorityCredentialRepository(db);
     const passwordHash = await hashPassword("db-senha-9999", FAST_PARAMS);
+    // F13 (credential_unit_not_null): credencial só nasce com unidade; unidade sintética é dado de fixture.
+    const unit = await db.authorityUnit.create({
+      data: { tenant_id: tenantId, kind: "ORGAO", name: "Unidade DB" },
+    });
     const credential = await credentials.create({
       tenantId,
       authorityName: "Órgão DB",
       username: normalizeUsername("orgao.db"),
       passwordHash,
       createdBy: null,
+      authorityUnitId: unit.id,
     });
 
     const sessionStore = new PrismaAuthorityMobileSessionRepository(db);
@@ -153,6 +158,7 @@ if (!connectionString) {
     } finally {
       await db.$executeRawUnsafe(`DELETE FROM authority_mobile_sessions WHERE tenant_id = $1::uuid`, tenantId);
       await db.$executeRawUnsafe(`DELETE FROM authority_credentials WHERE id = $1::uuid`, credential.id);
+      await db.$executeRawUnsafe(`DELETE FROM authority_units WHERE tenant_id = $1::uuid`, tenantId);
       await db.$executeRawUnsafe(`DELETE FROM tenants WHERE id = $1::uuid`, tenantId);
     }
   });

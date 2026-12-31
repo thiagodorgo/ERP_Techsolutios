@@ -58,7 +58,7 @@ describe("T04B-26 — permissão nova bloqueada por padrão", () => {
     }
   });
 
-  it("lista de exclusão nominal contém as sete chaves delegated-only", () => {
+  it("lista de exclusão nominal contém as oito chaves delegated-only", () => {
     assert.deepEqual([...DELEGATED_ONLY_PERMISSIONS], [
       "impound:record_entry_inspection",
       "screen:patios:termos:imprimir",
@@ -67,6 +67,7 @@ describe("T04B-26 — permissão nova bloqueada por padrão", () => {
       "fiscal_documents:archive_rejected",
       "fiscal_documents:manual_entry", // B-LEG-M07-05 (05a-2)
       "screen:reports.vehicleMargin", // tela do núcleo; a chave serve para negar
+      "screen:reports.paymentReceipts", // B-LEG-M13-05: idem
     ]);
   });
 });

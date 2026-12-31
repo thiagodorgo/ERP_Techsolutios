@@ -11,7 +11,7 @@ import {
 } from "./release.dto.js";
 import { CheckedItemPriceChangedError } from "./legacy-billed-period-check-item.js";
 import { LegacyMixedChargeNeedsConfirmationError } from "./legacy-billed-period-check.dto.js";
-import { LegacyCatalogChargeAlreadyPostedError, LegacyDaysSettledError } from "./legacy-billed-period-check-prisma.repository.js";
+import { LegacyCatalogChargeAlreadyPostedError, LegacyDaysSettledError, LegacyEvidenceChangedError } from "./legacy-billed-period-check-prisma.repository.js";
 import type { LegacyBilledPeriodCheckService } from "./legacy-billed-period-check.service.js";
 import type { ReleaseService } from "./release.service.js";
 import { parseExpectedReleaseVersion, parseOptionalExpectedReleaseVersion, ReleaseVersionConflictError } from "./release-version.js";
@@ -49,6 +49,10 @@ export class LegacyBilledPeriodCheckController {
       const data = await service.register(requireTenantContext(request), readRouteParam(request.params.processId), request.body);
       return { status: 201, body: { data } };
     } catch (error) {
+      if (error instanceof LegacyEvidenceChangedError) {
+        const { code, reason, message, currentSettledAmount } = error;
+        return { status: 409, body: { error: { code, reason, message, currentSettledAmount } } };
+      }
       if (error instanceof LegacyMixedChargeNeedsConfirmationError) {
         return { status: error.statusCode, body: { error: error.toDto() } };
       }
@@ -77,7 +81,13 @@ export class LegacyBilledPeriodCheckController {
 
   async batch(request: Request) {
     const service = await this.resolveService();
-    return { body: { data: await service.batch(requireTenantContext(request), request.body) } };
+    const data = await service.batch(requireTenantContext(request), request.body);
+    const stale = new LegacyEvidenceChangedError(undefined);
+    if (data.results.length > 0 && data.results.every((item) => item.reason === stale.reason)) {
+      const { code, reason, message } = stale;
+      return { status: 409, body: { data, error: { code, reason, message } } };
+    }
+    return { body: { data } };
   }
 }
 

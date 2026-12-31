@@ -10,6 +10,7 @@ import { isPlatformRole, type Permission } from "../core-saas/permissions/catalo
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { CoreSaasError } from "../core-saas/types/core-saas.types.js";
 import {
+  finalizeWithMeasurement,
   readRollbackBatchId,
   readRollbackParams,
   type LegacyRollbackServiceResolver,
@@ -217,12 +218,16 @@ export function createLegacyRollbackRouter(
         destinationRef: validateRollbackRef(body.destinationRef, "destination_ref"),
       } : { eventType };
       const service = await resolveService?.();
-      if (!service?.executeAfterOpen) return sendError(response, 503, "legacy_rollback_unavailable");
-      const result = await service.executeAfterOpen(actor.tenantId, batchId, rollbackId, action, {
+      const execute = service?.executeAfterOpen?.bind(service);
+      if (!execute) return sendError(response, 503, "legacy_rollback_unavailable");
+      const context = {
         actorUserId: actor.userId,
         clientActionId: validateRollbackClientActionId(body.clientActionId),
         ...sanitizeRollbackReason(body.reasonCode, body.reasonNote),
-      });
+      };
+      const run = () => execute(actor.tenantId, batchId, rollbackId, action, context);
+      const remeasure = service?.remeasureReconciliation?.bind(service, actor.tenantId, batchId, rollbackId, actor.userId);
+      const result = await (eventType === "FINALIZED" ? finalizeWithMeasurement(run, remeasure) : run());
       sendResult(response, { data: result });
     });
 

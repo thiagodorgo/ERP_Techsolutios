@@ -51,7 +51,7 @@ export class FiscalManualDocumentController {
       data: documents.map((document) => ({
         ...toManualDocumentDto(document),
         justification: document.justification,
-        notes: document.notes,
+        notes: document.notes?.replace(/\d{44,}/g, "[chave fiscal ocultada]") ?? null,
         voidReason: document.voidReason,
       })),
     };

@@ -1,8 +1,9 @@
-import { AlertTriangle, Inbox, Lock, Play, RefreshCw, Upload, Users, type LucideIcon } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Play, RefreshCw, Upload } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
-import { Alert, Skeleton } from "../../../../components/ui";
+import { PageHeader, StatePanel, StaleDataBanner } from "../../../../components/patterns";
+import { Skeleton } from "../../../../components/ui";
 import { normalizeText } from "../../../../components/command-palette/logic";
 import { usePaletteSource } from "../../../../components/command-palette/sources";
 import { usePermissions } from "../../../../providers/PermissionProvider";
@@ -42,29 +43,10 @@ export type CloudBillingScreenProps = {
 };
 
 function StateHeader() {
-  return (
-    <div className="pat-page-header">
-      <div className="pat-page-header__lead">
-        <div className="pat-page-header__kicker">Plataforma · custo e margem</div>
-        <h1 className="pat-page-header__title">Custo da nuvem</h1>
-        <p className="pat-page-header__subtitle">Custo da nuvem e margem por organização</p>
-      </div>
-    </div>
-  );
+  return <PageHeader kicker="Plataforma · custo e margem" title="Custo da nuvem" subtitle="Custo da nuvem e margem por organização" />;
 }
 
-function StatePanel({ icon: Icon, tone, title, detail, children }: { readonly icon: LucideIcon; readonly tone: "danger" | "info"; readonly title: string; readonly detail: string; readonly children?: ReactNode }) {
-  return (
-    <section className={`cb-state cb-state--${tone}`} role={tone === "danger" ? "alert" : "status"}>
-      <span className="cb-state__icon" aria-hidden="true">
-        <Icon size={26} />
-      </span>
-      <div className="cb-state__title">{title}</div>
-      <div className="cb-state__detail">{detail}</div>
-      {children}
-    </section>
-  );
-}
+
 
 function LoadingScreen() {
   return (
@@ -85,7 +67,7 @@ export function PlatformCloudBillingScreen({ data, loading, month, model, access
     return (
       <div className="cb-view">
         <StateHeader />
-        <StatePanel icon={Lock} tone="danger" title="Acesso não permitido" detail="Seu perfil não tem permissão para ver o custo e a margem da plataforma." />
+        <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem permissão para ver o custo e a margem da plataforma." />
       </div>
     );
   }
@@ -99,9 +81,7 @@ export function PlatformCloudBillingScreen({ data, loading, month, model, access
     return (
       <div className="cb-view">
         <StateHeader />
-        <StatePanel icon={Users} tone="danger" title={`Não foi possível montar a visão de ${monthLabel(month)}`} detail="Uma organização aparece em dois grupos no mesmo dia. Nenhum número é exibido até o vínculo ser corrigido: a visão falha inteira, para não mostrar margem errada.">
-          {retry}
-        </StatePanel>
+        <StatePanel tone="error" title={`Não foi possível montar a visão de ${monthLabel(month)}`} detail="Uma organização aparece em dois grupos no mesmo dia. Nenhum número é exibido até o vínculo ser corrigido: a visão falha inteira, para não mostrar margem errada." actions={<> {retry} </>} />
       </div>
     );
   }
@@ -109,9 +89,7 @@ export function PlatformCloudBillingScreen({ data, loading, month, model, access
     return (
       <div className="cb-view">
         <StateHeader />
-        <StatePanel icon={AlertTriangle} tone="danger" title="Não foi possível carregar o custo e a margem" detail="A plataforma vai tentar de novo. Nenhum valor é exibido enquanto não houver resposta confirmada.">
-          {retry}
-        </StatePanel>
+        <StatePanel tone="error" title="Não foi possível carregar o custo e a margem" detail="A plataforma vai tentar de novo. Nenhum valor é exibido enquanto não houver resposta confirmada." actions={<> {retry} </>} />
       </div>
     );
   }
@@ -126,24 +104,25 @@ export function PlatformCloudBillingScreen({ data, loading, month, model, access
             avisos do custo do mês que o vazio não diz (rateio em processamento, rateio vazio, moeda desconhecida) */}
         <CloudBillingHeader model={model} access={access} onMonth={handlers.onMonth} onAction={handlers.onAction} />
         <CloudBillingBanners model={model} access={access} onAction={handlers.onAction} emptyState />
-        {pending ? null : imported ? (
-          <StatePanel icon={Inbox} tone="info" title={`Nenhum custo nem assinatura em ${monthLabel(month)}`} detail={`O arquivo de custo de ${monthLabel(month)} já foi importado; o custo aparece quando o rateio do mês concluir.`}>
-            {access.runAllocation ? (
-              <button type="button" className="pat-btn pat-btn--primary" onClick={() => handlers.onAction({ kind: "run" })}>
-                <Play size={13} aria-hidden="true" />
-                Rodar rateio do mês
-              </button>
-            ) : null}
-          </StatePanel>
-        ) : (
-          <StatePanel icon={Inbox} tone="info" title={`Nenhum custo nem assinatura em ${monthLabel(month)}`} detail="Escolha outro mês no seletor acima ou importe o arquivo de custo deste mês.">
-            {access.importCosts ? (
-              <button type="button" className="pat-btn pat-btn--primary" onClick={() => handlers.onAction({ kind: "import" })}>
-                <Upload size={14} aria-hidden="true" />
-                Importar arquivo de custo
-              </button>
-            ) : null}
-          </StatePanel>
+        {/* o vazio chega depois do carregamento: o leitor de tela precisa do anúncio */}
+        {pending ? null : (
+          <div role="status">
+            {imported ? (
+              <StatePanel tone="empty" title={`Nenhum custo nem assinatura em ${monthLabel(month)}`} detail={`O arquivo de custo de ${monthLabel(month)} já foi importado; o custo aparece quando o rateio do mês concluir.`} actions={<> {access.runAllocation ? (
+                  <button type="button" className="pat-btn pat-btn--primary" onClick={() => handlers.onAction({ kind: "run" })}>
+                    <Play size={13} aria-hidden="true" />
+                    Rodar rateio do mês
+                  </button>
+                ) : null} </>} />
+            ) : (
+              <StatePanel tone="empty" title={`Nenhum custo nem assinatura em ${monthLabel(month)}`} detail="Escolha outro mês no seletor acima ou importe o arquivo de custo deste mês." actions={<> {access.importCosts ? (
+                  <button type="button" className="pat-btn pat-btn--primary" onClick={() => handlers.onAction({ kind: "import" })}>
+                    <Upload size={14} aria-hidden="true" />
+                    Importar arquivo de custo
+                  </button>
+                ) : null} </>} />
+            )}
+          </div>
         )}
       </div>
     );
@@ -152,9 +131,7 @@ export function PlatformCloudBillingScreen({ data, loading, month, model, access
     <>
       {data.stale ? (
         <div className="cb-stale">
-          <Alert title="Dados desatualizados" tone="warning">
-            A atualização falhou. Os últimos dados confirmados de {monthLabel(month)} continuam na tela enquanto a plataforma tenta de novo.
-          </Alert>
+          <StaleDataBanner lastUpdatedAt={null} onRetry={onRetry} />
         </div>
       ) : null}
       <CloudBillingViewB model={model} access={access} {...handlers} />

@@ -15,6 +15,8 @@ const MILLIS_PER_DAY = 24 * 60 * 60 * 1000;
  * `(tenant_id, recipient_user_id, idempotency_key)`, running this twice yields
  * exactly one notification per (fine, recipient).
  *
+ * B-VIATURA-PATIO-BASE — cada pessoa só é avisada das multas que veria na lista: as das viaturas do alcance dela.
+ *
  * Reuses existing storage only (Notification) — no new persistence.
  */
 export type RunFineDueNotificationsContext = {
@@ -34,12 +36,19 @@ export async function runFineDueNotifications(
   const until = new Date(now.getTime() + windowDays * MILLIS_PER_DAY);
 
   const dueFines = await context.repository.listDue(context.tenantId, now, until);
+  const seenBy = new Map<string, ReadonlySet<string>>();
+  if (dueFines.length > 0) {
+    for (const userId of context.recipientUserIds) {
+      seenBy.set(userId, new Set((await context.repository.listDue(context.tenantId, now, until, userId)).map(({ id }) => id)));
+    }
+  }
   const created: Notification[] = [];
 
   for (const fine of dueFines) {
     const deadline = fine.prazoPagamento ?? fine.prazoRecurso;
 
     for (const recipientUserId of context.recipientUserIds) {
+      if (!seenBy.get(recipientUserId)?.has(fine.id)) continue;
       const notification = await context.notificationService.createNotification({
         tenantId: context.tenantId,
         recipientUserId,

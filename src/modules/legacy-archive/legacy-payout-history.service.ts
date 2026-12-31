@@ -90,7 +90,7 @@ function toPart(part: LegacyPayoutPartRow): LegacyPayoutPartDto {
     role: roleOf(part.payload.cc_tipo_pessoa),
     status: part.payload.cc_status_nome?.trim() || null,
     amountCents: parseLegacyMoney(part.payload.cc_valor),
-    balanceCents: parseLegacyMoney(part.payload.cc_saldo),
+    balanceCents: part.balanceInCents ? storedCents(part.payload.cc_saldo) : parseLegacyMoney(part.payload.cc_saldo),
     feeCents: parseLegacyMoney(part.payload.cc_plataforma),
     taxCents: parseLegacyMoney(part.payload.cc_impostos),
     municipalTaxCents: parseLegacyMoney(part.payload.cc_municipio),
@@ -113,6 +113,11 @@ function parseLegacyMoney(value: string | number | null | undefined): number | n
   } catch {
     return null;
   }
+}
+
+/** Saldo que a carga M03 já guardou em centavos. Escrita em reais aqui não é adivinhada: sai sem valor. */
+function storedCents(value: string | null | undefined): number | null {
+  return typeof value === "string" && /^-?\d+$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : null;
 }
 
 /** Só a data, como está escrita. `0000-00-00` é o vazio do sistema antigo. */

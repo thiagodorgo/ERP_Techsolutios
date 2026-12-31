@@ -17,6 +17,7 @@ import { createDefaultAuctionService } from "./auction.service.js";
 import { createDefaultAuctionSettlementService } from "./auction.settlement.service.js";
 import { withoutAuctionMoney } from "./auction.money.js";
 import { AuctionLotDispatchController, type AuctionLotDispatchServiceResolver } from "./auction-lot-dispatch.controller.js";
+import { AuctionReturnController, type AuctionReturnServiceResolver } from "./auction-return.controller.js";
 import { createDefaultAuctionLotDispatchService } from "./auction.runtime.js";
 import { parseNewEdictRequirements } from "./auction.validators.js";
 
@@ -42,6 +43,8 @@ export const AUCTION_PERMISSIONS = {
   // B-LEG-M06-09 (F1) — envio de lote ao leiloeiro. Identidade BORN-BLOCKED (E5): existe no
   // catálogo mas sem grão por papel até Q10, então a rota responde 403 permission_required.
   sendLot: "auction:send_lot",
+  // B-LEG-M06-07 — retorno do leilão: lançar o valor e conferir o lançamento de outra pessoa.
+  recordReturn: "auction:record_return",
   // B-LEG-M06-05a — retirada física pelo arrematante: autorização e saída (com impound:transition nas duas camadas) e
   // a correção da autorização, que exige ainda a chave individual (nenhum papel a recebe por padrão).
   pickup: "auction:pickup",
@@ -56,6 +59,7 @@ export function createAuctionRouter(
   resolveDispatchService: AuctionLotDispatchServiceResolver = createDefaultAuctionLotDispatchService,
   resolvePickupReportService?: AuctionPickupReportServiceResolver,
   resolvePickupExportJobs?: () => Promise<AuctionPickupExportJobs>,
+  resolveReturnService?: AuctionReturnServiceResolver,
 ): Router {
   const router = Router();
   const controller = new AuctionController(resolveService);
@@ -63,6 +67,7 @@ export function createAuctionRouter(
   const eventController = new AuctionEventController(resolveEventService, resolveService);
   const settlementController = new AuctionSettlementController(resolveSettlementService);
   const dispatchController = new AuctionLotDispatchController(resolveDispatchService);
+  const returnController = new AuctionReturnController(resolveReturnService);
   const pickupReportController = new AuctionPickupReportController(resolvePickupReportService, resolvePickupExportJobs);
 
   router.use(tenantContextMiddleware);
@@ -145,6 +150,21 @@ export function createAuctionRouter(
     sendResult(response, await dispatchController.send(request))));
   router.post("/auction-events/:eventId/lot-dispatches/:dispatchId/resend", eventScreen, sendLot, handleAsyncRoute(async (request, response) =>
     sendResult(response, await dispatchController.resend(request))));
+  // B-LEG-M06-07 — retorno do leilão. Ler: tela + impound:read. Lançar, conferir e devolver: tela + record_return + transition.
+  const recordReturn = requirePermission(AUCTION_PERMISSIONS.recordReturn);
+  router.get("/auction-events/:eventId/return", eventScreen, eventRead, handleAsyncRoute(async (request, response) =>
+    sendResult(response, await returnController.list(request))));
+  router.post("/auction-events/:eventId/return/entries", eventScreen, recordReturn, requirePermission(AUCTION_PERMISSIONS.transition),
+    handleAsyncRoute(async (request, response) => sendResult(response, await returnController.launch(request))));
+  router.post("/auction-events/:eventId/return/entries/:entryId/confirm", eventScreen, recordReturn, requirePermission(AUCTION_PERMISSIONS.transition),
+    handleAsyncRoute(async (request, response) => sendResult(response, await returnController.confirm(request))));
+  router.post("/auction-events/:eventId/return/entries/:entryId/send-back", eventScreen, recordReturn, requirePermission(AUCTION_PERMISSIONS.transition),
+    handleAsyncRoute(async (request, response) => sendResult(response, await returnController.sendBack(request))));
+  // D-DONO-3012-ENVIADO-POR-FORA — marca o lote entregue ao leiloeiro fora do sistema. Nada é enviado.
+  router.get("/auction-events/:eventId/lots/:lotId/sent-outside", eventScreen, eventRead, handleAsyncRoute(async (request, response) =>
+    sendResult(response, await returnController.sentOutsideStatus(request))));
+  router.post("/auction-events/:eventId/lots/:lotId/sent-outside", eventScreen, sendLot, handleAsyncRoute(async (request, response) =>
+    sendResult(response, await returnController.markSentOutside(request))));
   // B-LEG-M06-02: elegibilidade ao evento — GET /auction-events/:eventId/eligible (impound:read)
   router.get("/auction-events/:eventId/eligible", eventScreen, eventRead, handleAsyncRoute(async (request, response) =>
     sendResult(response, await eventController.listEligible(request))));
@@ -156,10 +176,24 @@ export function createAuctionRouter(
   router.post("/auction-events/:eventId/results",
     eventScreen, requirePermission(AUCTION_PERMISSIONS.recordResult), requirePermission(AUCTION_PERMISSIONS.transition),
     handleAsyncRoute(async (request, response) => sendResult(response, await eventController.recordResults(request))));
+  // Histórico do mesmo ato: mesma autoridade, sem conceder permissão nova.
+  router.get("/auction-events/:eventId/result-imports",
+    eventScreen, requirePermission(AUCTION_PERMISSIONS.recordResult), requirePermission(AUCTION_PERMISSIONS.transition),
+    handleAsyncRoute(async (request, response) => sendResult(response, await eventController.listResultImports(request))));
   // B-LEG-M06-04 — importação de arquivo (tela + record_result + transition)
   router.post("/auction-events/:eventId/result-import",
     eventScreen, requirePermission(AUCTION_PERMISSIONS.recordResult), requirePermission(AUCTION_PERMISSIONS.transition),
     handleAsyncRoute(async (request, response) => sendResult(response, await eventController.importResults(request))));
+  // B-LEILAO-ENVIO-E-RETORNO (V2) — diferenças de resultado: leitura (tela + impound:read, só os pátios da pessoa) e
+  // decisão do conjunto (tela + record_result + transition, as mesmas do lançamento; quem enviou não confirma).
+  router.get("/auction-events/:eventId/result-differences", eventScreen, eventRead, handleAsyncRoute(async (request, response) =>
+    sendResult(response, await eventController.listResultDifferences(request))));
+  router.post("/auction-events/:eventId/result-differences",
+    eventScreen, requirePermission(AUCTION_PERMISSIONS.recordResult), requirePermission(AUCTION_PERMISSIONS.transition),
+    handleAsyncRoute(async (request, response) => sendResult(response, await eventController.proposeResultDifference(request))));
+  router.post("/auction-events/:eventId/result-differences/decide",
+    eventScreen, requirePermission(AUCTION_PERMISSIONS.recordResult), requirePermission(AUCTION_PERMISSIONS.transition),
+    handleAsyncRoute(async (request, response) => sendResult(response, await eventController.decideResultDifferences(request))));
   // B-LEG-M06-04 — retirada de lote (tela + manage + transition)
   router.post("/auction-events/:eventId/lots/:lotId/withdraw",
     eventScreen, requirePermission(AUCTION_PERMISSIONS.manage), requirePermission(AUCTION_PERMISSIONS.transition),

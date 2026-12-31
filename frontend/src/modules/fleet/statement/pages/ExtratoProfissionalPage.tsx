@@ -1,5 +1,4 @@
 import { ArrowDownRight, ArrowUpRight, ListChecks, Plus, Trash2, Wallet } from "lucide-react";
-import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 
@@ -50,17 +49,10 @@ const TONE_COLOR: Record<string, string> = {
   default: "var(--text-primary)",
 };
 
-const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
-const mutedStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const filterFieldStyle: CSSProperties = { minWidth: 260 };
-const amountCellStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 4, fontVariantNumeric: "tabular-nums", fontWeight: 700 };
 // Quatro cartões por linha enquanto o valor em dinheiro couber inteiro; no painel estreito, dois.
-const chartRowStyle: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-16)", alignItems: "flex-start" };
-const chartStyle: CSSProperties = { flex: "1 1 300px", minWidth: 0 };
+
 // Painel estreito: só a tabela rola para o lado, sem apagar a coluna de texto (mesmo padrão de Processos e Reboques).
-const tableScrollStyle: CSSProperties = { overflowX: "auto", contain: "inline-size" };
-const tableWidthStyle: CSSProperties = { minWidth: 900 };
-const descriptionStyle: CSSProperties = { whiteSpace: "pre-wrap", overflowWrap: "anywhere" };
+
 
 // Filtro ligado por um cartão, por uma fatia ou por uma barra: um de cada vez, com o mesmo chip.
 type ListFilter =
@@ -378,7 +370,7 @@ export function ExtratoProfissionalPage() {
         subtitle="Razão financeiro por profissional — lançamentos datados, parcelas e saldo corrente da folha."
         actions={
           <>
-            <div style={filterFieldStyle}>
+            <div className="pat-statement-filter-field">
               <Select
                 label="Profissional"
                 value={selectedId}
@@ -418,9 +410,7 @@ export function ExtratoProfissionalPage() {
       ) : null}
 
       {actionError ? (
-        <Alert title="Ação não concluída" tone="danger">
-          {actionError}
-        </Alert>
+        <StatePanel embedded tone="error" title="Ação não concluída" detail={actionError} />
       ) : null}
 
       {refused ? (
@@ -456,9 +446,9 @@ export function ExtratoProfissionalPage() {
           </div>
 
           {items.length > 0 ? (
-            <div style={chartRowStyle}>
-              <div style={chartStyle}>
-                <Card title="Lançamentos por situação" action={windowNote ? <span style={countStyle}>{windowNote}</span> : undefined}>
+            <div className="pat-fuel-chart-row">
+              <div className="pat-maintenance-chart">
+                <Card title="Lançamentos por situação" action={windowNote ? <span className="pat-vehicles-count">{windowNote}</span> : undefined}>
                   <CategoryDonut
                     ariaLabel="Lançamentos por situação"
                     centerValue={items.length}
@@ -473,8 +463,8 @@ export function ExtratoProfissionalPage() {
                   />
                 </Card>
               </div>
-              <div style={chartStyle}>
-                <Card title="Lançamentos por tipo" action={windowNote ? <span style={countStyle}>{windowNote}</span> : undefined}>
+              <div className="pat-maintenance-chart">
+                <Card title="Lançamentos por tipo" action={windowNote ? <span className="pat-vehicles-count">{windowNote}</span> : undefined}>
                   <ProportionBars
                     ariaLabel="Lançamentos por tipo"
                     pressedKey={listFilter?.kind === "type" ? listFilter.key : null}
@@ -497,7 +487,7 @@ export function ExtratoProfissionalPage() {
           <Card
             title="Lançamentos do extrato"
             action={
-              <span style={countStyle}>
+              <span className="pat-vehicles-count">
                 {dense.total} lançamento(s)
                 {windowNote ? ` · ${windowNote}` : ""}
               </span>
@@ -526,8 +516,8 @@ export function ExtratoProfissionalPage() {
 
             {dense.total > 0 ? (
               <>
-                <div style={tableScrollStyle}>
-                  <div style={narrow ? undefined : tableWidthStyle}>
+                <div className="pat-service-catalog-table-scroll">
+                  <div className={narrow ? undefined : "pat-statement-wide-table"}>
                     <DenseTable
                       rows={dense.visibleItems}
                       keyForRow={(entry) => entry.id}
@@ -582,7 +572,7 @@ export function ExtratoProfissionalPage() {
 
 function EntryAmount({ entry }: { readonly entry: ProfessionalStatementEntry }) {
   return (
-    <span style={{ ...amountCellStyle, color: TONE_COLOR[getAmountTone(entry.direction)] }}>
+    <span className="pat-statement-amount" style={{ color: TONE_COLOR[getAmountTone(entry.direction)] }}>
       {entry.direction === "credit" ? <ArrowUpRight size={14} aria-hidden /> : <ArrowDownRight size={14} aria-hidden />}
       {formatSignedAmount(entry.amount, entry.direction)}
     </span>
@@ -591,7 +581,7 @@ function EntryAmount({ entry }: { readonly entry: ProfessionalStatementEntry }) 
 
 function EntryBalance({ entry }: { readonly entry: ProfessionalStatementEntry }) {
   return (
-    <strong style={{ color: TONE_COLOR[getBalanceTone(entry.runningBalance)], fontVariantNumeric: "tabular-nums" }}>{formatBalance(entry.runningBalance)}</strong>
+    <strong className="pat-statement-number" style={{ color: TONE_COLOR[getBalanceTone(entry.runningBalance)] }}>{formatBalance(entry.runningBalance)}</strong>
   );
 }
 
@@ -625,7 +615,7 @@ function EntryDetail({
         </div>
       </div>
       <DetailProp label="Descrição">
-        <span style={descriptionStyle}>{entry.description ?? "—"}</span>
+        <span className="pat-service-catalog-description">{entry.description ?? "—"}</span>
       </DetailProp>
       {/* Retirar corre sob :update. A trava da parcela liquidada (RN-EXT-01) é do servidor. */}
       {canUpdate ? (
@@ -640,7 +630,7 @@ function EntryDetail({
           >
             <Trash2 size={14} aria-hidden /> Retirar
           </Button>
-          {entry.installmentTotal > 1 ? <span style={mutedStyle}>Retira o lançamento inteiro, com as {entry.installmentTotal} parcelas.</span> : null}
+          {entry.installmentTotal > 1 ? <span className="pat-maintenance-muted">Retira o lançamento inteiro, com as {entry.installmentTotal} parcelas.</span> : null}
         </div>
       ) : null}
     </div>

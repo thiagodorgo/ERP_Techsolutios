@@ -12,6 +12,8 @@ export const PATIO_CHARGE_KIND = "patio_charge_create" as const;
 export const PATIO_CHARGE_MAX_ATTEMPTS = 8;
 export const PATIO_CHARGE_BACKOFF_MINUTES = [1, 5, 15, 60] as const;
 export const PATIO_CHARGE_LEASE_MS = 60 * 1000;
+// O Stripe esquece a chave de idempotência depois de 24 h. Uma hora antes disso a criação para.
+export const IDEMPOTENCY_FENCE_MS = 23 * 60 * 60 * 1000;
 
 export type PatioChargeOutboxStatus = "PENDING" | "LEASED" | "DONE" | "FAILED";
 
@@ -54,6 +56,11 @@ export type PatioChargeContext = {
   readonly externalReference: string;
   readonly payerName: string;
   readonly payerDocument: string;
+  /** Cobrança já gravada na intenção ou no livro. Presente = nunca criar outra. */
+  readonly externalChargeId?: string;
+  /** Início da janela em que o provedor ainda reconhece a chave de idempotência. */
+  readonly firstAttemptAt?: Date;
+  readonly expiresAt?: Date;
 };
 
 export type PatioChargeDone = {
@@ -82,6 +89,8 @@ export interface PatioChargeRepository {
   confirmLease(row: PatioChargeOutboxRow, lease: PatioChargeLease): Promise<boolean>;
   /** DONE + grava o `provider_charge_id` no ledger (e o id/link no intente) numa transação. `false` = posse perdida. */
   markDone(row: PatioChargeOutboxRow, lease: PatioChargeLease, done: PatioChargeDone): Promise<boolean>;
+  /** DONE só na fila: a cobrança e o link já estavam gravados. */
+  markAlreadyCharged(row: PatioChargeOutboxRow, lease: PatioChargeLease): Promise<boolean>;
   /** Fecha a fila e a intenção juntas ao receber uma sessão Stripe expirada. */
   markExpired(row: PatioChargeOutboxRow, lease: PatioChargeLease, context: PatioChargeContext, chargeId: string): Promise<boolean>;
   /** Volta a PENDING com nova janela (retry de erro transitório / 429). */
@@ -100,6 +109,7 @@ export function patioBackoffMsForAttempt(attempts: number): number {
 export class InMemoryPatioChargeRepository implements PatioChargeRepository {
   private readonly rows = new Map<string, PatioChargeOutboxRow>();
   private readonly contexts = new Map<string, PatioChargeContext>();
+  private readonly firstAttempts = new Map<string, Date>();
   readonly done: Array<{ ledgerId: string; done: PatioChargeDone }> = [];
   readonly reschedules: Array<{ ledgerId: string; nextAttemptAt: Date; errorCode: string }> = [];
   readonly failed: Array<{ ledgerId: string; errorCode: string }> = [];
@@ -153,6 +163,7 @@ export class InMemoryPatioChargeRepository implements PatioChargeRepository {
         leaseUntil: new Date(now.getTime() + leaseMs),
       };
       this.rows.set(id, claimed);
+      if (!this.firstAttempts.has(id)) this.firstAttempts.set(id, now);
       this.claimedLedgerIds.push(claimed.ledgerId);
       return claimed;
     }
@@ -162,7 +173,7 @@ export class InMemoryPatioChargeRepository implements PatioChargeRepository {
   async loadContext(row: PatioChargeOutboxRow): Promise<PatioChargeContext> {
     const context = this.contexts.get(row.ledgerId);
     if (!context || context.tenantId !== row.tenantId) throw new Error("Patio charge context not found.");
-    return context;
+    return { firstAttemptAt: this.firstAttempts.get(row.id), ...context };
   }
 
   async confirmLease(row: PatioChargeOutboxRow, lease: PatioChargeLease): Promise<boolean> {
@@ -175,6 +186,12 @@ export class InMemoryPatioChargeRepository implements PatioChargeRepository {
     const current = this.rows.get(row.id)!;
     this.rows.set(row.id, { ...current, status: "DONE", leaseUntil: null });
     this.done.push({ ledgerId: row.ledgerId, done: { ...done } });
+    return true;
+  }
+
+  async markAlreadyCharged(row: PatioChargeOutboxRow, lease: PatioChargeLease): Promise<boolean> {
+    if (!(await this.confirmLease(row, lease))) return false;
+    this.rows.set(row.id, { ...this.rows.get(row.id)!, status: "DONE", leaseUntil: null });
     return true;
   }
 

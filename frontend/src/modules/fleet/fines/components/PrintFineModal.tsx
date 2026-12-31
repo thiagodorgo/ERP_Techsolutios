@@ -1,4 +1,3 @@
-import type { CSSProperties } from "react";
 
 import { Button, Modal } from "../../../../components/ui";
 import { formatFineDate, formatPontos, formatValor, getFineStatusLabel } from "../fines.adapter";
@@ -21,9 +20,6 @@ const PRINT_CSS = `
   .fine-print-section { page-break-inside: avoid; }
 }
 `;
-
-const introStyle: CSSProperties = { fontSize: 13, color: "var(--tela-texto-2)", marginBottom: 14 };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 18 };
 
 export function PrintFineModal({
   fine,
@@ -50,8 +46,8 @@ export function PrintFineModal({
       <style>{PRINT_CSS}</style>
 
       <div className="fine-print-hide">
-        <p style={introStyle}>Confira os dados antes de imprimir a multa.</p>
-        <footer style={footerStyle}>
+        <p className="pat-fines-intro">Confira os dados antes de imprimir a multa.</p>
+        <footer className="pat-maintenance-footer">
           <Button type="button" variant="ghost" onClick={onClose}>
             Voltar
           </Button>

@@ -5,7 +5,6 @@ import type { AddressInfo } from "node:net";
 import express from "express";
 
 import type { BillingHttpClient } from "../../src/modules/subscription-billing/providers/http/billing-http.client.js";
-import type { PaymentProviderPort } from "../../src/modules/subscription-billing/providers/payment/payment-provider.port.js";
 import { StripePaymentAdapter } from "../../src/modules/subscription-billing/providers/payment/stripe/stripe.adapter.js";
 import { reconcileWebhookEvent, type ReconcileDeps } from "../../src/modules/subscription-billing/webhooks/reconcile.service.js";
 import { InMemoryStatementRefRepository } from "../../src/modules/subscription-billing/webhooks/statement-refs.repository.js";
@@ -21,17 +20,24 @@ type Capture = {
   receivedAt: Date;
 };
 
-export async function withSignedF1Webhook(
-  deps: Pick<ReconcileDeps, "events" | "impoundPayments" | "resolveImpoundPaymentReference">,
-  capture: Capture,
-  check: (delivery: { post: (signed: boolean) => Promise<number>; drain: () => ReturnType<typeof reconcileWebhookEvent>; eventId: string }) => Promise<void>,
-) {
+export function stripeCapture(capture: Capture) {
   const { reference, chargeId, resourceId, ledgerReference, paidAt, receivedAt } = capture;
   const eventId = "evt_f1_" + chargeId.slice(3);
-  const metadata = { external_reference: reference };
+  const metadata = { external_reference: reference, ledger_reference: ledgerReference };
+  const intent = {
+    id: resourceId, currency: "brl", status: "succeeded", amount: 1100, amount_received: 1100, metadata,
+    latest_charge: {
+      id: chargeId, payment_intent: resourceId, currency: "brl", captured: true, paid: true,
+      amount_captured: 1100, amount_refunded: 0, disputed: false, payment_method_details: { type: "pix" },
+    },
+  };
   const providerFixture = new Map<string, unknown>([
     ["/checkout/sessions", { data: [], has_more: false }],
-    ["/payment_intents/" + resourceId, { id: resourceId, currency: "brl", metadata }],
+    ["/payment_intents/" + resourceId, intent],
+    ["/events/" + eventId, {
+      id: eventId, type: "payment_intent.succeeded", livemode: false,
+      created: paidAt.getTime() / 1000, data: { object: intent },
+    }],
   ]);
   const transport: Pick<BillingHttpClient, "request"> = {
     async request(request) {
@@ -43,17 +49,17 @@ export async function withSignedF1Webhook(
   };
   const fixtureSecret = "m05-03-webhook-test-fixture";
   const stripe = new StripePaymentAdapter(transport as BillingHttpClient, async () => fixtureSecret, () => receivedAt);
-  const port = {
-    async getCharge(id, context) {
-      assert.equal(id, resourceId);
-      assert.deepEqual(context, { externalReference: reference, externalEventId: eventId });
-      return {
-        status: "paid", paidCents: 1100, paidAt: paidAt.toISOString(),
-        raw: { id, externalReference: reference, providerIntentId: resourceId, providerChargeId: chargeId,
-          method: "pix", ledgerReference, adjustmentPending: false },
-      };
-    },
-  } satisfies Pick<PaymentProviderPort, "getCharge">;
+
+  return { stripe, eventId, metadata, fixtureSecret };
+}
+
+export async function withSignedF1Webhook(
+  deps: Pick<ReconcileDeps, "events" | "impoundPayments" | "resolveImpoundPaymentReference"> | ReconcileDeps,
+  capture: Capture,
+  check: (delivery: { post: (signed: boolean) => Promise<number>; drain: () => ReturnType<typeof reconcileWebhookEvent>; eventId: string }) => Promise<void>,
+) {
+  const { resourceId, receivedAt } = capture;
+  const { stripe, eventId, metadata, fixtureSecret } = stripeCapture(capture);
 
   const queue: Array<{ provider: string; externalEventId: string }> = [];
   const app = express();
@@ -92,8 +98,9 @@ export async function withSignedF1Webhook(
       async drain() {
         const job = queue.shift();
         assert.deepEqual(job, { provider: "stripe", externalEventId: eventId });
+        if ("refs" in deps) return reconcileWebhookEvent(deps, job!);
         return reconcileWebhookEvent({
-          ...deps, ports: {}, patioPorts: { stripe: port as PaymentProviderPort }, refs: new InMemoryStatementRefRepository(),
+          ...deps, ports: {}, patioPorts: { stripe }, refs: new InMemoryStatementRefRepository(),
           settlement: {} as ReconcileDeps["settlement"],
         }, job!);
       },

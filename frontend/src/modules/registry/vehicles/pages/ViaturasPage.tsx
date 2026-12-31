@@ -1,5 +1,4 @@
 import { Ban, CheckCircle2, MapPinOff, Pencil, Plus, RotateCcw, Tags } from "lucide-react";
-import type { CSSProperties } from "react";
 import { useMemo, useRef, useState } from "react";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
@@ -46,11 +45,9 @@ type ListFilter = { readonly kind: "active" | "inactive" | "no-yard" | "no-type"
 
 const NO_YARD = "sem-patio";
 const UNKNOWN_YARD = "nao-identificado";
-const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
 // O indicador ligado fica marcado à vista: borda e selo (a biblioteca só publica `aria-pressed`).
 const PRESSED_BORDER = "var(--color-status-info)";
 const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" };
-const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
 
 export function ViaturasPage() {
   const { session } = useAuth();
@@ -267,7 +264,7 @@ export function ViaturasPage() {
       {items.length > 0 ? (
         <Card title="Viaturas por pátio de base">
           {yards.source === "fallback" ? (
-            <p role="status" style={mutedStyle}>Não foi possível carregar os pátios; o gráfico por pátio fica indisponível.</p>
+            <p role="status" className="pat-cell-muted">Não foi possível carregar os pátios; o gráfico por pátio fica indisponível.</p>
           ) : yards.loading ? (
             <Skeleton lines={3} />
           ) : (
@@ -289,7 +286,7 @@ export function ViaturasPage() {
       <Card
         title="Viaturas cadastradas"
         action={
-          <span style={countStyle}>
+          <span className="pat-vehicles-count">
             {dense.total} registro(s)
             {truncated ? ` · nos primeiros ${items.length} de ${total}` : ""}
           </span>

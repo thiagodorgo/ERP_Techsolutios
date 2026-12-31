@@ -16,6 +16,7 @@ import { AccountsPage } from "../accounts/AccountsPage";
 import { getFinancialAccountBalance } from "../accounts/financial-accounts.service";
 import type { FinancialAccountBalance } from "../accounts/financial-accounts.types";
 import { useFinancialAccounts } from "../accounts/useFinancialAccounts";
+import { FleetCardsPage, canOpenFleetCards } from "../fleet-cards/FleetCardsPage";
 import { useFinancialSummary } from "../dashboard/useFinancialSummary";
 import { canOpenFinanceSubscreen, FINANCE_SUBSCREENS, FINANCE_TITLE_SCREENS, hasFinanceTitleScreen } from "../screen-access";
 import { saoPauloDay } from "../../../lib/sao-paulo-day";
@@ -92,6 +93,7 @@ export function FinanceiroPage() {
       : "Seu perfil não inclui esta tela do Financeiro.";
     return <StatePanel tone="forbidden" title="Acesso não permitido" detail={detail} />;
   }
+  if (tab === "cartoes-da-frota") return <FleetCardsPage />;
   if (tab === "contas") return <AccountsPage />;
   if (tab === "extrato") return <AccountStatementPage />;
   if (tab === "arquivo") return <FinancialArchivePage />;
@@ -520,6 +522,7 @@ function FinanceiroTabs() {
     ...(access.readEntries && canReadTitle("receivable") ? [{ to: "/finance?aba=recebidos", label: "Recebidos" }] : []),
     ...(access.readEntries && canReadTitle("payable") ? [{ to: "/finance?aba=pagos", label: "Pagos" }] : []),
     ...(canOpenFinanceSubscreen(permissions, "accounts") ? [{ to: "/finance?aba=contas", label: "Contas" }] : []),
+    ...(canOpenFleetCards(permissions) ? [{ to: "/finance?aba=cartoes-da-frota", label: "Cartões da frota" }] : []),
     ...(PROJECTED_CASH_FLOW_PERMISSIONS.every((permission) => can(permission)) ? [{ to: "/finance?aba=projecao", label: "Fluxo projetado" }] : []),
     ...(canOpenFinanceSubscreen(permissions, "archive") ? [{ to: "/finance?aba=arquivo", label: "Financeiro antigo" }] : []),
   ];

@@ -203,7 +203,7 @@ test("operador de pátio procurando o financeiro só acha o que ele abre", () =>
   }
   const paths = palette.map((item) => item.path);
   assert.equal(session.permissions.includes("financial_entries:read"), false, "o caso só vale com um operador sem o financeiro");
-  for (const path of ["/finance", "/finance?aba=rec", "/finance?aba=pag", "/finance/cheques", "/finance/fechamento", "/finance/repasses", "/relatorios/financeiro", "/relatorios/faturamento"]) {
+  for (const path of ["/finance", "/finance?aba=rec", "/finance?aba=pag", "/finance/cheques", "/finance/fechamento", "/finance/repasses", "/relatorios/financeiro", "/relatorios/recebimentos", "/relatorios/faturamento"]) {
     assert.equal(paths.includes(path), false, path);
   }
   assert.deepEqual(found["financeiro"], []);
@@ -242,6 +242,7 @@ test("relatórios governados desaparecem da busca e dos atalhos quando a URL fec
   };
   for (const [path, moduleKey] of [
     ["/relatorios/financeiro", "finance"],
+    ["/relatorios/recebimentos", "finance"],
     ["/relatorios/autoridade-mensal", "finance"],
     ["/relatorios/remocoes", "patios"],
   ] as const) {
@@ -259,4 +260,42 @@ test("relatórios governados desaparecem da busca e dos atalhos quando a URL fec
       assert.equal(offered, expected, `busca ${path}`);
     }
   }
+});
+
+test("Recebimentos e distribuição: menu, rota e busca abrem só com reports:read e reports:money:read", () => {
+  const path = "/relatorios/recebimentos";
+  const key = "screen:reports.paymentReceipts";
+  const seen = (session: Session, enabledModules: readonly string[] = MODULES, denied: readonly string[] = []) => {
+    const permissions = composeEffectiveScreenPermissions(session.permissions, enabledModules, denied);
+    const items = getMenuForCurrentUser({ userId: "u-sintetico", tenantId: "org-sintetica", roles: [session.role], permissions, enabledModules, deniedPermissions: denied });
+    const menu = { items, governedPaths: getGovernedNavigationPaths(), enabledModules, permissions };
+    const reportSession = { backendRoles: [session.role], permissions, menu };
+    return [
+      items.some((item) => item.path === path),
+      menuPaths(session, menu, 2).includes(path),
+      open(path, session, menu, false),
+      buildCommandDestinations(session.roles, canOf(session, menu), reportSession, 2).some((item) => item.path === path),
+    ];
+  };
+  const with_ = (permissions: readonly string[]): Session => ({ ...sessionOf("manager"), permissions });
+  const yes = [true, true, true, true];
+  const no = [false, false, false, false];
+  assert.deepEqual(seen(with_(["reports:read", "reports:money:read"])), yes, "com as duas");
+  assert.deepEqual(seen(with_(["reports:read"])), no, "sem valores");
+  assert.deepEqual(seen(with_(["reports:money:read"])), no, "sem relatórios");
+  assert.deepEqual(seen(with_([])), no, "sem nenhuma");
+  assert.deepEqual(seen(with_([key])), no, "a chave de tela sozinha não abre nada");
+  assert.deepEqual(seen(with_(["reports:read", "reports:money:read"]), MODULES.filter((item) => item !== "finance")), no, "sem o módulo Financeiro");
+  assert.deepEqual(seen(with_(["reports:read", "reports:money:read"]), MODULES, [key]), no, "a chave negada à pessoa fecha a tela");
+
+  const opened: string[] = [];
+  for (const role of DEFAULT_ROLES) {
+    const session = sessionOf(role);
+    assert.equal(session.permissions.includes(key), false, `${role} não recebe a chave`);
+    const both = ["reports:read", "reports:money:read"].every((permission) => session.permissions.includes(permission));
+    const [server, , route] = seen(session);
+    if (server || route) { assert.ok(both, `${role} abriu sem as duas leituras`); opened.push(role); }
+  }
+  console.log(`# recebimentos abre para: ${opened.sort().join(" ")}`);
+  assert.ok(opened.length > 0);
 });

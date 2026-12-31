@@ -130,7 +130,7 @@ async function scenario(runnerOverride?: (runner: PrismaSettlementUnitRunner) =>
   const repo = new RlsPrismaImpoundPaymentRepository(db);
   const service = new ProviderReconciliationService(new PrismaProviderReconciliationRepository(db));
   const port = composePatioSettlement({
-    runner: runnerOverride?.(w.runner) ?? w.runner, persistStripeFee: true, now: () => registeredAt,
+    runner: runnerOverride?.(w.runner) ?? w.runner, persistStripeFee: true, payoutAllocation: "outside_provider", now: () => registeredAt,
     resolveReference: repo.resolveImpoundPaymentReference.bind(repo), findIntent: repo.findById.bind(repo),
   });
   const notice = (paidCents: number, fee?: number, previous?: number, chargeId = w.input.chargeId): TrustedImpoundPayment => ({

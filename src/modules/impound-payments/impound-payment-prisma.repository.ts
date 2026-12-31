@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { assertRowsBelongToTenant, withTenantRls } from "../../database/rls.js";
+import { createLogger } from "../../infra/logging/logger.js";
 import { PrismaChargeRepository } from "../charging/charge-prisma.repository.js";
 import { ChargeService } from "../charging/charge.service.js";
 import { centsToMoney, moneyToCents } from "../charging/charge.validators.js";
@@ -31,6 +32,7 @@ import {
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
+const logger = createLogger();
 const INTENTS_TABLE = "impound_payment_intents";
 const PROCESSES_TABLE = "impound_processes";
 const owner = (row: { readonly tenant_id: string }) => ({ tenantId: row.tenant_id });
@@ -123,6 +125,7 @@ export class PrismaImpoundPaymentRepository {
           public_principal_id: input.publicPrincipalId ?? null,
           updated_by: input.actorId ?? null,
           client_action_id: input.clientActionId ?? null,
+          request_digest: input.requestDigest ?? null,
           created_at: input.occurredAt,
           updated_at: input.occurredAt,
         },
@@ -302,11 +305,11 @@ export class RlsPrismaImpoundPaymentRepository implements ImpoundPaymentReposito
             currency: ledger.currency,
           } : undefined;
         },
-        settleableDue: () => charges.getSettleableDueCents(tenantId, processId),
+        settleableDue: (projection) => charges.getSettleableDueCents(tenantId, processId, projection?.now, projection?.asOf),
         listByProcess: () => repository.listByProcess(tenantId, processId),
         findByClientAction: (_scopeTenantId, actorId, clientActionId) => repository.findByClientAction(tenantId, actorId, clientActionId),
-        insertIntent: (input) => repository.insertIntent(input),
-        insertRef: (ref) => repository.insertRef(ref),
+        insertIntent: (input) => repository.insertIntent(input).catch(refuseUnexpectedWrite),
+        insertRef: (ref) => repository.insertRef(ref).catch(refuseUnexpectedWrite),
         expiry: prismaExpiryScope(tx, tenantId, processId),
         releasePayoutReservation: async (intentId, actorId, now) => {
           try {
@@ -470,6 +473,14 @@ async function findYardAccount(
   return account;
 }
 
+// CA-03 (B-GRV-PAGAMENTOS-PLATAFORMA) — falha inesperada ao gravar a intenção ou a referência é do sistema: 500 genérico,
+// como no livro e na fila. Crua, a rota responderia 400, como se o pedido estivesse errado. A recusa tipada passa igual.
+function refuseUnexpectedWrite(error: unknown): never {
+  if (error instanceof ImpoundPaymentError) throw error;
+  logger.error({ err: error }, "impound payment intent write failed");
+  throw new ImpoundPaymentError(500, "INTERNAL_SERVER_ERROR", "unknown_error", "Unexpected error.");
+}
+
 // B-LEG-M03-05 (05b-1-R2) — falha ao gravar o livro: a recusa tipada do livro mantém o código; o resto (gatilho, rede, banco)
 // vira 500 genérico, sem texto do SQL, e o `tx` desfaz intenção, referência, livro, partes e fila juntos.
 function ledgerWriteError(error: unknown): ImpoundPaymentError {
@@ -531,6 +542,7 @@ type IntentRecord = {
   readonly public_principal_id: string | null;
   readonly updated_by: string | null;
   readonly client_action_id: string | null;
+  readonly request_digest: string | null;
   readonly created_at: Date;
   readonly updated_at: Date;
 };
@@ -568,6 +580,7 @@ export function mapIntent(row: IntentRecord): ImpoundPaymentIntent {
     ...(row.public_principal_id ? { publicPrincipalId: row.public_principal_id } : {}),
     updatedBy: row.updated_by ?? undefined,
     clientActionId: row.client_action_id ?? undefined,
+    ...(row.request_digest ? { requestDigest: row.request_digest } : {}),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

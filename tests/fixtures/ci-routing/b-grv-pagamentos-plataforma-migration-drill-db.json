@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-grv-pagamentos-plataforma-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "CA-09: ensaio por prefixo, volta e nova subida em banco descartável."
+}

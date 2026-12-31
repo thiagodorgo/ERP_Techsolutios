@@ -17,6 +17,7 @@ import {
   type ProcessReleaseState,
   type PublicPaymentPayer,
   type ResolvedImpoundPayment,
+  type DueProjection,
   type SettleableDue,
 } from "./impound-payment.types.js";
 import { isExpiryDue } from "./impound-payment.expiry.js";
@@ -46,7 +47,7 @@ export interface IntentWriteScope {
   readonly providerTransaction?: import("@prisma/client").Prisma.TransactionClient;
   findYardAccount(): Promise<YardPaymentAccount | undefined>;
   loadReleaseState(): Promise<ProcessReleaseState | undefined>;
-  settleableDue(): Promise<SettleableDue | undefined>;
+  settleableDue(projection?: DueProjection): Promise<SettleableDue | undefined>;
   listByProcess(): Promise<readonly ImpoundPaymentIntent[]>;
   // B-LEG-M03-05a (fluxo 017) — replay por (organização, ator, chave do cliente). `undefined` = chave ainda não usada.
   findByClientAction(tenantId: string, actorId: string, clientActionId: string): Promise<ImpoundPaymentIntent | undefined>;
@@ -102,7 +103,7 @@ export type MemoryImpoundPaymentSources = {
   readonly findPublicPayer?: (tenantId: string, processId: string) => Promise<PublicPaymentPayer | undefined>;
   readonly findYardAccount: (tenantId: string, yardId: string) => Promise<YardPaymentAccount | undefined>;
   readonly processState: (tenantId: string, processId: string) => Promise<ProcessReleaseState | undefined>;
-  readonly settleableDue: (tenantId: string, processId: string) => Promise<SettleableDue | undefined>;
+  readonly settleableDue: (tenantId: string, processId: string, projection?: DueProjection) => Promise<SettleableDue | undefined>;
 };
 
 const LIVE_LINK = new Set<string>(LIVE_LINK_STATUSES);
@@ -364,7 +365,7 @@ export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepositor
         intent.tenantId === tenantId && intent.processId === processId &&
         intent.publicPrincipalId === principalId && intent.clientActionId === clientActionId),
       loadReleaseState: () => this.sources.processState(tenantId, processId),
-      settleableDue: () => this.sources.settleableDue(tenantId, processId),
+      settleableDue: (projection) => this.sources.settleableDue(tenantId, processId, projection),
       listByProcess: () => this.listByProcess(tenantId, processId),
       findByClientAction: (finderTenantId, actorId, clientActionId) => this.findByClientAction(finderTenantId, actorId, clientActionId),
       insertIntent: async (input) => {
@@ -408,6 +409,7 @@ export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepositor
           ...(input.publicPrincipalId ? { publicPrincipalId: input.publicPrincipalId } : {}),
           updatedBy: input.actorId,
           clientActionId: input.clientActionId,
+          ...(input.requestDigest ? { requestDigest: input.requestDigest } : {}),
           createdAt: input.occurredAt,
           updatedAt: input.occurredAt,
         };

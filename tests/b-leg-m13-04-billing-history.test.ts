@@ -53,3 +53,15 @@ test("decimais JSON preservam o valor do legado com duas casas", () => {
     quantity: "3", description: "Guarda", chargeType: "Por Hora", selected: false,
   });
 });
+
+test("item da carga M03 chega em centavos inteiros e sai em reais, sem multiplicar por cem", () => {
+  const inCents = (unit: unknown, total: unknown) => projectHistoricalBillingRecord({
+    ...item, amountsInCents: true, payload: { ...item.payload, vei_valunit: unit, vei_valtotal: total },
+  }, vehicle);
+  const included = inCents("100", "300");
+  assert.equal(included.kind === "included" && included.amount, "3.00");
+  assert.equal(included.kind === "included" && included.unitAmount, "1.00");
+  // Escrita em reais num item que se diz em centavos não é adivinhada: vai para conferência.
+  assert.deepEqual(inCents("1.00", "3.00"), { kind: "pending_review" });
+  assert.deepEqual(inCents(100, 300), { kind: "pending_review" });
+});

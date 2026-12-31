@@ -152,6 +152,25 @@ class LocalExpenseRepository extends ChangeNotifier {
     return null;
   }
 
+  /// Os relatórios desta pessoa que já estão no servidor e ainda podem mudar de situação.
+  List<ExpenseReport> get reportsToFollow => [
+    for (final report in _reports)
+      if (report.serverId != null &&
+          report.employeeId == _session.user.userId &&
+          report.status != ExpenseReportStatus.paid &&
+          report.status != ExpenseReportStatus.cancelled)
+        report,
+  ];
+
+  /// Troca cada relatório pela versão com a situação do servidor; o que mudou durante a consulta
+  /// fica como está.
+  Future<void> applySituations(Map<ExpenseReport, ExpenseReport> next) async {
+    if (!_reports.any(next.containsKey)) return;
+    _reports = [for (final report in _reports) next[report] ?? report];
+    notifyListeners();
+    await _persistReports();
+  }
+
   String? serverIdForReport(String localId) => findReport(localId)?.serverId;
 
   Future<void> markReportSynced(String localId, String serverId) async {
@@ -331,7 +350,10 @@ class LocalExpenseRepository extends ChangeNotifier {
     );
 
     final updated = report.copyWith(
-      status: ExpenseReportStatus.syncPending,
+      // O devolvido continua devolvido, com o motivo à vista, até ser reenviado.
+      status: report.status == ExpenseReportStatus.returned
+          ? ExpenseReportStatus.returned
+          : ExpenseReportStatus.syncPending,
       items: [...report.items, item],
       updatedAt: DateTime.now().toUtc(),
     );
@@ -481,8 +503,12 @@ class LocalExpenseRepository extends ChangeNotifier {
       throw ArgumentError.value(reportId, 'reportId', 'Report not found');
     }
 
+    // Também barra o segundo toque: o primeiro já deixou o relatório enviado.
+    if (!report.status.isEditable) throw StateError('report_not_editable');
+
     final submitted = report.copyWith(
       status: ExpenseReportStatus.submitted,
+      clearReviewReason: true,
       updatedAt: DateTime.now().toUtc(),
     );
     await _replace(submitted);

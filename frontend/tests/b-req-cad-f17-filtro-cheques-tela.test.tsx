@@ -23,6 +23,7 @@ const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter } = await import("react-router-dom");
 const { ChequesPage } = await import("../src/modules/finance/cheques/ChequesPage");
+const { AppearanceChoices } = await import("./helpers/appearance-choices");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
@@ -124,7 +125,7 @@ async function mount(override?: Override) {
       h(MemoryRouter, { initialEntries: ["/finance/cheques"] },
         h(AuthProvider, null,
           h(TenantProvider, null,
-            h(PermissionProvider, null, h(ChequesPage))))),
+            h(PermissionProvider, null, h("div", { "data-menu": "" }, h(AppearanceChoices, { onChosen: () => undefined })), h(ChequesPage))))),
     );
   });
   await settle();
@@ -144,6 +145,12 @@ const byAria = (c: MiniDomNode, start: string) => elements(c, (el) => el.localNa
 const range = (c: MiniDomNode) => text(elements(c, (el) => el.getAttribute("class") === "pat-pager__range")[0]!);
 const pageCalls = () => calls.filter((u) => u.pathname === "/cheques" && u.searchParams.get("limit") === "20");
 const lastPageCall = () => pageCalls().at(-1)!;
+// D3/B-CONFIGURACOES-USUARIO (desenho único): a tela de Cheques saiu do regime de três aparências — `ChequesPage`
+// renderiza sempre a B ("cheques": "B" em `READY_SCREENS`) e o seletor não aparece mais (`AppearanceChoices` no `mount`
+// não renderiza nada, `APPEARANCE_SCREENS` é vazio). Os casos partem da B; `menuItem` só serve para provar a ausência.
+const menuItem = (c: MiniDomNode, label: string) =>
+  elements(c, (el) => el.getAttribute("role") === "group" && el.getAttribute("aria-labelledby") === "aparencia-cheques")
+    .flatMap((group) => elements(group, (el) => el.getAttribute("role") === "menuitemradio" && text(el).includes(label)))[0];
 const next = (c: MiniDomNode) => elements(c, (el) => el.localName === "button" && text(el).trim() === "Próxima")[0];
 
 async function press(el: MiniDomElement | undefined) {
@@ -188,9 +195,11 @@ test("T-F17-UI o parâmetro vai ao servidor, o offset recomeça e o total é o d
 test("T-F17-UI conserva direção, conta e situação; pendentes pede o filtro nas DUAS consultas", async () => {
   const { container, unmount } = await mount();
   try {
+    await press(elements(container, (el) => el.getAttribute("role") === "tab" && text(el) === "A receber")[0]);
     await press(byAria(container, "Registrado:"));
     await press(toggle(container));
     const q = lastPageCall().searchParams;
+    assert.equal(q.get("direction"), "received");
     assert.equal(q.get("status"), "registered");
     assert.equal(q.get("missing_settlement"), "true");
 
@@ -211,6 +220,21 @@ test("T-F17-UI conserva direção, conta e situação; pendentes pede o filtro n
 
     await press(elements(container, (el) => el.localName === "button" && el.getAttribute("aria-label") === "Limpar o filtro da lista")[0]);
     assert.equal(toggle(container).getAttribute("aria-pressed"), "false");
+  } finally {
+    await unmount();
+  }
+});
+
+test("T-F17-UI o controle existe e filtra no desenho único (B)", async () => {
+  const { container, unmount } = await mount();
+  try {
+    assert.equal(menuItem(container, "B · Visão analítica"), undefined, "desenho único: o seletor de aparência saiu (D3)");
+    assert.equal(toggle(container).getAttribute("aria-pressed"), "false");
+    const before = calls.length;
+    await press(toggle(container));
+    assert.ok(calls.slice(before).some((u) => u.pathname === "/cheques" && u.searchParams.get("missing_settlement") === "true"));
+    assert.ok(rowKeys(container).length > 0 && rowKeys(container).every((key) => key.startsWith("sem-")));
+    await press(toggle(container));
   } finally {
     await unmount();
   }

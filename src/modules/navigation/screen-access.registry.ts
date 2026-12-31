@@ -88,6 +88,7 @@ const routeOnlyLabels: Readonly<Record<string, string>> = {
   "platform.tenantDetail": "Detalhe da organização",
   "platform.tenantModules": "Módulos da organização",
   "platform.billingOperations": "Faturamento da plataforma",
+  "platform.legacyCutover": "Acompanhamento da volta",
   "operations.approvalDetail": "Detalhe da aprovação",
   "patios.yardDetail": "Detalhe do pátio",
   "patios.processDetail": "Dossiê de custódia",
@@ -142,6 +143,7 @@ const ROUTE_ONLY_SCREENS: readonly ScreenAccessEntry[] = [
   screen("platform.tenantDetail", "/platform/tenants/:tenantId", ["platform:tenants:read"]),
   screen("platform.tenantModules", "/platform/tenants/:tenantId/modules", ["platform:modules:manage"]),
   screen("platform.billingOperations", "/platform/billing", ["platform:billing:read"]),
+  screen("platform.legacyCutover", "/platform/legacy-cutover", ["legacy_import:read"]),
   screen("operations.approvalDetail", "/approvals/:approvalId", ["work_orders:read"], [
     "GET /api/v1/approvals/:approvalId",
     "POST /api/v1/approvals/:approvalId/approve",
@@ -295,6 +297,8 @@ export const SCREEN_EMBEDDED_OPERATIONS: Readonly<Record<string, readonly string
     "GET /api/v1/auction-pickups/exports/:exportJobId",
   ],
   "patios.tariffs": ["GET /api/v1/price-tables/yard-sheets"],
+  // Junta trem AE: a entrada compacta (contas/custos) e a entrada antiga (clientes/fornecedores)
+  // colidiram na chave; a união mantém a classificação dos dois lados numa entrada só.
   "reports.financialTitles": [
     FINANCIAL_ACCOUNT_LIST,
     COST_CENTER_OPTIONS,

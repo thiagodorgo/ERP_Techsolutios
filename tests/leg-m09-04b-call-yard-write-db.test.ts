@@ -24,8 +24,12 @@ if (!connectionString) {
     const branchA = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantA.id);
     const branchB = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenantB.id);
     const seed = await withTenantRls(admin, tenantA.id, async (tx) => {
+      // F13 (credential_unit_not_null): credencial só nasce com unidade; unidade sintética é dado de fixture.
+      const [unit] = await tx.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO authority_units (tenant_id,kind,name) VALUES (${tenantA.id}::uuid,'ORGAO',${`Unidade A ${suffix}`}) RETURNING id
+      `;
       const [credential] = await tx.$queryRaw<Array<{ id: string }>>`
-        INSERT INTO authority_credentials (tenant_id,authority_name,username,password_hash) VALUES (${tenantA.id}::uuid,'Órgão A',${`a-${suffix}`},'scrypt$1024$8$1$c2FsdA$aGFzaA') RETURNING id
+        INSERT INTO authority_credentials (tenant_id,authority_name,username,password_hash,authority_unit_id) VALUES (${tenantA.id}::uuid,'Órgão A',${`a-${suffix}`},'scrypt$1024$8$1$c2FsdA$aGFzaA',${unit!.id}::uuid) RETURNING id
       `;
       const yards = await tx.$queryRaw<Array<{ id: string; active: boolean }>>`
         INSERT INTO yards (tenant_id,branch_id,name,address,active) VALUES
@@ -80,6 +84,7 @@ async function cleanTenant(admin: PrismaClient, tenantId: string): Promise<void>
     await tx.workOrder.deleteMany({ where: { tenant_id: tenantId } });
     await tx.serviceCatalog.deleteMany({ where: { tenant_id: tenantId } });
     await tx.authorityCredential.deleteMany({ where: { tenant_id: tenantId } });
+    await tx.authorityUnit.deleteMany({ where: { tenant_id: tenantId } });
     await tx.yard.deleteMany({ where: { tenant_id: tenantId } });
     await tx.branch.deleteMany({ where: { tenant_id: tenantId } });
   });

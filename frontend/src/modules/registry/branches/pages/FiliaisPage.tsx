@@ -71,12 +71,6 @@ const KPI_FILTER_LABEL: Record<KpiFilter, string> = {
   semcontador: "Sem contador",
 };
 
-const filterRowStyle = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap" } as const;
-const filterLabelStyle = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" } as const;
-const countStyle = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 } as const;
-const mutedStyle = { color: "var(--text-secondary)" } as const;
-const sectionTitleStyle = { marginBottom: 6 } as const;
-
 // Trocar de organização (ou de filial) remonta a página: filtro, detalhe e janela da anterior não aparecem na nova.
 export function FiliaisPage() {
   const { session } = useAuth();
@@ -267,17 +261,17 @@ function FiliaisContent() {
     {
       key: "code",
       header: "Código",
-      width: "72px",
+      width: "14%",
       sortable: true,
       tabular: true,
       sortValue: (branch) => branch.code,
-      render: (branch) => branch.code || <span style={mutedStyle}>—</span>,
+      render: (branch) => branch.code || <span className="pat-cell-muted">—</span>,
     },
     {
       // t3-01 — coluna CNPJ na lista; sem CNPJ aparece em vermelho.
       key: "cnpj",
       header: "CNPJ",
-      width: "136px",
+      width: "28%",
       sortable: true,
       tabular: true,
       sortValue: (branch) => branch.cnpj ?? "",
@@ -290,12 +284,12 @@ function FiliaisContent() {
       sortable: true,
       sortValue: (branch) => [branch.city ?? "", branch.state ?? ""].join(" "),
       render: (branch) =>
-        branch.city || branch.state ? [branch.city, branch.state].filter(Boolean).join(" · ") : <span style={mutedStyle}>—</span>,
+        branch.city || branch.state ? [branch.city, branch.state].filter(Boolean).join(" · ") : <span className="pat-cell-muted">—</span>,
     },
     {
       key: "status",
       header: "Situação",
-      width: "112px",
+      width: "23%",
       sortable: true,
       sortValue: (branch) => situationLabel(branch),
       render: renderBranchStatus,
@@ -319,7 +313,7 @@ function FiliaisContent() {
       sortable: true,
       tabular: true,
       sortValue: (branch) => branch.code,
-      render: (branch) => branch.code || <span style={mutedStyle}>—</span>,
+      render: (branch) => branch.code || <span className="pat-cell-muted">—</span>,
     },
     ...(kindView === "SETOR"
       ? [
@@ -329,7 +323,7 @@ function FiliaisContent() {
             width: "32%",
             sortable: true,
             sortValue: (branch: BranchItem) => parentName(branch) ?? "",
-            render: (branch: BranchItem) => parentName(branch) ?? <span style={mutedStyle}>—</span>,
+            render: (branch: BranchItem) => parentName(branch) ?? <span className="pat-cell-muted">—</span>,
           } satisfies DenseColumn<BranchItem>,
         ]
       : []),
@@ -408,20 +402,20 @@ function FiliaisContent() {
       <div className="pat-ab-detail-content" data-detalhe-de={branch.id}>
         <div className="pat-ab-detail-grid">
           <div className="pat-ab-detail-col">
-            <div className="pat-ab-detail-label" style={sectionTitleStyle}>Dados do {getBranchKindLabel(branch.kind).toLowerCase()}</div>
+            <div className="pat-ab-detail-label pat-ab-detail-label--section">Dados do {getBranchKindLabel(branch.kind).toLowerCase()}</div>
             <DetailProp label="Nome"><strong>{branch.name}</strong></DetailProp>
-            <DetailProp label="Código">{branch.code || <span style={mutedStyle}>—</span>}</DetailProp>
+            <DetailProp label="Código">{branch.code || <span className="pat-cell-muted">—</span>}</DetailProp>
             <DetailProp label="Situação">{renderBranchStatus(branch)}</DetailProp>
           </div>
           {branch.kind === "SETOR" ? (
             <div className="pat-ab-detail-col">
-              <div className="pat-ab-detail-label" style={sectionTitleStyle}>Vínculo</div>
-              <DetailProp label="Filial">{mother ?? <span style={mutedStyle}>não carregada</span>}</DetailProp>
+              <div className="pat-ab-detail-label pat-ab-detail-label--section">Vínculo</div>
+              <DetailProp label="Filial">{mother ?? <span className="pat-cell-muted">não carregada</span>}</DetailProp>
               <DetailProp label="Cadastrado em">{formatBranchDate(branch.createdAt)}</DetailProp>
             </div>
           ) : (
             <div className="pat-ab-detail-col">
-              <div className="pat-ab-detail-label" style={sectionTitleStyle}>Vínculo</div>
+              <div className="pat-ab-detail-label pat-ab-detail-label--section">Vínculo</div>
               <DetailProp label="Cadastrado em">{formatBranchDate(branch.createdAt)}</DetailProp>
             </div>
           )}
@@ -445,30 +439,30 @@ function FiliaisContent() {
       <div className="pat-ab-detail-content" data-detalhe-de={branch.id}>
         <div className="pat-ab-detail-grid">
           <div className="pat-ab-detail-col">
-            <div className="pat-ab-detail-label" style={sectionTitleStyle}>Dados da empresa</div>
+            <div className="pat-ab-detail-label pat-ab-detail-label--section">Dados da empresa</div>
             {missing.length > 0 ? <DetailProp label="Cadastro">{`Falta completar: ${missing.join(", ")}.`}</DetailProp> : null}
             <DetailProp label="Razão social"><strong>{branch.name}</strong></DetailProp>
-            <DetailProp label="Nome fantasia">{branch.tradeName ?? <span style={mutedStyle}>não informado</span>}</DetailProp>
+            <DetailProp label="Nome fantasia">{branch.tradeName ?? <span className="pat-cell-muted">não informado</span>}</DetailProp>
             <DetailProp label="CNPJ">{branch.cnpj ? formatCnpj(branch.cnpj) : <Chip tone="danger">não informado</Chip>}</DetailProp>
             <DetailProp label="Situação na Receita">{branchReceitaSummary(branch)}</DetailProp>
-            <DetailProp label="Inscrição estadual">{branch.stateRegistration ?? <span style={mutedStyle}>não informada</span>}</DetailProp>
-            <DetailProp label="Telefone">{branch.phone ?? <span style={mutedStyle}>—</span>}</DetailProp>
+            <DetailProp label="Inscrição estadual">{branch.stateRegistration ?? <span className="pat-cell-muted">não informada</span>}</DetailProp>
+            <DetailProp label="Telefone">{branch.phone ?? <span className="pat-cell-muted">—</span>}</DetailProp>
           </div>
           <div className="pat-ab-detail-col">
-            <div className="pat-ab-detail-label" style={sectionTitleStyle}>Endereço, contato e contador</div>
-            <DetailProp label="Endereço">{address ?? <span style={mutedStyle}>—</span>}</DetailProp>
-            <DetailProp label="E-mail da empresa">{branch.companyEmail ?? <span style={mutedStyle}>—</span>}</DetailProp>
+            <div className="pat-ab-detail-label pat-ab-detail-label--section">Endereço, contato e contador</div>
+            <DetailProp label="Endereço">{address ?? <span className="pat-cell-muted">—</span>}</DetailProp>
+            <DetailProp label="E-mail da empresa">{branch.companyEmail ?? <span className="pat-cell-muted">—</span>}</DetailProp>
             <DetailProp label="Contato / responsável">
               {branch.contactName || branch.contactPhone
                 ? [branch.contactName, branch.contactPhone].filter(Boolean).join(" · ")
-                : <span style={mutedStyle}>—</span>}
+                : <span className="pat-cell-muted">—</span>}
             </DetailProp>
             <DetailProp label="Contador">
               {branch.accountantName ? (
                 <>
                   {branch.accountantName}
                   {branch.accountantEmail || branch.accountantPhone ? (
-                    <span style={mutedStyle}>{` · ${[branch.accountantEmail, branch.accountantPhone].filter(Boolean).join(" · ")}`}</span>
+                    <span className="pat-cell-muted">{` · ${[branch.accountantEmail, branch.accountantPhone].filter(Boolean).join(" · ")}`}</span>
                   ) : null}
                 </>
               ) : (
@@ -477,13 +471,13 @@ function FiliaisContent() {
             </DetailProp>
           </div>
           <div className="pat-ab-detail-col">
-            <div className="pat-ab-detail-label" style={sectionTitleStyle}>Marca</div>
+            <div className="pat-ab-detail-label pat-ab-detail-label--section">Marca</div>
             <div className="pat-ab-detail-field">
               <span className="pat-ab-detail-label">Logo:</span>
               {hasBranchLogo(branch) ? (
                 <BranchLogoPreview context={context} branchId={branch.id} logoAttachmentId={branch.logoAttachmentId} width={84} height={40} alt={`Logo da filial ${branch.tradeName || branch.name}`} />
               ) : (
-                <span style={mutedStyle}>sem logo · os documentos saem só com o nome</span>
+                <span className="pat-cell-muted">sem logo · os documentos saem só com o nome</span>
               )}
             </div>
           </div>
@@ -568,9 +562,9 @@ function FiliaisContent() {
         {loading && items.length === 0 ? (
           Array.from({ length: 4 }).map((_, index) => (
             <div key={index} className="pat-kpi" aria-hidden="true">
-              <div className="pat-skel" style={{ width: 30, height: 30, borderRadius: 9 }} />
-              <div className="pat-skel" style={{ width: "70%", height: 22, marginTop: 12 }} />
-              <div className="pat-skel" style={{ width: "50%", height: 11, marginTop: 8 }} />
+              <div className="pat-skel pat-branches-skeleton-icon" />
+              <div className="pat-skel pat-branches-skeleton-value" />
+              <div className="pat-skel pat-branches-skeleton-label" />
             </div>
           ))
         ) : (
@@ -625,11 +619,11 @@ function FiliaisContent() {
       ) : null}
 
       {kindView === "FILIAL" && !unavailable && items.length > 0 ? (
-        <Card title="Filiais por estado" action={windowNote ? <span style={countStyle}>{windowNote}</span> : undefined}>
+        <Card title="Filiais por estado" action={windowNote ? <span className="pat-branches-count">{windowNote}</span> : undefined}>
           {ufData.length === 0 ? (
-            <p style={mutedStyle}>Nenhuma filial com UF cadastrada.</p>
+            <p className="pat-cell-muted">Nenhuma filial com UF cadastrada.</p>
           ) : (
-            <div style={{ maxHeight: "calc(var(--space-32) * 6)", overflowY: "auto" }}>
+            <div className="pat-branches-by-state">
               <ProportionBars
                 ariaLabel="Filiais por estado"
                 pressedKey={ufFilter ? `uf_${ufFilter}` : null}
@@ -650,7 +644,7 @@ function FiliaisContent() {
       {receitaWarnings.length ? (
         <Alert tone="warning" title="Situação na Receita">
           <span>Notas e cobranças dessas filiais podem ser recusadas. Confira com o contador.</span>
-          <span style={{ ...filterRowStyle, maxHeight: "calc(var(--space-32) * 3)", overflowY: "auto" }}>
+          <span className="pat-branches-filters pat-branches-warnings">
             {receitaWarnings.map((branch) => (
               <Button key={branch.id} type="button" variant="secondary" size="sm" onClick={() => openReceitaWarning(branch)}>
                 {branch.tradeName || branch.name} · {formatCnpj(branch.cnpj)} · {receitaStatusLabel(branch.receitaStatus ?? "")}
@@ -674,13 +668,13 @@ function FiliaisContent() {
       <Card
         title={getBranchKindLabel(kindView, true)}
         action={
-          <span style={countStyle}>
+          <span className="pat-branches-count">
             {noData ? "—" : `${shownTotal} ${shownTotal === 1 ? "registro" : "registros"}`}
             {windowNote ? ` · ${windowNote}` : ""}
           </span>
         }
       >
-        <div style={filterRowStyle}>
+        <div className="pat-branches-filters">
           <div className="pat-os-tabs" role="group" aria-label="Tipos de cadastro">
             {BRANCH_KINDS.map((kind) => {
               const label = getBranchKindLabel(kind, true);
@@ -693,7 +687,7 @@ function FiliaisContent() {
               );
             })}
           </div>
-          <span style={filterLabelStyle}>Situação</span>
+          <span className="pat-cell-muted">Situação</span>
           {(kindView === "SETOR" ? ACTIVE_TABS_MASC : ACTIVE_TABS).map((tab) => (
             <Button
               key={tab.value}

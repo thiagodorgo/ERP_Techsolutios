@@ -150,11 +150,11 @@ function ProjectionContent() {
   const amount = (value: number) => (value === 0 ? <span className="pat-cell-muted">—</span> : formatBRL(value));
   const columns: readonly DenseColumn<ProjectionDay>[] = [
     { key: "date", header: "DIA", width: "16%", tabular: true, render: (day) => <b>{day.date === today() ? `Hoje, ${civil(day.date).slice(0, 5)}` : civil(day.date)}</b> },
+    { key: "confirmedIn", header: "JÁ ENTROU", align: "right", tabular: true, render: (day) => amount(day.confirmedIn) },
+    { key: "confirmedOut", header: "JÁ SAIU", align: "right", tabular: true, render: (day) => amount(day.confirmedOut) },
     { key: "forecastIn", header: "A RECEBER", align: "right", tabular: true, render: (day) => amount(day.forecastIn) },
     { key: "forecastOut", header: "A PAGAR", align: "right", tabular: true, render: (day) => amount(day.forecastOut) },
     { key: "projected", header: "SALDO PROJETADO", width: "18%", align: "right", tabular: true, render: (day) => <b>{day.projectedBalance === null ? "—" : formatBRL(day.projectedBalance)}</b> },
-    { key: "confirmedIn", header: "JÁ ENTROU", align: "right", tabular: true, render: (day) => amount(day.confirmedIn) },
-    { key: "confirmedOut", header: "JÁ SAIU", align: "right", tabular: true, render: (day) => amount(day.confirmedOut) },
   ];
 
   return (

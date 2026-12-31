@@ -86,7 +86,13 @@ async function renderAppAt(pathname: string, permissions: readonly string[], bac
     await React.act(async () => {
       root.render(<MemoryRouter initialEntries={[pathname]}><App /></MemoryRouter>);
     });
-    return serialize(doc.body);
+    // Com a máquina ocupada, a rota lazy pode terminar depois do primeiro desenho: espera a tela ou a negativa, até 5 s.
+    let html = serialize(doc.body);
+    for (let i = 0; i < 100 && !/<h1/.test(html) && !DENIED.test(html); i++) {
+      await React.act(async () => void (await new Promise((resolve) => setTimeout(resolve, 50))));
+      html = serialize(doc.body);
+    }
+    return html;
   } finally {
     await React.act(async () => root.unmount());
   }

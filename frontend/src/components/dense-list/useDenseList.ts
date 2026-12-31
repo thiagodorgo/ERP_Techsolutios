@@ -8,6 +8,7 @@ import {
   DENSE_LIST_PARAM,
   PAGE_SIZE_OPTIONS,
   buildDenseListSearchParams,
+  isWindowTruncated,
   paginate,
   parseDenseListSearchParams,
   sortItems,
@@ -24,6 +25,8 @@ export type UseDenseListOptions<T> = {
   readonly defaultSort?: DenseListSort | null;
   readonly defaultPageSize?: number;
   readonly pageSizeOptions?: readonly number[];
+  /** Total verdadeiro do servidor (pagination.total). Quando maior que `items.length`, a janela veio cortada. */
+  readonly sourceTotal?: number | null;
 };
 
 type DenseListControlsOptions = Pick<UseDenseListOptions<never>, "defaultSort" | "defaultPageSize" | "pageSizeOptions"> & {
@@ -97,6 +100,7 @@ export function useDenseList<T>(options: UseDenseListOptions<T>) {
   );
   const sorted = useMemo(() => sortItems(filtered, columns, state.sort), [filtered, columns, state.sort]);
   const pageResult = useMemo(() => paginate(sorted, state.page, state.pageSize), [sorted, state.page, state.pageSize]);
+  const truncated = useMemo(() => isWindowTruncated(items.length, options.sourceTotal), [items.length, options.sourceTotal]);
 
   const firstSearchPage = useCallback(
     (search: string) => sortItems(filter(items, { search, isActive: state.status }), columns, state.sort).slice(0, state.pageSize),
@@ -112,6 +116,8 @@ export function useDenseList<T>(options: UseDenseListOptions<T>) {
     totalPages: pageResult.totalPages,
     pageStart: pageResult.pageStart,
     pageEnd: pageResult.pageEnd,
+    truncated,
+    sourceTotal: options.sourceTotal ?? null,
     firstSearchPage,
   };
 }

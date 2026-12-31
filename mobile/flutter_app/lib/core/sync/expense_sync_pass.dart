@@ -1,3 +1,4 @@
+import '../../features/expenses/data/expense_situation_sync.dart';
 import 'expense_receipt_sync.dart';
 import 'sync_replay_service.dart';
 
@@ -12,10 +13,13 @@ import 'sync_replay_service.dart';
 ///    o próprio upload falhou (`r == null`). Ele só solta o comprovante tentado NESTE passe que
 ///    recebeu 503; com `r == null`, o conjunto é vazio e nada é solto (só saem os relatórios cujos
 ///    comprovantes já estão `synced` ou `conflict`). A falha do 2º lote também fica isolada.
+/// 4. Por último, a situação dos relatórios no servidor, que já conta com o que acabou de subir.
+///    Também isolada: sem ela, o aparelho segue com a última situação conhecida.
 Future<void> runExpenseSyncPass(
   String tenantId, {
   required SyncReplayService replay,
   required ExpenseReceiptSyncService Function() receipts,
+  ExpenseSituationSyncService Function()? situations,
 }) async {
   final first = await replay.replayTenant(tenantId);
   if (first.pausedForPersonalData) return;
@@ -39,12 +43,16 @@ Future<void> runExpenseSyncPass(
       () => replay.replayTenantReleasing(tenantId, ReceiptRelease.busy(busy)),
     );
   }
+
+  if (situations != null) {
+    await _isolated(() => situations().refresh(tenantId));
+  }
 }
 
 Future<void> _isolated(Future<Object?> Function() run) async {
   try {
     await run();
   } catch (_) {
-    // O 2º lote é melhor esforço: o envio adiado sai no próximo passe.
+    // Melhor esforço: o envio adiado e a leitura da situação saem no próximo passe.
   }
 }

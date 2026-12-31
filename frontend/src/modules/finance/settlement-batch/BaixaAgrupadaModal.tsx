@@ -55,6 +55,14 @@ type Done = {
   readonly failed: boolean;
 };
 
+/** A janela já aberta com um grupo pronto (ex.: as contas de uma fatura do cartão da frota), que a pessoa ainda pode mudar. */
+export type BatchPreset = {
+  readonly direction: FinancialTitleDirection;
+  readonly yardId: string;
+  readonly titleIds: readonly string[];
+  readonly note: string;
+};
+
 const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
 
 export function BaixaAgrupadaModal({
@@ -64,6 +72,7 @@ export function BaixaAgrupadaModal({
   lists,
   access,
   listsFiltered,
+  preset,
   cashBoard,
   onCash,
   reverseEntry,
@@ -77,6 +86,7 @@ export function BaixaAgrupadaModal({
   readonly access: BatchAccess;
   /** A lista do Financeiro está com filtro de classificação: a janela mostra só o que passou por ele. */
   readonly listsFiltered: boolean;
+  readonly preset?: BatchPreset;
   readonly cashBoard: FinanceCashBoard;
   readonly onCash: (yardId?: string) => void;
   readonly reverseEntry?: ReverseEntry;
@@ -92,12 +102,12 @@ export function BaixaAgrupadaModal({
   const [phase, setPhase] = useState<Phase>(pending.length > 0 ? "uncertain" : "idle");
   const [view, setView] = useState<"nova" | "feitas">("nova");
   const [step, setStep] = useState<"marcar" | "pagar">("marcar");
-  const [direction, setDirection] = useState<FinancialTitleDirection>(() => BATCH_SIDES.find((side) => canOpenBatch(access, side)) ?? "receivable");
-  const [pickedYardId, setPickedYardId] = useState("");
+  const [direction, setDirection] = useState<FinancialTitleDirection>(() => preset?.direction ?? BATCH_SIDES.find((side) => canOpenBatch(access, side)) ?? "receivable");
+  const [pickedYardId, setPickedYardId] = useState(preset?.yardId ?? "");
   const [filter, setFilter] = useState<Filter>("todas");
   const [search, setSearch] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
-  const [selected, setSelected] = useState<readonly string[]>([]);
+  const [selected, setSelected] = useState<readonly string[]>(() => preset?.titleIds.slice(0, MAX_BATCH_PAYMENTS) ?? []);
   const [fresh, setFresh] = useState<readonly FinancialTitle[]>([]);
   const [lines, setLines] = useState<Readonly<Record<string, LineDraft>>>({});
   const [common, setCommon] = useState<CommonDraft>(() => ({ method: "pix", accountId: "", categoryId: "", date: localIsoDate() }));
@@ -624,6 +634,7 @@ export function BaixaAgrupadaModal({
   return shell(
     <>
       {tabs}
+      {preset ? <p className="baixa-agrupada__nota">{preset.note}</p> : null}
       <div className="baixa-agrupada__barra">
         {directionTabs}
         <label className="ui-field">

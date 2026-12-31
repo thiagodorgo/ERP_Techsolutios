@@ -192,47 +192,54 @@ function LiberacoesPageContent() {
   const narrowed = Boolean(queueFilter || search);
   const mayOutput = canRead && Boolean(activeContext?.enabledModules?.includes("patios")) && ["impound:read", "reports:read", "reports:export"].every((permission) => permissions.includes(permission));
 
+  const tabs = canCheckLegacy || canSeeHeld ? (
+    <Tabs
+      variant="underline"
+      label="Liberações"
+      tabs={[
+        { id: "liberacoes", label: "Liberações em andamento" },
+        ...(canSeeHeld ? [{ id: "pagamentos", label: "Pagamentos pela internet" }] : []),
+        ...(canCheckLegacy ? [{ id: "conferencia", label: "Conferência do sistema antigo" }] : []),
+      ]}
+      active={showLegacy ? "conferencia" : showHeld ? "pagamentos" : "liberacoes"}
+      onChange={(id) =>
+        setSearchParams((current) => {
+          const params = new URLSearchParams(current);
+          if (id !== "liberacoes") params.set("aba", id);
+          else params.delete("aba");
+          return params;
+        })
+      }
+    />
+  ) : null;
+
   return (
     <section className="page-stack work-orders-page">
-      <PageHeader
-        kicker="Pátios"
-        title="Liberações"
-        subtitle="Restituições e saídas para reparo em andamento. Abra o dossiê para conduzir a liberação."
-        actions={!otherTab && canRead ? (
-          <>
-            <Checkbox label="Incluir processos elegíveis (custódia ativa)" checked={includeEligible} onChange={(event) => { setIncludeEligible(event.target.checked); setPageNumber(1); setExpandedId(null); }} />
-            {mayOutput ? (
-              <ReleaseQueueOutputActions
-                key={JSON.stringify([session?.user.id, session?.sessionId, context.tenantId, context.branchId, outputFilters])}
-                filters={outputFilters}
-                context={context}
-                busyReading={!lastUpdatedAt || loading || stale || error}
-              />
-            ) : null}
-          </>
-        ) : undefined}
-      />
-
-      {canCheckLegacy || canSeeHeld ? (
-        <Tabs
-          tabs={[
-            { id: "liberacoes", label: "Liberações em andamento" },
-            ...(canSeeHeld ? [{ id: "pagamentos", label: "Pagamentos pela internet" }] : []),
-            ...(canCheckLegacy ? [{ id: "conferencia", label: "Conferência do sistema antigo" }] : []),
-          ]}
-          active={showLegacy ? "conferencia" : showHeld ? "pagamentos" : "liberacoes"}
-          onChange={(id) =>
-            setSearchParams((current) => {
-              const params = new URLSearchParams(current);
-              if (id !== "liberacoes") params.set("aba", id);
-              else params.delete("aba");
-              return params;
-            })
-          }
-        />
+      {!showLegacy ? (
+        <>
+          <PageHeader
+            kicker="Pátios"
+            title="Liberações"
+            subtitle="Restituições e saídas para reparo em andamento. Abra o dossiê para conduzir a liberação."
+            actions={!otherTab && canRead ? (
+              <>
+                <Checkbox label="Incluir processos elegíveis (custódia ativa)" checked={includeEligible} onChange={(event) => { setIncludeEligible(event.target.checked); setPageNumber(1); setExpandedId(null); }} />
+                {mayOutput ? (
+                  <ReleaseQueueOutputActions
+                    key={JSON.stringify([session?.user.id, session?.sessionId, context.tenantId, context.branchId, outputFilters])}
+                    filters={outputFilters}
+                    context={context}
+                    busyReading={!lastUpdatedAt || loading || stale || error}
+                  />
+                ) : null}
+              </>
+            ) : undefined}
+          />
+          {tabs}
+        </>
       ) : null}
 
-      {showLegacy ? <ConferenciaPeriodoAba /> : showHeld ? <PagamentosRetidosAba key={activeContext?.tenantId} /> : !canRead ? (
+      {showLegacy ? <ConferenciaPeriodoAba tabs={tabs} /> : showHeld ? <PagamentosRetidosAba key={activeContext?.tenantId} /> : !canRead ? (
         <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem acesso às liberações. Peça ao administrador da organização." />
       ) : (
         <>

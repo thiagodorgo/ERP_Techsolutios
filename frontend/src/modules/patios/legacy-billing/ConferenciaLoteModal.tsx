@@ -1,226 +1,165 @@
-import type { CSSProperties, ReactNode } from "react";
 import { useRef, useState } from "react";
-
-import type { DenseColumn } from "../../../components/dense-list";
-import { DenseTable } from "../../../components/dense-list";
-import { DetailProp, StatusPill } from "../../../components/patterns";
-import { Alert, Button, Checkbox, Modal } from "../../../components/ui";
-import { legacyBillingErrorMessage, LegacyBillingError, registerLegacyBatch } from "./legacy-billing.service";
-import type { LegacyBatchCandidate, LegacyBatchResult, LegacyBatchVerdict, LegacyBillingApiContext } from "./legacy-billing.types";
+import { DenseTable, type DenseColumn } from "../../../components/dense-list";
+import { StatePanel, StatusPill } from "../../../components/patterns";
+import { Alert, Button, Checkbox, Modal, Skeleton } from "../../../components/ui";
+import { formatMoney } from "../../../lib/format-money";
 import { formatDay } from "./ConferenciaPeriodoModal";
+import { confirmLegacyBatch, LegacyBillingError } from "./legacy-billing.service";
+import type { LegacyBatchCandidate, LegacyBatchResult, LegacyQueueRow } from "./legacy-billing.types";
+import type { useLegacyQueue } from "./useLegacyBilling";
 
-// B-LEG-M03-CONFERENCIA-PERIODO (F5) — "Conferência em lote". Janela centralizada em paisagem (Modal lg), UMA
-// aparência, cor só por token, sem componente nem cor novos: a lista é a DenseTable do sistema (linha abre detalhe) e o
-// indicador de situação é clicável. Quem abre a janela monta a lista dos processos que "batem exatamente"; a janela
-// deixa desmarcar, exige o "Conferi a lista" e grava pelo botão que diz a quantidade. O servidor reconfere cada hash: o
-// que mudou volta recusado, com o motivo, e é mostrado.
-
-const OK = { fg: "var(--ps-ok)", bg: "var(--ps-ok-fundo)" } as const;
-const INFO = { fg: "var(--color-status-info)", bg: "var(--surface-panel-muted)" } as const;
-
-const headerFacts: CSSProperties = { display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "var(--space-6) var(--space-20)", padding: "var(--space-8) 0 var(--space-12)" };
-const muted: CSSProperties = { margin: 0, color: "var(--text-secondary)", fontSize: "var(--text-sm)", lineHeight: 1.45 };
-const factBox: CSSProperties = { margin: "0 0 var(--space-12)", padding: "var(--space-8) var(--space-12)", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-md)", background: "var(--surface-panel-muted)", fontSize: "var(--text-sm)", color: "var(--text-primary)", lineHeight: 1.45 };
-
-function vehicleLine(item: LegacyBatchCandidate): string {
-  return [item.plate ?? "Sem placa", item.vehicle].filter(Boolean).join(" · ");
-}
-
-function entryDay(iso: string | null): string {
-  const date = iso ? new Date(iso) : null;
-  return date && !Number.isNaN(date.getTime()) ? date.toLocaleDateString("pt-BR") : "Sem data";
-}
-
-function verdictLabel(item: LegacyBatchCandidate): string {
-  if (item.verdict === "billed_and_received") return item.billedThrough ? `Até ${formatDay(item.billedThrough)}` : "Cobrado e recebido";
-  return "Nada cobrado";
-}
-
-function verdictTone(verdict: LegacyBatchVerdict) {
-  return verdict === "billed_and_received" ? OK : INFO;
-}
-
-function shortHash(hash: string): string {
-  return hash.length > 12 ? `${hash.slice(0, 12)}…` : hash;
-}
-
-export type ConferenciaLoteProps = {
-  readonly items: readonly LegacyBatchCandidate[];
-  readonly context: LegacyBillingApiContext;
-  /** A janela gravou (pelo menos um item): quem abriu relê a fila. */
-  readonly onSaved: (result: LegacyBatchResult) => void;
-  readonly onClose: () => void;
+type Candidate = LegacyBatchCandidate & Pick<LegacyQueueRow, "vehiclePlate" | "vehicleModel" | "yardName" | "enteredAt">;
+type Props = {
+  preview: ReturnType<typeof useLegacyQueue>;
+  onEvidenceChanged: () => void;
+  onClose: () => void;
 };
 
-type Phase = "editing" | "sending" | "done";
-type Notice = { readonly tone: "warning" | "danger"; readonly title: string; readonly text: string | null };
-
-export function ConferenciaLoteModal(props: ConferenciaLoteProps) {
-  const { items, context } = props;
-  const [included, setIncluded] = useState<ReadonlySet<string>>(() => new Set(items.map((item) => item.processId)));
-  const [confirmedList, setConfirmedList] = useState(false);
-  const [openId, setOpenId] = useState<string | null>(null);
-  const [phase, setPhase] = useState<Phase>("editing");
-  const [result, setResult] = useState<LegacyBatchResult | null>(null);
-  const [notice, setNotice] = useState<Notice | null>(null);
-  const busy = useRef(false);
-
-  const selected = items.filter((item) => included.has(item.processId));
-  const selectedCount = selected.length;
-  const confirmDisabled = phase !== "editing" || !confirmedList || selectedCount === 0;
-
-  function toggleInclude(processId: string) {
-    if (phase !== "editing") return;
-    setIncluded((current) => {
-      const next = new Set(current);
-      if (next.has(processId)) next.delete(processId);
-      else next.add(processId);
-      return next;
-    });
-  }
-
-  function toggleDetail(processId: string) {
-    setOpenId((current) => (current === processId ? null : processId));
-  }
-
-  async function submit() {
-    if (confirmDisabled || busy.current) return;
-    busy.current = true;
-    setNotice(null);
-    setPhase("sending");
-    try {
-      const outcome = await registerLegacyBatch(context, selected.map((item) => ({ processId: item.processId, evidenceHash: item.evidenceHash })));
-      setResult(outcome);
-      setPhase("done");
-      props.onSaved(outcome);
-    } catch (error) {
-      const known = error instanceof LegacyBillingError;
-      setNotice({ tone: "danger", title: "O lote não foi gravado", text: known ? error.message : legacyBillingErrorMessage(null, 0) });
-      setPhase("editing");
-    } finally {
-      busy.current = false;
-    }
-  }
-
-  const columns: readonly DenseColumn<LegacyBatchCandidate>[] = [
+export function ConferenciaLoteModal({ preview, onEvidenceChanged, onClose }: Props) {
+  const { context, data, rows, stale, forbidden, refresh } = preview;
+  const candidates = (data.batchCandidates ?? []).flatMap((candidate): Candidate[] => {
+    const vehicle = data.items.find((row) => row.processId === candidate.processId);
+    return vehicle ? [{ ...vehicle, ...candidate }] : [];
+  });
+  const [selectedOut, setSelectedOut] = useState<ReadonlySet<string>>(new Set());
+  const [acknowledgedData, setAcknowledgedData] = useState<typeof data | null>(null);
+  const acknowledged = acknowledgedData === data;
+  const [submitting, setSubmitting] = useState(false);
+  const [result, setResult] = useState<LegacyBatchResult>();
+  const [evidenceChanged, setEvidenceChanged] = useState(false);
+  const [uncertain, setUncertain] = useState(false);
+  const [denied, setDenied] = useState(false);
+  const inFlight = useRef(false);
+  const selected = candidates.filter((candidate) => !selectedOut.has(candidate.processId));
+  const count = selected.length;
+  const confirmLabel = `Confirmar ${count} ${count === 1 ? "veículo" : "veículos"}`;
+  const accessible = !forbidden && !denied && (rows !== "ready" || data.canReviewBatch);
+  const allSelected = count === candidates.length;
+  const columns: readonly DenseColumn<Candidate>[] = [
     {
-      key: "pick",
-      header: "Incluir",
-      width: 56,
-      render: (item) => (
+      key: "select", header: "Selecionar veículos",
+      headerContent: (
+        <label className="ui-checkbox">
+          <input
+            type="checkbox" name="batch_all" checked={allSelected} disabled={submitting}
+            ref={(input) => { if (input) input.indeterminate = count > 0 && !allSelected; }}
+            onChange={(event) => {
+              setSelectedOut(event.target.checked ? new Set() : new Set(candidates.map(({ processId }) => processId)));
+              setAcknowledgedData(null);
+            }}
+          />
+          <span>Marcar todos</span>
+        </label>
+      ),
+      render: (candidate) => (
         <input
-          type="checkbox"
-          checked={included.has(item.processId)}
-          disabled={phase !== "editing"}
-          aria-label={`Incluir ${vehicleLine(item)} no lote`}
-          onClick={(event) => event.stopPropagation()}
-          onChange={() => toggleInclude(item.processId)}
+          type="checkbox" name="batch_vehicle" aria-label={`Selecionar ${candidate.vehiclePlate ?? candidate.vehicleModel ?? "veículo"}`}
+          checked={!selectedOut.has(candidate.processId)} disabled={submitting}
+          onChange={(event) => toggle(candidate, event.target.checked)}
         />
       ),
     },
-    { key: "vehicle", header: "Veículo", width: "26%", render: (item) => <strong>{vehicleLine(item)}</strong> },
-    { key: "yard", header: "Pátio", width: "18%", render: (item) => item.yardName ?? "Sem pátio" },
-    { key: "enteredAt", header: "Entrada", tabular: true, width: "18%", render: (item) => entryDay(item.enteredAt) },
-    {
-      key: "verdict",
-      header: "Situação",
-      width: "22%",
-      render: (item) => {
-        const tone = verdictTone(item.verdict);
-        return (
-          <button type="button" style={{ border: 0, background: "none", padding: 0, cursor: "pointer", textAlign: "left" }} aria-label={`Ver detalhe de ${vehicleLine(item)}`} onClick={(event) => { event.stopPropagation(); toggleDetail(item.processId); }}>
-            <StatusPill label={verdictLabel(item)} bg={tone.bg} fg={tone.fg} sm />
-          </button>
-        );
-      },
-    },
+    { key: "plate", header: "Placa", render: (candidate) => candidate.vehiclePlate ?? "Sem placa" },
+    { key: "vehicle", header: "Veículo", render: (candidate) => candidate.vehicleModel ?? "—" },
+    { key: "yard", header: "Pátio", render: (candidate) => candidate.yardName ?? "—" },
+    { key: "entry", header: "Entrada", tabular: true, render: (candidate) => candidate.enteredAt ? new Date(candidate.enteredAt).toLocaleDateString("pt-BR") : "—" },
+    { key: "paid", header: "Pago até", tabular: true, render: (candidate) => formatDay(candidate.paidThrough) },
+    { key: "settled", header: "Valor cobrado e recebido", align: "right", tabular: true, render: (candidate) => formatMoney(candidate.settledAmount) },
+    { key: "status", header: "Situação", render: (candidate) => candidate.verdict === "billed_and_received"
+      ? <StatusPill label="Cobrado e recebido" fg="var(--ps-ok)" bg="var(--ps-ok-fundo)" sm />
+      : <StatusPill label="Nada cobrado" fg="var(--text-secondary)" bg="var(--surface-panel-muted)" sm /> },
   ];
 
-  function renderDetail(item: LegacyBatchCandidate): ReactNode {
-    return (
-      <div style={{ display: "grid", gap: "var(--space-8)", padding: "var(--space-8) var(--space-12)" }}>
-        <DetailProp label="Por que bate">{item.verdict === "nothing_billed" ? "Nada cobrado no sistema antigo." : "Cobrado e recebido por inteiro."}</DetailProp>
-        <DetailProp label="Evidência">{shortHash(item.evidenceHash)}</DetailProp>
-        {item.verdict === "billed_and_received" && item.billedThrough ? <DetailProp label="Último dia cobrado e recebido">{formatDay(item.billedThrough)}</DetailProp> : null}
-      </div>
-    );
+  function toggle(candidate: Candidate, checked: boolean) {
+    setSelectedOut((current) => {
+      const next = new Set(current);
+      if (checked) next.delete(candidate.processId);
+      else next.add(candidate.processId);
+      return next;
+    });
+    setAcknowledgedData(null);
   }
 
-  if (phase === "done" && result) {
-    return (
-      <Modal title="Conferência em lote" open onClose={props.onClose} size="lg">
-        <div style={{ display: "grid", gap: "var(--space-12)" }}>
-          <p style={{ ...factBox, margin: 0 }} role="status" data-lote-resultado="">
-            <strong>{result.acceptedCount}</strong> {result.acceptedCount === 1 ? "veículo conferido" : "veículos conferidos"} ·{" "}
-            <strong>{result.refusedCount}</strong> {result.refusedCount === 1 ? "recusado" : "recusados"}.
-          </p>
-          {result.results.some((entry) => !entry.accepted) ? (
-            <div role="list" data-recusados="" style={{ display: "grid", gap: "var(--space-8)" }}>
-              {result.results.filter((entry): entry is Extract<typeof entry, { accepted: false }> => !entry.accepted).map((entry) => {
-                const candidate = items.find((item) => item.processId === entry.processId);
-                return (
-                  <div key={entry.processId} role="listitem" style={{ ...factBox, margin: 0, borderColor: "var(--ps-perigo)" }}>
-                    <strong>{candidate ? vehicleLine(candidate) : entry.processId}</strong>: <span data-motivo={entry.reason ?? ""}>{entry.message}</span>
-                  </div>
-                );
-              })}
-            </div>
-          ) : null}
-          <div style={{ display: "flex", justifyContent: "flex-end" }}>
-            <Button type="button" onClick={props.onClose}>Concluir</Button>
-          </div>
-        </div>
-      </Modal>
-    );
+  async function confirm() {
+    if (inFlight.current || result || uncertain || !accessible || stale || !acknowledged || count === 0) return;
+    inFlight.current = true;
+    setSubmitting(true);
+    setEvidenceChanged(false);
+    try {
+      setResult(await confirmLegacyBatch(context, selected));
+    } catch (error) {
+      if (error instanceof LegacyBillingError && error.status === 403) setDenied(true);
+      else if (error instanceof LegacyBillingError && error.reason === "legacy_billed_period_evidence_changed") {
+        setEvidenceChanged(true);
+        setAcknowledgedData(null);
+        void refresh();
+        onEvidenceChanged();
+      } else setUncertain(true);
+    } finally {
+      setSubmitting(false);
+      inFlight.current = false;
+    }
+  }
+
+  function retry() {
+    setAcknowledgedData(null);
+    setSelectedOut(new Set());
+    void refresh();
   }
 
   return (
-    <Modal title={`Conferência em lote · ${items.length}`} open onClose={phase === "editing" ? props.onClose : undefined} size="lg">
-      <div style={headerFacts}>
-        <strong style={{ color: "var(--text-strong)" }}>{items.length} {items.length === 1 ? "veículo bate exatamente" : "veículos batem exatamente"}</strong>
-        <DetailProp label="Selecionados">{selectedCount} de {items.length}</DetailProp>
-      </div>
-
-      <form aria-label="Conferência em lote" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
-        {notice ? (
-          <div role="alert" style={{ marginBottom: "var(--space-12)" }}>
-            <Alert title={notice.title} tone={notice.tone}>{notice.text}</Alert>
-          </div>
-        ) : null}
-
-        <p style={muted}>Desmarque o que preferir conferir um a um. Clique numa linha para ver por que ela entra no lote.</p>
-
-        <div className="conferencia-lote-tabela">
-          <DenseTable
-            columns={columns}
-            rows={items}
-            keyForRow={(item) => item.processId}
-            sort={null}
-            onSort={() => {}}
-            onRowClick={(item) => toggleDetail(item.processId)}
-            expandedKey={openId}
-            renderDetail={renderDetail}
-          />
+    <Modal title="Conferência em lote" open onClose={submitting ? undefined : onClose} size="lg">
+      {!accessible ? (
+        <StatePanel embedded tone="forbidden" title="Acesso não permitido" detail="Peça a conferência em lote a quem tem acesso à organização inteira e aos dados financeiros do sistema antigo." />
+      ) : null}
+      {accessible && rows === "loading" ? <Skeleton /> : null}
+      {accessible && (rows === "error" || stale) ? (
+        <Alert tone="danger" title="Não foi possível atualizar a lista">
+          <Button type="button" variant="secondary" onClick={retry}>Tentar de novo</Button>
+        </Alert>
+      ) : null}
+      {uncertain ? (
+        <Alert tone="warning" title="Não foi possível confirmar o resultado">
+          Feche a janela e atualize a lista antes de conferir novamente.
+        </Alert>
+      ) : null}
+      {evidenceChanged ? (
+        <div style={{ marginBottom: "var(--space-12)" }}>
+          <Alert tone="warning" title="Os valores do sistema antigo mudaram">
+            Confira a lista atualizada e marque o aceite novamente.
+          </Alert>
         </div>
-
-        <div className="conferencia-lote-rodape">
-          <Checkbox
-            label="Conferi a lista"
-            name="conferi-a-lista"
-            checked={confirmedList}
-            disabled={phase !== "editing"}
-            onChange={(event) => setConfirmedList(event.target.checked)}
-          />
-          <div style={{ display: "flex", gap: "var(--space-8)", marginLeft: "auto" }}>
-            {phase === "editing" ? <Button type="button" variant="secondary" onClick={props.onClose}>Cancelar</Button> : null}
-            <Button type="submit" disabled={confirmDisabled}>
-              {phase === "sending" ? "Gravando…" : `Confirmar ${selectedCount} ${selectedCount === 1 ? "veículo" : "veículos"}`}
-            </Button>
-          </div>
+      ) : null}
+      {result ? (
+        <div className="page-stack">
+          <p role="status">{result.acceptedCount} {result.acceptedCount === 1 ? "veículo conferido" : "veículos conferidos"}.</p>
+          {result.results.filter((item) => !item.accepted).map((item) => (
+            <Alert key={item.processId} tone="warning" title={candidates.find((vehicle) => vehicle.processId === item.processId)?.vehiclePlate ?? "Veículo"}>
+              {item.message}
+              {item.currentSettledAmount === undefined ? null : ` Valor atualizado: ${formatMoney(item.currentSettledAmount)}.`}
+            </Alert>
+          ))}
+          <Button type="button" onClick={onClose}>Fechar</Button>
         </div>
-      </form>
+      ) : null}
+      {accessible && rows === "ready" && !stale && !result && !uncertain ? candidates.length === 0 ? (
+        <p>Nenhum veículo desta página bate com os dados do sistema antigo.</p>
+      ) : (
+        <div className="conferencia-lote">
+          <p>Confira os valores do sistema antigo. Desmarque os veículos que quiser conferir individualmente.</p>
+          <DenseTable columns={columns} rows={candidates} keyForRow={(candidate) => candidate.processId} sort={null} onSort={() => undefined} />
+          <footer className="conferencia-lote__rodape">
+            <Checkbox label="Conferi a lista" name="batch_acknowledged" checked={acknowledged}
+              disabled={submitting || count === 0} onChange={(event) => setAcknowledgedData(event.target.checked ? data : null)} />
+            <div className="conferencia-lote__acoes">
+              <Button variant="secondary" type="button" onClick={onClose} disabled={submitting}>Cancelar</Button>
+              <Button type="button" onClick={() => void confirm()} disabled={submitting || !acknowledged || count === 0}>
+                {submitting ? "Confirmando…" : confirmLabel}
+              </Button>
+            </div>
+          </footer>
+        </div>
+      ) : null}
     </Modal>
   );
 }
-
-export default ConferenciaLoteModal;

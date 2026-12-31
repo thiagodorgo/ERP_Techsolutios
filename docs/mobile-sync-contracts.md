@@ -59,6 +59,8 @@ Com o módulo `vehicles` e uma viatura escolhida, o gasto gera na mesma transaç
 
 O Financeiro consulta `GET /api/v1/expense-reports?view=field`, com `category=fuel|maintenance`, `yard_id`, `limit`, `offset` e `order=asc|desc` opcionais. O detalhe de manutenção pode consultar um gasto do mesmo alcance informando `maintenance_order_id`. Exige `expense_report:read`. A situação é a do relatório. O alcance por pátio segue o pátio da OS vinculada. Despesa sem OS fica restrita a quem alcança a organização inteira. O mesmo alcance rege downloads de comprovante por terceiros. O comprovante sai pela rota autenticada abaixo.
 
+O aplicativo lê a situação dos próprios relatórios em `GET /api/v1/expense-reports?view=own&report_ids=...`, depois de cada envio da fila e ao abrir Despesas, com `expense_report:read_own`. O devolvido reabre com o motivo e é reenviado por um novo `expense_report.submit` no mesmo `report_id`. O `expense_item.create` recusado com `status_not_editable` e o comprovante recusado com `report_not_editable` voltam à fila com o mesmo `client_action_id`. Um reenvio que ainda não saiu do aparelho vence a situação lida. Sem sinal, a tela mostra a última situação e a hora dela.
+
 ### POST /api/v1/expense-reports/:reportId/items/:itemId/receipt (B-RDV-COMPROVANTE)
 
 - Permissao: `expense_receipt:attach` (o `field_technician` ganha SÓ aqui); o ator anexa apenas no PRÓPRIO relatório (dono diferente responde 404, nunca 403 — não revela existência).

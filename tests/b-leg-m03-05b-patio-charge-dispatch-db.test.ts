@@ -275,6 +275,18 @@ if (!connectionString) {
       await admin.patioChargeOutbox.update({ where: { id: outbox!.id, tenant_id: tenant.id }, data: {
         status: "PENDING", attempts: 1, next_attempt_at: new Date(), last_error_code: null,
       } });
+      // Com a cobrança gravada, a repetição só fecha a fila: não chama o provedor nem mexe no link.
+      assert.equal((await runPatioChargeDispatch({ repo, ports: { stripe: provider }, now: () => now })).outcomes.sent, 1);
+      assert.equal(provider.createCalls.length, 1);
+      assert.deepEqual(await admin.$queryRawUnsafe("SELECT pay_url, pix_copy_paste FROM impound_payment_intents WHERE id=$1::uuid", intent!.id), links);
+      // A queda antes de gravar a cobrança deixa a fila aberta e a referência vazia.
+      await admin.impoundPaymentIntent.update({ where: intentWhere, data: { external_charge_id: null } });
+      await admin.impoundPaymentLedger.update({ where: { id: snapshot.id, tenant_id: tenant.id }, data: { provider_charge_id: null } });
+      await admin.patioChargeOutbox.update({ where: { id: outbox!.id, tenant_id: tenant.id }, data: {
+        status: "PENDING", attempts: 1, next_attempt_at: new Date(), last_error_code: null,
+      } });
+      const queued = await admin.patioChargeOutbox.findUniqueOrThrow({ where: { id: outbox!.id, tenant_id: tenant.id } });
+      assert.ok(queued.first_attempt_at, "a primeira tentativa fica gravada");
       createCharge.mock.mockImplementation(async () => ({
         chargeId: intentRow!.external_charge_id!, status: "cancelled",
       }));
@@ -360,7 +372,14 @@ if (!connectionString) {
 
       // Simula uma linha antiga, gravada antes da validação na emissão: um livro COM margem (divisão) cuja parcela
       // PLATFORM_MARGIN aponta para um destino externo — precisa ser bloqueado antes do provedor.
-      const legacySplit = snapshotFor(replacement.id, now, true);
+      // A guia ainda não tem cobrança: com cobrança gravada (a `replacement`), a fila só fecha e nunca chega à divisão.
+      const [legacyProcess] = await insertProcess();
+      const legacyIntent = await admin.impoundPaymentIntent.create({ data: {
+        tenant_id: tenant.id, process_id: legacyProcess!.id, amount: 103.50, methods: ["pix"],
+        payer_name: "Pagador sintetico", payer_document: "11144477735", provider: "stripe",
+        payment_connection_id: connectionId, expires_at: new Date(now.getTime() + 3_600_000), settled_charge_ids: [],
+      } });
+      const legacySplit = snapshotFor(legacyIntent.id, now, true);
       const legacySnapshot = {
         ...legacySplit,
         id: randomUUID(),
@@ -382,6 +401,9 @@ if (!connectionString) {
       });
       assert.equal(blocked.status, "FAILED");
       assert.equal(blocked.last_error_code, "platform_margin_external_destination");
+      assert.deepEqual(await admin.impoundPaymentIntent.findUniqueOrThrow({
+        where: { id: legacyIntent.id, tenant_id: tenant.id },
+      }), legacyIntent);
       assert.deepEqual(await admin.impoundPaymentIntent.findUniqueOrThrow({ where: replacementWhere }), previous);
 
     } finally {

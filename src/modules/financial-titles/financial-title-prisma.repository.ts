@@ -93,6 +93,9 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository,
         // caminho createForSource popula (create público / faturamento OS: null).
         source_type: input.sourceType ?? null,
         source_id: input.sourceId ?? null,
+        // B-FROTA-INTERLIGADA F4-SEGURO — parcela da agenda da origem (índice parcial por parcela na
+        // migration 20270118140000); só launchFleetCostScheduleInUnit popula (título único: null).
+        source_installment: input.sourceInstallment ?? null,
         // B-SAN3-02 — NULL = ORIGINAL; id = COMPLEMENTAR. Só o faturamento popula; a FK de 4 colunas amarra o pai
         // à mesma organização, OS e direção (migration 20260878000000).
         parent_title_id: input.parentTitleId ?? null,
@@ -660,7 +663,7 @@ function buildWhere(input: ListFinancialTitleInput): Prisma.FinancialTitleWhereI
   };
 }
 
-function mapRecord(record: {
+export function mapRecord(record: {
   readonly id: string;
   readonly tenant_id: string;
   readonly direction: string;
@@ -685,6 +688,7 @@ function mapRecord(record: {
   readonly service_quote_id: string | null;
   readonly source_type: string | null;
   readonly source_id: string | null;
+  readonly source_installment: number | null;
   readonly parent_title_id: string | null;
   readonly yard_id: string | null;
   readonly client_action_id: string | null;
@@ -725,6 +729,7 @@ function mapRecord(record: {
     serviceQuoteId: record.service_quote_id ?? undefined,
     sourceType: record.source_type ?? undefined,
     sourceId: record.source_id ?? undefined,
+    sourceInstallment: record.source_installment ?? undefined,
     parentTitleId: record.parent_title_id ?? undefined,
     yardId: record.yard_id ?? undefined,
     clientActionId: record.client_action_id ?? undefined,

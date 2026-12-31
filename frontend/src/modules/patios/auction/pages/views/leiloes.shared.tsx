@@ -20,8 +20,11 @@ import {
 } from "../../auction.adapter";
 import type { AuctionClassification, AuctionEventListItem, AuctionFunnelProcessRow, AuctionLotRow, AuctionReleasedRow } from "../../auction.types";
 import { EventLotActions, type EventLotAccess } from "../../components/EventLotActions";
+import { EventResultImport } from "../../components/EventResultImport";
+import { EventResultBatch } from "../../components/EventResultBatch";
+import { EnviadoPorFora } from "../../components/EnviadoPorFora";
 import { RetiradosPanel } from "../../components/RetiradosPanel";
-import { EnvioLeiloeiro } from "./EnvioLeiloeiro";
+import { EnvioAcoes, EnvioLeiloeiro } from "./EnvioLeiloeiro";
 import type { LeiloesTab, LeiloesViewModel } from "./leiloes.view-model";
 
 // B-LEG-M06-01 (01c) — as peças que as três aparências de Leilões dividem (referência aprovada
@@ -389,6 +392,8 @@ export function EventDetail({ model, item }: { readonly model: LeiloesViewModel;
         </div>
       </div>
       <EventLotTable key={item.id} eventId={item.id} access={item.status === "CANCELLED" ? undefined : model.lotAccess} detail={detail} lotCount={item.lotCount} onMore={model.onMoreLots} onRetry={model.onRetryLots} />
+      {item.status !== "CANCELLED" && model.lotAccess && detail && !detail.loading && !detail.lotsError ? <EventResultBatch eventId={item.id} access={model.lotAccess} lots={detail.lots} /> : null}
+      {item.status !== "CANCELLED" && model.lotAccess ? <EventResultImport eventId={item.id} access={model.lotAccess} /> : null}
       <EnvioLeiloeiro model={model} item={item} vehicleCount={vehicleCount} />
       <EventActions model={model} item={item} situation={situation} />
     </div>
@@ -524,6 +529,7 @@ function EventLotTable({ eventId, access, detail, lotCount, onMore, onRetry }: E
                   <Field label="Alertas">{lot.restrictionAlerts.join(" · ") || "Nada registrado"}</Field>
                 </div>
               </div>
+              {access && isActiveEventLot(lot) ? <EnviadoPorFora context={access.context} eventId={eventId} lotId={lot.id} /> : null}
               {canAct && access && isActiveEventLot(lot) ? (
                 <EventLotActions eventId={eventId} lot={lot} access={access} onDone={(message) => { setOpenLotId(null); setDone(message); }} />
               ) : null}
@@ -547,6 +553,7 @@ function EventActions({ model, item, situation }: { readonly model: LeiloesViewM
   if (item.status === "CANCELLED") {
     return (
       <div className="pat-ab-detail-actions">
+        <EnvioAcoes model={model} item={item} />
         <span className="acao-dica">Leilão cancelado{item.cancelledAt ? ` em ${formatDateTimeBr(item.cancelledAt)}` : ""}.{item.cancelledReason ? ` Motivo: ${item.cancelledReason}.` : ""} O histórico e os veículos ficam guardados.</span>
       </div>
     );
@@ -554,12 +561,14 @@ function EventActions({ model, item, situation }: { readonly model: LeiloesViewM
   if (!model.access.manage) {
     return (
       <div className="pat-ab-detail-actions">
+        <EnvioAcoes model={model} item={item} />
         <span className="acao-dica">As ações do leilão ficam com quem tem a alçada de gestão de leilões.</span>
       </div>
     );
   }
   return (
     <div className="pat-ab-detail-actions">
+      <EnvioAcoes model={model} item={item} />
       {/* O servidor só aceita incluir em leilão em preparação e com a data por vir. */}
       {item.status === "DRAFT" && item.auctionOn >= model.today ? (
         <button type="button" className="pat-btn pat-btn--primary" onClick={() => model.onIncluir(item)}>

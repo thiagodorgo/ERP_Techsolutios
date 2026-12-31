@@ -35,6 +35,7 @@ import {
   LIVE_INTENT_STATUSES,
   LIVE_LINK_STATUSES,
   PAYMENT_METHODS,
+  type DueProjection,
   type ImpoundPaymentActorContext,
   type ImpoundLedgerInputs,
   type ImpoundLedgerInputsPort,
@@ -48,7 +49,7 @@ import {
   type PublicPaymentMethod,
   type PublicPaymentSession,
 } from "./impound-payment.types.js";
-import { assertIntentAccount, parseClientActionId, parseCreateIntentBody, parsePayerDocument, parsePayerName, parseHeldAction, parseHeldPagination, parseRequiredUuid } from "./impound-payment.validators.js";
+import { assertIntentAccount, assertPublicPaymentAtSight, parseClientActionId, parseCreateIntentBody, parsePayerDocument, parsePayerName, paymentRequestDigest, parseHeldAction, parseHeldPagination, parseRequiredUuid } from "./impound-payment.validators.js";
 
 // B-PATIO-REC-01 (plano v3 §5.2; emenda §3.1, §10.1) — a criação da intenção e as leituras. SEM REDE: a cobrança no
 // provedor nasce no REC-02a, pelo despachante da fila; aqui só se grava a intenção, a referência e a linha da fila.
@@ -129,6 +130,10 @@ type PreparedReissue = {
   readonly alreadyCancelled: boolean;
 };
 
+function processYardMissing() {
+  return new ImpoundPaymentError(422, "ONLINE_PAYMENT_INVALID", "process_yard_missing", "O processo precisa ter um pátio para receber pagamentos on-line.");
+}
+
 function cancellationUnconfirmed() {
   return new ImpoundPaymentError(409, "ONLINE_PAYMENT_CONFLICT", "cancellation_unconfirmed", "Cancellation was not confirmed.");
 }
@@ -169,6 +174,7 @@ export class ImpoundPaymentService {
     const process = await this.assertProcessInScope(processes, actor, normalizedId); // segrecorte:F01:create predicate
     const initialYard = process && typeof process === "object" && "yardId" in process ? process.yardId : undefined;
     const resolvedYardId = typeof initialYard === "string" ? initialYard : undefined;
+    if (process && typeof process === "object" && "yardId" in process && !resolvedYardId) throw processYardMissing();
 
     const { resolution, intentAccount } = await this.resolveAccount(tenantId, resolvedYardId);
     return this.createIntent(tenantId, normalizedId, { actorId: actor.userId, body, reissue, resolution, intentAccount, resolvedYardId }, async intent => intent);
@@ -189,6 +195,7 @@ export class ImpoundPaymentService {
     if (!(await this.gate.isEnabled(session.tenantId))) {
       throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", "channel_disabled", "Online payment is not enabled.");
     }
+    assertPublicPaymentAtSight(action);
     const clientActionId = parseClientActionId(action.clientActionId);
     if (!clientActionId || !STRIPE_INTENT_METHODS.some(method => method === action.method)) {
       throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_INVALID", "invalid_body", "A payment method and action are required.");
@@ -198,14 +205,15 @@ export class ImpoundPaymentService {
     }, present);
   }
 
-  async projectPublicPayment(session: PublicPaymentSession, method: PublicPaymentMethod) {
+  async projectPublicPayment(session: PublicPaymentSession, method: PublicPaymentMethod, asOf?: string) {
     const { tenantId, processId } = session;
     if (!await this.gate.isEnabled(tenantId)) {
       throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", "channel_disabled", "Online payment is not enabled.");
     }
     const result = await this.repository.withProcessLock(tenantId, processId, async scope => {
       if (!await scope.findPublicPayer?.()) throw notFound();
-      const { state, due } = await this.loadChargeableDue(scope);
+      const now = this.clock();
+      const { state, due } = await this.loadChargeableDue(scope, asOf === undefined ? undefined : { asOf, now });
       const { resolution } = await this.resolveAccount(tenantId, state.yardId);
       if (resolution.provider !== "stripe" || !STRIPE_INTENT_METHODS.some(value => value === method)
         || !resolution.methods.includes(method)) throw ledgerUnavailable("provider_not_found");
@@ -214,7 +222,7 @@ export class ImpoundPaymentService {
         throw ledgerUnavailable("ledger_yard_unset");
       }
       const snapshot = await this.buildLedger(scope.ledgerInputs, method, {
-        tenantId, processId, yardId: state.yardId, serviceDueCents: due.dueCents, intentId: randomUUID(), at: this.clock(),
+        tenantId, processId, yardId: state.yardId, serviceDueCents: due.dueCents, intentId: randomUUID(), at: due.projectedAt ?? now,
       });
       if (!snapshot) throw ledgerUnavailable("ledger_inputs_unset");
       const { ledger } = snapshot;
@@ -230,12 +238,12 @@ export class ImpoundPaymentService {
     return result;
   }
 
-  private async loadChargeableDue(scope: IntentWriteScope) {
+  private async loadChargeableDue(scope: IntentWriteScope, projection?: DueProjection) {
     const state = await scope.loadReleaseState();
     if (!state || state.processStatus !== "RELEASE_IN_PROGRESS" || state.activeReleaseKind !== "STANDARD") {
       throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_INVALID", "release_not_started", "The release of this process has not started.");
     }
-    const due = await scope.settleableDue();
+    const due = await scope.settleableDue(projection);
     if (!due) throw notFound();
     if (due.overAccruedUnreconciled) {
       throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_INVALID", "reconciliation_pending", "The stay charges must be reconciled before charging online.");
@@ -306,6 +314,12 @@ export class ImpoundPaymentService {
       // UNIQUE parcial `impound_payment_intents_actor_action_client_key` é o backstop sob corrida cross-process.
       if (internal && internalInput?.clientActionId) {
         const existing = await scope.findByClientAction(tenantId, internal.actorId, internalInput.clientActionId);
+        if (existing && existing.id !== previousId && existing.processId.toLowerCase() === normalizedId.toLowerCase()) {
+          // Impressão nula é linha antiga: sem prova de que o pedido é o mesmo, recusa.
+          if (existing.requestDigest !== paymentRequestDigest(normalizedId, internalInput)) {
+            throw new ImpoundPaymentError(409, "ONLINE_PAYMENT_CONFLICT", "client_action_id_payload_mismatch", "This client_action_id was already used with different data.");
+          }
+        }
         if (existing) {
           if (existing.processId.toLowerCase() === normalizedId.toLowerCase() && existing.id !== previousId) {
             return { value: await present(existing, scope) };
@@ -328,6 +342,10 @@ export class ImpoundPaymentService {
       }
 
       const { state, due } = await this.loadChargeableDue(scope);
+      // O pátio é o do processo travado, nunca o do ator. Sem ele não há conta, tarifa nem dono do valor.
+      if (!state.yardId) {
+        throw processYardMissing();
+      }
       const { resolution, intentAccount } = internal ?? await this.resolveAccount(tenantId, state.yardId);
       const stripe = resolution.provider === "stripe";
       if (publicAction && !stripe) throw ledgerUnavailable("provider_not_found");
@@ -404,6 +422,7 @@ export class ImpoundPaymentService {
           providerSource: resolution.source,
           account: intentAccount,
           expiresAt: new Date(now.getTime() + ONLINE_PAYMENT_TTL_MS),
+          requestDigest: paymentRequestDigest(normalizedId, input),
           ...actor,
           occurredAt: now,
         });
@@ -516,6 +535,14 @@ export class ImpoundPaymentService {
     return intents.filter(row => (LIVE_INTENT_STATUSES as readonly string[]).includes(row.status)).at(-1) ?? intents.at(-1);
   }
 
+  /** Endereço Stripe utilizável: cartão numa intenção stripe vigente, com origem exata e sem credencial embutida. */
+  private usableCheckoutUrl(intent: ImpoundPaymentIntent): string | undefined {
+    if (intent.provider !== "stripe" || intent.methods.length !== 1 || intent.methods[0] !== "credit_card" || !intent.payUrl) return undefined;
+    const url = URL.canParse(intent.payUrl) ? new URL(intent.payUrl) : undefined;
+    if (!url || url.origin !== "https://checkout.stripe.com" || url.username || url.password) return undefined;
+    return url.href;
+  }
+
   async readPublicPayment(session: PublicPaymentSession, binding?: { intentId: string; method: PublicPaymentMethod }) {
     const { tenantId, processId } = session;
     if (!await this.gate.isEnabled(tenantId)) throw requeryUnavailable();
@@ -538,7 +565,7 @@ export class ImpoundPaymentService {
     return {
       ...amounts, method, status, expiresAt: intent.expiresAt.toISOString(),
       ...(payable && method === "pix" && intent.pixCopyPaste ? { pixCopyPaste: intent.pixCopyPaste } : {}),
-      checkoutAvailable: payable && method === "credit_card" && Boolean(intent.payUrl),
+      checkoutAvailable: payable && this.usableCheckoutUrl(intent) !== undefined,
       ...(status === "settled" && intent.appliedCents > 0 ? {
         paidCents: intent.paidCents,
         ...(intent.settledAt ? { paidAt: intent.settledAt.toISOString() } : {}),
@@ -552,23 +579,21 @@ export class ImpoundPaymentService {
     const checkout = await this.repository.withProcessLock(tenantId, processId, async scope => {
       const intent = await this.findCurrentPublicIntent(scope);
       if (!intent || (expectedIntentId !== undefined && intent.id !== expectedIntentId)
-        || intent.methods.length !== 1 || intent.methods[0] !== "credit_card" || intent.status !== "pending"
-        || intent.expiresAt <= this.clock() || intent.provider !== "stripe" || !intent.payUrl) return undefined;
-      const url = URL.canParse(intent.payUrl) ? new URL(intent.payUrl) : undefined;
-      if (!url || url.origin !== "https://checkout.stripe.com" || url.username || url.password) return undefined;
-      return { intentId: intent.id, url: url.href };
+        || intent.status !== "pending" || intent.expiresAt <= this.clock()) return undefined;
+      const url = this.usableCheckoutUrl(intent);
+      return url ? { intentId: intent.id, url } : undefined;
     });
     if (!checkout) throw notFound();
     return checkout;
   }
 
-  async requeryPublicPayment(session: PublicPaymentSession) {
+  async requeryPublicPayment(session: PublicPaymentSession, binding?: { intentId: string; method: PublicPaymentMethod }) {
     const { tenantId, processId } = session;
     if (!await this.gate.isEnabled(tenantId)) throw requeryUnavailable();
     const readCurrent = () => this.repository.withProcessLock(tenantId, processId, async scope => {
       const intent = await this.findCurrentPublicIntent(scope);
       const state = await scope.loadReleaseState();
-      if (!intent || !state?.yardId) throw notFound();
+      if (!intent || !state?.yardId || (binding && (intent.id !== binding.intentId || intent.methods[0] !== binding.method))) throw notFound();
       return { intent, yardId: state.yardId };
     });
     const current = await readCurrent();
@@ -768,6 +793,9 @@ function ledgerUnavailable(reason: string): ImpoundPaymentError {
 // O que a montagem do livro lança (tarifa, conta do livro, validação das partes) vira 422 com o código de origem; o resto
 // sobe como está (falha inesperada não vira recusa de negócio).
 function ledgerBuildError(error: unknown): unknown {
+  if (error instanceof ProviderTariffError && error.code === "gross_up_identity_broken") {
+    return new ImpoundPaymentError(500, "INTERNAL_SERVER_ERROR", error.code, "Unexpected error.");
+  }
   if (error instanceof ProviderTariffError || error instanceof ImpoundPaymentLedgerError) {
     return ledgerUnavailable(error.reason);
   }
@@ -811,7 +839,7 @@ function memorySources(): MemoryImpoundPaymentSources {
       return role?.snapshot.documentKey && !others.length
         ? { id: role.id, name: role.snapshot.displayName, document: role.snapshot.documentKey } : undefined;
     },
-    settleableDue: (tenantId, processId) => charges.getSettleableDueCents(tenantId, processId),
+    settleableDue: (tenantId, processId, projection) => charges.getSettleableDueCents(tenantId, processId, projection?.now, projection?.asOf),
     findYardAccount: async (tenantId, yardId) => {
       const yard = await getMemoryYardRepositoryForTests().findYardById(tenantId, yardId);
       if (!yard?.financialAccountId) return undefined;

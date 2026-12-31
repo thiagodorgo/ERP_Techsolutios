@@ -30,6 +30,7 @@ import {
   assertAuctionRestrictions,
   assertSecondPerson,
   allowsAuctioneerSale,
+  assertNoStandingSale,
   requireLottedSaleAmount,
   assertSaleChargeContext,
   assertSaleDailiesAccrued,
@@ -738,7 +739,9 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
   /** Executado na transação de um membro do pacote, com o despacho aceito já travado. */
   async handOverToAuctioneerAtomic(input: {
     tenantId: string; processId: string; lotId: string; eventId: string;
-    eventBranchId: string | null; dispatchBranchId: string | null; dispatchId: string; actorId: string; occurredAt: Date;
+    eventBranchId: string | null; dispatchBranchId: string | null; actorId: string; occurredAt: Date;
+    /** Ausente: o lote foi marcado como enviado por fora do sistema. */
+    dispatchId?: string;
   }): Promise<string> {
     const { tenantId, processId, lotId, eventId, eventBranchId, dispatchId, occurredAt } = input;
     const locked = await this.lockProcess(tenantId, processId);
@@ -756,7 +759,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
       return "lot_withdrawn";
     }
     if (lot.status !== "PLANNED") return "lot_package_changed";
-    const prior = await this.client.custodyEvent.findFirst({
+    const prior = dispatchId && await this.client.custodyEvent.findFirst({
       where: { tenant_id: tenantId, process_id: processId, type: "AUCTION_LOTTED",
         payload: { path: ["dispatchId"], equals: dispatchId } },
       select: { id: true },
@@ -803,7 +806,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     const head = (await this.lockProcess(tenantId, processId))!;
     await this.appendEventTx(tenantId, processId, head, {
       type: "AUCTION_LOTTED",
-      payload: { event: "auction_lotted", round, edictRef: null, conduct: "AUCTIONEER", dispatchId },
+      payload: { event: "auction_lotted", round, edictRef: null, conduct: "AUCTIONEER", ...(dispatchId ? { dispatchId } : { sentOutside: true }) },
       occurredAt,
       actorId: input.actorId,
     });
@@ -861,6 +864,16 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     };
   }
 
+  // B-LEILAO V2 (M-E09) — pagamento não passa com diferença pendente (409 result_difference_pending).
+  private async assertNoPendingDifferenceTx(tenantId: string, processId: string): Promise<void> {
+    const [row] = await this.client.$queryRaw<Array<{ n: bigint }>>`
+      SELECT count(*)::bigint AS n FROM auction_result_differences
+      WHERE tenant_id = ${tenantId}::uuid AND process_id = ${processId}::uuid AND status = 'PENDING'`;
+    if (Number(row?.n ?? 0) > 0) {
+      throw new AuctionError(409, "AUCTION_CONFLICT", "result_difference_pending", "Payment cannot be confirmed while a result difference is pending.");
+    }
+  }
+
   private async reverseDailiesAfterStopTx(input: RecordSaleInput, saleStopAt: Date): Promise<void> {
     const charges = new PrismaChargeRepository(this.client);
     const context = await charges.loadAccrualContext(input.tenantId, input.processId);
@@ -884,6 +897,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     if (existingRows.length > 0) {
       const existing = mapAttempt(existingRows[0]);
       if (existing.outcome === "SOLD") {
+        assertNoStandingSale(input);
         assertSameSale(existing, await this.listAttempts(input.tenantId, input.processId), input);
         if (input.auctionOn !== undefined && input.auctionOn !== existing.auctionedOn) {
           const calendar = await this.getSaleCalendar(input.tenantId, input.processId, input.eventId ?? edict?.eventId, true);
@@ -939,7 +953,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
           auctioned_on: dateOnly(auctionedOn),
           debt_snapshot_amount: debtSnapshotAmount,
           debt_snapshot_at: input.occurredAt,
-          recorded_by: input.actorId ?? null,
+          recorded_by: input.recordedBy ?? input.actorId ?? null,
         },
       });
     } catch (error) {
@@ -951,9 +965,10 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     const attempt = mapAttempt(attemptRow);
     if (input.winner && input.actorId) {
       await new PrismaAuctionWinnerRepository().save(this.client, {
-        ...input.winner, tenantId: input.tenantId, saleId: attempt.id, recordedBy: input.actorId,
+        ...input.winner, tenantId: input.tenantId, saleId: attempt.id, recordedBy: input.recordedBy ?? input.actorId,
       });
     }
+    await input.onSold?.(this.client as Prisma.TransactionClient, attempt.id);
     // B-LEG-M06-04 §2.2: fecha suspensão AUCTION e seta frozen_at no arremate (não no fechamento)
     await this.closeDailySuspensionTx(input.tenantId, input.processId, auctionSuspensionEnd(saleStopAt, context.suspensions));
     await this.client.impoundProcess.update({
@@ -990,6 +1005,8 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     const attempts = await this.listAttempts(input.tenantId, input.processId);
     const manager = () => this.isActiveGroupManager(input.tenantId, input.actorId ?? "", input.occurredAt);
     const exceptionReason = await resolveSecondPerson(attempts, input.actorId, "self_confirmation_forbidden", input.samePerson, manager);
+    // B-LEILAO V2 (CA-E07): com diferença pendente, o pagamento NÃO se confirma — a segunda pessoa decide antes.
+    await this.assertNoPendingDifferenceTx(input.tenantId, input.processId);
     // B-LEG-M06-04 §2.2: frozen_at já foi setado no arremate; o close NÃO recomputa — usa o do arremate.
     if (locked.frozen_at === null) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "auction_not_frozen_at_sale", "Process was not frozen at sale time; ensure recordSale was called first.");
@@ -1280,6 +1297,17 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     });
     await enqueueAuctionLotManualWithdrawalNotice(this.client, input);
     return lotFromDb(updated);
+  }
+
+  async listResultImports(tenantId: string, eventId: string, limit: number, offset: number): Promise<readonly import("./auction.types.js").AuctionResultImportHistoryItem[]> {
+    const rows = await this.client.auctionResultImport.findMany({
+      where: { tenant_id: tenantId, event_id: eventId },
+      orderBy: [{ created_at: "desc" }, { id: "desc" }], take: limit, skip: offset,
+      select: { id: true, row_count: true, applied_count: true, replayed_count: true, rejected_count: true, status: true, created_at: true },
+    });
+    return rows.map((row) => ({ id: row.id, rowCount: row.row_count, appliedCount: row.applied_count,
+      replayedCount: row.replayed_count, rejectedCount: row.rejected_count,
+      status: row.status as import("./auction.types.js").AuctionResultImportStatus, createdAt: row.created_at }));
   }
 
   // B-LEG-M06-04 §2.3 — getResultImportBySha256: idempotência de arquivo.
@@ -1994,6 +2022,10 @@ export class RlsPrismaAuctionRepository implements AuctionRepository {
 
   withdrawLotAtomic(input: WithdrawAuctionLotInput): Promise<import("./auction.types.js").AuctionLotRecord> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaAuctionRepository(tx).withdrawLotAtomic(input));
+  }
+
+  listResultImports(tenantId: string, eventId: string, limit: number, offset: number): Promise<readonly import("./auction.types.js").AuctionResultImportHistoryItem[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaAuctionRepository(tx).listResultImports(tenantId, eventId, limit, offset));
   }
 
   getResultImportBySha256(tenantId: string, eventId: string, fileSha256: string): Promise<import("./auction.types.js").AuctionResultImportRecord | undefined> {

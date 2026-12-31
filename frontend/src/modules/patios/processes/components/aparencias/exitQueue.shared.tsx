@@ -134,9 +134,12 @@ export function ExitIndicatorRow({ queue, indicators, counts, focus, onFocus, on
   readonly today: Date;
   readonly disabled: boolean;
 }) {
+  const visible = indicators.slice(0, 4);
+  const extra = indicators.slice(4);
   return (
-    <div className={kpiRowClass(indicators.length as KpiRowColumns)} aria-live="polite">
-      {indicators.map((indicator) => {
+    <>
+    <div className={kpiRowClass(visible.length as KpiRowColumns)} aria-live="polite">
+      {visible.map((indicator) => {
         if (indicator.key === "termPending" || indicator.key === "newPassage") {
           return <NoServerIndicator key={indicator.key} label={indicator.key === "termPending" ? TERM_PENDING_LABEL : NEW_PASSAGE_LABEL} icon={indicator.icon} tone={indicator.tone} />;
         }
@@ -175,13 +178,25 @@ export function ExitIndicatorRow({ queue, indicators, counts, focus, onFocus, on
         );
       })}
     </div>
+    {extra.length ? <div className="pat-processes-extra-filters">
+      {extra.map((indicator) => {
+        if (indicator.key === "termPending" || indicator.key === "newPassage") {
+          return <span key={indicator.key}>{indicator.key === "termPending" ? TERM_PENDING_LABEL : NEW_PASSAGE_LABEL} · —</span>;
+        }
+        const label = EXIT_INDICATOR_LABELS[queue][indicator.key] ?? indicator.key;
+        if (disabled) return <span key={indicator.key}>{label} · —</span>;
+        const filters = exitIndicatorFilters(queue, indicator.key, today) ?? {};
+        return <button key={indicator.key} type="button" className="pat-btn" aria-pressed={focus?.key === indicator.key} onClick={() => onFocus({ key: indicator.key, label, filters })}>{label} · {formatCount(counts[indicator.key])}</button>;
+      })}
+    </div> : null}
+    </>
   );
 }
 
 /** Aviso de fila (embaixo da lista): as saídas judiciais aparecem nas duas filas. */
 export function ExitQueueNotice({ queue, otherQueueLink }: { readonly queue: ExitQueue; readonly otherQueueLink: ReactNode }) {
   return (
-    <p className="pat-ab-detail-note" style={{ display: "flex", alignItems: "center", gap: 6, margin: "10px 0 0" }}>
+    <p className="pat-ab-detail-note pat-processes-style-0c4fc20f" >
       <Info size={13} aria-hidden="true" />
       {queue === "other_destinations" ? (
         <span>As saídas por ordem judicial também aparecem aqui. O número do processo e a vara ficam em {otherQueueLink ?? "Ordens judiciais"}.</span>
@@ -211,7 +226,7 @@ export function ExitListCard(props: ExitQueueViewProps & { readonly table?: Reac
   return (
     <>
       <FocusChipBar focus={focus} onClear={onClearFocus} />
-      <Card title={copy.title} action={<span style={{ fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 }}>{error ? "—" : `${total} registro(s)`}</span>}>
+      <Card title={copy.title} action={<span className="pat-processes-style-7ff2c9f9">{error ? "—" : `${total} registro(s)`}</span>}>
         {filters}
         {loading && items.length === 0 ? <Skeleton lines={5} /> : null}
         {!loading && !error && total === 0 ? (
@@ -246,7 +261,7 @@ export function ExitListCard(props: ExitQueueViewProps & { readonly table?: Reac
                 />
               </div>
             )}
-            <p style={{ margin: "8px 0 0", fontSize: "var(--text-xs)", color: "var(--text-secondary)" }}>Clique na linha para ver o detalhe.</p>
+            <p className="pat-processes-style-9094eeaf">Clique na linha para ver o detalhe.</p>
             {pager}
           </>
         ) : null}

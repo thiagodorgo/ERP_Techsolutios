@@ -11,7 +11,6 @@ import {
   Power,
   Receipt,
   RefreshCw,
-  Search,
   Send,
   Undo2,
   UserX,
@@ -24,7 +23,7 @@ import type { ReactNode } from "react";
 
 import { ColumnBars, ProportionBars, type ColumnBarTone, type ColumnBarsItem, type ProportionBarItem } from "../../../../components/charts";
 import { DenseTable, type DenseColumn } from "../../../../components/dense-list";
-import { KpiStatCard, StatusPill } from "../../../../components/patterns";
+import { PageHeader, StatePanel, KpiStatCard, StatusPill } from "../../../../components/patterns";
 import { useNarrowScreen } from "../../../registry/price-tables/useNarrowScreen";
 import type { BillingOpsAccess } from "../billing-ops.access";
 import { errorText } from "../billing-ops.errors";
@@ -72,7 +71,6 @@ export type BillingOpsViewProps = {
   readonly onTarget: (key: string) => void;
   readonly onToggleRow: (key: string) => void;
   readonly onClearTarget: () => void;
-  readonly onSearch: (text: string) => void;
   readonly onMonth: (month: string) => void;
   readonly onRefresh: () => void;
   /** Relê UMA organização: o "Tentar de novo" da linha "não carregou" (J-612, C2-01). */
@@ -105,20 +103,18 @@ export function MonthSelect({ model, onMonth }: Pick<BillingOpsViewProps, "model
 
 export function BillingOpsHeader({ model, onMonth, onRefresh }: Pick<BillingOpsViewProps, "model" | "onMonth" | "onRefresh">) {
   return (
-    <div className="pat-page-header">
-      <div className="pat-page-header__lead">
-        <div className="pat-page-header__kicker">Plataforma · cobrança das organizações</div>
-        <h1 className="pat-page-header__title">Cobrança</h1>
-        <p className="pat-page-header__subtitle">Demonstrativos, cobranças, notas e canal das organizações</p>
-      </div>
-      <div className="pat-page-header__actions">
+    <PageHeader
+      kicker="Plataforma · cobrança das organizações"
+      title="Cobrança"
+      subtitle={<>Demonstrativos, cobranças, notas e canal das organizações</>}
+      actions={<>
         <MonthSelect model={model} onMonth={onMonth} />
         <button type="button" className="pat-btn" onClick={onRefresh}>
           <RefreshCw size={14} aria-hidden="true" />
           Atualizar
         </button>
-      </div>
-    </div>
+      </>}
+    />
   );
 }
 
@@ -288,26 +284,13 @@ export function SituationBars({ model, onTarget }: Pick<BillingOpsViewProps, "mo
   return <ProportionBars items={items} ariaLabel={`Situação dos demonstrativos de ${monthName(model.month)}`} pressedKey={model.ui.alvo} onSelect={onTarget} />;
 }
 
-export function Card({ title, hint, side, children }: { readonly title: string; readonly hint?: string; readonly side?: ReactNode; readonly children: ReactNode }) {
-  return (
-    <section className="cb-card" aria-label={title}>
-      <div className="cb-card__head">
-        <div>
-          <h2 className="cb-card__title">{title}</h2>
-          {hint ? <div className="cb-card__hint">{hint}</div> : null}
-        </div>
-        {side}
-      </div>
-      {children}
-    </section>
-  );
-}
+export { BillingSection } from "../../BillingSection";
 
-/** O selo do que o servidor ainda não fornece (a maquete: "falta no backend"), com a pendência dona no texto completo. */
+/** Aviso de recurso ainda indisponível. */
 export function MissingTag({ title }: { readonly title: string }) {
   return (
     <span title={title} style={{ fontSize: 10.5, fontWeight: 700, color: "var(--tela-aviso-forte)", background: "var(--tela-aviso-fundo)", border: "1px dashed var(--tela-aviso-vivo)", borderRadius: 6, padding: "1px 6px", whiteSpace: "nowrap" }}>
-      ainda não vem do servidor
+      Em breve
     </span>
   );
 }
@@ -482,7 +465,7 @@ function DetailItem({ tone = "neutral", children }: { readonly tone?: "neutral" 
 }
 
 /** Nota dentro de uma coluna do detalhe (a `.pat-ab-detail-note` cresce como item de linha; aqui ela não pode crescer). */
-const NOTE = { margin: 0, fontSize: 12, color: "var(--tela-texto-3)" } as const;
+
 
 function CompositionLine({ label, value, strong = false }: { readonly label: string; readonly value: Money | null; readonly strong?: boolean }) {
   return (
@@ -554,7 +537,7 @@ export function StatementDetail({ row, reading, access, onDialog, onOpenOrg, onR
         <div className="pat-ab-detail-col">
           <h4>Composição · {monthLabel(s.period)}</h4>
           {s.totalAmount === null ? (
-            <p style={NOTE}>Sem composição até o fechamento.</p>
+            <p className="cb-card__hint">Sem composição até o fechamento.</p>
           ) : (
             <>
               <CompositionLine label="Plano" value={s.baseAmount} />
@@ -580,7 +563,7 @@ export function StatementDetail({ row, reading, access, onDialog, onOpenOrg, onR
         <div className="pat-ab-detail-col">
           <h4>Cobrança</h4>
           {reading?.state === "loading" || !reading ? (
-            <p style={NOTE} aria-busy="true">
+            <p className="cb-card__hint" aria-busy="true">
               Carregando…
             </p>
           ) : charges && charges.charges.length ? (
@@ -597,7 +580,7 @@ export function StatementDetail({ row, reading, access, onDialog, onOpenOrg, onR
               </DetailItem>
             ))
           ) : (
-            <p style={NOTE}>Nenhuma cobrança{s.status === "closed" ? " emitida" : ""}.</p>
+            <p className="cb-card__hint">Nenhuma cobrança{s.status === "closed" ? " emitida" : ""}.</p>
           )}
           <h4 style={{ marginTop: 8 }}>Pagamentos</h4>
           {detail && detail.payments.length ? (
@@ -624,7 +607,7 @@ export function StatementDetail({ row, reading, access, onDialog, onOpenOrg, onR
               </DetailItem>
             ))
           ) : reading?.state === "ok" ? (
-            <p style={NOTE}>Nenhum pagamento.</p>
+            <p className="cb-card__hint">Nenhum pagamento.</p>
           ) : null}
           {detail && detail.credits.length ? (
             <>
@@ -641,7 +624,7 @@ export function StatementDetail({ row, reading, access, onDialog, onOpenOrg, onR
           ) : null}
           <h4 style={{ marginTop: 8 }}>Perfil de cobrança</h4>
           {row.profile === null ? (
-            <p style={NOTE}>Sem leitura do perfil.</p>
+            <p className="cb-card__hint">Sem leitura do perfil.</p>
           ) : row.profile.complete ? (
             <DetailItem>
               <Pill tone={{ label: "Completo", bg: "var(--tela-sucesso-fundo)", fg: "var(--tela-sucesso)" }} />
@@ -682,7 +665,7 @@ export function StatementDetail({ row, reading, access, onDialog, onOpenOrg, onR
               </DetailItem>
             ))
           ) : (
-            <p style={NOTE}>Nada pendente na fila de envio.</p>
+            <p className="cb-card__hint">Nada pendente na fila de envio.</p>
           )}
           <h4 style={{ marginTop: 8 }}>Histórico</h4>
           {s.history.length ? (
@@ -698,7 +681,7 @@ export function StatementDetail({ row, reading, access, onDialog, onOpenOrg, onR
               </DetailItem>
             ))
           ) : (
-            <p style={NOTE}>Sem histórico.</p>
+            <p className="cb-card__hint">Sem histórico.</p>
           )}
         </div>
       </div>
@@ -731,7 +714,7 @@ export function NotLoadedRows({ model, onRetryOrg }: Pick<BillingOpsViewProps, "
   );
 }
 
-export function FilterChip({ model, onClearTarget }: Pick<BillingOpsViewProps, "model" | "onClearTarget">) {
+export function BillingFilterSummary({ model, onClearTarget }: Pick<BillingOpsViewProps, "model" | "onClearTarget">) {
   if (!model.filterLabel) return null;
   return (
     <div className="pat-filtro-chip-bar">
@@ -745,21 +728,11 @@ export function FilterChip({ model, onClearTarget }: Pick<BillingOpsViewProps, "
   );
 }
 
-export function SearchBox({ model, onSearch }: Pick<BillingOpsViewProps, "model" | "onSearch">) {
-  return (
-    <label className="pat-os-search">
-      <Search size={14} aria-hidden="true" />
-      <span className="sr-only">Filtrar por organização</span>
-      <input type="search" value={model.ui.busca} placeholder="Filtrar por organização" onChange={(event) => onSearch(event.currentTarget.value)} />
-    </label>
-  );
-}
-
 export function TotalsNote({ children }: { readonly children: ReactNode }) {
   return (
     <div className="cb-panel__totals">
       <span>
-        {children} Soma em reais entre organizações <MissingTag title="A soma em reais entre organizações depende de uma rota de resumo no servidor (pendência P-ASS10C-RESUMO-ENTRE-ORGANIZACOES)." />
+        {children} Soma em reais entre organizações <MissingTag title="Em breve, o valor total das organizações em reais." />
       </span>
     </div>
   );
@@ -776,12 +749,11 @@ export function StatementList(props: BillingOpsViewProps & {
     <section className="cb-panel" aria-label={`Demonstrativos de ${monthLabel(model.month)}`} data-lista="">
       <div className="cb-panel__toolbar">
         <b style={{ fontSize: 14, fontWeight: 800, color: "var(--text-strong)" }}>Demonstrativos de {monthLabel(model.month)}</b>
-        <SearchBox model={model} onSearch={props.onSearch} />
         <span className="pat-os-count">
           {model.rows.length} de {model.monthRows.length}
         </span>
       </div>
-      <FilterChip model={model} onClearTarget={props.onClearTarget} />
+      <BillingFilterSummary model={model} onClearTarget={props.onClearTarget} />
       <NotLoadedRows model={model} onRetryOrg={onRetryOrg} />
       {model.rows.length ? (
         <DenseTable
@@ -801,10 +773,11 @@ export function StatementList(props: BillingOpsViewProps & {
           )}
         />
       ) : (
-        <div className="pat-table__empty">
-          <div className="pat-table__empty-title">{model.monthRows.length ? "Nenhum demonstrativo neste filtro" : `Nenhum demonstrativo em ${monthLabel(model.month)}`}</div>
-          <div className="pat-table__empty-detail">{model.monthRows.length ? "Tire o filtro acima ou troque o mês." : "Escolha outro mês no seletor acima."}</div>
-        </div>
+        <StatePanel
+          tone="empty"
+          title={model.monthRows.length ? "Nenhum demonstrativo neste filtro" : `Nenhum demonstrativo em ${monthLabel(model.month)}`}
+          detail={model.monthRows.length ? "Tire o filtro acima ou troque o mês." : "Escolha outro mês no seletor acima."}
+        />
       )}
       <TotalsNote>Cada valor é o do demonstrativo, como o servidor manda.</TotalsNote>
     </section>

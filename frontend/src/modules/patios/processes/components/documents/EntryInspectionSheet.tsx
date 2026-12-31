@@ -121,7 +121,7 @@ export function EntryInspectionSheet({ print, images, identity = false }: {
         <rect x={30} y={650} width={540} height={70} rx={7} fill="none" stroke="currentColor" />
         <text x={40} y={665}>{print.observationsLabel}:</text>
         <foreignObject x={40} y={670} width={520} height={43}>
-          <div style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: 8 }}>{print.observations}</div>
+          <div style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", textAlign: "justify", fontSize: 8 }}>{print.observations}</div>
         </foreignObject>
       </EntryPage>
       <EntryPage page={2} print={print} images={images}>

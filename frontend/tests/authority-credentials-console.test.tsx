@@ -165,6 +165,22 @@ test("T-02B-01 — suspender, reativar, revogar e enviar nova senha chamam o ser
   await unmount();
 });
 
+test("os filtros avançados mantêm quatro indicadores e filtram os registros já carregados", async () => {
+  const unmount = await mount({ credentials: [credential("c-1", "Agente com foto", { canUploadPhotos: true }), credential("c-2", "Agente sem foto")] });
+  try {
+    await click("Filtrar");
+    const cards = all((el) => el.getAttribute("class")?.split(" ").includes("pat-kpi") === true);
+    assert.equal(cards.length, 4);
+    const reads = gets;
+    await click("Com envio de foto (1)");
+    assert.equal(rows().length, 1);
+    assert.match(text(rows()[0]!), /Agente com foto/);
+    assert.equal(gets, reads);
+  } finally {
+    await unmount();
+  }
+});
+
 test("T-02B-02 — ações e cadastro só existem com a permissão de gerir; sem ela nada é lido", async () => {
   const semGrant = await mount({ permissions: ["screen:registry.authorityCredentials", "authority_units:read", "yard:read"], credentials: [credential("c-1", "Ana Souza")] });
   says("Acesso não permitido");

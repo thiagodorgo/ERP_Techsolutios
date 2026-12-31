@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import {
   ACCEPTED_PAYMENT_METHODS,
   HELD_REASONS,
@@ -18,6 +20,14 @@ const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}
 // Campos aceitos no corpo do POST da cobrança on-line (v3 §6.1). Campo desconhecido → 400 `unknown_field`: o corpo não
 // carrega organização, valor, conta, `split` nem nada que o servidor decide sozinho.
 const CREATE_BODY_FIELDS = new Set(["payerName", "payerDocument", "methods", "clientActionId"]);
+
+/** D-DONO-3012-CARTAO-A-VISTA: a jornada pública não contrata parcelamento. */
+export function assertPublicPaymentAtSight(action: { readonly method?: unknown; readonly installments?: unknown }): void {
+  if (action.method === "credit_card" && action.installments !== undefined && action.installments !== 1) {
+    throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_INVALID", "card_installments_not_allowed",
+      "O pagamento com cartão está disponível somente à vista, em uma parcela.");
+  }
+}
 
 export function parseRequiredUuid(value: unknown, field: string): string {
   const normalized = typeof value === "string" ? value.trim() : "";
@@ -69,6 +79,16 @@ export function parseCreateIntentBody(body: unknown, defaultMethods: readonly Pa
     methods: record.methods == null ? defaultMethods : parseMethods(record.methods),
     clientActionId: parseClientActionId(record.clientActionId),
   };
+}
+
+// A impressão do pedido já normalizado. A mesma chave só devolve a intenção original se a impressão for igual.
+export function paymentRequestDigest(processId: string, input: Pick<CreateIntentBody, "payerName" | "payerDocument" | "methods">): string {
+  return createHash("sha256").update(JSON.stringify({
+    processId: processId.toLowerCase(),
+    payerName: input.payerName,
+    payerDocument: input.payerDocument,
+    methods: [...input.methods].sort(),
+  })).digest("hex");
 }
 
 // B-LEG-M03-05a (plano §6 T-16, fluxo 017) — chave de idempotência do cliente: 1..120 caracteres,

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-frota-interligada-f3-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Ensaio por prefixo das migrações da F3 da frota em banco descartável; exige DATABASE_URL."
+}

@@ -169,7 +169,7 @@
           <span class="screen-lead" data-method-note>O valor com Pix não está disponível nesta consulta.</span>
         </button>
         <button class="card method" type="button" data-method="credit_card" aria-pressed="false" disabled>
-          <strong>Cartão</strong>
+          <strong>Cartão à vista</strong>
           <span class="method-total" hidden></span>
           <span class="screen-lead" data-method-note>O valor com cartão não está disponível nesta consulta.</span>
         </button>
@@ -307,7 +307,7 @@
           const confirmation = window.ownerPaymentReferenceConfirmation;
           const values = [
             ["Valor pago", confirmation?.paidAmountLabel],
-            ["Forma de pagamento", { pix: "Pix", credit_card: "Cartão" }[confirmation?.method]],
+            ["Forma de pagamento", { pix: "Pix", credit_card: "Cartão à vista" }[confirmation?.method]],
             ["Data e hora", confirmation?.paidAt && dateAndTime(confirmation.paidAt)],
             ["Veículo", confirmation?.vehicleLabel],
           ];

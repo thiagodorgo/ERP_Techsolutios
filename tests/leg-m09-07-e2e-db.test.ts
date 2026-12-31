@@ -1,4 +1,5 @@
 // B-LEG-M09-07 fatia 07c — ponta a ponta do chamado importado até a liberação (e a revogação append-only),
+// o isolamento entre organizações (T-07B-06),
 // mais o recibo final de prontidão da virada M09 (T-07C-01..06, critério A-12).
 // Tudo com serviços e rotas reais: LegacyImportBatchRunner + PrismaLegacyImportRepository no import;
 // rotas HTTP de impound/charging/release (sessão real com JWT) no fluxo operacional; reconcileLegacySnapshot
@@ -19,6 +20,8 @@ import { diaryApi, diaryApprover, diaryTestOrg } from "./helpers/diaria-perfil-d
 import { recipientForStart } from "./helpers/release-recipient-start.js";
 import { JPEG_BYTES, PDF_BYTES } from "./helpers/upload-fixtures.js";
 import { desmontarSessaoReal, montarSessaoReal, novoUsuario } from "./helpers/users-seg-desativado-sessao.js";
+import { withTenantRls } from "../src/database/rls.js";
+import type { AuthenticatedActor } from "../src/modules/core-saas/types/core-saas.types.js";
 import { LEGACY_ARCHIVE_PAYLOAD_SCHEMAS } from "../src/modules/legacy-archive/legacy-archive.types.js";
 import { LegacyImportBatchRunner, type RunLegacyImportInput } from "../src/modules/legacy-import/import-batch.runner.js";
 import { compileLegacyM09ColumnPlan } from "../src/modules/legacy-import/importers/m09.js";
@@ -192,6 +195,21 @@ async function measureRun(db: PrismaClient, tenantId: string, batchId: string, p
     status: blockerCodes.length === 0 ? "ready" as const : "blocked" as const, partitions, issueCodes, blockerCodes,
   };
   return { receipt, reconciliation, reconciliationInput, history, maps, issues };
+}
+
+/** Tudo o que a importação grava para uma organização, linha por linha: qualquer toque alheio aparece na comparação. */
+async function importedState(db: PrismaClient, tenantId: string) {
+  const query = { where: { tenant_id: tenantId }, orderBy: { id: "asc" as const } };
+  return {
+    batches: await db.legacyImportBatch.findMany(query),
+    history: await db.historicalRecord.findMany(query),
+    maps: await db.legacyRecordMap.findMany(query),
+    issues: await db.legacyImportIssue.findMany(query),
+    workOrders: await db.workOrder.findMany(query),
+    vehicles: await db.providerVehicle.findMany(query),
+    drivers: await db.towDriver.findMany(query),
+    dispatchEvents: await db.fieldDispatchEvent.findMany(query),
+  };
 }
 
 async function cleanupSecondTenant(db: PrismaClient, tenantId: string) {
@@ -656,6 +674,101 @@ test("B-LEG-M09-07c · chamado importado chega à custódia e à liberação; re
       }), final, "a ordem das evidências não muda o recibo");
       assert.equal(measuredB.receipt.outcomeSha256, measuredA.receipt.outcomeSha256, "os dois ensaios reais convergem");
       assert.equal(measuredB.reconciliation.status, "ready");
+    });
+
+    // T-07B-06: por último, porque acrescenta uma pendência em cada organização e decide a de B.
+    await t.test("isolamento A/B vale em leitura e reprocessamento", async () => {
+      // Import tardio: estes módulos leem a configuração, que congela em memória se vier antes do modo prisma acima.
+      const [{ PrismaLegacyImportIssueRepository }, { LegacyImportIssuesService }] = await Promise.all([
+        import("../src/modules/legacy-import/legacy-import-issues-prisma.repository.js"),
+        import("../src/modules/legacy-import/legacy-import-issues.service.js"),
+      ]);
+      const role = await h.client.$queryRaw<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>`
+        SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`;
+      assert.deepEqual(role, [{ rolsuper: false, rolbypassrls: false }], "o papel não contorna o isolamento do banco");
+
+      const hold = (tenant_id: string, import_batch_id: string) => admin.legacyImportIssue.create({ data: {
+        tenant_id, import_batch_id, source_table: "atendimento", source_key_ref: digest("isolamento A/B"),
+        issue_code: "NO_EXIT_DATE", severity: "review", reason: "Registro encerrado sem data de saída preservado para revisão.",
+      } });
+      const sides = [
+        { tenantId: org.tenantId, userId: org.userId, batchId: finishedA.id, input: a.input, hold: await hold(org.tenantId, finishedA.id) },
+        { tenantId: tenantB, userId: actorB.id, batchId: finishedB.id, input: b.input, hold: await hold(tenantB, finishedB.id) },
+      ];
+      const reach = { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" as const }] };
+      const issues = new LegacyImportIssuesService(new PrismaLegacyImportIssueRepository(h.client), reach, { listYardBranches: async () => [] });
+      const actorOf = (side: (typeof sides)[number]) => ({
+        tenantId: side.tenantId, userId: side.userId, roles: ["tenant_admin"],
+        permissions: ["legacy_import:read", "legacy_import:read_holds", "legacy_import:hold_resolve"],
+      }) as unknown as AuthenticatedActor;
+      const restricted = new PrismaLegacyImportRepository(h.client);
+      const restrictedRunner = new LegacyImportBatchRunner(restricted);
+      const ids = (rows: readonly { readonly id: string }[]) => rows.map(({ id }) => id).sort();
+      const decision = { state: "resolved" as const, resolutionNote: "Conferido no ensaio" };
+
+      for (const [own, other] of [[sides[0]!, sides[1]!], [sides[1]!, sides[0]!]] as const) {
+        const [ownBefore, otherBefore] = [await importedState(admin, own.tenantId), await importedState(admin, other.tenantId)];
+        assert.ok(otherBefore.history.length > 0 && otherBefore.maps.length > 0 && otherBefore.workOrders.length > 0);
+
+        // Só o banco: a consulta não cita a organização. Vê tudo o que é próprio e nada do que é alheio.
+        const visible = await withTenantRls(h.client, own.tenantId, async (tx) => ({
+          batches: (await tx.legacyImportBatch.findMany({ select: { id: true } })).map(({ id }) => id).sort(),
+          history: (await tx.historicalRecord.findMany({ select: { id: true } })).map(({ id }) => id).sort(),
+          maps: (await tx.legacyRecordMap.findMany({ select: { id: true } })).map(({ id }) => id).sort(),
+          issues: (await tx.legacyImportIssue.findMany({ select: { id: true } })).map(({ id }) => id).sort(),
+          workOrders: (await tx.workOrder.findMany({ select: { id: true } })).map(({ id }) => id).sort(),
+        }));
+        assert.deepEqual(visible, { batches: ids(ownBefore.batches), history: ids(ownBefore.history), maps: ids(ownBefore.maps),
+          issues: ids(ownBefore.issues), workOrders: ids(ownBefore.workOrders) });
+        const touched = await withTenantRls(h.client, own.tenantId, async (tx) => [
+          (await tx.legacyImportIssue.updateMany({ where: { id: other.hold.id }, data: { reason: "alterada por outra organização" } })).count,
+          (await tx.workOrder.updateMany({ where: { id: otherBefore.workOrders[0]!.id }, data: { title: "alterada por outra organização" } })).count,
+          (await tx.legacyRecordMap.deleteMany({ where: { id: otherBefore.maps[0]!.id } })).count,
+        ]);
+        assert.deepEqual(touched, [0, 0, 0], "o banco não deixa alterar nem apagar o que é alheio");
+        await assert.rejects(withTenantRls(h.client, own.tenantId, (tx) => tx.legacyImportIssue.create({ data: {
+          tenant_id: other.tenantId, import_batch_id: other.batchId, source_table: "atendimento",
+          source_key_ref: digest(["gravação alheia", own.tenantId]), issue_code: "NO_EXIT_DATE", severity: "review", reason: "x",
+        } })), /row-level security|42501/i, "o banco recusa gravar em nome de outra organização");
+
+        // Só o filtro do código: a conexão do administrador contorna o banco, e a leitura continua separada.
+        for (const repository of [new PrismaLegacyImportRepository(admin), restricted]) {
+          assert.equal(await repository.findBatch(own.tenantId, other.batchId), null);
+          assert.equal((await repository.findBatch(own.tenantId, own.batchId))?.id, own.batchId);
+          const maps = await repository.listRecordMapsBySource(own.tenantId, sourceSystem, "atendimento", "1");
+          assert.ok(maps.length > 0);
+          assert.ok(maps.every(({ tenant_id }) => tenant_id === own.tenantId), "a mesma chave de origem existe nas duas organizações");
+        }
+
+        // Serviço: lista só o próprio e não decide o alheio.
+        for (const repository of [new PrismaLegacyImportIssueRepository(admin), new PrismaLegacyImportIssueRepository(h.client)]) {
+          const service = new LegacyImportIssuesService(repository, reach, { listYardBranches: async () => [] });
+          const listed = (await service.list(actorOf(own), {})).map(({ id }) => id);
+          assert.ok(listed.includes(own.hold.id));
+          assert.ok(!listed.includes(other.hold.id));
+          assert.deepEqual(await service.list(actorOf(own), { batchId: other.batchId }), []);
+          await assert.rejects(service.resolve(actorOf(own), other.hold.id, decision), { statusCode: 404, reason: "issue_not_found" });
+        }
+
+        // Reprocessamento do lote alheio: recusado antes de qualquer escrita, nos dois lados.
+        await assert.rejects(restrictedRunner.run({ ...own.input, existingBatchId: other.batchId }), { message: "legacy_import_batch_not_found" });
+        assert.deepEqual(await importedState(admin, own.tenantId), ownBefore);
+        assert.deepEqual(await importedState(admin, other.tenantId), otherBefore);
+        assert.equal(await admin.auditLog.count({ where: { entity_id: other.hold.id } }), 0, "nenhuma decisão registrada na pendência alheia");
+      }
+
+      // B decide a sua pendência e reprocessa o seu lote com o papel restrito: funciona, não duplica e não toca em A.
+      const beforeA = await importedState(admin, org.tenantId);
+      const beforeB = await importedState(admin, tenantB);
+      assert.equal((await issues.resolve(actorOf(sides[1]!), sides[1]!.hold.id, decision)).state, "resolved");
+      const replayed = await restrictedRunner.run({ ...b.input, existingBatchId: finishedB.id });
+      assert.equal(replayed.state, "done");
+      assert.deepEqual(await importedState(admin, org.tenantId), beforeA, "A fica byte a byte como estava");
+      const afterB = await importedState(admin, tenantB);
+      for (const key of Object.keys(beforeB) as Array<keyof typeof beforeB>) {
+        assert.deepEqual(ids(afterB[key]), ids(beforeB[key]), `${key}: o reprocessamento não duplica`);
+      }
+      assert.equal(afterB.issues.find(({ id }) => id === sides[1]!.hold.id)?.state, "resolved", "o reprocessamento respeita a decisão");
     });
   } finally {
     await cleanupSecondTenant(admin, secondTenant.id).catch(() => undefined);

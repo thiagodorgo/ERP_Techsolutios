@@ -640,6 +640,76 @@ if (!databaseUrl) {
     assert.equal(await admin.financialTitle.count({ where: { tenant_id: tenantId } }), 0);
   });
 
+  test("T-RDV-FIN-db — dois pedidos ao mesmo tempo geram uma conta, no pátio da OS, e tudo volta atrás com o mês fechado", async () => {
+    const { tenantId, seedActor, branchId } = await seedTenant(["expense_management", "work_orders"]);
+    const author = await seedActor("Autor do gasto", ["expense_report:read_own", "expense_report:create", "expense_report:update", "expense_report:submit"]);
+    const decide = ["expense_report:read", "expense_report:approve_manager", "expense_report:approve_finance", "expense_report:return", "expense_report:reject"] as const;
+    const chief = await seedActor("Financeiro da empresa", decide);
+    const north = await seedActor("Financeiro Norte", decide.filter((key) => key !== "expense_report:approve_manager"));
+    const south = await seedActor("Financeiro Sul", decide.filter((key) => key !== "expense_report:approve_manager"));
+    await concederOrganizacao(admin, tenantId, chief.userId);
+    const yards = await Promise.all((["Norte", "Sul"] as const).map((name) =>
+      admin.yard.create({ data: { tenant_id: tenantId, branch_id: branchId, name, address: name } })));
+    for (const [index, actor] of [north, south].entries()) {
+      await admin.userAccessScope.create({
+        data: { tenant_id: tenantId, user_id: actor.userId, scope_type: "YARD", yard_id: yards[index]!.id, created_by: actor.userId, updated_by: actor.userId },
+      });
+    }
+    const workOrder = await admin.workOrder.create({
+      data: { tenant_id: tenantId, code: `OS-${randomUUID().slice(0, 8)}`, title: "Remoção", created_by: author.userId, yard_id: yards[0]!.id },
+    });
+    const submitted = async () => {
+      const report = await admin.expenseReport.create({
+        data: {
+          tenant_id: tenantId, employee_user_id: author.userId, created_by: author.userId, status: "submitted", origin: "mobile",
+          period_start: new Date("2026-06-01"), period_end: new Date("2026-06-30"), cost_center: "Operação", work_order_id: workOrder.id,
+          total_amount: 120, advance_amount: 50, reimbursement_amount: 70,
+        },
+      });
+      await admin.expenseItem.create({
+        data: { tenant_id: tenantId, report_id: report.id, category_key: "maintenance", maintenance_description: "Conserto de pneu", spent_at: fueledAt, amount: 120 },
+      });
+      return `/expense-reports/${report.id}`;
+    };
+    const titles = () => admin.financialTitle.findMany({ where: { tenant_id: tenantId, source_type: "expense_report" } });
+    const body = { dueDate: "2026-12-10" };
+
+    const path = await submitted();
+    await json(200, call(chief, `${path}/manager-approval`, "POST"));
+    assert.equal((await json(404, call(south, `${path}?view=review`))).error.reason, "not_found");
+    for (const [action, payload] of [["finance-approval", body], ["return", { reason: "Fora" }], ["rejection", { reason: "Fora" }]] as const) {
+      await json(404, call(south, `${path}/${action}`, "POST", payload));
+    }
+    assert.deepEqual(await titles(), []);
+    await Promise.all([0, 1].map(() => json(200, call(north, `${path}/finance-approval`, "POST", body))));
+    const [title, ...others] = await titles();
+    assert.deepEqual(others, []);
+    assert.equal(title!.amount.toFixed(2), "70.00");
+    assert.equal(title!.yard_id, yards[0]!.id);
+    assert.equal(title!.party_name, "Autor do gasto");
+    const steps = await admin.expenseApprovalStep.findMany({ where: { tenant_id: tenantId } });
+    assert.deepEqual(steps.map(({ step_type, decision, actor_user_id }) => [step_type, decision, actor_user_id]), [["finance", "approved", north.userId]]);
+    const { data: review } = await json(200, call(chief, `${path}?view=review`));
+    assert.deepEqual([review.employeeName, review.lastDecision.actorName, review.reimbursement.titleId, review.actions],
+      ["Autor do gasto", "Financeiro Norte", title!.id, []]);
+
+    const refused = await submitted();
+    await json(200, call(chief, `${refused}/manager-approval`, "POST"));
+    const { deriveCompetencia } = await import("../src/config/business-time.js");
+    await admin.financialPeriodClose.create({ data: { tenant_id: tenantId, period: deriveCompetencia(new Date()), status: "closed", closed_at: new Date(), closed_by: chief.userId } });
+    await json(422, call(north, `${refused}/finance-approval`, "POST", body));
+    assert.equal((await admin.expenseReport.findUniqueOrThrow({ where: { id: refused.split("/").at(-1)! } })).status, "approved_manager");
+    assert.equal((await titles()).length, 1);
+    assert.equal(await admin.expenseApprovalStep.count({ where: { tenant_id: tenantId } }), 1);
+
+    // O aplicativo acompanha a situação: só o próprio autor, com o motivo e sem o nome de quem avaliou.
+    await json(200, call(north, `${refused}/return`, "POST", { reason: "Falta o recibo" }));
+    const own = await json(200, call(author, `/expense-reports?view=own&report_ids=${refused.split("/").at(-1)}`));
+    assert.deepEqual(own.items.map((row: any) => [row.id, row.status, row.lastDecision.reason, "actorName" in row.lastDecision]),
+      [[refused.split("/").at(-1), "returned", "Falta o recibo", false]]);
+    assert.deepEqual((await json(200, call(chief, `/expense-reports?view=own&report_ids=${refused.split("/").at(-1)}`))).items, []);
+  });
+
   test("[FI-09-db] cada organização vê no resumo apenas seus próprios abastecimentos e títulos", async () => {
     const first = await seedTenant();
     const second = await seedTenant();

@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { m03AmountInCentsSql } from "../legacy-import/m03-cents-origin.js";
 import type {
   LegacyPayoutCandidate,
   LegacyPayoutCursor,
@@ -36,7 +37,8 @@ function payoutParts(tenantId: string): Prisma.Sql {
            btrim("core"."payload" ->> 'cc_status_nome') AS "status",
            COALESCE(substring(finance."payload" ->> 'cc_pagto' FROM '[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}'),
              substring(finance."payload" ->> 'cc_emissao' FROM '[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}')) AS "date",
-           COALESCE(finance."payload", '{}'::jsonb) || "core"."payload" AS "payload"
+           COALESCE(finance."payload", '{}'::jsonb) || "core"."payload" AS "payload",
+           ${m03AmountInCentsSql("core", "conta_corrente")} AS "balance_in_cents"
     FROM "historical_records" "core"
     LEFT JOIN LATERAL (
       SELECT (array_agg("money"."payload"))[1] AS "payload" ${moneyRows} WHERE ${sameOrigin} HAVING count(DISTINCT "money"."payload") = 1
@@ -149,7 +151,7 @@ export class RlsPrismaLegacyPayoutHistoryRepository implements LegacyPayoutHisto
   async listPartsForGroups(tenantId: string, groupKeys: readonly string[]): Promise<readonly LegacyPayoutPartRow[]> {
     if (groupKeys.length === 0) return [];
     return withTenantRls(this.client, tenantId, (tx) => tx.$queryRaw<LegacyPayoutPartRow[]>(Prisma.sql`
-      SELECT part."id" AS "recordId", part."group_key" AS "groupKey", part."payload" FROM (${payoutParts(tenantId)}) part
+      SELECT part."id" AS "recordId", part."group_key" AS "groupKey", part."payload", part."balance_in_cents" AS "balanceInCents" FROM (${payoutParts(tenantId)}) part
       WHERE part."group_key" = ANY(${[...groupKeys]}::text[]) ORDER BY part."group_key", part."id"`));
   }
 }

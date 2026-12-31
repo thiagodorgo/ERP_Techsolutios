@@ -69,6 +69,7 @@ test("T-H1-db escritor M03 resolve UUIDs distintos e mantém pendentes homônimo
       })),
       veiculos_itens: catalogItems.map(({ key, sectorKey, itemKey }) => sourceRow("veiculos_itens", {
         vei_id: itemKey, vei_id_veic: "1", vei_empresa: company, vei_item: key, vei_id_planilha_setor: sectorKey,
+        vei_valunit: "5.00", vei_valtotal: "10.00", vei_quant_cobrada: "2", vei_tipo_cobranca: "Valor",
         vei_descricao: "Descrição em comum", vei_apagado: "N", vei_selecionado: "S",
       })),
     };
@@ -108,6 +109,22 @@ test("T-H1-db escritor M03 resolve UUIDs distintos e mantém pendentes homônimo
       assert.match(issue?.reason ?? "", /Nome de serviço repetido/);
     }
 
+    // H2 reaproveita o mapa produzido pelo runner M03 real, não um UUID fabricado no fixture.
+    await admin.historicalRecord.updateMany({where:{...where,source_table:"veiculos_itens"},data:{period_state:"historical",record_class:"historical"}});
+    await admin.historicalRecord.create({data:{...where,source_system:sourceSystem,source_table:"veiculos",source_key:"1",payload_schema_version:"veiculos@2",record_class:"historical",period_state:"historical",payload:{ve_id:"1",ve_empresa:company,ve_apagado:"N",ve_data_pagto:"2026-01-10"}}});
+    const {PrismaBillingSource}=await import("../src/modules/reports/billing/billing.repository.js");
+    const {BillingReportService}=await import("../src/modules/reports/billing/billing.service.js");
+    const source = new PrismaBillingSource(role.client,"2026-02-01");
+    const reports = new BillingReportService(source,{listByUserForTenant:async()=>[{scope_type:"ORGANIZATION"}]});
+    const actorId=(await admin.user.create({data:{tenant_id:tenant.id,name:"Operador sintético",email:`${suffix}@example.invalid`}})).id;
+    const actor={tenantId:tenant.id,userId:actorId,roles:["manager"]};
+    const query={view:"services" as const,from:"2026-01-01",to:"2026-01-31",serviceCatalogId:idsByKey.get("00|7")!};
+    const report=await reports.list(actor,query);
+    assert.equal(report.totals.total,"10.00");assert.equal(report.totals.quantity,"2.00");assert.equal(report.total,1);
+    assert.equal(report.series12Months.find(row=>row.competence==="2026-01")!.total,"10.00");
+    const csv=await reports.requestExport(actor,query,"csv");
+    assert.equal(csv.status,200);assert.equal(csv.file!.rowCount,1);assert.match(csv.file!.body.toString(),/10[.,]00/);
+
     const pendingReasons = new Map([
       ["009", "map_missing"], ["010", "map_missing"], ["011", "catalog_company_missing"], ["012", "catalog_mismatch"],
     ]);
@@ -133,6 +150,8 @@ test("T-H1-db escritor M03 resolve UUIDs distintos e mantém pendentes homônimo
         await admin.$executeRaw`DELETE FROM legacy_import_tenant_branch_bindings WHERE tenant_id = ${tenantId}::uuid`;
         await admin.serviceCatalog.deleteMany({ where });
         await admin.branch.deleteMany({ where });
+        await admin.auditLog.deleteMany({ where });
+        await admin.user.deleteMany({ where });
         await admin.tenant.delete({ where: { id: tenantId } });
       }
     } finally {

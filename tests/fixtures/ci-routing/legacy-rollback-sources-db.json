@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/legacy-rollback-sources-db.test.ts",
+  "destination": "postgres",
+  "reason": "A volta lê papéis, marca de gestor, fatos posteriores à abertura e reservas de envio sob o isolamento da organização em PostgreSQL."
+}

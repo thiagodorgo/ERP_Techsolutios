@@ -93,7 +93,7 @@ if (!databaseUrl) {
   const unidade = async (m: Pick<Mundo, "h" | "org">, patioId: string | null, nome = "Unidade sintética") =>
     (await m.h.admin.authorityUnit.create({ data: { tenant_id: m.org, kind: "UOP", name: nome, default_yard_id: patioId } })).id;
   // Já com o aviso de localização aceito: sem ele o portal nem chega ao pedido.
-  const credencial = async (m: Pick<Mundo, "h" | "org">, unidadeId: string | null, status = "ACTIVE") => {
+  const credencial = async (m: Pick<Mundo, "h" | "org">, unidadeId: string, status = "ACTIVE") => {
     const { AUTHORITY_LOCATION_NOTICE_VERSION } = await import("../src/modules/authority/authority-location-notice.js");
     const criada = await m.h.admin.authorityCredential.create({
       data: {
@@ -144,8 +144,9 @@ if (!databaseUrl) {
     const comPatio = await credencial(m, await unidade(m, m.p1));
     const semPatio = [
       ["pátio desativado", await credencial(m, await unidade(m, m.inativo))],
+      // F13 (credential_unit_not_null): "credencial sem unidade" converte-se em unidade sem pátio — fica IGUAL
+      // ao caso acima (mesmo instrumento, mesmas verificações); a repetição foi retirada (clcadastc-2812, resposta 2).
       ["unidade sem pátio", await credencial(m, await unidade(m, null))],
-      ["credencial sem unidade", await credencial(m, null)],
     ] as const;
 
     // Placa que já tem chamado aberto por outro órgão: a resposta não pode dizer nada sobre ela.
@@ -169,7 +170,8 @@ if (!databaseUrl) {
     assert.equal((await chamados(m, aberta)).filter((chamado) => chamado.status === "OPEN").length, 1, "um pedido aberto por placa");
 
     const registros = await m.h.admin.portalAccessLog.findMany({ where: { tenant_id: m.org, action: "REMOVAL_REQUESTED" } });
-    assert.ok(registros.length >= 10 && registros.every((registro) => registro.outcome === "AUTHORIZED"));
+    // 7 = 1 (comPatio) + 2 casos × 2 (catálogo ativo) + 2 casos × 1 (catálogo inativo); eram 10 com o 3º caso duplicado.
+    assert.ok(registros.length >= 7 && registros.every((registro) => registro.outcome === "AUTHORIZED"));
     assert.equal(JSON.stringify(registros, (_, valor) => (typeof valor === "bigint" ? String(valor) : valor)).includes(aberta), false, "a placa não vai para o registro de acesso");
   });
 
@@ -329,13 +331,25 @@ assert.deepEqual(recusa(await chamar(m, "POST", "/authority-units", { kind: "ORG
     // Reativar e criar credencial
     const reativar = (id: string) => chamar(m, "POST", `/authority-credentials/${id}/reactivate`);
     const unidadeInativa = await unidade(m, m.inativo);
-    assert.deepEqual(recusa(await reativar(await credencial(m, null, "SUSPENDED"))), [400, "authority_unit_required"]);
-    for (const unidadeId of [unidadeInativa, await unidade(m, null)]) {
+    const semPatio = await unidade(m, null);
+    // F13 (credential_unit_not_null): "reativar suspensa sem unidade" ficou inalcançável — o estado não existe mais,
+    // nem via SQL. Prova na origem: o banco recusa gravar credencial sem unidade (23502 em authority_unit_id).
+    // A guarda do produto (requireActiveYard → authority_unit_required) fica.
+    await assert.rejects(
+      m.h.admin.$executeRaw`INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash, status) VALUES (${m.org}::uuid, 'Órgão sintético', ${`sem-unidade-${randomUUID().slice(0, 8)}`}, 'sintetico', 'ACTIVE')`,
+      (error: unknown) => {
+        const texto = `${(error as { message?: string }).message ?? ""} ${JSON.stringify((error as { meta?: unknown }).meta ?? null)}`;
+        assert.match(texto, /23502/, `esperava o SQLSTATE 23502, veio: ${texto.slice(0, 200)}`);
+        assert.match(texto, /authority_unit_id/, `esperava a coluna authority_unit_id, veio: ${texto.slice(0, 200)}`);
+        return true;
+      },
+    );
+    for (const unidadeId of [unidadeInativa, semPatio]) {
       const parada = await credencial(m, unidadeId, "SUSPENDED");
       assert.deepEqual(recusa(await reativar(parada)), [400, "authority_unit_yard_required"]);
       assert.equal((await m.h.admin.authorityCredential.findUniqueOrThrow({ where: { id: parada } })).status, "SUSPENDED");
     }
-    assert.deepEqual(recusa(await reativar(await credencial(m, null, "REVOKED"))), [409, "revoked_is_terminal"]);
+    assert.deepEqual(recusa(await reativar(await credencial(m, semPatio, "REVOKED"))), [409, "revoked_is_terminal"]);
     const criacao = await chamar(m, "POST", "/authority-credentials", {
       authority_name: "Órgão novo", authority_unit_name: "Unidade nova", yard_id: m.inativo,
       agent_phone: "11988887777", agent_email: "agente@example.com", username: `novo-${randomUUID().slice(0, 8)}`,
@@ -347,7 +361,7 @@ assert.deepEqual(recusa(await chamar(m, "POST", "/authority-units", { kind: "ORG
     await credencial(m, unidadeInativa);
     const lista = (await chamar(m, "GET", "/authority-credentials")).body.data as Array<{ id: string; authorityUnitId: string | null; authorityUnitYard: unknown }>;
     const doConsole = (unidadeId: string | null) => lista.find((item) => item.authorityUnitId === unidadeId)!.authorityUnitYard;
-    assert.deepEqual([doConsole(unidadeDele), doConsole(unidadeInativa), doConsole(null)], [{ name: "Pátio renomeado", active: true }, { name: "Pátio desativado", active: false }, null]);
+    assert.deepEqual([doConsole(unidadeDele), doConsole(unidadeInativa), doConsole(semPatio)], [{ name: "Pátio renomeado", active: true }, { name: "Pátio desativado", active: false }, null]);
 
     // Sem credencial ativa, o pátio desativa; já desativado, continua editável
     for (const id of [ativa, suspensa]) assert.equal((await chamar(m, "POST", `/authority-credentials/${id}/suspend`)).status, 200);

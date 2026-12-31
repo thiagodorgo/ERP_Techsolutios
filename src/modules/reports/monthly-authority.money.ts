@@ -7,6 +7,7 @@ import {
   projectHistoricalBillingRecord,
   type HistoricalBillingRecord,
 } from "./billing/billing-history.adapter.js";
+import { m03AmountInCentsSql } from "../legacy-import/m03-cents-origin.js";
 import { parseCents } from "./billing/billing.money.js";
 import type { MonthlyCustodyWindow } from "./monthly-authority.custody.types.js";
 import {
@@ -154,6 +155,7 @@ type ArchiveRow = {
   item_schema: string;
   item_class: string;
   item_period: string;
+  item_in_cents?: boolean;
   item_payload: Prisma.JsonValue;
   vehicle_id: string;
   vehicle_schema: string;
@@ -504,6 +506,7 @@ export async function readMonthlyAuthorityMoney(
       : await tx.$queryRaw<ArchiveRow[]>`
     SELECT i.id AS item_id, i.source_key AS item_key, i.source_system AS item_system, i.payload_schema_version AS item_schema,
       i.record_class AS item_class, i.period_state AS item_period, i.payload AS item_payload,
+      ${m03AmountInCentsSql("i", "veiculos_itens")} AS item_in_cents,
       v.id AS vehicle_id, v.payload_schema_version AS vehicle_schema, v.record_class AS vehicle_class,
       v.period_state AS vehicle_period, v.payload AS vehicle_payload,
       COALESCE(m.mapped_ids, ARRAY[]::uuid[]) AS mapped_ids,
@@ -550,6 +553,7 @@ export async function readMonthlyAuthorityMoney(
       sourceTable: "veiculos_itens",
       schemaVersion: row.item_schema,
       payload: row.item_payload,
+      amountsInCents: row.item_in_cents,
       recordClass: row.item_class,
       periodState: row.item_period,
     };

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import type { PersistentAuthorizationResolver } from "../src/modules/core-saas/middleware/persistent-rbac-context.middleware.js";
 import type { Permission, Role } from "../src/modules/core-saas/permissions/catalog.js";
 import type { PayoutLedgerReach } from "../src/modules/payouts/payout-ledger.types.js";
@@ -153,4 +154,44 @@ test("F3 · exige operação e tela, e recusa a plataforma antes de ler", async 
     }
     assert.equal(h.reads.length, 1);
   } finally { await h.close(); }
+});
+
+test("CA-13 · conferência usa o livro do pagamento recebido e não escolhe entre livros sem vínculo", async (t) => {
+  const { RlsPrismaPayoutReconciliationReader } = await import("../src/modules/payouts/payout-reconciliation-prisma.repository.js");
+  const { PayoutError } = await import("../src/modules/payouts/payout.types.js");
+  type Book = { paymentRef: string | null; amountCents: string };
+  const first = { paymentRef: "ch_boleto", amountCents: "10100" };
+  const paid = { paymentRef: "ch_pix", amountCents: "10300" };
+  const run = async (books: Book[], paymentRef: string | null = "ch_pix") => {
+    let query = 0;
+    const tx = {
+      $executeRaw: async () => 0,
+      $queryRaw: async () => ++query === 1 ? [{
+        id: payoutId, process_id: randomUUID(), settled: true, settled_at: new Date("2026-12-28T12:00:00Z"),
+        gross_cents: 10_000n, has_book: books.length > 0, books, payment_ref: paymentRef,
+        parts: 1, settled_parts: 1, amount_cents: 10_000n, credited_cents: 10_000n, retained_cents: 0n,
+        dispatch_needs_review: false,
+      }] : [],
+    } as unknown as Prisma.TransactionClient;
+    const client = { $transaction: async (work: (unit: Prisma.TransactionClient) => Promise<unknown>) => work(tx) } as unknown as PrismaClient;
+    return new RlsPrismaPayoutReconciliationReader(client).find({ tenantId: randomUUID() }, intentId);
+  };
+  for (const books of [[first, paid], [paid, first]]) {
+    await t.test(`livro pago na posição ${books.indexOf(paid) + 1}`, async () => {
+      const result = await run(books);
+      assert.equal(result?.grossCents, 10_300n);
+      assert.equal(result?.hasBook, true);
+    });
+  }
+  await t.test("sem livro mantém o bruto; único retrato ainda não enviado mantém o total congelado", async () => {
+    assert.equal((await run([]))?.grossCents, 10_000n);
+    assert.equal((await run([{ ...paid, paymentRef: null }], null))?.grossCents, 10_300n);
+  });
+  for (const books of [[first, { ...paid, paymentRef: null }], [first], [paid, { ...paid }]]) {
+    await t.test("vínculo ausente, incompatível ou ambíguo exige conferência", async () => {
+      await assert.rejects(run(books), (error: unknown) =>
+        error instanceof PayoutError && error.statusCode === 409 && error.code === "CONFLICT" &&
+        error.reason === "payout_book_unresolved");
+    });
+  }
 });

@@ -200,7 +200,7 @@ export function PartnerCredentialsCard({ context, active, tabs, onReady, onDenie
             {dialog.kind === "issued" ? (
               <>
                 <p>Copie esta chave agora. Ela aparece apenas nesta emissão.</p>
-                <output className="pat-mono" style={{ overflowWrap: "anywhere" }}>{dialog.access}</output>
+                <output className="pat-mono pat-partner-credential-access">{dialog.access}</output>
               </>
             ) : (
               <form onSubmit={(event) => void submit(event)}>

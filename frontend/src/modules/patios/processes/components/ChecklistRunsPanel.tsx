@@ -26,6 +26,7 @@ import {
   type CorrectionSubmitResult,
 } from "./InspectionSection";
 import { signatureSentence } from "../recepcao.logic";
+import { newActionId } from "../../../../lib/action-id";
 
 // Ω-VID PR-08 — aba "Checklist do Guincho" do dossiê. Componente PURO (presentational): recebe os runs já adaptados
 // + estados. O guincheiro PREENCHE no mobile; aqui é SÓ LEITURA (D-decisão do dono: "na web só visualização").
@@ -524,12 +525,6 @@ const LOCK_TITLE = "Atualize o dossiê antes de corrigir: a tela está com dados
 
 // ─────────────── Diálogo "Reabrir checklist para correção" ───────────────
 
-function newClientActionId(): string {
-  const cryptoApi = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
-  if (cryptoApi?.randomUUID) return cryptoApi.randomUUID();
-  return `reabrir-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
 /**
  * A chave da ação (`client_action_id`) nasce UMA vez por diálogo aberto: reenviar depois de um timeout, ou clicar duas
  * vezes, devolve a MESMA nova versão (idempotência durável do servidor, contrato da 10a) — nunca uma segunda.
@@ -552,7 +547,7 @@ export function ChecklistReopenDialog({
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [clientActionId] = useState(newClientActionId);
+  const [clientActionId] = useState(newActionId);
   const target = runs.find((run) => run.id === runId) ?? null;
 
   const submit = async () => {

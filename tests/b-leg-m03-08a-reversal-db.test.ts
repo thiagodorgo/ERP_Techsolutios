@@ -1314,8 +1314,11 @@ if (!connectionString) {
       if (kind === "reentrada") {
         assert.deepEqual(await reenter(), { status: 201 });
       } else {
-        const credential = await one(`INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash)
-          VALUES ($1::uuid, 'Órgão de teste', $2, 'scrypt$1024$8$1$c2FsdA$aGFzaA') RETURNING id`, w.tenantId, randomUUID());
+        // F13 (credential_unit_not_null): credencial só nasce com unidade; unidade sintética é dado de fixture.
+        const unit = await one(`INSERT INTO authority_units (tenant_id, kind, name)
+          VALUES ($1::uuid, 'ORGAO', 'Unidade de teste') RETURNING id`, w.tenantId);
+        const credential = await one(`INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash, authority_unit_id)
+          VALUES ($1::uuid, 'Órgão de teste', $2, 'scrypt$1024$8$1$c2FsdA$aGFzaA', $3::uuid) RETURNING id`, w.tenantId, randomUUID(), unit);
         await exec(`INSERT INTO release_authority_decisions (tenant_id, release_id, credential_id, decision, decided_at)
           SELECT tenant_id, id, $3::uuid, 'APPROVED', now() FROM impound_releases
           WHERE tenant_id = $1::uuid AND process_id = $2::uuid`, w.tenantId, processId, credential);
@@ -1377,7 +1380,7 @@ if (!connectionString) {
       for (const table of [
         "impound_settlement_reversals", "impound_manual_settlement_lines", "impound_manual_settlements", "fiscal_documents",
         "financial_title_changes", "financial_entries", "financial_cash_sessions", "financial_titles", "financial_period_closes", "release_requirement_checks",
-        "auction_lots", "auction_events", "release_authority_reversals", "release_authority_decisions", "authority_credentials", "impound_releases", "impound_late_entry_grants", "process_charges", "impound_outbox_events", "custody_events", "impound_reentries", "impound_processes", "attachments",
+        "auction_lots", "auction_events", "release_authority_reversals", "release_authority_decisions", "authority_credentials", "authority_units", "impound_releases", "impound_late_entry_grants", "process_charges", "impound_outbox_events", "custody_events", "impound_reentries", "impound_processes", "attachments",
         "yard_spots", "yard_areas", "yards", "branches", "financial_accounts", "tariffs", "price_tables", "jurisdiction_profiles", "service_catalog", "user_permission_grants", "user_role_assignments", "roles", "user_access_scopes", "users", "audit_logs",
       ]) {
         await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);

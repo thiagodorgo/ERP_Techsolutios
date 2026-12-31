@@ -44,6 +44,7 @@ if (!connectionString) {
       let actorId = randomUUID();
       let approved = true;
       let lifetimeVerified = false;
+      let financial: unknown = { overall: "blocked", blockers: ["pendente"] };
       const transitions = createPrismaCutoverTransitions(h.client, {
         async readApproval() {
           return approved ? { ...scope, actorId, t0, coverageApproved: true, openingApproved: true } : undefined;
@@ -51,6 +52,7 @@ if (!connectionString) {
         async readPreviousWork() {
           return lifetimeVerified ? { maximumLifetimeMs: 100, previousJobs: 0, previousDispatches: 0 } : {};
         },
+        async readFinancial() { return financial; },
       });
       const state = () => h.withTenantRls(h.client, tenantId, async (tx) => ({
         rows: await tx.legacyCutoverState.findMany({ where: { tenant_id: tenantId, is_current: true } }),
@@ -95,6 +97,9 @@ if (!connectionString) {
       await assert.rejects(transitions.open(scope), /cutover_drain_pending/);
       assert.deepEqual(await state(), frozen);
       await admission.complete(tenantId, admitted);
+      await assert.rejects(transitions.open(scope), /cutover_financial_blocked/);
+      assert.deepEqual(await state(), frozen);
+      financial = { overall: "ready", blockers: [] };
       assert.deepEqual(await transitions.open(scope), { mode: "OPEN", version: 3 });
       const opened = await state();
       assert.equal(opened.rows[0]?.phase, "AFTER_OPEN");

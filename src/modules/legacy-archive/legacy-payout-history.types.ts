@@ -19,6 +19,8 @@ export type LegacyPayoutPartRow = {
   readonly groupKey: string;
   /** Colunas do sistema antigo, como texto. */
   readonly payload: Readonly<Record<string, string | null>>;
+  /** Linha da carga M03: `cc_saldo` em centavos inteiros. Ausente ou falso: reais, como o antigo escrevia. */
+  readonly balanceInCents?: boolean;
 };
 
 export type LegacyPayoutFilter = { readonly processId?: string; readonly from?: string; readonly to?: string; readonly status?: string };

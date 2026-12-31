@@ -306,7 +306,12 @@ export function evaluateM09CutoverReadiness(input: M09CutoverReadinessInput): M0
   const run = rehearsals.consistent ? input.rehearsals.find(({ batchId }) => batchId === input.reconciliation?.batchId) : undefined;
   const reconciliationSha256 = checkReconciliation(input.reconciliation, run);
   if (!reconciliationSha256) blockers.push("reconciliation_invalid");
-  const samples = checkSamples(input.sampleChains, run?.batchId);
+  // Uma cadeia termina em um destino preservado: carga vazia não comprova amostra.
+  // Também não se pode atestar mais cadeias do que registros com destino no ensaio.
+  const preserved = run?.partitions.reduce((total, row) => total + row.preserved, 0) ?? 0;
+  const samples = Number.isSafeInteger(preserved) && input.sampleChains.length <= preserved
+    ? checkSamples(input.sampleChains, run?.batchId)
+    : [];
   if (samples.length === 0 || samples.length !== input.sampleChains.length) blockers.push("sample_chains_invalid");
   const end = input.endToEnd;
   const endToEndClosed = !!run && !!end && end.batchId === run.batchId &&

@@ -72,7 +72,11 @@ final webOnlyPendingProvider =
       for (final att in await checklists.loadAttachmentsPendingUpload()) {
         if (queuedAttachments.contains(att.localId)) continue;
         final run = await checklists.loadRun(att.runId);
-        if (run?.tenantId == tenantId) photos++;
+        if (run != null &&
+            run.tenantId == tenantId &&
+            countChecklistPhotoForUser(att, run, all, userId)) {
+          photos++;
+        }
       }
       // As fotos da entrada do pátio têm fila própria.
       final entryPhotos = ref.watch(yardEntryPhotoServiceProvider);

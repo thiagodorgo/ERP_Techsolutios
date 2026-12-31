@@ -3,7 +3,7 @@ import { resolveActorAccessScope, type UserAccessScopeReader } from "../core-saa
 import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
 import { maskName } from "../parties/party.dto.js";
 import { ExportJobStore } from "./report.export-jobs.js";
-import { buildProcessMovementsExport, buildRemovalsExport } from "./report.process.export.js";
+import { buildProcessMovementsExport, buildProcessSheetExport, buildRemovalsExport } from "./report.process.export.js";
 import { memoryProcessReportRepository, PrismaProcessReportRepository, type InMemoryProcessReportRepository, type ProcessReportRepository } from "./report.process.repository.js";
 import type {
   ExpressedExport,
@@ -13,6 +13,7 @@ import type {
   ProcessMovementQuery,
   ProcessMovementRow,
   ProcessReportBase,
+  ProcessSheetFacts,
   RemovalsDto,
   RemovalsFilters,
   RemovalsQuery,
@@ -76,6 +77,8 @@ export class ProcessReportService {
   }
 
   async exportReport(actor: ReportActor, filters: ProcessMovementFilters | RemovalsFilters, format: ReportExportFormat, kind: ProcessExportKind): Promise<ExpressedExport> {
+    // A planilha de Processos traz lacre, chassi e fotos: vale a mesma leitura que a lista de Processos cobra.
+    if (isProcessSheet(filters, kind) && !actor.permissions.includes("impound:read")) throw forbidden("process_sheet_forbidden");
     const scope = await this.scope(actor);
     const count = kind === "process_movements"
       ? (await this.repository.listMovements(this.movementQuery(actor, filters as ProcessMovementFilters, { limit: 1, offset: 0 }, scope))).total
@@ -108,18 +111,23 @@ export class ProcessReportService {
   private async generate(actor: ReportActor, filters: ProcessMovementFilters | RemovalsFilters, format: ReportExportFormat, kind: ProcessExportKind, total: number): Promise<ReportExportFile> {
     const personal = actor.permissions.includes("parties:read_personal");
     const rows: ProcessMovementRow[] | RemovalRow[] = [];
+    const sheet = isProcessSheet(filters, kind);
+    const facts = new Map<string, ProcessSheetFacts>();
     const scope = await this.scope(actor);
     for (let offset = 0; offset < total; offset += EXPORT_PAGE_SIZE) {
       const limit = Math.min(EXPORT_PAGE_SIZE, total - offset);
       if (kind === "process_movements") {
         const page = await this.repository.listMovements(this.movementQuery(actor, filters as ProcessMovementFilters, { limit, offset }, scope));
         (rows as ProcessMovementRow[]).push(...page.items);
+        if (sheet) for (const [id, fact] of await this.repository.listProcessSheetFacts(actor.tenantId, page.items.map((row) => row.id))) facts.set(id, fact);
       } else {
         const page = await this.repository.listRemovals(this.removalsQuery(actor, filters as RemovalsFilters, { limit, offset }, scope));
         (rows as RemovalRow[]).push(...page.items);
       }
     }
-    const file = kind === "process_movements"
+    const file = sheet
+      ? buildProcessSheetExport(format, rows as ProcessMovementRow[], facts, actor.permissions.includes("fiscal_documents:read"))
+      : kind === "process_movements"
       ? buildProcessMovementsExport(format, rows as ProcessMovementRow[], personal)
       : buildRemovalsExport(format, rows as RemovalRow[], personal);
     await this.repository.recordExport(actor.tenantId, actor.userId, this.exportMetadata(filters, format, kind, file.rowCount));
@@ -129,6 +137,7 @@ export class ProcessReportService {
   private exportMetadata(filters: ProcessMovementFilters | RemovalsFilters, format: ReportExportFormat, kind: ProcessExportKind, rowCount: number) {
     return {
       report: kind,
+      ...(isProcessSheet(filters, kind) ? { layout: "processes" } : {}),
       group: kind === "process_movements" ? (filters as ProcessMovementFilters).group ?? null : null,
       date_type: filters.dateType,
       from: filters.from?.toISOString() ?? null,
@@ -248,6 +257,10 @@ export class ProcessReportService {
     }
     return resolveActorAccessScope(this.accessScopes, actor);
   }
+}
+
+function isProcessSheet(filters: ProcessMovementFilters | RemovalsFilters, kind: ProcessExportKind): boolean {
+  return kind === "process_movements" && (filters as ProcessMovementFilters).layout === "processes";
 }
 
 function forbidden(reason: string): never {

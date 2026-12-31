@@ -6,6 +6,10 @@ import {
   ImpoundPaymentLedgerError,
   type CreateLedgerInput,
 } from "../src/modules/impound-payments/impound-payment-ledger.service.js";
+import {
+  assertGrossUpIdentity,
+  calculateStripeGrossUp,
+} from "../src/modules/subscription-billing/providers/provider-tariff.service.js";
 
 const businessAt = new Date("2030-01-02T00:00:00.000Z");
 
@@ -78,3 +82,36 @@ for (const [due, rate, tariffRate, fixedFee, margin, gross, fee] of [
     assert.equal(snapshot.providerFeeCents, fee);
   });
 }
+
+test("CA-01 bruto é o menor que cobre a base e a tarifa, e a diferença é a tarifa", () => {
+  let seed = 20_270_110;
+  const next = (limit: number) => {
+    seed = (seed * 48_271) % 2_147_483_647;
+    return seed % limit;
+  };
+  const extremes = [
+    [0, 0, 0], [0, 39, 3_990_000], [1, 0, 99_999_999], [1, 0, 1], [99_999_999, 0, 99_000_000],
+  ] as const;
+  const cases = [...extremes, ...Array.from({ length: 5_000 }, () => [next(50_000_000), next(500), next(100_000_000)] as const)];
+  for (const [due, fixed, rate] of cases) {
+    const { baseCents, providerFeeCents, amountCents } = calculateStripeGrossUp({
+      serviceDueCents: due, platformMarginCents: 0, fixedFeeCents: fixed, percentageRateMicros: rate,
+    });
+    const fee = (gross: bigint) => BigInt(fixed) + (gross * BigInt(rate) + 99_999_999n) / 100_000_000n;
+    const label = [due, fixed, rate].join("/");
+    assert.equal(baseCents, due, label);
+    assert.equal(amountCents - baseCents, providerFeeCents, label);
+    assert.equal(BigInt(providerFeeCents), fee(BigInt(amountCents)), label);
+    if (amountCents > 0) {
+      const less = BigInt(amountCents) - 1n;
+      assert.ok(less - fee(less) < BigInt(due), label + ": um centavo a menos também cobriria");
+    }
+  }
+});
+
+test("CA-01 identidade quebrada é erro 500", () => {
+  assert.doesNotThrow(() => assertGrossUpIdentity(10_250n, 100n, 10_350n));
+  for (const amount of [10_349n, 10_351n]) {
+    assert.throws(() => assertGrossUpIdentity(10_250n, 100n, amount), { statusCode: 500, reason: "gross_up_identity_broken" });
+  }
+});

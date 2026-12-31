@@ -171,7 +171,7 @@ export function useReportFileActions(report: ProcessReportKind, filters: Process
     setExportState((held) => held.busy ? { busy: false, error: "Os filtros mudaram enquanto o arquivo era preparado. Exporte de novo." } : held);
     setPrintState((held) => held.busy ? { busy: false, error: "Os filtros mudaram enquanto a impressão era preparada. Imprima de novo." } : held);
   }, [cut]);
-  const runExport = useCallback(async (format: "csv" | "xlsx") => {
+  const runExport = useCallback(async (format: "csv" | "xlsx", layout?: "processes") => {
     if (exporting.current) return;
     if (!mayOutput.current) { setExportState({ busy: false, error: NOT_ALLOWED }); return; }
     exporting.current = true;
@@ -179,7 +179,7 @@ export function useReportFileActions(report: ProcessReportKind, filters: Process
     const discarded = () => mine !== order.current || currentCut.current !== cut;
     setExportState({ busy: true, error: null });
     try {
-      const file = await downloadExport(report, filters, format);
+      const file = await downloadExport(report, filters, format, undefined, layout);
       if (discarded()) return;
       if (!mayOutput.current) { setExportState({ busy: false, error: NOT_ALLOWED }); return; }
       saveReportFile(file);

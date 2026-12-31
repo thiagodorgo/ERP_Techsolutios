@@ -25,12 +25,30 @@ function inspect() {
   return files.flatMap((file) => scan(file, readFileSync(file, "utf8")));
 }
 
+const fixture = readFileSync("tests/fixtures/legacy-cutover-boundaries.json", "utf8");
+const { candidates: reasons, publicWrites }: { candidates: Record<string, string>; publicWrites: string[][] } = JSON.parse(fixture);
+
 test("T-X7-MAPA rejeita a inclusão de rota, job ou envio sem classificação", () => {
-  const { candidates: expected } = JSON.parse(readFileSync("tests/fixtures/legacy-cutover-boundaries.json", "utf8"));
-  const actual = inspect();
-  const changes = actual.filter((entry, index) => entry !== expected[index]);
-  assert.ok(!changes.length && actual.length === expected.length,
-    "Revisar fronteiras: " + changes.slice(0, 3).join("; "));
+  const actual = new Set(inspect());
+  const missing = [...actual].filter((entry) => !Object.hasOwn(reasons, entry));
+  const stale = Object.keys(reasons).filter((entry) => !actual.has(entry));
+  assert.deepEqual({ missing: missing.slice(0, 3), stale: stale.slice(0, 3) }, { missing: [], stale: [] }, "Revisar fronteiras");
+});
+
+test("T-X7-MAPA tem uma linha por fronteira, com motivo e sem repetição", () => {
+  // JSON.parse esconde a chave repetida; por isso a repetição é procurada no texto do arquivo.
+  const written = fixture.slice(fixture.indexOf('"candidates"')).split(/\r?\n/)
+    .flatMap((line) => /^ {4}("(?:[^"\\]|\\.)*"): "/.exec(line)?.slice(1) ?? []).map((key) => JSON.parse(key) as string);
+  assert.deepEqual(written.filter((entry, index) => written.indexOf(entry) !== index), [], "Fronteira repetida");
+  assert.equal(written.length, Object.keys(reasons).length, "Cada fronteira ocupa uma linha");
+  assert.deepEqual(Object.entries(reasons).filter(([, reason]) => reason.trim().length < 40).map(([entry]) => entry), [], "Fronteira sem motivo");
+});
+
+test("T-X7-MAPA não atribui a trava central a quem não passa por ela", () => {
+  const outside = /^src\/(portal-app|integrations\/traccar\/|routes\/health|modules\/auth\/routes\/|modules\/(owner-portal|authority)\/[\w-]*(portal|mobile)\.routes|modules\/auction\/(auction-lot-public|auctioneer-portal-public)\.routes)/;
+  assert.deepEqual(Object.entries(reasons)
+    .filter(([entry, reason]) => outside.test(entry) && /atrás da trava central|passa por createCutoverHttpGuard/.test(reason))
+    .map(([entry]) => entry), []);
 });
 
 test("T-X7-MAPA exige a trava antes do primeiro efeito das bordas ligadas", () => {
@@ -39,7 +57,7 @@ test("T-X7-MAPA exige a trava antes do primeiro efeito das bordas ligadas", () =
     ["src/infra/jobs/job.worker.ts", 'beginCutoverWork(candidate.tenantId, "job"', "await handler(job.payload, job)"],
     ["src/modules/fiscal/nfse-dispatch.jobs.ts", 'runCutoverWork(tenantId, "dispatch"', "dependencies.repository.leaseNextPending("],
     ["src/modules/legacy-import/legacy-import-prisma.repository.ts", "await this.guardLoad?.(tx, tenantId, batchId);", "const lease = await acquireLeaseOnTx(tx, tenantId, batchId)"],
-    ...JSON.parse(readFileSync("tests/fixtures/legacy-cutover-boundaries.json", "utf8")).publicWrites,
+    ...publicWrites,
   ];
   for (const [file, guard, effect] of order) {
     const source = readFileSync(file!, "utf8");

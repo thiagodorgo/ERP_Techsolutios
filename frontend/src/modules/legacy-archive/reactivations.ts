@@ -125,7 +125,7 @@ const EXTRA_LABELS: Readonly<Record<string, string>> = {
   "teams:read": "Ver equipes", "teams:create": "Cadastrar equipes", "teams:update": "Alterar equipes",
   "vehicles:read": "Ver veículos", "vehicles:create": "Cadastrar veículos", "vehicles:update": "Alterar veículos",
   "tariffs:create": "Cadastrar tarifas", "tariffs:update": "Alterar tarifas",
-  "auction:manage": "Cuidar do leilão", "auction:record_result": "Registrar resultado do leilão", "auction:pickup": "Entregar arrematado",
+  "auction:manage": "Cuidar do leilão", "auction:record_result": "Registrar resultado do leilão", "auction:record_return": "Lançar e conferir o retorno do leilão", "auction:pickup": "Entregar arrematado",
   "auction:appraise": "Avaliar para leilão", "auction:reclaim": "Tratar reclamação de leilão", "auction:send_lot": "Enviar lote ao leilão",
   "auction:integration_manage": "Cuidar da integração de leilão",
   "charging:entry_items": "Lançar itens de entrada", "charging:cash_out": "Retirar do caixa", "charging:create": "Criar cobranças",

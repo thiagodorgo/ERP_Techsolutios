@@ -1,10 +1,15 @@
 import { env } from "../../config/env.js";
 import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import type { ICoreSaasService } from "../core-saas/services/core-saas-service.interface.js";
+import { launchFleetCostScheduleInUnit, removeFleetCostScheduleInUnit } from "../fleet-finance/fleet-cost-link.js";
+import type { FleetCost } from "../fleet-finance/fleet-cost.types.js";
 import { isFleetPayableReviewPending, requireFleetPayableReview } from "../fleet-finance/fleet-payable-review.js";
+import { buildInstallmentPreview, centavosToAmount, installmentLabel } from "../financial-titles/financial-title.installments.js";
+import { FinancialTitleError, type FinancialTitle } from "../financial-titles/financial-title.types.js";
 import type { FinancialUowContext } from "../financial-uow/financial-uow.js";
 import { createDefaultScheduledNotificationService } from "../notifications/scheduled-notification.service.js";
 import { createDefaultVehicleService } from "../vehicles/vehicle.service.js";
+import { insurancePremiumCentavos, parseInsuranceScheduleInput } from "./insurance-installment-amounts.js";
 import {
   InMemoryInsurancePolicyRepository,
   type InsurancePolicyRepository,
@@ -53,6 +58,41 @@ function isProvidedValue(value: unknown): boolean {
   return value !== undefined && value !== null && value !== "";
 }
 
+/** Financeiro desligado: sem módulo não há contas da Frota; o cadastro segue o caminho simples. */
+function isModuleNotEnabled(error: unknown): boolean {
+  return (
+    (error instanceof InsurancePolicyError || error instanceof FinancialTitleError) &&
+    error.statusCode === 403 &&
+    error.reason === "module_not_enabled"
+  );
+}
+
+function policyNotFound(): InsurancePolicyError {
+  return new InsurancePolicyError(404, "INSURANCE_NOT_FOUND", "not_found", "Insurance policy was not found.");
+}
+
+/**
+ * O custo da apólice para a agenda (FleetCost): fato gerador = início da vigência; sem Financeiro aberto
+ * naquele mês, a contabilização cai no mês aberto (postLateAt = agora) — o MESMO mecanismo do título único.
+ * partyName = seguradora (a apólice não referencia fornecedor cadastrado); sem pátio (a conta é da
+ * organização inteira, como o resto do seguro).
+ */
+function toFleetCost(policy: InsurancePolicy): FleetCost {
+  return {
+    sourceType: "insurance_policy",
+    sourceId: policy.id,
+    active: policy.status === "vigente" && policy.isActive,
+    eligible: true,
+    legacy: false,
+    amount: policy.valor,
+    partyName: policy.seguradora,
+    incurredAt: policy.vigenciaInicio,
+    postLateAt: new Date(),
+    dueDate: policy.vigenciaInicio,
+    description: `Seguro da frota — apólice ${policy.numeroApolice}`,
+  };
+}
+
 const MILLIS_PER_DAY = 24 * 60 * 60 * 1000;
 
 /**
@@ -84,6 +124,15 @@ export type InsurancePolicyReferenceResolvers = {
     actor: InsuranceActorContext,
     work: (policies: InsurancePolicyRepository, finance: FinancialUowContext) => Promise<T>,
   ) => Promise<T>;
+  /**
+   * B-FROTA-INTERLIGADA F4-SEGURO — unidade financeira SEM a trava de alcance da conferência (a agenda é
+   * ato da apólice, não da revisão em lote): apólice e contas na MESMA transação. Sem o módulo Financeiro
+   * lança module_not_enabled (403) e o chamador decide o caminho simples.
+   */
+  readonly financeUnit?: <T>(
+    actor: InsuranceActorContext,
+    work: (policies: InsurancePolicyRepository, finance: FinancialUowContext) => Promise<T>,
+  ) => Promise<T>;
 };
 
 export class InsurancePolicyService {
@@ -111,6 +160,102 @@ export class InsurancePolicyService {
       }
       const nextOffset = page.offset + page.items.length;
       return { items: [], needsInstallmentSchedule, nextOffset: nextOffset < page.total ? nextOffset : null };
+    });
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // B-FROTA-INTERLIGADA F4-SEGURO (D-DONO-3012-SEGURO-PARCELAS) — AGENDA DE PARCELAS DO SEGURO.
+  // A pessoa digita a 1ª data e a quantidade; o sistema SUGERE datas e valores (preview — nada grava);
+  // ela CORRIGE antes de gravar (grade informada, soma exata ao centavo do prêmio); UMA conta a pagar
+  // por parcela, UMA VEZ SÓ (índice por parcela + pré-checa na transação); parcela paga não muda;
+  // cancelar o seguro cancela só as não pagas; mês fechado recusa sem gravar nada.
+  // ---------------------------------------------------------------------------------------------
+
+  /** Prévia da agenda (a tela não faz conta de dinheiro): datas e valores sugeridos, nada gravado. */
+  async previewPayableSchedule(actor: InsuranceActorContext, insurancePolicyId: string, query: RawRecord) {
+    const policy = await this.getEntity(actor, insurancePolicyId);
+    const premiumCents = insurancePremiumCentavos(policy.valor);
+    const grades = parseInsuranceScheduleInput(premiumCents, {
+      first_due_date: query.first_due_date ?? query.firstDueDate,
+      installment_count: query.installment_count ?? query.installmentCount,
+      interval_months: query.interval_months ?? query.intervalMonths,
+    });
+    return buildInstallmentPreview(premiumCents, grades);
+  }
+
+  /** Lança a agenda: um título por parcela, uma vez só, tudo na mesma transação (conferência: organização inteira). */
+  async launchPayableSchedule(actor: InsuranceActorContext, insurancePolicyId: string, body: RawRecord) {
+    const run = this.references.payableReviewUnit;
+    if (!run) throw new InsurancePolicyError(403, "INSURANCE_FORBIDDEN", "module_not_enabled", "Financeiro não habilitado.");
+    const policyId = parseRequiredUuid(insurancePolicyId, "insurancePolicyId");
+    return run(actor, async (policies, finance) => {
+      const policy = await policies.findById(actor.tenantId, policyId);
+      if (!policy) throw policyNotFound();
+      if (policy.status !== "vigente" || !policy.isActive) {
+        throw new InsurancePolicyError(422, "INSURANCE_INVALID", "policy_not_scheduleable", "Só apólice vigente e ativa lança parcelas a pagar.");
+      }
+      const premiumCents = insurancePremiumCentavos(policy.valor);
+      const grades = parseInsuranceScheduleInput(premiumCents, Array.isArray(body.installments) ? body.installments : body);
+      const titles = await launchFleetCostScheduleInUnit(
+        finance,
+        { tenantId: actor.tenantId, userId: actor.userId },
+        toFleetCost(policy),
+        grades,
+      );
+      return { premiumCents, grades, titles };
+    });
+  }
+
+  /** Relê a agenda ativa: parcelas em ordem com valor, vencimento e estado — o servidor calcula. */
+  async listPayableSchedule(actor: InsuranceActorContext, insurancePolicyId: string) {
+    const run = this.references.payableReviewUnit;
+    if (!run) throw new InsurancePolicyError(403, "INSURANCE_FORBIDDEN", "module_not_enabled", "Financeiro não habilitado.");
+    const policyId = parseRequiredUuid(insurancePolicyId, "insurancePolicyId");
+    return run(actor, async (policies, finance) => {
+      const policy = await policies.findById(actor.tenantId, policyId);
+      if (!policy) throw policyNotFound();
+      const page = await finance.titles.list({
+        tenantId: actor.tenantId, sourceTypes: ["insurance_policy"], sourceId: policyId,
+        direction: "payable", includeDeleted: false, limit: 100, offset: 0,
+      });
+      const titles = [...page.items].sort(
+        (left, right) => (left.sourceInstallment ?? 0) - (right.sourceInstallment ?? 0) || (left.id < right.id ? -1 : 1),
+      );
+      return {
+        totalAmountCents: titles.reduce((sum, title) => sum + Math.round(title.amount * 100), 0),
+        installments: titles.map((title) => ({
+          titleId: title.id,
+          number: title.sourceInstallment ?? null,
+          label: title.sourceInstallment ? installmentLabel(title.sourceInstallment, titles.length) : null,
+          dueDate: title.dueDate.toISOString(),
+          amount: title.amount,
+          paidAmount: title.paidAmount,
+          status: title.status,
+          competencia: title.competencia,
+        })),
+      };
+    });
+  }
+
+  /** Porta RETIRAR: todas as parcelas não pagas, ou nenhuma; só pagas → 409 (não há o que retirar). */
+  async removePayableSchedule(actor: InsuranceActorContext, insurancePolicyId: string): Promise<{ removed: FinancialTitle[]; kept: FinancialTitle[] }> {
+    const run = this.references.payableReviewUnit;
+    if (!run) throw new InsurancePolicyError(403, "INSURANCE_FORBIDDEN", "module_not_enabled", "Financeiro não habilitado.");
+    const policyId = parseRequiredUuid(insurancePolicyId, "insurancePolicyId");
+    return run(actor, async (policies, finance) => {
+      const policy = await policies.findById(actor.tenantId, policyId);
+      if (!policy) throw policyNotFound();
+      return removeFleetCostScheduleInUnit(
+        finance,
+        { tenantId: actor.tenantId, userId: actor.userId },
+        "insurance_policy",
+        policyId,
+        { requireRemoval: true },
+      );
+    }).catch((error: unknown) => {
+      // Fora do alcance de quem pede (conferido sob trava, como no lançamento): igual a inexistente.
+      if (error instanceof FinancialTitleError && error.reason === "area_needs_whole_company") throw policyNotFound();
+      throw error;
     });
   }
 
@@ -254,7 +399,40 @@ export class InsurancePolicyService {
       isActive: readOptionalBoolean(body.is_active ?? body.isActive),
       updatedBy: actor.userId,
     };
-    const updated = await this.repository.update(input);
+    // B-FROTA-INTERLIGADA F4-SEGURO (D-DONO-3012-SEGURO-PARCELAS) — cancelar/desativar o seguro cancela
+    // SÓ as parcelas não pagas (parcela paga não muda); mudar o valor com parcelas não pagas ativas é
+    // recusado (a agenda deixaria de somar o prêmio) — tudo na MESMA transação: mês fechado ou conflito
+    // recusa sem gravar nada. Sem o módulo Financeiro não há contas: o cadastro segue o caminho simples.
+    const cancelsSchedule = nextStatus === "cancelada" || input.isActive === false;
+    const changesValor = input.valor !== undefined && input.valor !== current.valor;
+    let updated: InsurancePolicy | undefined;
+    const unit = cancelsSchedule || changesValor ? this.references.financeUnit : undefined;
+    if (unit) {
+      try {
+        updated = await unit(actor, async (policies, finance) => {
+          if (changesValor) {
+            const page = await finance.titles.list({
+              tenantId: actor.tenantId, sourceTypes: ["insurance_policy"], sourceId: current.id,
+              direction: "payable", includeDeleted: false, limit: 100, offset: 0,
+            });
+            if (page.items.some((title) => title.paidAmount <= 0 && title.abatementAmount <= 0)) {
+              throw new InsurancePolicyError(409, "INSURANCE_CONFLICT", "fleet_cost_linked", "Retire as parcelas a pagar antes de mudar o valor da apólice.");
+            }
+          }
+          const next = await policies.update(input);
+          if (!next) throw policyNotFound();
+          if (cancelsSchedule) {
+            await removeFleetCostScheduleInUnit(
+              finance, { tenantId: actor.tenantId, userId: actor.userId }, "insurance_policy", next.id, { requireRemoval: false },
+            );
+          }
+          return next;
+        });
+      } catch (error) {
+        if (!isModuleNotEnabled(error)) throw error;
+      }
+    }
+    updated ??= await this.repository.update(input);
 
     if (!updated) {
       throw new InsurancePolicyError(404, "INSURANCE_NOT_FOUND", "not_found", "Insurance policy was not found.");
@@ -344,6 +522,17 @@ export function createMemoryInsurancePolicyService(coreService: ICoreSaasService
         memoryRepository, requireFleetPayableReview(finance, await finance.lockActorYardScope(actor.userId)),
       ));
     },
+    // F4-SEGURO — unidade sem a trava de alcance da conferência: a agenda é ato da apólice.
+    financeUnit: async (actor, work) => {
+      const { normalizeModuleKeys } = await import("../platform/platform-modules.service.js");
+      const tenant = await coreService.getTenantForActor(actor.tenantId, actor.tenantId);
+      if (!normalizeModuleKeys(tenant.modules).includes("finance")) {
+        throw new InsurancePolicyError(403, "INSURANCE_FORBIDDEN", "module_not_enabled", "Financeiro não habilitado.");
+      }
+      const { createDefaultFinancialUnitOfWork } = await import("../financial-uow/index.js");
+      const unit = await createDefaultFinancialUnitOfWork();
+      return unit.run(actor.tenantId, async (finance) => work(memoryRepository, finance));
+    },
   });
 }
 
@@ -396,6 +585,12 @@ async function createPrismaInsurancePolicyService(): Promise<InsurancePolicyServ
     payableReviewUnit: (actor, work) => withTenantRls(prisma, actor.tenantId, async (tx) => {
       const { finance, scope } = await readFleetCostFinanceInTx(tx, prisma, actor);
       return work(new PrismaInsurancePolicyRepository(tx), requireFleetPayableReview(finance, scope));
+    }),
+    // F4-SEGURO — unidade sem a trava de alcance da conferência: apólice e contas na MESMA transação.
+    financeUnit: (actor, work) => withTenantRls(prisma, actor.tenantId, async (tx) => {
+      const { finance } = await readFleetCostFinanceInTx(tx, prisma, actor);
+      if (!finance) throw new FinancialTitleError(403, "FINANCIAL_TITLE_FORBIDDEN", "module_not_enabled", "Financeiro não habilitado.");
+      return work(new PrismaInsurancePolicyRepository(tx), finance);
     }),
   });
 }

@@ -153,6 +153,8 @@ test("modal (edição INTERNO): sem seletor de Fornecedor — some quando o post
   // O seletor de fornecedor não aparece no modo interno.
   assert.doesNotMatch(html, /Fornecedor \*/);
   // O próprio seletor já diz que é o posto da casa; a nota repetida saiu.
+  assert.doesNotMatch(html, /Fornecedor \*/);
+  // O próprio seletor já diz que é o posto da casa; a nota repetida saiu.
   assert.match(html, /Interno \(posto próprio\)/);
 });
 
@@ -160,6 +162,7 @@ test("modal (edição EXTERNO): seletor de Fornecedor presente e obrigatório", 
   const html = await renderModal(makeLog({ id: "fl-ext", vehicleId: "veh-1", stationType: "external", supplierId: "sup-1", supplierName: "Posto Central" }));
 
   assert.match(html, /Fornecedor \*/);
+  assert.match(html, /<option value="">Selecione…<\/option>/);
   assert.match(html, /<option value="">Selecione…<\/option>/);
   // O fornecedor já vinculado aparece como opção (label §2.8), mesmo fora da janela de ativos.
   assert.match(html, /Posto Central/);

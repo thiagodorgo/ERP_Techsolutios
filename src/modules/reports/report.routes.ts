@@ -1,12 +1,12 @@
-import { Router, type Request, type Response } from "express";
+import { Router, type Request, type RequestHandler, type Response } from "express";
 
 import { createCoreSaasService } from "../core-saas/core-saas-runtime.js";
 import { checkEnabledModule } from "../navigation/module-gate.middleware.js";
 import { createPersistentRbacContextMiddleware, type PersistentAuthorizationResolver } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
-import { requireAnyPermission, requirePermission, requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
+import { requireAnyPermission, requireGrantedScreen, requirePermission, requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import type { Permission } from "../core-saas/permissions/catalog.js";
-import { handleAsyncRoute } from "../core-saas/routes/http.js";
+import { handleAsyncRoute, sendRouteError } from "../core-saas/routes/http.js";
 import { buildNoticeEdictPdf, loadActorNoticeEdictPreview, parseNoticeEdictConferenceMark } from "../impound/impound.notification-edict.service.js";
 import { parseNotificationEdictMonth } from "../impound/impound.notification-edict.validators.js";
 import { NotificationEdictController, type NotificationEdictServiceResolver } from "./notification-edict.controller.js";
@@ -15,16 +15,21 @@ import { ReportController, type ReportServiceResolver } from "./report.controlle
 import { ReleaseQueueReport } from "./report.release-queue.js";
 import { parseJobId } from "./report.validators.js";
 import { ReportError, type ReportExportFile } from "./report.types.js";
+import { assertBillingReportRole } from "./billing/billing.role-guard.js";
 import { BillingReportController, type BillingReportServiceResolver } from "./billing/billing.controller.js";
 import { MonthlyAuthorityController } from "./monthly-authority.controller.js";
 import { monthlyResponseHeaders, sendMonthlyExport } from "./monthly-authority.routes.js";
 import type { MonthlyAuthorityServiceResolver } from "./monthly-authority.service.js";
+import { rejectPlatformIdentities } from "../payouts/payout-platform-identity.js";
+import { PaymentReceiptReportController } from "./payment-receipts.controller.js";
+import type { PaymentReceiptServiceResolver } from "./payment-receipts.service.js";
 
 export const REPORT_PERMISSIONS = { read: "reports:read", money: "reports:money:read", export: "reports:export" } as const satisfies Record<string, Permission>;
 
 type ReportRouterOptions = {
   readonly resolveAuthorization?: PersistentAuthorizationResolver;
   readonly resolveCoreSaasService?: typeof createCoreSaasService;
+  readonly resolvePaymentReceiptService?: PaymentReceiptServiceResolver;
 };
 
 export function createReportRouter(
@@ -36,6 +41,7 @@ export function createReportRouter(
   {
     resolveAuthorization,
     resolveCoreSaasService = createCoreSaasService,
+    resolvePaymentReceiptService,
   }: ReportRouterOptions = {},
 ): Router {
   const router = Router();
@@ -45,6 +51,7 @@ export function createReportRouter(
   const edictController = new NotificationEdictController(resolveEdictService);
   const billingController = new BillingReportController(resolveBillingService);
   const monthlyController = new MonthlyAuthorityController(resolveMonthlyService);
+  const paymentReceipts = new PaymentReceiptReportController(resolvePaymentReceiptService);
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware({ resolveAuthorization }));
   router.get("/reports/monthly-authority-information", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), handleAsyncRoute(async (request, response) => {
@@ -59,15 +66,32 @@ export function createReportRouter(
     monthlyResponseHeaders(response);
     sendMonthlyExport(response, await monthlyController.getExport(request));
   }));
-  // D-DONO-2712-FATURAMENTO-QUEM-VE: o serviço aplica a regra de papéis a todo o Faturamento.
-  router.get("/reports/billing", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), handleAsyncRoute(async (request, response) => {
+  const grantedBillingScreen = requireGrantedScreen("screen:reports.billing");
+  const billingScreen: RequestHandler = (request, response, next) => {
+    try {
+      assertBillingReportRole(requireTenantContext(request).roles);
+    } catch (error) {
+      sendRouteError(response, error);
+      return;
+    }
+    return grantedBillingScreen(request, response, next);
+  };
+  router.get("/reports/billing", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), billingScreen, handleAsyncRoute(async (request, response) => {
     response.setHeader("Cache-Control", "private, no-store");
     sendJson(response, await billingController.list(request));
   }));
-  router.get("/reports/billing/export", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => {
+  router.get("/reports/billing/export", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), requirePermission(REPORT_PERMISSIONS.export), billingScreen, handleAsyncRoute(async (request, response) => {
     sendExport(response, await billingController.export(request));
   }));
-  router.get("/reports/billing/exports/:exportJobId", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await billingController.getExport(request))));
+  router.get("/reports/billing/exports/:exportJobId", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), requirePermission(REPORT_PERMISSIONS.export), billingScreen, handleAsyncRoute(async (request, response) => sendExport(response, await billingController.getExport(request))));
+  // B-LEG-M13-05c — recebimentos e repasses por destinatário: leitura pura do livro de repasses, no alcance do ator. Como
+  // nos repasses (payouts), a conta da plataforma não entra: a chave da tela nasce bloqueada para ela.
+  router.get("/reports/payment-receipts", rejectPlatformIdentities, requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), handleAsyncRoute(async (request, response) => {
+    response.setHeader("Cache-Control", "private, no-store");
+    sendJson(response, await paymentReceipts.list(request));
+  }));
+  router.get("/reports/payment-receipts/export", rejectPlatformIdentities, requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await paymentReceipts.export(request))));
+  router.get("/reports/payment-receipts/exports/:exportJobId", rejectPlatformIdentities, requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await paymentReceipts.getExport(request))));
   // B-LEG-M10-05 (05f) — quem lê as remoções pela chave do sistema antigo recebe só os filtros delas (o serviço recorta).
   router.get(
     "/reports/scopes",

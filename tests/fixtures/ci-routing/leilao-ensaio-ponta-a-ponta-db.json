@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leilao-ensaio-ponta-a-ponta-db.test.ts",
+  "destination": "postgres",
+  "reason": "Envio, passagem ao leiloeiro, portal, retorno, correção e dinheiro final são encadeados no PostgreSQL, com correio falso."
+}

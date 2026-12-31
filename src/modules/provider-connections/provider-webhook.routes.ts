@@ -29,7 +29,10 @@ async function loadRepository(): Promise<Repository | undefined> {
   const { env } = await import("../../config/env.js");
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") return undefined;
   const { prisma } = await import("../../database/prisma.js");
-  return createProviderWebhookRepository(prisma);
+  // 06f — o carregador injeta o CONSUMIDOR FINANCEIRO: o recibo global do evento aceito nasce dentro
+  // da transação do envelope e a reconciliação (reconsulta → baixa única → distribuição) segue na fila.
+  const { createProviderWebhookFinancialConsumer } = await import("./provider-webhook.financial.js");
+  return createProviderWebhookRepository(prisma, undefined, createProviderWebhookFinancialConsumer());
 }
 
 export function createProviderWebhookRouter(repository = loadRepository) {

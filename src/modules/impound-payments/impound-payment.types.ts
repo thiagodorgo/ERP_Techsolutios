@@ -175,6 +175,7 @@ export type ImpoundPaymentIntent = {
   readonly publicPrincipalId?: string;
   readonly updatedBy?: string;
   readonly clientActionId?: string;
+  readonly requestDigest?: string;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 };
@@ -250,6 +251,7 @@ export type NewIntentInput = {
   readonly providerSource?: PaymentProviderSource;
   readonly account: IntentAccount;
   readonly expiresAt: Date;
+  readonly requestDigest?: string;
   readonly occurredAt: Date;
 } & (
   | { readonly actorId?: string; readonly publicPrincipalId?: never; readonly clientActionId?: string }
@@ -261,7 +263,12 @@ export type SettleableDue = {
   readonly dueCents: number;
   readonly overAccruedUnreconciled: boolean;
   readonly currency: string;
+  // Só na simulação: o instante cotado, para ler as taxas vigentes naquele dia.
+  readonly projectedAt?: Date;
 };
+
+// B-LEG-M03-07 A-02 — cotação de outro dia: a data pedida e o relógio de quem pede.
+export type DueProjection = { readonly asOf: string; readonly now: Date };
 
 // §5.2 (c) — o estado do processo e do dossiê de liberação, lido SOB a trava do processo.
 export type ProcessReleaseState = {

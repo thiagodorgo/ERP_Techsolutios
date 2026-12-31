@@ -1,3 +1,4 @@
+import { runCutoverWork, type CutoverAdmission } from "../legacy-import/cutover-work.js";
 import type { CTeIssuerPort, CTeIssueOutcome } from "./cte-issuer.port.js";
 
 export const CTE_DISPATCH_LEASE_MS = 30_000;
@@ -22,11 +23,27 @@ type CteDispatchDependencies = {
   readonly repository: CteDispatchRepository;
   readonly issuer: CTeIssuerPort;
   readonly channelOpen: () => boolean;
+  readonly admission?: CutoverAdmission;
 };
 
 type DispatchResult = "closed" | "idle" | "accepted" | "rejected" | "unknown" | "already_resolved";
 
-export async function dispatchNextPendingCte(
+/** Resultado desconhecido mantém o recibo da virada: o dreno espera a conferência do envio. */
+const known = (result: DispatchResult) => result !== "unknown" && result !== "already_resolved";
+
+export function dispatchNextPendingCte(
+  tenantId: string, dependencies: CteDispatchDependencies, now?: Date,
+): Promise<DispatchResult> {
+  return runCutoverWork(tenantId, "dispatch", () => dispatchPendingAdmitted(tenantId, dependencies, now), known, dependencies.admission);
+}
+
+export function resolveStalledCteDispatch(
+  tenantId: string, dependencies: CteDispatchDependencies, now?: Date,
+): Promise<DispatchResult> {
+  return runCutoverWork(tenantId, "dispatch", () => resolveStalledAdmitted(tenantId, dependencies, now), known, dependencies.admission);
+}
+
+async function dispatchPendingAdmitted(
   tenantId: string,
   dependencies: CteDispatchDependencies,
   now = new Date(),
@@ -36,7 +53,7 @@ export async function dispatchNextPendingCte(
   return claim ? send(claim, dispatchKey(claim), dependencies) : "idle";
 }
 
-export async function resolveStalledCteDispatch(
+async function resolveStalledAdmitted(
   tenantId: string,
   dependencies: CteDispatchDependencies,
   now = new Date(),

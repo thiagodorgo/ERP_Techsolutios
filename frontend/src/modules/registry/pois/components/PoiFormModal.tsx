@@ -1,4 +1,4 @@
-import type { CSSProperties, FormEvent } from "react";
+import type { FormEvent } from "react";
 import { useState } from "react";
 
 import { CepField } from "../../../../components/patterns/CepField";
@@ -16,15 +16,6 @@ const FIELD_ID: Record<string, string> = {
   longitude: "poi-field-longitude",
   address: "poi-field-address",
 };
-
-const gridStyle: CSSProperties = {
-  display: "grid",
-  gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
-  gap: "var(--space-12)",
-};
-
-const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
 
 // Aceita vírgula ou ponto como separador decimal (usuário PT-BR pode digitar "-23,55052"); NaN quando vazio.
 function parseCoordinate(value: string): number {
@@ -126,8 +117,8 @@ export function PoiFormModal({
           </Alert>
         ) : null}
 
-        <div style={gridStyle}>
-          <div style={fullWidth}>
+        <div className="pat-form-pair">
+          <div className="pat-form-span">
             <Field id={FIELD_ID.name} label="Nome" required value={name} onChange={setName} error={fieldErrors.name} maxLength={160} autoComplete="off" helper="Nome único do ponto na organização." />
           </div>
           <Field id={FIELD_ID.category} label="Categoria" value={category} onChange={setCategory} error={fieldErrors.category} maxLength={80} autoComplete="off" helper="Ex.: Base, Pátio, Cliente" />
@@ -160,17 +151,17 @@ export function PoiFormModal({
             max="180"
             helper="Entre -180 e 180. Ex.: -46.63331"
           />
-          <div style={fullWidth}>
+          <div className="pat-form-span">
             <Field id={FIELD_ID.address} label="Endereço" value={address} onChange={setAddress} error={fieldErrors.address} maxLength={240} helper="Opcional. Endereço de referência do ponto." />
           </div>
           {isEdit ? (
-            <div style={fullWidth}>
+            <div className="pat-form-span">
               <Checkbox label="Ponto ativo" checked={isActive} onChange={(event) => setIsActive(event.target.checked)} />
             </div>
           ) : null}
         </div>
 
-        <footer style={footerStyle}>
+        <footer className="pat-form-footer">
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>

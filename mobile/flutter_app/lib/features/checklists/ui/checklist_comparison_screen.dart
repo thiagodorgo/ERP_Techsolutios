@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../shared/ui/campo_kit.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../data/checklist_repository.dart';
@@ -34,7 +35,7 @@ class _ChecklistComparisonScreenState
   Future<_ComparisonData> _ensure(ChecklistRepository repo) {
     if (_repo != repo) {
       _repo = repo;
-      _future = _load(repo);
+      _future = _load(repo)..ignore();
     }
     return _future!;
   }
@@ -119,7 +120,12 @@ class _ChecklistComparisonScreenState
         if (snapshot.hasError) {
           return ErpScaffold(
             title: 'Comparação',
-            body: ErrorState(message: snapshot.error.toString()),
+            body: ErrorState(
+              message: 'Não foi possível abrir a comparação das vistorias.',
+              onRetry: () => setState(() {
+                _future = _load(repo)..ignore();
+              }),
+            ),
           );
         }
         if (!snapshot.hasData) {
@@ -161,15 +167,12 @@ class _ChecklistComparisonScreenState
       return ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Card(
-            color: Theme.of(context).colorScheme.tertiaryContainer,
-            child: ListTile(
-              leading: Icon(
-                Icons.check_circle_outline,
-                color: Theme.of(context).colorScheme.onTertiaryContainer,
-              ),
-              title: const Text('Sem divergências'),
-              subtitle: const Text(
+          CampoCartaoTom(
+            tom: CampoTom.sucesso,
+            builder: (_) => const ListTile(
+              leading: Icon(Icons.check_circle_outline),
+              title: Text('Sem divergências'),
+              subtitle: Text(
                 'A entrega confere com a coleta em todos os itens.',
               ),
             ),
@@ -221,9 +224,9 @@ class _ChecklistComparisonScreenState
           ),
         const SizedBox(height: 16),
         if (_recorded)
-          Card(
-            color: Theme.of(context).colorScheme.tertiaryContainer,
-            child: const ListTile(
+          CampoCartaoTom(
+            tom: CampoTom.sucesso,
+            builder: (_) => const ListTile(
               leading: Icon(Icons.cloud_done_outlined),
               title: Text('Divergências registradas'),
               subtitle: Text('Enviadas para sincronização.'),

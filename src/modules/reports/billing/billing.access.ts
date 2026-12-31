@@ -1,3 +1,4 @@
+// Regra pura, lida também pelo portal: não importa nada do servidor.
 // D-DONO-2712-FATURAMENTO-QUEM-VE
 const BILLING_REPORT_ROLES: readonly string[] = ["tenant_admin", "manager", "finance", "auditor"];
 

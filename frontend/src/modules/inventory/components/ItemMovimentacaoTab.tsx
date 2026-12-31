@@ -1,5 +1,4 @@
 import { CheckCircle2, X } from "lucide-react";
-import type { CSSProperties } from "react";
 import { useMemo, useState } from "react";
 
 import { useOperatorProfiles } from "../../registry/operator-profiles/useOperatorProfiles";
@@ -19,20 +18,6 @@ import { StockTransferModal } from "./StockTransferModal";
 
 const OPERATOR_FILTERS: OperatorProfilesFilters = { search: "", isActive: "active", hasConsent: "all", limit: DENSE_LIST_FETCH_LIMIT };
 const VEHICLE_FILTERS: VehiclesFilters = { search: "", isActive: "active", limit: DENSE_LIST_FETCH_LIMIT };
-
-const successBannerStyle: CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  gap: 10,
-  marginBottom: "var(--space-12)",
-  padding: "10px 12px",
-  borderRadius: "var(--radius-8)",
-  background: "var(--tela-ok-fundo)",
-  border: "1px solid var(--tela-ok-borda)",
-  color: "var(--tela-ok-forte)",
-  fontSize: "var(--text-sm)",
-  fontWeight: 600,
-};
 
 type SubModal = "entry" | "link" | "unlink" | "exit" | null;
 
@@ -153,7 +138,7 @@ export function ItemMovimentacaoTab({
   return (
     <div>
       {feedback ? (
-        <div style={successBannerStyle} role="status" aria-live="polite">
+        <div className="pat-inventory-success-banner" role="status" aria-live="polite">
           <CheckCircle2 size={16} aria-hidden style={{ flexShrink: 0 }} />
           <span style={{ flex: 1 }}>{feedback}</span>
           <button

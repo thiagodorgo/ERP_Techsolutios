@@ -1,6 +1,5 @@
 import { Building2, CarFront, HandCoins } from "lucide-react";
 import React, { useEffect, useMemo, useState } from "react";
-import { createPortal } from "react-dom";
 import { useSearchParams } from "react-router-dom";
 
 import { ProportionBars } from "../../components/charts/ProportionBars";
@@ -12,6 +11,7 @@ import { formatDay } from "../process-reports/components/ProcessReportPrint";
 import { ActionAlerts, ActiveFilterChips, ExportButton, FiltersButton, PeriodSelect, PrintButton, ProcessReportStyles } from "../process-reports/pages/ProcessMovementsPage";
 import { canExportProcessReport } from "../process-reports/process-reports.service";
 import { FilterSelect, useNarrowScreen } from "../stock-custody/pages/StockCustodyPage";
+import { BillingPrintSheet } from "./BillingPrint";
 import { BillingDetail, BillingMonths, formatInstantDay, formatMoney, integer, nameOf, periodOf, UpdatedLine, vehicleName, vehicles, yardsLabel } from "./BillingReportPage";
 import { businessToday, defaultPeriod, fetchBillingScopes, searchForDailies, searchForServices, searchFromFilters, serviceFiltersFromSearch, type BillingServiceOption } from "./billing-report.service";
 import type { BillingFilters, BillingItem, BillingReport, BillingScopes } from "./billing-report.types";
@@ -178,7 +178,10 @@ function ServiceResult(props: ShellProps & { readonly serviceId: string }) {
         </div>
         {status === "loading" ? <div className="pat-skel" data-state="loading"><Skeleton lines={8} /></div> : null}
         {status === "error" ? <StatePanel embedded tone="error" title="Não foi possível carregar os veículos" detail={model.errorDetail ?? "Tente novamente para consultar os dados do servidor."} actions={<StatePanelAction label="Tentar novamente" onClick={retry} />} /> : null}
-        {status === "empty" ? <StatePanel embedded tone="empty" title="Nenhum veículo com este serviço nestes filtros" detail="Mude o período, o pátio ou o serviço." /> : null}
+        {status === "empty" ? (
+          <StatePanel embedded tone="empty" title={filters.offset ? "Nenhum veículo nesta página" : "Nenhum veículo com este serviço nestes filtros"}
+            detail="Mude o período, o pátio ou o serviço." actions={filters.offset ? <StatePanelAction label="Voltar à primeira página" onClick={() => props.onPage(0)} /> : undefined} />
+        ) : null}
         {status === "ready" && list ? (
           <>
             <div className={compact ? undefined : "process-report-table"} style={compact ? { overflowX: "auto", contain: "inline-size" } : undefined}>
@@ -195,7 +198,7 @@ function ServiceResult(props: ShellProps & { readonly serviceId: string }) {
         ) : null}
       </section>
       <HistoryNote />
-      {services.printRows ? <ServicePrintPortal rows={services.printRows} subtitle={printSubtitle(props, name)} onDone={services.clearPrint} /> : null}
+      {services.printRows ? <ServicePrintPortal rows={services.printRows} subtitle={printSubtitle(props, name)} yardId={filters.yardId} onDone={services.clearPrint} /> : null}
     </Shell>
   );
 }
@@ -279,45 +282,31 @@ function cellText(row: BillingItem, key: string, list: BillingReport | null): st
   }
 }
 
-function printSubtitle({ filters, scopes }: ShellProps, service: string): string {
+function printSubtitle({ filters, scopes }: ShellProps, service: string): readonly string[] {
   return [
-    `Serviço: ${service}`, `Período: ${formatDay(filters.from)} a ${formatDay(filters.to)}`,
-    filters.yardId ? `Pátio: ${nameOf(scopes.yards, filters.yardId)}` : "Todos os seus pátios",
+    "Tipo de veículo: Todos",
+    `Serviço: ${service}`,
+    `Período selecionado: ${formatDay(filters.from)} até ${formatDay(filters.to)}`,
+    ...(filters.yardId ? [`Pátio: ${nameOf(scopes.yards, filters.yardId)}`] : []),
     ...(filters.branchId ? [`Filial: ${nameOf(scopes.branches, filters.branchId)}`] : []),
-  ].join(" · ");
+  ];
 }
 
-/** O molde do "Serviços dos Veículos" do sistema antigo: Pátio, Entrada, Saída, Placa, Marca, Modelo, nessa ordem. */
+/** O molde do relatório de Serviços do sistema antigo: Pátio, Entrada, Saída, Placa, Marca, Modelo, nessa ordem. */
 const PRINT_COLUMNS = [["yard", "Pátio"], ["entry", "Entrada"], ["exit", "Saída"], ["plate", "Placa"], ["brand", "Marca"], ["model", "Modelo"]] as const;
-const CELL: React.CSSProperties = { border: "1px solid currentColor", padding: "3px 5px", textAlign: "left", verticalAlign: "top" };
 
-/** Mesma impressão isolada dos relatórios de movimento (`ProcessReportPrintPortal`): só o documento vai para o papel. */
-function ServicePrintPortal({ rows, subtitle, onDone }: { readonly rows: readonly BillingItem[]; readonly subtitle: string; readonly onDone: () => void }) {
-  useEffect(() => {
-    const body = document.body;
-    const done = () => { body.classList.remove("dossie-printing"); onDone(); };
-    body.classList.add("dossie-printing");
-    window.addEventListener("afterprint", done, { once: true });
-    const frame = window.requestAnimationFrame(() => window.print());
-    return () => {
-      window.cancelAnimationFrame(frame);
-      window.removeEventListener("afterprint", done);
-      body.classList.remove("dossie-printing");
-    };
-  }, [onDone]);
-  return createPortal(
-    <div className="dossie-print" data-print="billing-services">
-      <div className="dossie-print__doc">
-        <section className="process-report-print" aria-label="Prévia de impressão: Serviços dos Veículos">
-          <h1 style={{ fontSize: 16, margin: "0 0 4px" }}>Serviços dos Veículos</h1>
-          <p style={{ fontSize: 11, margin: "0 0 10px" }}>{subtitle}</p>
-          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 10 }}>
-            <thead><tr>{PRINT_COLUMNS.map(([key, header]) => <th key={key} style={{ ...CELL, fontWeight: 700 }}>{header}</th>)}</tr></thead>
-            <tbody>{rows.map((row) => <tr key={row.key}>{PRINT_COLUMNS.map(([key]) => <td key={key} style={CELL}>{cellText(row, key, null)}</td>)}</tr>)}</tbody>
-          </table>
-        </section>
-      </div>
-    </div>,
-    document.body,
+function ServicePrintPortal({ rows, subtitle, yardId, onDone }: {
+  readonly rows: readonly BillingItem[];
+  readonly subtitle: readonly string[];
+  readonly yardId?: string;
+  readonly onDone: () => void;
+}) {
+  return (
+    <BillingPrintSheet name="billing-services" title="Relatório de Serviços nos Veículos" filters={subtitle} yardId={yardId} rows={rows} onDone={onDone}>
+      <table>
+        <thead><tr>{PRINT_COLUMNS.map(([key, header]) => <th key={key} scope="col">{header}</th>)}</tr></thead>
+        <tbody>{rows.map((row) => <tr key={row.key}>{PRINT_COLUMNS.map(([key]) => <td key={key}>{cellText(row, key, null)}</td>)}</tr>)}</tbody>
+      </table>
+    </BillingPrintSheet>
   );
 }

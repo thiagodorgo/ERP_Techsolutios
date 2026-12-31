@@ -16,6 +16,42 @@ import {
 const rate: VehicleMarginReportRate = { rateId: "rate-a", version: 3, ratePercent: "2.500000" };
 const noRate: VehicleMarginReportRate = { rateId: null, version: null, ratePercent: null };
 
+test("T-GFIMPROV-SERVIDOR · totais monetários por pátio e competência vêm do servidor", () => {
+  const report = buildVehicleMarginReport([
+    settlement("2026-01-05", "yard-1", 10000),
+    settlement("2026-01-10", "yard-2", 5000),
+    settlement("2026-02-01", "yard-1", 3000),
+  ], paidAt => paidAt.getUTCMonth() === 0 ? rate : noRate);
+  const totals = (month: string | null, yardId: string | null) =>
+    report.scopeTotals?.find(row => row.month === month && row.yardId === yardId);
+
+  assert.deepEqual(totals(null, null), {
+    month: null, yardId: null, receivedCents: 18000, estimatedMarginCents: null,
+  });
+  assert.deepEqual(totals("2026-01", null), {
+    month: "2026-01", yardId: null, receivedCents: 15000, estimatedMarginCents: 375,
+  });
+  assert.deepEqual(totals(null, "yard-1"), {
+    month: null, yardId: "yard-1", receivedCents: 13000, estimatedMarginCents: null,
+  });
+  assert.deepEqual(totals("2026-01", "yard-2"), {
+    month: "2026-01", yardId: "yard-2", receivedCents: 5000, estimatedMarginCents: 125,
+  });
+  assert.deepEqual(totals("2026-02", "yard-1"), {
+    month: "2026-02", yardId: "yard-1", receivedCents: 3000, estimatedMarginCents: null,
+  });
+  assert.deepEqual(buildVehicleMarginReport([], () => noRate).scopeTotals, [
+    { month: null, yardId: null, receivedCents: 0, estimatedMarginCents: 0 },
+  ]);
+  const withoutYard = buildVehicleMarginReport([
+    { ...settlement("2026-01-05", "yard-1", 10000), yardId: null },
+  ], () => rate);
+  assert.deepEqual(withoutYard.scopeTotals, [
+    { month: null, yardId: null, receivedCents: 10000, estimatedMarginCents: 250 },
+    { month: "2026-01", yardId: null, receivedCents: 10000, estimatedMarginCents: 250 },
+  ]);
+});
+
 function settlement(monthDay: string, yardId: string, amountCents: number, paymentMethod = "cash"): VehicleMarginSettlementRow {
   return { paidAt: new Date(`${monthDay}T12:00:00Z`), amountCents, yardId, paymentMethod };
 }

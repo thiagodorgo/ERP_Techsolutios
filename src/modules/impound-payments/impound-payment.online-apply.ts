@@ -368,6 +368,8 @@ export async function applyOnlinePayment(
     const preliminary = preview.read;
     try {
       return await runner.run(input.tenantId, async unit => {
+        // Durante a virada o pagamento confirmado espera: nenhum efeito, e a reconsulta aplica depois da abertura.
+        if (await unit.observeManualCutover()) return { outcome: "pending_reconciliation" };
         if (payout) {
           const { payment } = payout.facts;
           if (payment.tenantId !== input.tenantId || !isCanonicalObligationKey(payment.obligationKey) ||

@@ -1,0 +1,7 @@
+{
+  "schema_version": "rehearsal_comparison@1",
+  "first_ref": "rehearsal-1",
+  "second_ref": "rehearsal-2",
+  "consistent": true,
+  "differences": []
+}

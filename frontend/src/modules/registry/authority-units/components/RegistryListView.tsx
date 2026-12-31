@@ -1,6 +1,6 @@
 import { usePaletteSource } from "../../../../components/command-palette/sources";
 import type { LucideIcon } from "lucide-react";
-import { useCallback, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import { DENSE_LIST_PARAM, DenseListPagination, DenseTable, useDenseList, type DenseColumn } from "../../../../components/dense-list";
@@ -13,8 +13,7 @@ export type ListFilter<T> = { readonly label: string; readonly test: (item: T) =
 export type ListCard = { readonly filter: string; readonly label: string; readonly icon: LucideIcon; readonly iconBg: string; readonly iconColor: string };
 export type ListControls<T> = { readonly rows: readonly T[]; readonly pressed: (prefix: string) => string | null; readonly toggle: (key: string) => void };
 
-const toolbar: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-10)", alignItems: "center", justifyContent: "space-between" };
-const chartRow: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-16)", alignItems: "stretch" };
+
 
 /** O corpo comum das duas visões: cartões e gráficos que filtram, busca, lista e o detalhe logo abaixo da linha. */
 export function RegistryListView<T extends { readonly id: string }>({
@@ -115,7 +114,7 @@ export function RegistryListView<T extends { readonly id: string }>({
       {source.error ? <StaleDataBanner lastUpdatedAt={source.lastUpdatedAt} onRetry={() => void source.refresh()} /> : null}
       {notice?.({ rows, pressed, toggle })}
       {searchPlaceholder || action ? (
-        <div style={{ ...toolbar, justifyContent: searchPlaceholder ? "space-between" : "flex-end" }}>
+        <div className={searchPlaceholder ? "pat-authority-units-toolbar" : "pat-authority-units-toolbar pat-authority-units-toolbar--action"}>
           {searchPlaceholder ? <SearchBar value={dense.search} onChange={(value) => { onExpand(null); dense.setSearch(value); }} placeholder={searchPlaceholder} /> : null}
           {action}
         </div>
@@ -126,9 +125,9 @@ export function RegistryListView<T extends { readonly id: string }>({
         ))}
       </div>
       {known && rows.length ? (
-        <div style={chartRow}>
+        <div className="pat-authority-units-chart-row">
           {charts({ rows, pressed, toggle }).map((chart, index) => (
-            <div key={index} style={{ flex: "1 1 300px", minWidth: 0 }}>
+            <div key={index} className="pat-authority-units-chart">
               {chart}
             </div>
           ))}
@@ -140,7 +139,7 @@ export function RegistryListView<T extends { readonly id: string }>({
         onExpand(null);
       }} /> : null}
       <FilterChip label={filter ? filters(filter).label : null} onClear={() => { setFilter(null); onExpand(null); }} />
-      <Card title={title} action={known ? <span style={{ color: "var(--text-secondary)" }}>{naturalOrder && dense.sort ? <button type="button" className="pat-link" onClick={restoreOrder}>{naturalOrder}</button> : null} {dense.total} registro(s)</span> : undefined}>
+      <Card title={title} action={known ? <span className="pat-authority-units-muted">{naturalOrder && dense.sort ? <button type="button" className="pat-link" onClick={restoreOrder}>{naturalOrder}</button> : null} {dense.total} registro(s)</span> : undefined}>
         {!known ? (
           <>
             <span className="sr-only">Carregando</span>

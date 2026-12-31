@@ -2,7 +2,7 @@ import { Router, type Response } from "express";
 import type { AttachmentServiceResolver } from "../attachments/attachment.controller.js";
 
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
-import { requireAnyPermission, requirePermission, requireScreen, requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
+import { requireAnyPermission, requireGrantedScreen, requirePermission, requireScreen, requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { sendVerifiedFile } from "../evidence/serve-verified-file.js";
@@ -174,13 +174,13 @@ export function createFiscalRouter(
   router.post(
     "/impound-processes/:processId/cte",
     requirePermission(CTE_TRANSPORT_PERMISSIONS[0]),
-    requirePermission(CTE_TRANSPORT_PERMISSIONS[1]),
+    requireGrantedScreen(CTE_TRANSPORT_PERMISSIONS[1]),
     handleAsyncRoute(async (request, response) => send(response, await documentController.issueCte(request))),
   );
   router.get(
     "/impound-processes/:processId/cte/transport-confirmation",
     requirePermission(CTE_TRANSPORT_PERMISSIONS[0]),
-    requirePermission(CTE_TRANSPORT_PERMISSIONS[1]),
+    requireGrantedScreen(CTE_TRANSPORT_PERMISSIONS[1]),
     handleAsyncRoute(async (request, response) => {
       response.setHeader("Cache-Control", "private, no-store");
       send(response, await documentController.readCteTransport(request));
@@ -189,7 +189,7 @@ export function createFiscalRouter(
   router.put(
     "/impound-processes/:processId/cte/transport-confirmation",
     requirePermission(CTE_TRANSPORT_PERMISSIONS[0]),
-    requirePermission(CTE_TRANSPORT_PERMISSIONS[1]),
+    requireGrantedScreen(CTE_TRANSPORT_PERMISSIONS[1]),
     handleAsyncRoute(async (request, response) => send(response, await documentController.confirmCteTransport(request))),
   );
   router.get(

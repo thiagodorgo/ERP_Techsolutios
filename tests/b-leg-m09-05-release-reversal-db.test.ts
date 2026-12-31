@@ -518,7 +518,9 @@ async function seedRelease(admin: any, opts: { approved: boolean; corruptHash?: 
     VALUES (${tenantId}::uuid, ${approver.id}::uuid, 'ORGANIZATION', ${approver.id}::uuid, ${approver.id}::uuid),
            (${tenantId}::uuid, ${revoker.id}::uuid, 'ORGANIZATION', ${revoker.id}::uuid, ${revoker.id}::uuid)
   `;
-  const [credential] = await admin.$queryRaw`INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash) VALUES (${tenantId}::uuid, 'Orgao de Teste', ${`cred-${suffix}`}, 'scrypt$1024$8$1$c2FsdA$aGFzaA') RETURNING id`;
+  // F13 (credential_unit_not_null): credencial só nasce com unidade; unidade sintética é dado de fixture.
+  const [unit] = await admin.$queryRaw`INSERT INTO authority_units (tenant_id, kind, name, is_active) VALUES (${tenantId}::uuid, 'ORGAO', ${`Unidade ${suffix}`}, true) RETURNING id`;
+  const [credential] = await admin.$queryRaw`INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash, authority_unit_id) VALUES (${tenantId}::uuid, 'Orgao de Teste', ${`cred-${suffix}`}, 'scrypt$1024$8$1$c2FsdA$aGFzaA', ${unit.id}::uuid) RETURNING id`;
   const [profile] = await admin.$queryRaw`INSERT INTO jurisdiction_profiles (tenant_id, name, scope) VALUES (${tenantId}::uuid, ${`Perfil ${suffix}`}, 'PUBLIC_AGREEMENT') RETURNING id`;
   const [catalog] = await admin.$queryRaw`INSERT INTO service_catalog (tenant_id, name, service_type, custody_profile_id) VALUES (${tenantId}::uuid, ${`Remoção ${suffix}`}, 'reboque', ${profile.id}::uuid) RETURNING id`;
   const [workOrder] = await admin.$queryRaw`INSERT INTO work_orders (tenant_id, code, title, status, completed_at, service_catalog_id) VALUES (${tenantId}::uuid, ${`WO-${suffix}`}, 'Remoção', 'completed', now(), ${catalog.id}::uuid) RETURNING id`;

@@ -51,3 +51,49 @@ test("arrematante: migracao sobe, desce e sobe", async () => {
     await db.$disconnect();
   }
 });
+
+// B-LEILAO V2 (T-E18) — a migração da diferença de resultado: sobe, desce e sobe, com RLS ENABLE+FORCE e o índice
+// parcial de uma pendência por processo+rodada.
+test("diferenca: migracao sobe, desce e sobe", async () => {
+  assert.ok(process.env.DATABASE_URL, "DATABASE_URL obrigatória");
+  const db = createPrismaClient(process.env.DATABASE_URL);
+  const sql = readFileSync("prisma/migrations/20270118130200_auction_result_differences/migration.sql", "utf8");
+  const rollback = sql.match(/^--   (DROP TABLE "auction_result_differences";)$/m)?.[1];
+  assert.ok(rollback, "rollback documentado na migração");
+  const statements = sql.split("\n").filter((line) => !line.startsWith("--")).join("\n")
+    .replace(/^\s*BEGIN\s*;/i, "").replace(/COMMIT\s*;\s*$/i, "")
+    .split(";").map((part) => part.trim()).filter(Boolean);
+  const schema = `diff_drill_${randomUUID().replaceAll("-", "")}`;
+  const abort = new Error("drill_rollback");
+  try {
+    await assert.rejects(db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
+      await tx.$executeRawUnsafe(`SET LOCAL search_path TO "${schema}"`);
+      await tx.$executeRawUnsafe('CREATE TABLE tenants (id uuid NOT NULL UNIQUE)');
+      await tx.$executeRawUnsafe('CREATE TABLE impound_processes (tenant_id uuid NOT NULL, id uuid NOT NULL, UNIQUE (tenant_id, id))');
+      await tx.$executeRawUnsafe('CREATE TABLE auction_events (tenant_id uuid NOT NULL, id uuid NOT NULL, UNIQUE (tenant_id, id))');
+      await tx.$executeRawUnsafe('CREATE TABLE auction_result_imports (tenant_id uuid NOT NULL, id uuid NOT NULL, UNIQUE (tenant_id, id))');
+      const apply = async () => { for (const statement of statements) await tx.$executeRawUnsafe(statement); };
+      const catalog = async () => tx.$queryRawUnsafe<Array<{ definition: string }>>(
+        `SELECT 'index ' || indexname || ' ' || indexdef AS definition FROM pg_indexes WHERE schemaname = '${schema}' AND tablename = 'auction_result_differences'
+         UNION ALL SELECT 'policy ' || policyname || ' ' || coalesce(qual, '') || ' ' || coalesce(with_check, '') FROM pg_policies WHERE schemaname = '${schema}' AND tablename = 'auction_result_differences'
+         UNION ALL SELECT 'constraint ' || conname || ' ' || pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = '${schema}.auction_result_differences'::regclass
+         ORDER BY 1`);
+      await apply();
+      const first = await catalog();
+      assert.ok(first.some((row) => row.definition.includes("auction_result_differences_one_pending")), "índice parcial de uma pendente");
+      assert.ok(first.some((row) => row.definition.includes("auction_result_differences_tenant_isolation")), "política de isolamento");
+      const rls = await tx.$queryRawUnsafe<Array<{ enabled: boolean; forced: boolean }>>(
+        `SELECT relrowsecurity AS enabled, relforcerowsecurity AS forced FROM pg_class WHERE oid = '${schema}.auction_result_differences'::regclass`);
+      assert.deepEqual(rls, [{ enabled: true, forced: true }]);
+      await tx.$executeRawUnsafe(rollback);
+      const absent = await tx.$queryRawUnsafe<Array<{ rel: string | null }>>(`SELECT to_regclass('${schema}.auction_result_differences')::text AS rel`);
+      assert.equal(absent[0]?.rel, null);
+      await apply();
+      assert.deepEqual(await catalog(), first);
+      throw abort;
+    }), (error) => error === abort);
+  } finally {
+    await db.$disconnect();
+  }
+});

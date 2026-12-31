@@ -60,6 +60,8 @@ function adaptItem(input: unknown): BillingItem {
     serviceCatalogId: text(raw.serviceCatalogId),
     enteredAt: text(raw.enteredAt),
     exitedAt: text(raw.exitedAt),
+    removalDocumentNumber: text(raw.removalDocumentNumber),
+    ownerName: text(raw.ownerName),
     historical: raw.source === "historical",
     adjusted: raw.adjusted === true,
     fiscalNumbers: Array.isArray(raw.publicDfeReference) ? raw.publicDfeReference.flatMap((value) => text(value) ?? []) : [],

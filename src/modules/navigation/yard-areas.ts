@@ -775,6 +775,10 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /auction-events/:eventId/publish",
     "POST /auction-events/:eventId/results",
     "POST /auction-events/:eventId/result-import",
+    "GET /auction-events/:eventId/result-imports",
+    "GET /auction-events/:eventId/result-differences",
+    "POST /auction-events/:eventId/result-differences",
+    "POST /auction-events/:eventId/result-differences/decide",
   ]),
   ...area({
     area: "leilao-ja-separado", class: "SEPARA", owner: null,
@@ -800,6 +804,24 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /auction-events/:eventId/lot-dispatches",
     "POST /auction-events/:eventId/lot-dispatches/:dispatchId/send",
     "POST /auction-events/:eventId/lot-dispatches/:dispatchId/resend",
+  ]),
+  ...area({
+    area: "leilao-ja-separado", class: "SEPARA", owner: null,
+    reach: ["auction:send_lot", "impound:read"],
+    evidence: "tests/auction-return-db.test.ts",
+  }, [
+    "GET /auction-events/:eventId/lots/:lotId/sent-outside",
+    "POST /auction-events/:eventId/lots/:lotId/sent-outside",
+  ]),
+  ...area({
+    area: "leilao-ja-separado", class: "SEPARA", owner: null,
+    reach: ["auction:record_return", "impound:read", "impound:transition"],
+    evidence: "tests/auction-return-db.test.ts",
+  }, [
+    "GET /auction-events/:eventId/return",
+    "POST /auction-events/:eventId/return/entries",
+    "POST /auction-events/:eventId/return/entries/:entryId/confirm",
+    "POST /auction-events/:eventId/return/entries/:entryId/send-back",
   ]),
   ...area({
     area: "tabelas-de-preco", class: "SEPARA", owner: null,
@@ -1046,6 +1068,22 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /reports/monthly-authority-information/export",
     "GET /reports/monthly-authority-information/exports/:exportJobId",
   ]),
+  // Recebimentos por destinatário (B-LEG-M13-05c): só as partes dos pátios que a pessoa alcança.
+  ...area({
+    area: "relatorios-do-patio", class: "SEPARA", owner: null,
+    reach: ["reports:money:read", "reports:read"],
+    evidence: "tests/leg-m13-05-payment-receipts-db.test.ts",
+  }, [
+    "GET /reports/payment-receipts",
+  ]),
+  ...area({
+    area: "relatorios-do-patio", class: "SEPARA", owner: null,
+    reach: ["reports:export", "reports:money:read", "reports:read"],
+    evidence: "tests/leg-m13-05-payment-receipts.test.ts",
+  }, [
+    "GET /reports/payment-receipts/export",
+    "GET /reports/payment-receipts/exports/:exportJobId",
+  ]),
   ...area({
     area: "relatorios-do-patio", class: "SEPARA", owner: null,
     reach: ["impound:notice_edict", "reports:export", "reports:read"],
@@ -1192,6 +1230,23 @@ export const YARD_AREAS: readonly YardArea[] = [
   }, [
     "GET /financial-accounts/:financialAccountId/posting-yards",
   ]),
+  // B-FROTA-INTERLIGADA F3 — a fatura é por pátio; o cadastro do cartão é da empresa inteira.
+  ...area({
+    area: "faturas-do-cartao-da-frota", class: "SEPARA", owner: null,
+    reach: ["financial_titles:read", "financial_payables:read", "financial_receivables:read"],
+    evidence: "tests/b-frota-interligada-f3-db.test.ts",
+  }, [
+    "GET /fleet-cards/invoices",
+    "GET /fleet-cards/invoices/titles",
+  ]),
+  ...area({
+    area: "cartoes-da-frota", class: "DA_ORGANIZACAO", owner: null,
+    reach: ["financial_titles:read", "financial_payables:read", "financial_receivables:read", "fuel_logs:read", "screen:fleet.fuel"],
+    evidence: null,
+  }, [
+    "GET /fleet-cards",
+    "GET /fleet-cards/options",
+  ]),
   ...area({
     area: "financeiro", class: "FECHADA", owner: "B-SEG-FINANCEIRO-PATIO",
     reach: ANY_SIGNED_IN,
@@ -1205,6 +1260,8 @@ export const YARD_AREAS: readonly YardArea[] = [
     "DELETE /financial-accounts/:financialAccountId",
     "GET /financial-accounts/:financialAccountId/balance",
     "GET /financial-accounts/:financialAccountId/statement",
+    "POST /fleet-cards",
+    "PATCH /fleet-cards/:fleetCardId",
     "GET /financial-titles/next-document",
     "GET /financial-entries",
     "POST /financial-entries",
@@ -1268,6 +1325,14 @@ export const YARD_AREAS: readonly YardArea[] = [
   ]),
   ...area({
     area: "valores-da-os-e-da-frota", class: "FECHADA", owner: "B-SEG-FINANCEIRO-PATIO",
+    // B-FROTA-INTERLIGADA F4-SEGURO — leitura da agenda de parcelas: as MESMAS três permissões da rota
+    // (medida na rota: insurance_policies:read + tela da Frota + leitura financeira).
+    reach: ["financial_titles:read", "insurance_policies:read", "screen:fleet.insurance"], evidence: null,
+  }, [
+    "GET /insurance-policies/:id/payable/installments",
+  ]),
+  ...area({
+    area: "valores-da-os-e-da-frota", class: "FECHADA", owner: "B-SEG-FINANCEIRO-PATIO",
     reach: ["financial_titles:create", "fuel_logs:read", "screen:fleet.fuel"], evidence: null,
   }, [
     "GET /fuel-logs/payable-review",
@@ -1285,6 +1350,10 @@ export const YARD_AREAS: readonly YardArea[] = [
     reach: ["financial_titles:create", "insurance_policies:read", "screen:fleet.insurance"], evidence: null,
   }, [
     "GET /insurance-policies/payable-review",
+    // B-FROTA-INTERLIGADA F4-SEGURO — prévia e lançamento da agenda: as MESMAS três permissões da rota
+    // (medida na rota), e o lançamento roda na transação da conferência (alcance da organização inteira).
+    "GET /insurance-policies/:id/payable/installments/preview",
+    "POST /insurance-policies/:id/payable/installments",
   ]),
   ...area({
     area: "valores-da-os-e-da-frota", class: "FECHADA", owner: "B-SEG-FINANCEIRO-PATIO",
@@ -1704,6 +1773,9 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /authority-units/:unitId",
     "PATCH /authority-units/:unitId",
     "GET /external-consultation-credentials",
+    "GET /letter-cadastros/auctioneers/:id/portal-access",
+    "POST /letter-cadastros/auctioneers/:id/portal-access",
+    "POST /letter-cadastros/auctioneers/:id/portal-access/revoke",
     "POST /external-consultation-credentials",
     "POST /external-consultation-credentials/:credentialId/revoke",
     "GET /authority-credentials",
@@ -1804,30 +1876,10 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /maintenance-orders/:maintenanceOrderId/workshop",
   ]),
   ...area({
-    area: "consumo-da-frota-por-patio", class: "SEPARA", owner: null,
-    reach: ["fuel_logs:read", "screen:fleet.fuel"],
-    evidence: "tests/b-frota-interligada-f1-db.test.ts",
+    area: "manutencao-por-patio", class: "SEPARA", owner: null,
+    reach: ["maintenance_orders:create", "maintenance_orders:read", "maintenance_orders:update", "screen:fleet.maintenance"],
+    evidence: "tests/b-cad-vehicle-base-yard-db.test.ts",
   }, [
-    "GET /fuel-logs/fleet-consumption",
-  ]),
-  ...area({
-    area: "frota", class: "DA_ORGANIZACAO", owner: null,
-    reach: [
-      "damages:approve_discount", "damages:create", "damages:read", "damages:update", "fines:create",
-      "fines:read", "fines:update", "fuel_logs:create", "fuel_logs:read", "fuel_logs:update",
-      "insurance_policies:create", "insurance_policies:read", "insurance_policies:update",
-      "maintenance_orders:create", "maintenance_orders:read", "maintenance_orders:update",
-      "notifications:update", "screen:fleet.damages", "screen:fleet.fines", "screen:fleet.fuel",
-      "screen:fleet.insurance", "screen:fleet.maintenance", "screen:registry.vehicles", "vehicles:create",
-      "vehicles:read", "vehicles:update",
-    ],
-    evidence: null,
-  }, [
-    "GET /fuel-logs",
-    "GET /fuel-logs/summary",
-    "POST /fuel-logs",
-    "GET /fuel-logs/:fuelLogId",
-    "PATCH /fuel-logs/:fuelLogId",
     "GET /maintenance-orders",
     "POST /maintenance-orders",
     "GET /maintenance-orders/odometer-suggestion",
@@ -1837,14 +1889,22 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /maintenance-orders/:maintenanceOrderId/items",
     "PATCH /maintenance-orders/:maintenanceOrderId/items/:itemId",
     "DELETE /maintenance-orders/:maintenanceOrderId/items/:itemId",
+  ]),
+  ...area({
+    area: "multas-por-patio", class: "SEPARA", owner: null,
+    reach: ["fines:create", "fines:read", "fines:update", "screen:fleet.fines"],
+    evidence: "tests/b-cad-vehicle-base-yard-db.test.ts",
+  }, [
     "GET /fines",
     "POST /fines",
     "GET /fines/:fineId",
     "PATCH /fines/:fineId",
-    "GET /insurance-policies",
-    "POST /insurance-policies",
-    "GET /insurance-policies/:insurancePolicyId",
-    "PATCH /insurance-policies/:insurancePolicyId",
+  ]),
+  ...area({
+    area: "avarias-por-patio", class: "SEPARA", owner: null,
+    reach: ["damages:approve_discount", "damages:create", "damages:read", "damages:update", "screen:fleet.damages"],
+    evidence: "tests/b-cad-vehicle-base-yard-db.test.ts",
+  }, [
     "GET /damages",
     "POST /damages",
     "GET /damages/:damageId",
@@ -1854,6 +1914,37 @@ export const YARD_AREAS: readonly YardArea[] = [
     "DELETE /damages/:damageId/attachments/:attachmentId",
     "GET /damages/:damageId/attachments/:attachmentId/download",
     "POST /damages/:damageId/discount-decision",
+  ]),
+  ...area({
+    area: "consumo-da-frota-por-patio", class: "SEPARA", owner: null,
+    reach: ["fuel_logs:read", "screen:fleet.fuel"],
+    evidence: "tests/b-frota-interligada-f1-db.test.ts",
+  }, [
+    "GET /fuel-logs/fleet-consumption",
+  ]),
+  ...area({
+    area: "abastecimentos-por-patio", class: "SEPARA", owner: null,
+    reach: ["fuel_logs:read", "fuel_logs:update", "screen:fleet.fuel"],
+    evidence: "tests/b-frota-interligada-f3-db.test.ts",
+  }, [
+    "GET /fuel-logs",
+    "GET /fuel-logs/summary",
+    "GET /fuel-logs/:fuelLogId",
+    "PATCH /fuel-logs/:fuelLogId",
+  ]),
+  ...area({
+    area: "frota", class: "DA_ORGANIZACAO", owner: null,
+    reach: [
+      "fuel_logs:create", "insurance_policies:create", "insurance_policies:read", "insurance_policies:update",
+      "notifications:update", "screen:fleet.fuel", "screen:fleet.insurance",
+    ],
+    evidence: null,
+  }, [
+    "POST /fuel-logs",
+    "GET /insurance-policies",
+    "POST /insurance-policies",
+    "GET /insurance-policies/:insurancePolicyId",
+    "PATCH /insurance-policies/:insurancePolicyId",
     "POST /notifications/fleet-alerts/run",
   ]),
   ...area({
@@ -2075,6 +2166,14 @@ export const YARD_AREAS: readonly YardArea[] = [
     reach: ["expense_report:approve_manager", "expense_report:read"], evidence: "tests/b-frota-interligada-f1-db.test.ts",
   }, [
     "POST /expense-reports/:reportId/manager-approval",
+  ]),
+  ...area({
+    area: "avaliacao-financeira-de-despesas", class: "SEPARA", owner: null,
+    reach: ["expense_report:approve_finance", "expense_report:read", "expense_report:reject", "expense_report:return"], evidence: "tests/b-frota-interligada-f1-db.test.ts",
+  }, [
+    "POST /expense-reports/:reportId/finance-approval",
+    "POST /expense-reports/:reportId/rejection",
+    "POST /expense-reports/:reportId/return",
   ]),
   ...area({
     area: "outras-pessoas", class: "ABERTA", owner: "B-SEG-USUARIO-ALVO (B)",

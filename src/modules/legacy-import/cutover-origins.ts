@@ -152,6 +152,28 @@ export type CutoverOrigins = {
     readonly administrative_record: CutoverApproval;
   }>;
   readonly publicEvidence?: BoundCutoverOrigin<readonly unknown[]>;
+  /** Tentativas de escrita no sistema antigo congelado, entre duas leituras do conteúdo dele. */
+  readonly writeFreezeProbe?: BoundCutoverOrigin<{
+    readonly started_at_utc: string;
+    readonly finished_at_utc: string;
+    readonly write_attempts: number;
+    readonly refused_attempts: number;
+    readonly content_before_sha256: string;
+    readonly content_after_sha256: string;
+  }>;
+  /** A chave antiga já não abre nada, e isso foi confirmado antes do primeiro ensaio. */
+  readonly keyRotation?: BoundCutoverOrigin<{
+    readonly old_key_refused: boolean;
+    readonly confirmed_at_utc: string;
+    readonly responsible_ref: string;
+    readonly first_rehearsal: { readonly execution_ref: string; readonly started_at_utc: string };
+  }>;
+  /** Fase de efeitos externos do ensaio de aceite, pelo recibo selado dele. */
+  readonly externalEffectsProbe?: BoundCutoverOrigin<{
+    readonly execution_ref: string;
+    readonly status: "passed" | "failed";
+    readonly receipt_sha256: string;
+  }>;
 };
 
 export type ReadCutoverOrigins = (stage: CutoverStage) => Promise<CutoverOrigins | undefined>;

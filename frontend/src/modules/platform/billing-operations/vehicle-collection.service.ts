@@ -50,6 +50,22 @@ export type VehicleDirectMarginReportRow = Readonly<{
 export type VehicleMarginReport = Readonly<{
   rows: readonly VehicleMarginReportRow[];
   directRows?: readonly VehicleDirectMarginReportRow[];
+  emptyScopeTotal?: Readonly<{ receivedCents: number; estimatedMarginCents: number }>;
+  directScopeTotals?: readonly Readonly<{
+    month: string | null;
+    yardId: string | null;
+    originalMarginCents: number;
+    netMarginCents: number;
+    receivedMarginCents: number;
+    pendingMarginCents: number;
+    disputedMarginCents: number;
+  }>[];
+  scopeTotals?: readonly Readonly<{
+    month: string | null;
+    yardId: string | null;
+    receivedCents: number;
+    estimatedMarginCents: number | null;
+  }>[];
 }>;
 
 const configurationPath = (tenantId: string, environment: VehicleEnvironment) =>

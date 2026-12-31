@@ -81,6 +81,8 @@ const INVOICE_IMPORTS_SEM_MOTIVO: Record<string, string> = {
   "src/modules/navigation/screen-access.registry.ts": "Catálogo de telas consultado por financial-title.access; identifica os portões, sem construir erro nem resposta do faturamento.",
   "src/modules/parties/party.dto.ts": "Aplica a máscara de nome na resposta do título; só formata dados, sem criar motivo de faturamento.",
   "src/modules/creation-requirements/creation-requirements.ts": "Monta a recusa por falta de conta prevista do título avulso. O faturamento da OS grava por createForWorkOrderInUnit, que não chama esse helper.",
+  "src/modules/vehicles/vehicle-base-yard-history.ts": "Leitura do pátio-base da viatura no dia do gasto, usada só por fleet-cost-link.ts (contas da Frota); devolve o pátio ou nada, sem recusa. O faturamento da OS (createForWorkOrderInUnit) não a chama.",
+  "src/modules/vehicles/vehicle.service.ts": "Só o repositório de viaturas em memória, que responde a mesma leitura do pátio-base às contas da Frota; o faturamento da OS não a chama nem usa o serviço de viaturas.",
   "src/modules/fleet-finance/fleet-cost-owner.ts": "Leitor em memória que responde se o abastecimento é da Frota; devolve booleano, não monta resposta nem cria motivo.",
   "src/config/business-time.ts": "Data e fuso de negócio (deriveCompetencia e afins); não monta resposta nem cria motivo.",
   "src/config/env.ts": "Configuração congelada no import (modo de persistência, tempos); não cria motivo.",

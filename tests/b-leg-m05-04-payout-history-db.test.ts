@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after, before } from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
+import type { Permission } from "../src/modules/core-saas/permissions/catalog.js";
 import { RlsUserAccessScopeRepository } from "../src/modules/core-saas/repositories/user-access-scope.repository.js";
 import { PrismaLegacyArchiveReadRepository } from "../src/modules/legacy-archive/legacy-archive-prisma.repository.js";
 import { parseLegacyArchiveListInput } from "../src/modules/legacy-archive/legacy-archive.validators.js";
@@ -81,7 +82,7 @@ async function seedOrganization() {
   const grant = (scope: { scope_type: "ORGANIZATION" } | { scope_type: "YARD"; yard_id: string } | { scope_type: "BRANCH"; branch_id: string }) => admin.userAccessScope.create({ data: {
     tenant_id: tenantId, user_id: userId, created_by: userId, updated_by: userId, ...scope,
   } });
-  return { tenantId, userId, actor: { tenantId, userId } as never, yard, map, line, pair, grant, branchId };
+  return { tenantId, userId, batchId, actor: { tenantId, userId } as never, yard, map, line, pair, grant, branchId };
 }
 
 const service = () => new LegacyPayoutHistoryService(new RlsPrismaLegacyPayoutHistoryRepository(role.client), new RlsUserAccessScopeRepository(role.client));
@@ -107,6 +108,82 @@ test("T-13/T-15: a mesma transação antiga em duas organizações não se mistu
   await assert.rejects(service().get(a.actor, inB), { statusCode: 404 });
   await assert.rejects(service().get(a.actor, randomUUID()), { statusCode: 404 });
   assert.deepEqual(await count(), before);
+});
+
+test("saldo de linha da carga M03 está em centavos: 6238 é R$ 62,38, nunca cem vezes mais", async () => {
+  const org = await seedOrganization();
+  await org.grant({ scope_type: "ORGANIZATION" });
+  await admin.legacyImportBatch.update({ where: { id: org.batchId }, data: { checkpoint: { m03: { identity: "sintetica", byTable: { conta_corrente: {} } } } } });
+  await org.pair(901, {}, ["6238", "21.11"]);
+  const { groups } = await service().list(org.actor, { limit: 50 });
+  // A segunda metade foi escrita em reais num lote que grava centavos: sai sem valor, não é adivinhada.
+  assert.deepEqual(groups[0]!.parts.map(({ role: part, balanceCents }) => [part, balanceCents]), [["yard", 6_238], ["manager", null]]);
+});
+
+test("T-15: rota de erro nao muda banco — 400, 403 e 404 pela rota, com auditoria e fila de saída no retrato", async () => {
+  const [{ default: express }, { createLegacyArchiveRouter }, { attachAuthenticatedActor }, { signAccessToken }] = await Promise.all([
+    import("express"), import("../src/modules/legacy-archive/index.js"),
+    import("../src/modules/auth/middleware/authenticated-actor.middleware.js"), import("../src/modules/auth/services/jwt.service.js"),
+  ]);
+  const [a, b] = [await seedOrganization(), await seedOrganization()];
+  for (const org of [a, b]) await org.grant({ scope_type: "ORGANIZATION" });
+  const inA = await a.pair(901);
+  const inB = await b.pair(901);
+  // Uma linha em cada trilha, para o retrato não comparar apenas conjuntos vazios.
+  for (const org of [a, b]) {
+    await admin.auditLog.create({ data: {
+      tenant_id: org.tenantId, actor_user_id: org.userId, action: "payout.refund.requested", entity: "payout_charge", entity_id: randomUUID(), metadata: { amountCents: 100 },
+    } });
+    await admin.payoutOutboxEvent.create({ data: {
+      tenant_id: org.tenantId, aggregate_type: "refund", aggregate_id: randomUUID(), event_type: "fixture", target: "stripe",
+      idempotency_key: `fixture-${org.tenantId}`, payload: {}, occurred_at: new Date("2026-01-01T00:00:00Z"), next_attempt_at: new Date("2030-01-01T00:00:00Z"),
+    } });
+  }
+  const snapshot = async () => {
+    const where = { where: { tenant_id: { in: [a.tenantId, b.tenantId] } }, orderBy: { id: "asc" as const } };
+    return {
+      records: await admin.historicalRecord.findMany(where), maps: await admin.legacyRecordMap.findMany(where),
+      links: await admin.historicalLink.findMany(where), audit: await admin.auditLog.findMany({ ...where, where: { ...where.where, action: { not: "permission.denied" } } }),
+      payoutOutbox: await admin.payoutOutboxEvent.findMany(where), impoundOutbox: await admin.impoundOutboxEvent.findMany(where),
+      billingOutbox: await admin.billingOutbox.findMany(where), entries: await admin.financialEntry.findMany(where),
+    };
+  };
+
+  // A lista geral de Repasse exige também a chave da tela (RBAC_MATRIX.md, "Histórico de Repasse").
+  let permissions: readonly Permission[] = ["screen:finance.payouts", "legacy_archive:read", "legacy_archive:read_yard", "legacy_archive:read_financial"];
+  const app = express();
+  app.use(express.json());
+  app.use("/api/v1", attachAuthenticatedActor(), createLegacyArchiveRouter(undefined, undefined, async () => service(),
+    async () => ({ source: "persistent_rbac", roles: ["finance"], permissions: [...permissions] })));
+  const token = await signAccessToken({ user_id: a.userId, tenant_id: a.tenantId, email: `${a.tenantId}@example.invalid`, roles: ["finance"] });
+  const server = app.listen(0, "127.0.0.1");
+  try {
+    await new Promise<void>((resolve, reject) => { server.once("listening", resolve); server.once("error", reject); });
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const call = async (path: string) => {
+      const response = await fetch(`http://127.0.0.1:${address.port}/api/v1/legacy-archive/payouts${path}`, { headers: { Authorization: `Bearer ${token}` } });
+      return { status: response.status, text: await response.text() };
+    };
+    const before = await snapshot();
+    assert.ok(before.audit.length >= 2 && before.payoutOutbox.length >= 2 && before.records.length > 0);
+    assert.equal((await call(`/${inA}`)).status, 200, "a mesma rota lê o que é da organização");
+    for (const path of ["?limit=0", "?cursor=x", `?tenant_id=${b.tenantId}`, "/nao-e-um-id", `/${inA}?tenantId=${b.tenantId}`]) {
+      const { status, text } = await call(path);
+      assert.equal(status, 400, `${path}: ${text}`);
+    }
+    for (const path of [`/${inB}`, `/${randomUUID()}`]) assert.equal((await call(path)).status, 404, path);
+    permissions = ["screen:finance.payouts", "legacy_archive:read", "legacy_archive:read_yard"];
+    for (const path of ["", `/${inA}`]) assert.equal((await call(path)).status, 403, path);
+    assert.deepEqual(await snapshot(), before);
+    // A única linha nova é a trilha da própria recusa: uma por 403, na organização de quem pediu. A trilha só vai ao banco
+    // com CORE_SAAS_PERSISTENCE=prisma; no job em memória o banco não muda em nada.
+    const denied = await admin.auditLog.findMany({ where: { tenant_id: { in: [a.tenantId, b.tenantId] }, action: "permission.denied" } });
+    assert.deepEqual(denied.map((row) => [row.tenant_id, row.actor_user_id, row.entity]), Array(process.env.CORE_SAAS_PERSISTENCE === "prisma" ? 2 : 0).fill([a.tenantId, a.userId, "http_route"]));
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
 });
 
 test("T-14: cada consulta do repositório só devolve a organização pedida, mesmo com o identificador da outra", async () => {

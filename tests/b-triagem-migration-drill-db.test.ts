@@ -70,7 +70,9 @@ if (!connectionString) {
     const um = async (sql: string, ...v: unknown[]) => (await db.$queryRawUnsafe<Array<{ id: string }>>(sql, ...v))[0]!.id;
     const s = randomUUID().slice(0, 8);
     const org = await um(`INSERT INTO tenants (name, slug) VALUES ($1, $1) RETURNING id::text`, `drill-${s}`);
-    const credencial = await um(`INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash) VALUES ($1::uuid, 'Órgão', $2, 'sintetico') RETURNING id::text`, org, `drill-${s}`);
+    // F13 (credential_unit_not_null): credencial só nasce com unidade; unidade sintética é dado de fixture.
+    const unidade = await um(`INSERT INTO authority_units (tenant_id, kind, name) VALUES ($1::uuid, 'ORGAO', $2) RETURNING id::text`, org, `Unidade drill-${s}`);
+    const credencial = await um(`INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash, authority_unit_id) VALUES ($1::uuid, 'Órgão', $2, 'sintetico', $3::uuid) RETURNING id::text`, org, `drill-${s}`, unidade);
     const servico = await um(`INSERT INTO service_catalog (tenant_id, name, service_type) VALUES ($1::uuid, 'Remoção', 'reboque') RETURNING id::text`, org);
     return { org, credencial, servico };
   }

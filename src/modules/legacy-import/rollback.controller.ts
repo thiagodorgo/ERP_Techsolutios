@@ -2,9 +2,9 @@ import type { Request } from "express";
 
 import { UUID_PATTERN } from "../auth/services/session-liveness.service.js";
 import type { CutoverPhase } from "./cutover-events.js";
-import type { describeRollback, RollbackPending } from "./rollback-read-model.js";
+import type { describeRollback, RollbackPending, RollbackUserAction } from "./rollback-read-model.js";
 import {
-  foldRollbackState, type AfterOpenAction, type AfterOpenResult, type BeforeOpenReopeningAction, type LegacyRollbackState,
+  foldRollbackState, LegacyRollbackConflict, type AfterOpenAction, type AfterOpenResult, type BeforeOpenReopeningAction, type LegacyRollbackState,
 } from "./rollback.service.js";
 import type { RollbackExecuteContext, RollbackStamp } from "./rollback.repository.js";
 
@@ -15,6 +15,9 @@ export type LegacyRollbackReadModel = {
 };
 
 type LegacyRollbackCurrent = ReturnType<typeof describeRollback> & {
+  readonly batchId: string;
+  readonly rollbackId: string | null;
+  readonly actions: readonly RollbackUserAction[];
   readonly pending: { readonly code: RollbackPending; readonly message: string } | null;
   readonly operationsUnavailable: boolean;
 };
@@ -36,7 +39,20 @@ export type LegacyRollbackService = {
   executeAfterOpen?(
     tenantId: string, batchId: string, rollbackId: string, action: AfterOpenAction, context: RollbackExecuteContext,
   ): Promise<AfterOpenResult>;
+  /** Mede de novo a organização congelada, depois do último destino. Não abre escrita nem altera a medição da carga. */
+  remeasureReconciliation?(tenantId: string, batchId: string, rollbackId: string, actorUserId: string): Promise<unknown>;
 };
+
+/** Concluir mede antes, quando a conciliação posterior ao último destino ainda não existe. Diferença mantém a volta pendente. */
+export async function finalizeWithMeasurement<T>(finalize: () => Promise<T>, remeasure?: () => Promise<unknown>): Promise<T> {
+  try {
+    return await finalize();
+  } catch (error) {
+    if (!remeasure || !(error instanceof LegacyRollbackConflict) || error.reason !== "legacy_rollback_reconciliation_pending") throw error;
+    await remeasure();
+    return finalize();
+  }
+}
 
 export type LegacyRollbackServiceResolver = () => Promise<LegacyRollbackService>;
 

@@ -27,7 +27,8 @@ type EvidenceName = "phase" | "t0" | "write_lock" | "rehearsal_measurement";
 type EvidenceBlocker = `${EvidenceName}_${"missing" | "identity_mismatch"}`;
 type StateBlocker = EvidenceBlocker | "cutover_state_read_failed" | "phase_mismatch"
   | "t0_invalid" | "write_lock_not_held" | "rehearsal_measurement_invalid"
-  | "cutover_origins_identity_mismatch" | "origin_read_failed" | "rehearsal_measurement_execution_mismatch";
+  | "cutover_origins_identity_mismatch" | "origin_read_failed" | "rehearsal_measurement_execution_mismatch"
+  | "financial_gate_blocked";
 
 type StateBlock = { readonly status: "blocked"; readonly reason: StateBlocker };
 type MeasuredState = {
@@ -152,11 +153,33 @@ export async function readCutoverState<UnitOfWork>(
   return measuredState(await readEvidence(source, input));
 }
 
+/** Parecer do portão financeiro. No produto, quem o calcula é `createFinancialReadiness`. */
+export type FinancialReadinessPort<UnitOfWork> = (
+  scope: Pick<CutoverDryRunInput<UnitOfWork>, "tenantId" | "identity" | "unitOfWork">,
+) => Promise<unknown>;
+
+/** Falha fechado: fonte ausente, erro, forma desconhecida ou qualquer pendência contam como bloqueio. */
+export async function financialReady<UnitOfWork>(
+  read: FinancialReadinessPort<UnitOfWork> | undefined,
+  { tenantId, identity, unitOfWork }: Pick<CutoverDryRunInput<UnitOfWork>, "tenantId" | "identity" | "unitOfWork">,
+): Promise<boolean> {
+  if (!read) return false;
+  try {
+    const result = await read({ tenantId, identity: { ...identity }, unitOfWork });
+    return typeof result === "object" && result !== null &&
+      "overall" in result && result.overall === "ready" &&
+      "blockers" in result && Array.isArray(result.blockers) && result.blockers.length === 0;
+  } catch {
+    return false;
+  }
+}
+
 /** O ensaio avalia todos os portões e conserva a ausência de trava como impedimento. */
 export async function runCutoverDryRun<UnitOfWork>(
   source: CutoverStatePort<UnitOfWork>,
   input: CutoverDryRunInput<UnitOfWork>,
   originSource?: CutoverDryRunOriginsPort<UnitOfWork>,
+  readFinancial?: FinancialReadinessPort<UnitOfWork>,
 ): Promise<(StateBlock | MeasuredState) & { readonly report: CutoverGateReport }> {
   const request = { stage: input.stage };
   const evidence = await readEvidence(source, input);
@@ -185,6 +208,9 @@ export async function runCutoverDryRun<UnitOfWork>(
   if (origins?.acceptanceRehearsal && "origin" in evidence.rehearsal &&
       origins.acceptanceRehearsal.content.second_rehearsal.execution_ref !== evidence.rehearsal.origin.content.execution_ref) {
     originBlockers.push("rehearsal_measurement_execution_mismatch");
+  }
+  if (input.stage === "opening" && !(canReadUnderLock && await financialReady(readFinancial, input))) {
+    originBlockers.push("financial_gate_blocked");
   }
   const readOrigins = async () => ({
     ...origins,

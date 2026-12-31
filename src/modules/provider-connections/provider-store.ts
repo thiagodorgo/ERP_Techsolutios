@@ -179,11 +179,11 @@ export class ProviderStore {
         where: { ...scope, created_by: userId, confirmation_id: confirmationId },
         select: { webhook_key_hash: true, created_at: true, revoked_at: true },
       });
-      if (proposed?.revoked_at === null) return { confirmed: true as const };
       const now = new Date();
       if (!proposed || proposed.created_at.getTime() + webhookConfirmationMs <= now.getTime()) {
         rejectWrite("webhook_key_confirmation_expired", 409);
       }
+      if (proposed.revoked_at === null) return { confirmed: true as const };
       await tx.providerWebhookRoute.updateMany({
         where: { ...scope, revoked_at: null },
         data: { revoked_at: now, confirmation_id: null },

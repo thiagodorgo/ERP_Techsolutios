@@ -5,6 +5,7 @@ import { env } from "./config/env.js";
 import { assertRuntimeDatabaseRoleIfEnforced } from "./database/runtime-role.bootstrap.js";
 import { assertDatabaseSessionTimezoneUtc } from "./database/session-timezone.bootstrap.js";
 import { startJobWorkerIfEnabled } from "./infra/jobs/job-worker.bootstrap.js";
+import { resolveNationalNfseProductionChannel } from "./modules/fiscal/providers/national/national-nfse.channel.js";
 import { startTraccarIngestListenerIfEnabled } from "./integrations/traccar/traccar-ingest.bootstrap.js";
 import { createCoreSaasService } from "./modules/core-saas/index.js";
 import { readCreationRequirements } from "./modules/creation-requirements/creation-requirements.js";
@@ -20,7 +21,12 @@ async function main(): Promise<void> {
   await assertRuntimeDatabaseRoleIfEnforced({ logger });
   await assertDatabaseSessionTimezoneUtc({ logger });
   const coreSaasRuntime = await createCoreSaasService();
-  const { fiscalDocumentService } = await startJobWorkerIfEnabled({ logger });
+  const { fiscalDocumentService } = await startJobWorkerIfEnabled({
+    logger,
+    // B-NFSE-NACIONAL (CA-05/CA-Y5-NAC-5) — composição de produção: a fábrica é INERTE enquanto não
+    // houver certificado, signer e identidade fiscal aprovada (sem chamada externa, sem job nacional).
+    resolveNationalNfseChannel: resolveNationalNfseProductionChannel,
+  });
   const { app, portalApp } = composeRuntimeApps(coreSaasRuntime, {
     resolveFiscalDocumentService: fiscalDocumentService ? async () => fiscalDocumentService : undefined,
   });

@@ -26,6 +26,67 @@ test("evidencia: resumo so com as quatro fontes lidas", () => {
   }
 });
 
+test("CA-13: carga preserva a quitação conciliada sem confundir pagamento com último dia", () => {
+  const base = fixture();
+  const daily = {
+    vei_id_veic: "1", vei_empresa: "1", vei_apagado: "N", vei_selecionado: "S", vei_travado: "S",
+    vei_tipo_cobranca: "Diária", vei_inicio: null, vei_final: "2026-06-15",
+    vei_quant_cobrada: "5.00", vei_valunit: "12.35", vei_valtotal: "61.75",
+  };
+  const title = {
+    ct_docto: "1", ct_empresa: "1", ct_receber_pagar: "R", ct_apagado: "N", ct_canc: "N",
+    ct_quitado: "S", ct_valorpago: "61.75",
+  };
+  const read = (items: Record<string, unknown>[] = [daily], titles: Record<string, unknown>[] = [title]) => {
+    const sources = base.sources.map((source) => {
+      const rows = source.source === "veiculos_itens" ? items : source.source === "contas" ? titles : [];
+      return { ...source, rows, completeness: { ...source.completeness!, declaredRows: rows.length } };
+    });
+    return buildConferenceEvidence({
+      sources,
+      vehicles: [{ ...base.vehicles[0], ve_data_entrada: "2026-06-10", ve_data_pagto: "2026-06-15" }],
+    })[0];
+  };
+  assert.deepEqual(Reflect.get(read()!, "batchReceipt"), {
+    entryDay: "2026-06-10", billedThrough: "2026-06-14", dailyCount: 5, settledAmount: "61.75",
+  });
+  for (const item of [
+    { ...daily, vei_valtotal: "61.74" },
+    { ...daily, vei_quant_cobrada: "-5" },
+    { ...daily, vei_inicio: "2026-06-10" },
+    { ...daily, vei_final: "2026-06-16" },
+    { ...daily, vei_travado: "N" },
+  ]) assert.equal(Reflect.get(read([item])!, "batchReceipt"), undefined);
+  assert.equal(Reflect.get(read([daily, daily])!, "batchReceipt"), undefined);
+  for (const row of [
+    { ...title, ct_valorpago: "61.74" },
+    { ...title, ct_valorpago: "61.76" },
+    { ...title, ct_canc: "S" },
+    { ...title, ct_quitado: "N" },
+  ]) assert.equal(Reflect.get(read([daily], [row])!, "batchReceipt"), undefined);
+});
+
+test("CA-13: nada cobrado exige prova de que os itens não foram fechados no sistema antigo", () => {
+  const base = fixture();
+  const openItem = {
+    vei_id_veic: "1", vei_empresa: "1", vei_apagado: "N", vei_selecionado: "S", vei_travado: "N",
+    vei_tipo_cobranca: "Por Valor", vei_descricao: "Taxa", vei_valunit: "23.00",
+    vei_quant_cobrada: null, vei_valtotal: null, vei_final: null,
+  };
+  function prove(item: Record<string, unknown>) {
+    const sources = base.sources.map((source) => source.source === "veiculos_itens"
+      ? { ...source, rows: [item], completeness: { ...source.completeness!, declaredRows: 1 } } : source);
+    return Reflect.get(buildConferenceEvidence({ ...base, sources })[0]!, "batchNothingBilled");
+  }
+  assert.equal(prove(openItem), true);
+  for (const item of [
+    { ...openItem, vei_quant_cobrada: "1" },
+    { ...openItem, vei_valtotal: "23.00" },
+    { ...openItem, vei_final: "2026-06-15" },
+    { ...openItem, vei_quant_cobrada: undefined },
+  ]) assert.equal(prove(item), undefined);
+});
+
 test("evidencia: Por Valor usa valor digitado e conserva sinais", () => {
   const base = fixture();
   const rows = {

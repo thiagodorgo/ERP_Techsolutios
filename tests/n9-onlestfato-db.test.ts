@@ -78,12 +78,12 @@ test("o recibo Prisma retoma o evento Stripe e preserva os refunds confirmados p
     rawBody, query: {}, headers: { "stripe-signature": "t=" + time + ",v1=" + signature },
   });
   assert.deepEqual(verified, {
-    ok: true, externalReference: reference, chargeId: paymentIntent, eventId, kind: "charge.refunded",
+    ok: true, chargeId: paymentIntent, eventId, kind: "charge.refunded",
   });
 
   await new PrismaWebhookEventRepository(prisma).insertIfAbsent({
     provider: "stripe", externalEventId: verified.eventId!, externalResourceId: verified.chargeId!,
-    externalReference: verified.externalReference!, signatureOk: true,
+    externalReference: null, signatureOk: true,
     bodyDigest: createHash("sha256").update(rawBody).digest("hex"),
   }, now);
   const events = new PrismaWebhookEventRepository(prisma);
@@ -105,6 +105,8 @@ test("o recibo Prisma retoma o evento Stripe e preserva os refunds confirmados p
   assert.equal(result, "pending_reconciliation");
   assert.equal(row?.status, "received");
   assert.equal(row?.externalResourceId, paymentIntent);
+  assert.equal(row?.externalReference, reference, "o job grava o vínculo que releu no provedor");
+  assert.equal(row?.resolvedTenantId, tenantId);
   assert.equal(row?.externalEventId, eventId);
   assert.equal(ordinary.length, 0);
   assert.equal(observed.length, 1);
@@ -115,14 +117,14 @@ test("o recibo Prisma retoma o evento Stripe e preserva os refunds confirmados p
     { refundId: "re_jan", movementId: "txn_re_jan", amountCents: 100, refundedAt: january.toISOString() },
     { refundId: "re_fev", movementId: "txn_re_fev", amountCents: 150, refundedAt: february.toISOString() },
   ]);
-  assert.equal(paths.filter(path => path === "/events/" + eventId).length, 1);
+  assert.equal(paths.filter(path => path === "/events/" + eventId).length, 2);
 
   // Quando o poll retoma o recibo, o Stripe já confirmou também a perda da disputa.
   charge.disputed = true;
   const polled = await runBillingPollPending(deps as Parameters<typeof runBillingPollPending>[0]);
   assert.ok((polled.outcomes.pending_reconciliation ?? 0) >= 1);
   assert.equal((await events.find("stripe", eventId))?.status, "received");
-  assert.equal(paths.filter(path => path === "/events/" + eventId).length, 2);
+  assert.equal(paths.filter(path => path === "/events/" + eventId).length, 3);
   assert.equal(ordinary.length, 0);
   assert.equal(observed.length, 1);
 });

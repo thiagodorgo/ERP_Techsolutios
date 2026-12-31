@@ -2,6 +2,9 @@ import { Router, urlencoded, type Request, type RequestHandler, type Response } 
 
 import { OwnerPortalController, PORTAL_ERROR_BODY, type ControllerResult, type OwnerPortalServiceResolver } from "./owner-portal.controller.js";
 import { OwnerPortalPaymentController, type OwnerPortalPaymentOptions } from "./owner-portal.payment.js";
+import { env } from "../../config/env.js";
+import type { CutoverAdmission } from "../legacy-import/cutover-work.js";
+import { PORTAL_PAUSED, runPortalWrite } from "../portal-shared/portal-cutover.js";
 import { createDefaultOwnerPortalPaymentOptions, createDefaultOwnerPortalService } from "./owner-portal.runtime.js";
 
 // Ω5P PR-16 — router do owner-portal, montado em /portal/v1/owner pelo portal-app (D-Ω5P-PORTAL-01). NUNCA sob
@@ -10,8 +13,12 @@ import { createDefaultOwnerPortalPaymentOptions, createDefaultOwnerPortalService
 export function createOwnerPortalRouter(
   resolveService: OwnerPortalServiceResolver = createDefaultOwnerPortalService,
   paymentOptions: OwnerPortalPaymentOptions | null | undefined = createDefaultOwnerPortalPaymentOptions(),
+  cutoverAdmission?: CutoverAdmission,
 ): Router {
   const router = Router();
+  const write = (fn: (request: Request) => Promise<ControllerResult>) =>
+    handle((request) => runPortalWrite(env.PORTAL_TENANT_ID, () => fn(request), () => PORTAL_PAUSED,
+      (result) => result.status < 500, cutoverAdmission));
   const controller = new OwnerPortalController(resolveService);
 
   router.post(
@@ -37,7 +44,7 @@ export function createOwnerPortalRouter(
   );
   router.post(
     "/release-request",
-    handle((request) => controller.releaseRequest(request)),
+    write((request) => controller.releaseRequest(request)),
   );
 
   router.get(
@@ -47,7 +54,7 @@ export function createOwnerPortalRouter(
 
   router.post(
     "/payer",
-    handle((request) => controller.payer(request)),
+    write((request) => controller.payer(request)),
   );
 
   if (paymentOptions) {
@@ -56,18 +63,26 @@ export function createOwnerPortalRouter(
       response.set("Cache-Control", "private, no-store");
       next();
     };
+    const writePayment = (work: (request: Request, response: Response) => Promise<unknown>) =>
+      (request: Request, response: Response): void => {
+        runPortalWrite<unknown>(paymentOptions.tenantId, () => work(request, response),
+          () => response.status(PORTAL_PAUSED.status).json(PORTAL_PAUSED.body),
+          () => response.statusCode < 500, cutoverAdmission)
+          .catch(() => { if (!response.headersSent) response.status(500).json(PORTAL_ERROR_BODY); });
+      };
     router.use("/payment-intent", noStore);
     router.use("/payment-projection", noStore);
     router.use("/qr-session", noStore);
     router.get("/payment-projection", (request, response) => payment.project(request, response));
     router.get("/payment-intent", (request, response) => payment.read(request, response));
-    router.post("/payment-intent", (request, response) => payment.create(request, response));
-    router.post("/payment-intent/checkout-handoff", (request, response) => payment.handoff(request, response));
+    router.post("/payment-intent", writePayment((request, response) => payment.create(request, response)));
+    router.post("/payment-intent/requery", writePayment((request, response) => payment.requery(request, response)));
+    router.post("/payment-intent/checkout-handoff", writePayment((request, response) => payment.handoff(request, response)));
     const checkoutForm = urlencoded({ extended: false, limit: "8kb", parameterLimit: 2 });
     router.post("/payment-intent/checkout", (request, response) => {
       checkoutForm(request, response, (error?: unknown) => {
         if (error) { response.status(400).end(); return; }
-        void payment.checkout(request, response);
+        writePayment((form, reply) => payment.checkout(form, reply))(request, response);
       });
     });
     router.post("/qr-session", (request, response) => payment.qr(request, response));

@@ -442,6 +442,10 @@ const CASOS: Record<string, Caso> = {
     monta: async () => ({ rota: "/fuel-logs", corpo: { vehicleId: await veiculo(), fueledAt: "2026-01-10T10:00:00.000Z", liters: 10, totalValue: 50, odometer: 1000, operator_id: fuelOperatorId, yardId: await patio() } }),
     campos: { operator: ["operator_id"], yard_id: ["yardId"] },
   },
+  fleetCard: {
+    monta: async () => ({ rota: "/fleet-cards", corpo: { label: `Cartão ${n()}`, operator_name: "Operadora", closing_day: 10, due_day: 20 } }),
+    campos: { card_label: ["label"], operator_name: ["operator_name"], closing_day: ["closing_day"], due_day: ["due_day"] },
+  },
   purchaseOrder: {
     monta: async () => ({ rota: "/purchase-orders", corpo: { title: `Compra ${n()}`, supplierId: await prestador(), items: [{ description: "Item", quantity: "1", unitValue: "10.00" }], yardId: await patio() } }),
     campos: { yard_id: ["yardId"] },

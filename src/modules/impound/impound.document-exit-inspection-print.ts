@@ -216,7 +216,7 @@ export async function buildExitInspectionPrint(process: ImpoundProcess, source: 
       ],
     },
     inspection: {
-      title: "Dados do Vistoria",
+      title: "Dados da Vistoria",
       legend: "Legenda S = Sim  |  N = Não  |  A = Avariado",
       fields: LEGACY_ITEMS.map(([column, label, x, y, valueX]) => labelValue(label, answer(column), x, y, valueX)),
       observation: answer("vi_obs"),

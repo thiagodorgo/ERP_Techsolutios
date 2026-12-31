@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_error.dart';
@@ -237,6 +238,50 @@ Future<Map<String, Object?>> _unicoEnvio(SyncQueueRepository fila) async {
 }
 
 void main() {
+  test('T-10d cliente real lê a lista de alocação sem abrir a Frota', () async {
+    final dio = Dio(BaseOptions(baseUrl: 'https://api.example.invalid'));
+    addTearDown(() => dio.close(force: true));
+    final paths = <String>[];
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (request, handler) {
+          paths.add(request.path);
+          handler.resolve(
+            Response<Map<String, Object?>>(
+              requestOptions: request,
+              statusCode: 200,
+              data: request.path == '/api/v1/teams'
+                  ? {
+                      'data': {
+                        'items': [
+                          {'id': 'team-1', 'name': 'Equipe de teste'},
+                        ],
+                      },
+                    }
+                  : {
+                      'items': [
+                        {
+                          'id': 'vehicle-1',
+                          'plate': 'ABC1D23',
+                          'model': 'Modelo',
+                        },
+                      ],
+                      'pagination': {'limit': 100, 'offset': 0, 'total': 1},
+                    },
+            ),
+          );
+        },
+      ),
+    );
+    final api = DioRegistryOptionsApi(dio);
+    final vehicles = await api.fetchVehicles();
+    final teams = await api.fetchTeams();
+
+    expect(paths, ['/api/v1/work-orders/vehicle-options', '/api/v1/teams']);
+    expect(vehicles.single.label, 'ABC1D23 · Modelo');
+    expect(teams.single.name, 'Equipe de teste');
+  });
+
   testWidgets('T-10 recusa das viaturas mantém as equipes', (tester) async {
     final api = _VehiclesDeniedApi();
 

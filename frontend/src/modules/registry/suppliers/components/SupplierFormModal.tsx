@@ -1,4 +1,4 @@
-import type { CSSProperties, FormEvent } from "react";
+import type { FormEvent } from "react";
 import { useMemo, useState } from "react";
 
 import { DENSE_LIST_FETCH_LIMIT } from "../../../../components/dense-list";
@@ -46,19 +46,6 @@ const FIELD_ID: Record<string, string> = {
 // da tela — a busca/paginação client-side não cabe dentro do pop-up; o backend recebe só o `limit`.
 const STABLE_YARD_FILTERS: YardsFilters = { search: "", isActive: "all", limit: DENSE_LIST_FETCH_LIMIT };
 const STABLE_BRANCH_FILTERS: BranchesFilters = { search: "", isActive: "all", kind: "FILIAL", limit: DENSE_LIST_FETCH_LIMIT };
-
-const gridStyle: CSSProperties = {
-  display: "grid",
-  gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
-  gap: "var(--space-12)",
-};
-
-const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
-const scopeColumns: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-12)" };
-const scopeList: CSSProperties = { display: "flex", flexDirection: "column", gap: "var(--space-4)", marginTop: "var(--space-4)" };
-const scopeGroupTitle: CSSProperties = { fontSize: "var(--text-xs)", color: "var(--text-secondary)", fontWeight: 700, textTransform: "uppercase", letterSpacing: ".04em" };
-const scopeFieldset: CSSProperties = { border: "none", padding: 0, margin: 0, display: "flex", flexDirection: "column", gap: "var(--space-4)" };
 
 function scopeKey(item: SupplierAccessScopeItem): string {
   return `${item.type}:${item.resourceId.toLowerCase()}`;
@@ -244,8 +231,8 @@ export function SupplierFormModal({
           </Alert>
         ) : null}
 
-        <div style={gridStyle}>
-          <div style={fullWidth}>
+        <div className="pat-form-pair">
+          <div className="pat-form-span">
             <Field id={FIELD_ID.name} label="Nome" required value={name} onChange={setName} error={fieldErrors.name} maxLength={160} autoComplete="off" helper="Nome único do fornecedor na organização." />
           </div>
           <Field id={FIELD_ID.document} label="CNPJ/CPF" required value={documentValue} onChange={setDocumentValue} error={fieldErrors.document} maxLength={18} inputMode="numeric" helper="Obrigatório no cadastro." />
@@ -253,24 +240,24 @@ export function SupplierFormModal({
           <Field id={FIELD_ID.email} label="E-mail" type="email" value={email} onChange={setEmail} error={fieldErrors.email} autoComplete="off" helper="Informe e-mail ou telefone." />
           <Field id={FIELD_ID.phone} label="Telefone" value={phone} onChange={setPhone} error={fieldErrors.phone} maxLength={20} inputMode="tel" helper="Informe telefone ou e-mail." />
           <CepField label="CEP (preenche o endereço)" context={context} line={{ value: address, onChange: setAddress, withCity: true }} />
-          <div style={fullWidth}>
+          <div className="pat-form-span">
             <Field id={FIELD_ID.address} label="Endereço" value={address} onChange={setAddress} error={fieldErrors.address} />
           </div>
 
-          <div style={fullWidth}>
-            <fieldset id={FIELD_ID.accessScopes} style={scopeFieldset} tabIndex={-1} aria-invalid={fieldErrors.accessScopes ? true : undefined}>
-              <legend style={{ ...scopeGroupTitle, padding: 0 }}>Pátios e filiais *</legend>
-              <span style={{ fontSize: "var(--text-xs)", color: "var(--text-secondary)" }}>Vincule ao menos um pátio ou uma filial.</span>
+          <div className="pat-form-span">
+            <fieldset id={FIELD_ID.accessScopes} className="pat-supplier-scopes" tabIndex={-1} aria-invalid={fieldErrors.accessScopes ? true : undefined}>
+              <legend className="pat-supplier-heading">Pátios e filiais *</legend>
+              <span className="pat-supplier-hint">Vincule ao menos um pátio ou uma filial.</span>
               {fieldErrors.accessScopes ? (
                 <small className="form-error" id={`${FIELD_ID.accessScopes}-error`}>
                   {fieldErrors.accessScopes}
                 </small>
               ) : null}
-              <div style={scopeColumns}>
+              <div className="pat-form-pair">
                 <div>
-                  <span style={scopeGroupTitle}>Pátios</span>
-                  <div style={scopeList} role="group" aria-label="Pátios">
-                    {yardOptions.length === 0 ? <span style={{ fontSize: "var(--text-xs)", color: "var(--text-secondary)" }}>Nenhum pátio disponível.</span> : null}
+                  <span className="pat-supplier-heading">Pátios</span>
+                  <div className="pat-supplier-options" role="group" aria-label="Pátios">
+                    {yardOptions.length === 0 ? <span className="pat-supplier-hint">Nenhum pátio disponível.</span> : null}
                     {yardOptions.map((option) => (
                       <Checkbox
                         key={option.id}
@@ -282,9 +269,9 @@ export function SupplierFormModal({
                   </div>
                 </div>
                 <div>
-                  <span style={scopeGroupTitle}>Filiais</span>
-                  <div style={scopeList} role="group" aria-label="Filiais">
-                    {branchOptions.length === 0 ? <span style={{ fontSize: "var(--text-xs)", color: "var(--text-secondary)" }}>Nenhuma filial disponível.</span> : null}
+                  <span className="pat-supplier-heading">Filiais</span>
+                  <div className="pat-supplier-options" role="group" aria-label="Filiais">
+                    {branchOptions.length === 0 ? <span className="pat-supplier-hint">Nenhuma filial disponível.</span> : null}
                     {branchOptions.map((option) => (
                       <Checkbox
                         key={option.id}
@@ -297,23 +284,23 @@ export function SupplierFormModal({
                 </div>
               </div>
               {otherScopes.length > 0 ? (
-                <span style={{ fontSize: "var(--text-xs)", color: "var(--text-secondary)" }}>Outros vínculos existentes são mantidos.</span>
+                <span className="pat-supplier-hint">Outros vínculos existentes são mantidos.</span>
               ) : null}
             </fieldset>
           </div>
 
           {isEdit ? (
-            <div style={fullWidth}>
+            <div className="pat-form-span">
               <Checkbox label="Fornecedor ativo" checked={isActive} onChange={(event) => setIsActive(event.target.checked)} />
             </div>
           ) : null}
           {canManageWorkshop ? (
             <>
-              <div style={fullWidth}>
+              <div className="pat-form-span">
                 <Checkbox label="É oficina" checked={isWorkshop} onChange={(event) => setIsWorkshop(event.target.checked)} />
               </div>
               {isWorkshop ? (
-                <div style={fullWidth}>
+                <div className="pat-form-span">
                   <Field
                     id={FIELD_ID.workshopSpecialties}
                     label="Especialidades da oficina"
@@ -327,12 +314,11 @@ export function SupplierFormModal({
               ) : null}
             </>
           ) : null}
-          <label className="ui-field" style={fullWidth}>
+          <label className="ui-field pat-form-span">
             <span>Observações</span>
             <textarea
               id={FIELD_ID.notes}
-              className="ui-input"
-              style={{ minHeight: 92, padding: "var(--space-10)", resize: "vertical" }}
+              className="ui-input pat-tag-description"
               rows={3}
               value={notes}
               maxLength={2000}
@@ -348,7 +334,7 @@ export function SupplierFormModal({
           </label>
         </div>
 
-        <footer style={footerStyle}>
+        <footer className="pat-form-footer">
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>

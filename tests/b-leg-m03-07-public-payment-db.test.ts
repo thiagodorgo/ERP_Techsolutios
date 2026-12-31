@@ -150,6 +150,10 @@ test("T-R1-D02 / T-R2-D03: projeção, intenção e confirmação pela rota em d
         assert.equal(quote.yardAmountLabel, `R$ ${ids.amount},00`);
         assert.equal(quote.totalPayableLabel, `R$ ${ids.amount + 1},00`);
         assert.deepEqual(await snapshot(), initial);
+        // A-02: há diárias sem lançamento e sem tarifa para projetar. Amanhã recusa, sem repetir o valor de hoje e sem gravar.
+        const tomorrow = new Date(Date.parse(`${localDateStr(now, "America/Sao_Paulo")}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+        assert.equal((await request(`/payment-projection?asOf=${tomorrow}`)).status, 422);
+        assert.deepEqual(await snapshot(), initial);
 
         const body = { client_action_id: action, method: "pix" };
         const [first, replay] = await Promise.all([request("/payment-intent", body), request("/payment-intent", body)]);

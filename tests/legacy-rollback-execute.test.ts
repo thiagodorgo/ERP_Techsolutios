@@ -5,7 +5,8 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 import express from "express";
 
-import { executeBeforeOpenRollback, type RollbackExecutePorts } from "../src/modules/legacy-import/rollback.service.js";
+import { finalizeWithMeasurement } from "../src/modules/legacy-import/rollback.controller.js";
+import { executeBeforeOpenRollback, LegacyRollbackConflict, type RollbackExecutePorts } from "../src/modules/legacy-import/rollback.service.js";
 import {
   assertNoForbiddenRollbackField,
   sanitizeRollbackReason,
@@ -75,6 +76,58 @@ test("JP-5 · operação de volta exige papel de plataforma além da permissão"
   assert.deepEqual(calls, [platformUser]);
 });
 
+test("concluir mede de novo só quando falta a conciliação, e a diferença mantém a volta pendente", async () => {
+  const pending = new LegacyRollbackConflict("legacy_rollback_reconciliation_pending");
+  const attempt = async (answers: (Error | "ok")[], measured = true) => {
+    const calls: string[] = [];
+    const finalize = async () => { calls.push("concluir"); const next = answers.shift()!; if (next !== "ok") throw next; return next; };
+    const result = await finalizeWithMeasurement(finalize, measured ? async () => { calls.push("medir"); } : undefined).catch((error: Error) => error);
+    return { calls, result };
+  };
+  assert.deepEqual(await attempt(["ok"]), { calls: ["concluir"], result: "ok" });
+  assert.deepEqual(await attempt([pending, "ok"]), { calls: ["concluir", "medir", "concluir"], result: "ok" });
+  assert.deepEqual(await attempt([pending, pending]), { calls: ["concluir", "medir", "concluir"], result: pending });
+  assert.deepEqual(await attempt([pending], false), { calls: ["concluir"], result: pending });
+  const other = new LegacyRollbackConflict("legacy_rollback_invalid_transition");
+  assert.deepEqual(await attempt([other]), { calls: ["concluir"], result: other });
+});
+
+test("a rota de concluir mede pela organização e pela pessoa da sessão; as outras não medem", async (t) => {
+  const [{ createLegacyRollbackRouter }, { attachAuthenticatedActor }, { signAccessToken }] = await Promise.all([
+    import("../src/modules/legacy-import/rollback.routes.js"),
+    import("../src/modules/auth/middleware/authenticated-actor.middleware.js"),
+    import("../src/modules/auth/services/jwt.service.js"),
+  ]);
+  const platformUser = randomUUID();
+  const rollbackId = randomUUID();
+  const measured: unknown[] = [];
+  const app = express();
+  app.use(express.json(), attachAuthenticatedActor(), createLegacyRollbackRouter(async () => ({
+    async readState() { throw new Error("unused"); },
+    async executeBeforeOpen() { throw new Error("unused"); },
+    async executeAfterOpen(_tenant, _batch, _rollback, { eventType }) {
+      if (measured.length === 0) throw new LegacyRollbackConflict("legacy_rollback_reconciliation_pending");
+      return { phase: "AFTER_OPEN", status: eventType } as never;
+    },
+    async remeasureReconciliation(...args) { measured.push(args); },
+  }), {
+    async resolveAuthorization() { return { roles: ["platform_admin"], permissions: ["platform:legacy-import:run"], source: "persistent_rbac" }; },
+  }));
+  const server = app.listen(0, "127.0.0.1");
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  await once(server, "listening");
+  const token = await signAccessToken({ user_id: platformUser, tenant_id: scope.tenantId, email: "fixture@example.invalid", roles: ["platform_admin"] });
+  const post = async (path: string) => (await fetch(
+    `http://127.0.0.1:${(server.address() as AddressInfo).port}/legacy-import/batches/${scope.importBatchId}/rollback/${rollbackId}/${path}`, {
+      method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ reasonCode: "fixture", clientActionId: "acao_1" }),
+    })).status;
+  assert.equal(await post("capture-after-open"), 409);
+  assert.deepEqual(measured, []);
+  assert.equal(await post("finalize-after-open"), 200);
+  assert.deepEqual(measured, [[scope.tenantId, scope.importBatchId, rollbackId, platformUser]]);
+});
+
 function makePorts(mode: string, ledger = approvedLedger, batchId = scope.importBatchId) {
   const calls: string[] = [];
   const ports: RollbackExecutePorts = {
@@ -142,8 +195,8 @@ test("F1 falha no meio não marca lote nem desativa corte (efeitos só após o l
       mode: "FROZEN_FOR_LOAD", batchId: scope.importBatchId, phase: "BEFORE_OPEN",
     }),
     revalidateApprovals: async () => true,
-    markBatchRolledBack: async () => calls.push("markBatch"),
-    deactivateCutover: async () => calls.push("deactivate"),
+    markBatchRolledBack: async () => { calls.push("markBatch"); },
+    deactivateCutover: async () => { calls.push("deactivate"); },
   };
   await assert.rejects(() => executeBeforeOpenRollback(ports, scope), /ledger_failed/);
   assert.ok(!calls.includes("markBatch") && !calls.includes("deactivate"),
@@ -179,8 +232,9 @@ test("T5 · leitura da volta usa a sessão e só descreve indisponibilidade ao o
     async readCurrent(tenantId, actorUserId) {
       reads.push([tenantId, actorUserId]);
       return {
+        batchId: scope.importBatchId, rollbackId: scope.rollbackId, actions: ["CAPTURE"],
         state: { phase: "AFTER_OPEN", status: "WRITES_FROZEN", captured: 0, confirmed: 0 },
-        events: [{ kind: "WRITES_FROZEN", when: "2026-12-29T15:44:12Z", decision: null, destinationConfirmed: false }],
+        events: [{ kind: "WRITES_FROZEN", when: "2026-12-29T15:44:12Z", decision: null, factRef: null, destinationConfirmed: false }],
         pending: { code: "legacy_rollback_finance_pending", message: "Aguardando carimbo do Financeiro." },
         operationsUnavailable: true,
       };

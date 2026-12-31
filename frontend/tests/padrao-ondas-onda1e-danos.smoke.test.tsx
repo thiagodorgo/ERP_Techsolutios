@@ -140,7 +140,7 @@ test("G4: detalhes e fotos só oferece envio a quem pode editar o dano", async (
 
 test("danos: cartão filtra a lista, fica marcado e o filtro sai com um clique", async () => {
   const tela = await montar();
-  assert.equal(tela.byClass("pat-kpi").length, 5);
+  assert.equal(tela.byClass("pat-kpi").length, 4, "a tela respeita o teto de quatro indicadores");
   await tela.clicar(tela.card("Resolvidos"));
   assert.equal(tela.rows().length, 1);
   assert.equal(tela.card("Resolvidos").getAttribute("aria-pressed"), "true");
@@ -149,6 +149,25 @@ test("danos: cartão filtra a lista, fica marcado e o filtro sai com um clique",
   await tela.clicar(elements(chip, (el) => el.localName === "button")[0]);
   assert.equal(tela.rows().length, 3);
   await tela.fechar();
+});
+
+test("danos: o gráfico de gravidade filtra os dados carregados e o chip remove o filtro", async () => {
+  const tela = await montar();
+  try {
+    const chart = tela.byClass("pat-damages-summary")[0];
+    assert.ok(chart, "gráfico entre os indicadores e a lista");
+    const bar = elements(chart, (el) => el.localName === "button" && el.getAttribute("data-alvo") === "moderada")[0];
+    assert.ok(bar);
+    await tela.clicar(bar);
+    assert.equal(tela.rows().length, 1);
+    assert.equal(bar.getAttribute("aria-pressed"), "true");
+    const chip = tela.byClass("pat-filtro-chip")[0];
+    assert.ok(chip?.textContent.includes("Gravidade"));
+    await tela.clicar(elements(chip, (el) => el.localName === "button")[0]);
+    assert.equal(tela.rows().length, 3);
+  } finally {
+    await tela.fechar();
+  }
 });
 
 test("danos: vazio, erro e sem permissão em painel de estado", async () => {

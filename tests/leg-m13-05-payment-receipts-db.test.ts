@@ -1,0 +1,342 @@
+import "dotenv/config";
+
+import assert from "node:assert/strict";
+import { randomInt, randomUUID } from "node:crypto";
+import test, { after, before } from "node:test";
+import { createPrismaClient } from "../src/database/pg-connection.js";
+import { withTenantRls } from "../src/database/rls.js";
+import { createPayoutRefundTx, type PayoutRefundPartInput } from "../src/modules/payouts/payout-refund.service.js";
+import { PrismaPaymentReceiptSource } from "../src/modules/reports/payment-receipts.repository.js";
+import { PaymentReceiptReportService } from "../src/modules/reports/payment-receipts.service.js";
+import type { PaymentReceiptFilters } from "../src/modules/reports/payment-receipts.types.js";
+import type { ReportActor } from "../src/modules/reports/report.types.js";
+import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { seedLedgerCharge } from "./helpers/payout-ledger-seed.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
+
+// B-LEG-M13-05c — recebimentos e repasses por destinatário lidos do livro no PostgreSQL, sob papel sem bypass de RLS.
+
+const connectionString = process.env.DATABASE_URL;
+assert.ok(connectionString, "DATABASE_URL é obrigatória em backend-postgres");
+const admin = createPrismaClient(connectionString);
+const start = new Date("2025-01-01T00:00:00Z");
+const issuedAt = new Date("2026-06-10T12:00:00Z");
+const paidAt = "2026-06-11T15:00:00Z";
+const JUNE = { from: "2026-06-01", to: "2026-06-30" };
+const PAGE = { limit: 100, offset: 0 };
+let role: EphemeralRole;
+
+before(async () => {
+  role = await createEphemeralRole(admin, connectionString, createPrismaClient);
+});
+
+after(async () => {
+  try { await role?.drop(); } finally { await admin.$disconnect(); }
+});
+
+async function seedOrganization(options: { margin?: boolean } = {}) {
+  const slug = `payment-receipts-${randomUUID()}`;
+  const { id: tenantId } = await admin.tenant.create({ data: { name: slug, slug } });
+  const { id: actorId } = await admin.user.create({ data: { tenant_id: tenantId, name: "Operador", email: `${tenantId}@example.invalid` } });
+  const { id: jurisdictionId } = await admin.jurisdictionProfile.create({ data: { tenant_id: tenantId, name: "Perfil", scope: "PUBLIC_AGREEMENT" } });
+  await admin.tenantPayoutSetting.create({ data: { tenant_id: tenantId, invoice_tax_rate: "5", municipal_tax_rate: "2", valid_from: start } });
+  const by = { created_by: actorId, updated_by: actorId };
+  const organizationAccountRef = "fixture-organization";
+  const { id: organizationId } = await admin.payoutRecipient.create({ data: {
+    tenant_id: tenantId, yard_id: null, kind: "ORGANIZATION", display_name: "Organização", effective_from: start, ...by,
+    status: "ACTIVE", payment_account_ref: organizationAccountRef, account_confirmed_at: start,
+  } });
+  let platformId: string | undefined;
+  if (options.margin) {
+    platformId = (await admin.payoutRecipient.create({ data: {
+      tenant_id: tenantId, kind: "PLATFORM", display_name: "Plataforma", effective_from: start, status: "ACTIVE", ...by,
+    } })).id;
+    await admin.platformPayoutShareRate.create({ data: {
+      tenant_id: tenantId, version: 1, rate_percent: "2.50", status: "ACTIVE", effective_from: start, reason: "Margem do cenário",
+      contract_approved_at: start, contract_approved_by: actorId, ...by,
+    } });
+  }
+  const yard = async (name: string) => {
+    const branchId = await insertFilialSql(admin, tenantId);
+    const { id } = await admin.yard.create({ data: { tenant_id: tenantId, branch_id: branchId, name, address: "Rua 1", timezone: "America/Sao_Paulo" } });
+    return { id, branchId };
+  };
+  return { tenantId, actorId, jurisdictionId, organizationId, organizationAccountRef, platformId, yard };
+}
+type Organization = Awaited<ReturnType<typeof seedOrganization>>;
+
+/** Regra do pátio com três sócios (50/30/20); quem fica fora de `eligible` perde a conta depois da ativação e tem a parte retida. */
+async function seedRule(org: Organization, yardId: string, eligible: readonly number[]) {
+  const by = { created_by: org.actorId, updated_by: org.actorId };
+  return admin.$transaction(async (tx) => {
+    const partners: string[] = [];
+    for (const index of [0, 1, 2]) {
+      partners.push((await tx.payoutRecipient.create({ data: {
+        tenant_id: org.tenantId, yard_id: yardId, kind: "YARD", display_name: `Sócio ${index + 1}`, effective_from: start, ...by,
+        status: "ACTIVE", payment_account_ref: `fixture-${index}`, account_confirmed_at: start,
+      } })).id);
+    }
+    const profile = await tx.yardPayoutProfile.create({ data: {
+      tenant_id: org.tenantId, yard_id: yardId, receipt_mode: "PLATFORM_ACCOUNT", status: "ACTIVE", version: 1, ...by,
+    } });
+    await tx.yardPayoutProfileShare.createMany({ data: partners.map((recipient_id, index) => ({
+      tenant_id: org.tenantId, profile_id: profile.id, recipient_id, percentage: [50, 30, 20][index]!, entry_seq: BigInt(index + 1), entered_profile_at: start,
+    })) });
+    const rule = await tx.payoutRule.create({ data: {
+      tenant_id: org.tenantId, yard_id: yardId, scope: "YARD", profile_id: profile.id, yard_percentage: "100", status: "ACTIVE", version: 1,
+      reason: "Fixture do relatório", confirmed_at: start, confirmed_by: org.actorId, effective_from: start, ...by,
+    } });
+    await tx.payoutRecipient.updateMany({
+      where: { tenant_id: org.tenantId, id: { in: partners.filter((_, index) => !eligible.includes(index)) } },
+      data: { status: "PENDING_ACCOUNT", payment_account_ref: null, account_confirmed_at: null },
+    });
+    return { rule, profile, partners, eligiblePartnerIndices: eligible };
+  });
+}
+
+type SeedOptions = { rule?: Awaited<ReturnType<typeof seedRule>>; methods?: string[]; at?: Date };
+const seedCharge = async (org: Organization, yardId: string, plate: string, { rule, methods, at = issuedAt }: SeedOptions = {}) =>
+  ({ ...await seedLedgerCharge(admin, role.client, org, yardId, plate, start, at, rule, { methods, platformId: org.platformId }), yardId });
+type Charge = Awaited<ReturnType<typeof seedCharge>>;
+
+/** Crédito confirmado de um único destinatário, como a baixa do provedor grava. */
+async function confirmCredit(org: Organization, charge: Charge, recipientId: string, amount: number, creditedAt: string) {
+  await withTenantRls(role.client, org.tenantId, async (tx) => {
+    const receipt = await tx.payoutObligationReceipt.create({ data: {
+      tenant_id: org.tenantId, yard_id: charge.yardId, process_id: charge.processId, obligation_key: `${org.tenantId}:titulo:${charge.chargeId}`, channel: "NEW",
+      payment_ref: `ch_${randomUUID()}`, kind: "PRIMARY", payout: "RELEASABLE", expected_cents: 10_000n, accumulated_cents: 10_000n, currency: "BRL",
+      confirmed_at: paidAt, evidence_ref: "evidencia-fixture", recipient_credits: [],
+    } });
+    const part = await tx.payoutAllocation.findFirstOrThrow({ where: { tenant_id: org.tenantId, charge_id: charge.chargeId, recipient_id: recipientId } });
+    await tx.payoutAllocation.update({ where: { id: part.id, tenant_id: org.tenantId }, data: { status: "SENT" } });
+    await tx.$executeRaw`INSERT INTO payout_settlements (tenant_id, allocation_id, receipt_id, credit_ref, credited_amount, credited_at)
+      VALUES (${org.tenantId}::uuid, ${part.id}::uuid, ${receipt.id}::uuid, ${`credito-${part.id}`}, ${amount}, ${new Date(creditedAt)})`;
+  });
+}
+
+const refund = (org: Organization, charge: Charge, parts: PayoutRefundPartInput[]) => withTenantRls(role.client, org.tenantId, (tx) => createPayoutRefundTx(tx, {
+  tenantId: org.tenantId, chargeId: charge.chargeId, intentId: charge.intentId, processId: charge.processId, refundRef: `re-${randomUUID()}`,
+  reason: "Estorno do cenário", target: "asaas", occurredAt: new Date(paidAt), parts,
+}));
+
+const holdOf = (org: Organization, charge: Charge) => admin.payoutHold.findFirstOrThrow({ where: { tenant_id: org.tenantId, charge_id: charge.chargeId } });
+const residualOf = (org: Organization, charge: Charge) => admin.payoutAllocation.findFirstOrThrow({ where: { tenant_id: org.tenantId, charge_id: charge.chargeId, kind: "RESIDUAL" } });
+
+/** O serviço de verdade, com a leitura no banco sob o papel sem bypass; `yards` ausente = alcance da organização inteira. */
+function read(org: Organization, filters: Partial<PaymentReceiptFilters> = {}, yards?: readonly string[]) {
+  return serviceOf(yards).list(actorOf(org), { ...JUNE, ...filters }, PAGE);
+}
+const serviceOf = (yards?: readonly string[]) => new PaymentReceiptReportService(new PrismaPaymentReceiptSource(role.client), {
+  listByUserForTenant: async () => yards ? yards.map((yard_id) => ({ scope_type: "YARD", yard_id })) : [{ scope_type: "ORGANIZATION" }],
+});
+const actorOf = (org: Organization): ReportActor => ({
+  tenantId: org.tenantId, userId: org.actorId, roles: ["manager"], explicitPermissions: false,
+  permissions: ["reports:read", "reports:money:read", "reports:export", "parties:read_personal"],
+});
+
+test("T-RC-01/02/05/08/09 · Pix e cartão, sócios, organização e margem: só o crédito confirmado de cada um é recebido", async () => {
+  const org = await seedOrganization({ margin: true });
+  const north = await org.yard("Pátio Norte"), south = await org.yard("Pátio Sul");
+  const rule = await seedRule(org, north.id, [0, 1, 2]);
+  // 01/07 à 01:00 UTC ainda é 30/06 no pátio; às 04:00 UTC já é julho.
+  const pix = await seedCharge(org, north.id, "ABC1D23", { rule });
+  const card = await seedCharge(org, south.id, "XYZ9K88", { methods: ["credit_card"], at: new Date("2026-07-01T01:00:00Z") });
+  const july = await seedCharge(org, south.id, "QWE4R56", { at: new Date("2026-07-01T04:00:00Z") });
+  assert.deepEqual((await read(org)).items, [], "cobrança que ninguém pagou não entra");
+  for (const charge of [pix, card, july]) await charge.settle(paidAt);
+  await confirmCredit(org, pix, rule.partners[0]!, 46.5, "2026-06-13T01:00:00Z");
+
+  const june = await read(org);
+  assert.deepEqual(june.items.map((item) => [item.vehiclePlate, item.partKind, item.recipientName, item.amount, item.status, item.receivedAmount, item.confirmedOn]), [
+    ["XYZ9K88", "HOLD", null, "93.00", "RETAINED", "0.00", null],
+    ["XYZ9K88", "RESIDUAL", "Organização", "7.00", "TO_PAY", "0.00", null],
+    ["XYZ9K88", "PLATFORM_MARGIN", "Plataforma", "2.50", "PLATFORM_MARGIN", "0.00", null],
+    ["ABC1D23", "RULE", "Sócio 1", "46.50", "RECEIVED", "46.50", "2026-06-12"],
+    ["ABC1D23", "RULE", "Sócio 2", "27.90", "TO_PAY", "0.00", null],
+    ["ABC1D23", "RULE", "Sócio 3", "18.60", "TO_PAY", "0.00", null],
+    ["ABC1D23", "RESIDUAL", "Organização", "7.00", "TO_PAY", "0.00", null],
+    ["ABC1D23", "PLATFORM_MARGIN", "Plataforma", "2.50", "PLATFORM_MARGIN", "0.00", null],
+  ]);
+  assert.deepEqual([june.items[0]!.issuedOn, june.items[0]!.yardName, june.items[0]!.branchId], ["2026-06-30", "Pátio Sul", south.branchId]);
+  const { byMethod, byStatus: _byStatus, ...totals } = june.totals;
+  assert.deepEqual(totals, {
+    currency: "BRL", parts: 8, payments: 2, amount: "205.00", received: "46.50", toPay: "60.50", retained: "93.00", refunded: "0.00", platformMargin: "5.00",
+    gross: "205.00", gatewayFee: "0.00", invoiceTax: "10.00", municipalTax: "4.00",
+  });
+  assert.deepEqual(byMethod, [{ key: "credit_card", count: 3, amount: "102.50" }, { key: "pix", count: 5, amount: "102.50" }]);
+
+  const plates = async (filters: Partial<PaymentReceiptFilters>, yards?: readonly string[]) =>
+    [...new Set((await read(org, filters, yards)).items.map((item) => item.vehiclePlate))];
+  assert.deepEqual(await plates({ from: "2026-07-01", to: "2026-07-31" }), ["QWE4R56"]);
+  assert.deepEqual(await plates({ yardId: north.id }), ["ABC1D23"]);
+  assert.deepEqual(await plates({ branchId: south.branchId }), ["XYZ9K88"]);
+  assert.deepEqual(await plates({ method: "credit_card" }), ["XYZ9K88"]);
+  assert.deepEqual(await plates({ method: "boleto" }), []);
+  assert.deepEqual(await plates({}, [north.id]), ["ABC1D23"], "quem só alcança um pátio não vê o outro");
+  assert.deepEqual(await plates({ yardId: south.id }, [north.id]), [], "pedir o outro pelo filtro não abre");
+  assert.deepEqual(await plates({}, []), []);
+  const partner = await read(org, { recipientId: rule.partners[1]! });
+  assert.deepEqual([partner.items.map((item) => item.amount), partner.totals.amount, partner.totals.invoiceTax], [["27.90"], "27.90", "5.00"]);
+  assert.deepEqual((await read(org, { status: "RECEIVED" })).items.map((item) => item.recipientId), [rule.partners[0]]);
+});
+
+test("T-RC-03/04/06 · retido é devido com o beneficiário; pago em parte não distribui; cancelada fica fora", async () => {
+  const org = await seedOrganization();
+  const yard = await org.yard("Pátio Norte");
+  const rule = await seedRule(org, yard.id, [0]);
+  const paid = await seedCharge(org, yard.id, "ABC1D23", { rule });
+  const partial = await seedCharge(org, yard.id, "XYZ9K88", { rule });
+  const cancelled = await seedCharge(org, yard.id, "QWE4R56", { rule });
+  await paid.settle(paidAt);
+  await admin.impoundPaymentIntent.update({ where: { id: partial.intentId }, data: { status: "funds_held", paid_amount: "40.00", held_amount: "40.00", held_reason: "amount_short" } });
+  await admin.impoundPaymentIntent.update({ where: { id: cancelled.intentId }, data: { status: "cancel_requested", cancel_reason: "cancel" } });
+  await withTenantRls(admin, org.tenantId, async (tx) => {
+    const target = { tenant_id: org.tenantId, charge_id: cancelled.chargeId };
+    await tx.impoundPaymentIntent.update({ where: { id: cancelled.intentId }, data: { status: "cancelled" } });
+    await tx.payoutCharge.update({ where: { id: cancelled.chargeId }, data: { status: "CANCELLED", cancelled_at: new Date(paidAt), cancelled_by: org.actorId, cancel_reason: "reissue" } });
+    await tx.payoutAllocation.updateMany({ where: target, data: { status: "CANCELLED" } });
+    await tx.payoutHold.updateMany({ where: target, data: { status: "CANCELLED" } });
+  });
+
+  const report = await read(org);
+  assert.deepEqual(report.items.map((item) => [item.vehiclePlate, item.recipientId, item.amount, item.status, item.holdReason, item.pendingAmount]), [
+    ["ABC1D23", rule.partners[0], "46.50", "TO_PAY", null, "46.50"],
+    ["ABC1D23", rule.partners[1], "27.90", "RETAINED", "PENDING_ACCOUNT", "27.90"],
+    ["ABC1D23", rule.partners[2], "18.60", "RETAINED", "PENDING_ACCOUNT", "18.60"],
+    ["ABC1D23", org.organizationId, "7.00", "TO_PAY", null, "7.00"],
+  ]);
+  assert.deepEqual([report.totals.payments, report.totals.received, report.totals.retained, report.totals.gross], [1, "0.00", "46.50", "100.00"]);
+  assert.deepEqual(report.heldPayments, { count: 1, amount: "40.00" }, "o pago em parte aparece só como valor não distribuído");
+});
+
+test("T-RC-07 · estorno reduz a parte devolvida; estorno recusado não reduz; devolução inteira do retido continua visível", async () => {
+  const org = await seedOrganization();
+  const yard = await org.yard("Pátio Norte");
+  const partly = await seedCharge(org, yard.id, "ABC1D23");
+  const whole = await seedCharge(org, yard.id, "XYZ9K88", { at: new Date("2026-06-09T12:00:00Z") });
+  await partly.settle(paidAt);
+  await whole.settle(paidAt);
+  await confirmCredit(org, partly, org.organizationId, 7, paidAt);
+  const allocationId = (await residualOf(org, partly)).id;
+  await refund(org, partly, [{ kind: "hold", holdId: (await holdOf(org, partly)).id, cents: 4_000n }, { kind: "allocation", allocationId, cents: 300n }]);
+  const refused = await refund(org, partly, [{ kind: "allocation", allocationId, cents: 100n }]);
+  assert.ok(refused.status === "CREATED");
+  // O estorno só vira recusado com a recusa confirmada na segunda consulta (20270114060001): a tentativa em posse e, depois, o encerramento.
+  await withTenantRls(admin, org.tenantId, async (tx) => {
+    assert.equal(await tx.$executeRaw`
+      UPDATE payout_outbox_events SET claim_token = ${randomUUID()}::uuid, lease_until = now() + interval '1 minute',
+        attempts = 2, operation_fingerprint = 'refund_refused_once'
+      WHERE tenant_id = ${org.tenantId}::uuid AND id = ${refused.outboxEventId}::uuid AND status = 'PENDING'`, 1);
+    assert.equal(await tx.$executeRaw`
+      UPDATE payout_outbox_events SET status = 'FAILED', last_error = 'recipient_recovery_refused', claim_token = NULL, lease_until = NULL
+      WHERE tenant_id = ${org.tenantId}::uuid AND id = ${refused.outboxEventId}::uuid`, 1);
+    assert.equal(await tx.$executeRaw`UPDATE payout_refunds SET status = 'FAILED' WHERE tenant_id = ${org.tenantId}::uuid AND id = ${refused.refundId}::uuid`, 1);
+  });
+  await refund(org, whole, [{ kind: "hold", holdId: (await holdOf(org, whole)).id, cents: 9_300n }]);
+
+  const report = await read(org);
+  assert.deepEqual(report.items.map((item) => [item.vehiclePlate, item.partKind, item.status, item.amount, item.refundedAmount, item.receivedAmount, item.pendingAmount]), [
+    ["ABC1D23", "HOLD", "RETAINED", "93.00", "40.00", "0.00", "53.00"],
+    ["ABC1D23", "RESIDUAL", "RECEIVED", "7.00", "3.00", "4.00", "0.00"],
+    ["XYZ9K88", "HOLD", "REFUNDED", "93.00", "93.00", "0.00", "0.00"],
+    ["XYZ9K88", "RESIDUAL", "TO_PAY", "7.00", "0.00", "0.00", "7.00"],
+  ]);
+  const { amount, received, toPay, retained, refunded } = report.totals;
+  assert.deepEqual([amount, received, toPay, retained, refunded], ["200.00", "4.00", "7.00", "53.00", "136.00"]);
+});
+
+test("T-RC-08 · total cobrado, tarifa e forma vêm do livro da cobrança; forma sem evidência fica sem identificação", async () => {
+  const org = await seedOrganization();
+  const yard = await org.yard("Pátio Norte");
+  const booked = await seedCharge(org, yard.id, "ABC1D23", { methods: ["pix", "credit_card"] });
+  const unknown = await seedCharge(org, yard.id, "XYZ9K88", { methods: ["pix", "credit_card"], at: new Date("2026-06-09T12:00:00Z") });
+  // A tarifa é da plataforma inteira e a vigência é única por forma: data sorteada para não disputar com outra suíte no mesmo banco.
+  const effectiveFrom = new Date(Date.UTC(2023, 0, 1) + randomInt(300 * 86_400_000));
+  const tariffId = randomUUID();
+  await withTenantRls(admin, org.tenantId, async (tx) => {
+    await tx.billingProviderConfig.upsert({ where: { provider: "stripe" }, create: { provider: "stripe", kind: "payment", environment: "sandbox" }, update: {} });
+    await tx.$executeRaw`
+      INSERT INTO billing_provider_tariffs
+        (id, provider, currency, payment_method, card_region, installment_count, fixed_fee_cents, percentage_rate_micros, calculation_rule, effective_from)
+      VALUES (${tariffId}::uuid, 'stripe', 'BRL', 'pix', 'not_applicable', 0, 250, 0, 'gross_up_minimum_net_v1', ${effectiveFrom})`;
+    await tx.$executeRaw`
+      INSERT INTO impound_payment_ledgers (
+        id, tenant_id, yard_id, intent_id, operation, provider, external_reference, status, currency,
+        service_due_cents, platform_margin_rate_micros, platform_margin_cents, provider_fee_cents, amount_cents,
+        tariff_id, tariff_effective_from, tariff_payment_method, tariff_card_region, tariff_installment_count,
+        tariff_fixed_fee_cents, tariff_percentage_rate_micros, tariff_calculation_rule, charge_business_at, request_fingerprint, created_by
+      ) VALUES (
+        ${randomUUID()}::uuid, ${org.tenantId}::uuid, ${yard.id}::uuid, ${booked.intentId}::uuid, 'charge:pix', 'stripe', 'ledger-fixture', 'PENDING', 'BRL',
+        10000, 0, 0, 250, 10250, ${tariffId}::uuid, ${effectiveFrom}, 'pix', 'not_applicable', 0,
+        250, 0, 'gross_up_minimum_net_v1', ${issuedAt}, ${"ab".repeat(32)}, NULL
+      )`;
+  });
+  await booked.settle(paidAt);
+  await unknown.settle(paidAt);
+
+  const { totals } = await read(org);
+  assert.deepEqual([totals.payments, totals.gross, totals.gatewayFee], [2, "202.50", "2.50"]);
+  assert.deepEqual(totals.byMethod, [{ key: "pix", count: 2, amount: "100.00" }, { key: null, count: 2, amount: "100.00" }]);
+});
+
+test("T-RC-11/12 · três organizações: cada uma só lê e só exporta o próprio livro", async () => {
+  const seeded = [];
+  for (const plate of ["AAA1A01", "AAA1A02", "AAA1A03"]) {
+    const org = await seedOrganization();
+    const yard = await org.yard("Pátio Norte");
+    await (await seedCharge(org, yard.id, plate)).settle(paidAt);
+    seeded.push({ org, yard, plate });
+  }
+  for (const [index, { org, plate }] of seeded.entries()) {
+    const other = seeded[(index + 1) % seeded.length]!;
+    const report = await read(org);
+    assert.deepEqual([report.items.map((item) => item.vehiclePlate), report.totals.amount], [[plate, plate], "100.00"]);
+    for (const filters of [{ yardId: other.yard.id }, { branchId: other.yard.branchId }, { recipientId: other.org.organizationId }]) {
+      assert.deepEqual((await read(org, filters)).items, [], JSON.stringify(Object.keys(filters)));
+    }
+    assert.deepEqual((await read(org, {}, [other.yard.id])).items, [], "alcance apontando para outra organização não abre nada");
+  }
+  const [{ org }] = seeded as [typeof seeded[number]];
+  await serviceOf().requestExport(actorOf(org), JUNE, "csv");
+  const audits = await admin.auditLog.findMany({ where: { tenant_id: { in: seeded.map((entry) => entry.org.tenantId) }, entity: "payment_receipts_report" } });
+  assert.deepEqual(audits.map((audit) => [audit.tenant_id, audit.actor_user_id, audit.action, audit.metadata]),
+    [[org.tenantId, org.actorId, "reports.export.completed", { report: "payment_receipts", format: "csv", ...JUNE, record_count: 2 }]]);
+});
+
+test("T-RC-13 · trocar a regra e o imposto depois não muda o que já foi repartido", async () => {
+  const org = await seedOrganization();
+  const yard = await org.yard("Pátio Norte");
+  const rule = await seedRule(org, yard.id, [0]);
+  await (await seedCharge(org, yard.id, "ABC1D23", { rule })).settle(paidAt);
+  const before = await read(org);
+  assert.equal(before.items.length, 4);
+
+  const changedAt = new Date("2026-06-20T12:00:00Z");
+  await withTenantRls(admin, org.tenantId, async (tx) => {
+    await tx.payoutRule.update({ where: { id: rule.rule.id }, data: { status: "ARCHIVED", effective_to: changedAt } });
+    await tx.tenantPayoutSetting.updateMany({ where: { tenant_id: org.tenantId }, data: { valid_to: changedAt } });
+    await tx.tenantPayoutSetting.create({ data: { tenant_id: org.tenantId, invoice_tax_rate: "10", municipal_tax_rate: "10", valid_from: changedAt } });
+  });
+  assert.deepEqual(await read(org), before);
+});
+
+
+test("T-RC-PLACA-DB busca por placa e sem forma conserva total e arquivo do mesmo conjunto", async () => {
+  const org = await seedOrganization();
+  const yard = await org.yard("Pátio do relatório");
+  const identified = await seedCharge(org, yard.id, "ABC1D23");
+  const unknown = await seedCharge(org, yard.id, "XYZ9K88", { methods: ["pix", "credit_card"] });
+  for (const charge of [identified, unknown]) await charge.settle(paidAt);
+  const report = await read(org, { search: "xyz9", method: "unknown" });
+  assert.equal(report.total, 2);
+  assert.equal(report.totals.amount, "100.00");
+  assert.ok(report.items.every((item) => item.vehiclePlate === "XYZ9K88" && item.paymentMethod === null));
+  const filtered = { ...JUNE, search: "xyz9", method: "unknown" as const };
+  const file = await serviceOf().requestExport(actorOf(org), filtered, "csv");
+  assert.equal(file.status, 200);
+  assert.equal(file.file!.rowCount, report.total);
+  const body = file.file!.body.toString();
+  assert.match(body, /XYZ9K88/);
+  assert.doesNotMatch(body, /ABC1D23/);
+  assert.deepEqual((await read(org, { search: "ABC", method: "unknown" })).items, []);
+});

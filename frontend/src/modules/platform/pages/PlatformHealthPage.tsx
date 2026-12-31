@@ -37,11 +37,11 @@ function serviceRows(data: PlatformHealthData): readonly ServiceRow[] {
     detail: latency(check),
   });
   return [
-    dependency("postgres", "Postgres", postgres),
-    dependency("redis", "Redis", redis),
+    dependency("postgres", "Banco de dados", postgres),
+    dependency("redis", "Memória rápida", redis),
     {
       key: "worker",
-      name: "Worker",
+      name: "Tarefas em segundo plano",
       operational: worker.status === "healthy" || worker.status === "up",
       latencyMs: null,
       detailLabel: "Último sinal",
@@ -55,7 +55,7 @@ function statusToken(row: ServiceRow): string {
 }
 
 function Header() {
-  return <PageHeader kicker="Plataforma" title="Saúde do Sistema" subtitle="prontidão dos serviços monitorados pela plataforma" />;
+  return <PageHeader kicker="Plataforma" title="Saúde do Sistema" subtitle="Disponibilidade dos serviços e tempo de resposta" />;
 }
 
 function ObservabilityNote({ detail }: { readonly detail: string }) {
@@ -195,7 +195,7 @@ export function PlatformHealthView({ data, onRetry }: { readonly data: PlatformH
         )}
       </Card>
 
-      <ObservabilityNote detail="Uptime, latência p95, erros, profundidade de fila, integrações e último backup dependem da camada de observabilidade e continuam sem números nesta tela." />
+      <ObservabilityNote detail="O tempo em operação, a velocidade de resposta, os erros, o tamanho da fila, as integrações e o último backup aguardam dados de observabilidade." />
     </section>
   );
 }
@@ -217,7 +217,7 @@ export function PlatformHealthScreen({
         <div className="pat-card">
           <Skeleton lines={5} />
         </div>
-        <ObservabilityNote detail="A observabilidade complementar permanece sem fonte nesta versão." />
+        <ObservabilityNote detail="A plataforma ainda não recebe os dados adicionais de observabilidade." />
       </section>
     );
   }

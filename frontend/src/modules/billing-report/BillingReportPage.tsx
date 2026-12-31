@@ -9,7 +9,7 @@ import { Skeleton } from "../../components/ui";
 import { usePermissions } from "../../providers/PermissionProvider";
 import { formatMoney as formatCurrency } from "../patios/charges/charges.adapter";
 import { formatDay } from "../process-reports/components/ProcessReportPrint";
-import { ActionAlerts, ActiveFilterChips, DATE_TYPE_LABELS, ExportButton, FiltersButton, PERIOD_PRESETS, PeriodSelect, ProcessReportStyles } from "../process-reports/pages/ProcessMovementsPage";
+import { ActionAlerts, ActiveFilterChips, DATE_TYPE_LABELS, ExportButton, FiltersButton, PERIOD_PRESETS, PeriodSelect, PrintButton, ProcessReportStyles } from "../process-reports/pages/ProcessMovementsPage";
 import { canExportProcessReport, periodRange } from "../process-reports/process-reports.service";
 import type { ReportActionState, ReportPeriod } from "../process-reports/process-reports.types";
 import { FilterSelect, shortMoney, useNarrowScreen } from "../stock-custody/pages/StockCustodyPage";
@@ -18,6 +18,9 @@ import { businessToday, defaultPeriod, filtersFromSearch, monthPeriod, searchFor
 import type { BillingDateBasis, BillingFilters, BillingGroup, BillingItem, BillingLine, BillingReport, BillingScopes, BillingSituation, BillingStatus } from "./billing-report.types";
 import { BillingDailiesPage } from "./BillingDailies";
 import { BillingServicesPage, BillingViewTabs, type BillingView } from "./BillingServices";
+import { useOnline } from "../report-common/useOnline";
+import { useReportSessionKey } from "../report-common/useReportSessionKey";
+import { RevenuePrint } from "./BillingPrint";
 import { useBillingReport } from "./useBillingReport";
 
 type FilterPatch = Partial<Omit<BillingFilters, "limit" | "offset">>;
@@ -25,12 +28,13 @@ type FilterPatch = Partial<Omit<BillingFilters, "limit" | "offset">>;
 export function BillingReportPage() {
   const [params] = useSearchParams();
   const navigation = useOutletContext<ReportNavigationOutletContext | null>();
+  const sessionKey = useReportSessionKey();
   if (navigation?.navigationLoading) return null;
   if (!isReportNavigationVisible(navigation?.reportSession, BILLING_REPORT_NAVIGATION)) {
     return <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode consultar o faturamento." />;
   }
-  if (params.get("visao") === "diarias") return <BillingDailiesPage />;
-  return params.get("visao") === "servicos" ? <BillingServicesPage /> : <BillingVehiclesPage />;
+  if (params.get("visao") === "diarias") return <BillingDailiesPage key={sessionKey} />;
+  return params.get("visao") === "servicos" ? <BillingServicesPage key={sessionKey} /> : <BillingVehiclesPage key={sessionKey} />;
 }
 
 function BillingVehiclesPage() {
@@ -42,10 +46,12 @@ function BillingVehiclesPage() {
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const compact = useNarrowScreen();
   const model = useBillingReport(filters, today);
+  const online = useOnline();
   const go = (next: BillingFilters) => { setExpandedKey(null); setParams(searchFromFilters(next, today), { replace: true }); };
   return (
+    <>
     <BillingReportContent
-      {...model} permissions={permissions} filters={filters} today={today} filtersOpen={filtersOpen} expandedKey={expandedKey} compact={compact}
+      {...model} online={online} permissions={permissions} filters={filters} today={today} filtersOpen={filtersOpen} expandedKey={expandedKey} compact={compact}
       onFilters={(change) => go({ ...filters, ...change, offset: 0 })} onPage={(offset) => go({ ...filters, offset })} onToggleFilters={() => setFiltersOpen((open) => !open)}
       onView={(view) => {
         if (view === "services") setParams(searchForServices(filters, today), { replace: true });
@@ -53,7 +59,12 @@ function BillingVehiclesPage() {
       }}
       onService={(serviceId) => setParams(searchForServices({ ...filters, serviceId, offset: 0 }, today), { replace: true })}
       onExpand={(key) => setExpandedKey((current) => (current === key ? null : key))} onRetry={() => void model.refresh()} onExport={(format) => void model.runExport(format)}
+      onPrint={() => void model.runPrint()}
     />
+    {model.printReport && canExportProcessReport(permissions) ? (
+      <RevenuePrint report={model.printReport} filters={filters} scopes={model.scopes} onDone={model.clearPrint} />
+    ) : null}
+    </>
   );
 }
 
@@ -75,6 +86,9 @@ export type BillingReportContentProps = {
   readonly filtersOpen: boolean;
   readonly expandedKey: string | null;
   readonly exportState: ReportActionState;
+  readonly printState: ReportActionState;
+  readonly online: boolean;
+  readonly onPrint: () => void;
   /** Tela estreita: ficam placa, veículo, pátio, data e valor; o resto está no detalhe da linha. */
   readonly compact?: boolean;
   readonly onFilters: (change: FilterPatch) => void;
@@ -94,7 +108,12 @@ export function BillingReportContent(props: BillingReportContentProps) {
     <div className="process-report-actions">
       <PeriodSelect period={periodOf(filters, today)} onPeriod={({ from, to }) => props.onFilters({ from, to })} onCustom={props.filtersOpen ? undefined : props.onToggleFilters} />
       <FiltersButton open={props.filtersOpen} onToggle={props.onToggleFilters} />
-      {canExportProcessReport(props.permissions) ? <ExportButton total={list?.total ?? 0} status={status} state={props.exportState} onExport={props.onExport} /> : null}
+      {canExportProcessReport(props.permissions) ? (
+        <>
+          <ExportButton total={list?.total ?? 0} status={status} state={props.exportState} onExport={props.onExport} />
+          {props.online ? <PrintButton total={list?.total ?? 0} status={status} state={props.printState} onPrint={props.onPrint} /> : null}
+        </>
+      ) : null}
     </div>
   );
   return (
@@ -107,7 +126,7 @@ export function BillingReportContent(props: BillingReportContentProps) {
         <>
           <BillingViewTabs view="revenue" onView={props.onView} />
           {props.filtersOpen ? <BillingFilterCard {...props} /> : null}
-          <ActionAlerts exportState={props.exportState} />
+          <ActionAlerts exportState={props.exportState} printState={props.printState} />
           {props.stale ? <StaleDataBanner lastUpdatedAt={props.updatedAt} onRetry={props.onRetry} /> : <UpdatedLine at={list ? props.updatedAt : null} filters={filters} onRefresh={props.onRetry} />}
           <BillingIndicators {...props} />
           {props.chart ? <BillingMonths {...props} chart={props.chart} /> : null}
@@ -248,7 +267,13 @@ function BillingList(props: BillingReportContentProps) {
       </div>
       {status === "loading" ? <div className="pat-skel" data-state="loading"><Skeleton lines={8} /></div> : null}
       {status === "error" ? <StatePanel embedded tone="error" title="Não foi possível carregar o faturamento" detail={props.errorDetail ?? "Tente novamente para consultar os dados do servidor."} actions={<StatePanelAction label="Tentar novamente" onClick={props.onRetry} />} /> : null}
-      {status === "empty" ? <StatePanel embedded tone="empty" title="Nenhum valor faturado com estes filtros" detail="Mude o período ou os filtros para consultar outros veículos." /> : null}
+      {status === "empty" ? (
+        <StatePanel embedded tone="empty"
+          title={filters.offset ? "Nenhum valor faturado nesta página" : "Nenhum valor faturado com estes filtros"}
+          detail="Mude o período ou os filtros para consultar outros veículos."
+          actions={filters.offset ? <StatePanelAction label="Voltar à primeira página" onClick={() => props.onPage(0)} /> : undefined}
+        />
+      ) : null}
       {status === "ready" && list ? (
         <>
           <div className={props.compact || filters.groupBy !== "vehicle" ? undefined : "process-report-table"}>
@@ -409,6 +434,7 @@ function monthName(competence: string, form: "short" | "long"): string {
 /** O instante no dia civil da operação, não no do aparelho de quem abre. */
 export function formatInstantDay(value: string | null): string {
   if (!value) return "—";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return formatDay(value);
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? "—" : new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo" }).format(date);
 }

@@ -429,7 +429,7 @@ void main() {
     },
   );
 
-  test('SQLite v29 abre em v30 com a fila anterior intacta', () async {
+  test('SQLite v29 abre na versão atual com a fila anterior intacta', () async {
     final dir = await Directory.systemTemp.createTemp('form-draft-v29-');
     final file = File.fromUri(dir.uri.resolve('erp.sqlite'));
     final previous = AppDatabase(NativeDatabase(file));
@@ -451,7 +451,7 @@ void main() {
     final revision = await migrated
         .customSelect('PRAGMA user_version')
         .getSingle();
-    expect(revision.read<int>('user_version'), 30);
+    expect(revision.read<int>('user_version'), 31);
     final draft = LocalFormDraft(
       migrated,
       _session,

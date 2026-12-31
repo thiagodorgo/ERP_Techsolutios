@@ -120,6 +120,8 @@ export type OverviewDetailRow = {
   readonly runId: string;
   readonly subject: OverviewSubject;
   readonly workOrderId?: string;
+  /** O processo de custódia da vistoria de pátio. */
+  readonly processId?: string;
   readonly serviceDetails?: Readonly<Record<string, unknown>>;
   readonly custodyVehicle?: { readonly plate?: string; readonly brand?: string; readonly model?: string; readonly color?: string };
 };

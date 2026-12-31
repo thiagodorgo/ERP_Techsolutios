@@ -1,4 +1,4 @@
-import type { CSSProperties, FormEvent } from "react";
+import type { FormEvent } from "react";
 import { useState } from "react";
 
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
@@ -23,15 +23,6 @@ const FIELD_ID: Record<string, string> = {
   validTo: "price-table-field-valid-to",
   description: "price-table-field-description",
 };
-
-const gridStyle: CSSProperties = {
-  display: "grid",
-  gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
-  gap: "var(--space-12)",
-};
-
-const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
 
 // Recorta uma data ISO ("2026-07-01T00:00:00.000Z") para o formato de <input type="date"> ("2026-07-01").
 function toDateInput(value: string | null | undefined): string {
@@ -133,8 +124,8 @@ export function PriceTableFormModal({
           </p>
         ) : null}
 
-        <div style={gridStyle}>
-          <div style={fullWidth}>
+        <div className="pat-form-pair">
+          <div className="pat-form-span">
             <Field id={FIELD_ID.name} label="Nome" required value={name} onChange={setName} error={fieldErrors.name} maxLength={160} autoComplete="off" />
           </div>
           <Field
@@ -172,11 +163,11 @@ export function PriceTableFormModal({
             ))}
           </Select>
           {isEdit ? (
-            <div style={fullWidth}>
+            <div className="pat-form-span">
               <Checkbox label="Tabela ativa" checked={isActive} onChange={(event) => setIsActive(event.target.checked)} />
             </div>
           ) : null}
-          <label className="ui-field" style={fullWidth}>
+          <label className="ui-field pat-form-span">
             <span>Descrição</span>
             <textarea
               id={FIELD_ID.description}
@@ -197,7 +188,7 @@ export function PriceTableFormModal({
           </label>
         </div>
 
-        <footer style={footerStyle}>
+        <footer className="pat-form-footer">
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>

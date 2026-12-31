@@ -87,9 +87,12 @@ if (!databaseUrl) {
     const [unidade1, unidade2] = [await unidade("Unidade 1", p1), await unidade("Unidade 2", p2)];
     const [unidadeSemPatio, unidadeInativa] = [await unidade("Unidade sem pátio", null), await unidade("Unidade de pátio desativado", inativo)];
     const catalogo = (await h.admin.serviceCatalog.create({ data: { tenant_id: org, name: "Remoção sintética", is_vehicle_service: true } })).id;
+    // F13 (credential_unit_not_null): credencial só nasce com unidade; unidade sintética sem pátio é dado de
+    // fixture (m.credencial entra só como FK do pedido — o pátio do chamado vem do yardId/authorityUnitId do pedir).
+    const unidadeCredencial = await unidade("Unidade da credencial", null);
     const credencial = (
       await h.admin.authorityCredential.create({
-        data: { tenant_id: org, username: `orgao-${randomUUID().slice(0, 8)}`, authority_name: "Órgão sintético", password_hash: "sintetico" },
+        data: { tenant_id: org, username: `orgao-${randomUUID().slice(0, 8)}`, authority_name: "Órgão sintético", password_hash: "sintetico", authority_unit_id: unidadeCredencial },
       })
     ).id;
     const base = { h, org };

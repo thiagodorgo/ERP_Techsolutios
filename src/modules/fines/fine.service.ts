@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { deriveCompetencia } from "../../config/business-time.js";
 
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
-import { assertFleetSourceTitleAccess, reconcileFleetCostInUnit } from "../fleet-finance/fleet-cost-link.js";
+import { assertFleetSourceTitleAccess, newFleetYardAccess, reconcileFleetCostInUnit } from "../fleet-finance/fleet-cost-link.js";
 import {
   confirmReviewedPayable, fleetPayableSnapshot, isFleetPayableReviewPending, parseFleetPayableSelection, requireFleetPayableReview,
 } from "../fleet-finance/fleet-payable-review.js";
@@ -136,6 +136,7 @@ export class FineService {
 
     const input: ListFinesInput = {
       tenantId: actor.tenantId,
+      visibleTo: actor.userId,
       vehicleId: parseOptionalUuid(query.vehicle_id ?? query.vehicleId, "vehicleId"),
       driverId: parseOptionalUserId(query.driver_id ?? query.driverId, "driverId"),
       status: parseOptionalFineStatus(query.status),
@@ -200,7 +201,7 @@ export class FineService {
     return this.runCostUnit(actor, id, async (unit) => {
       const created = await unit.fines.create(input);
       const accountingPosting = unit.finance && created.prazoPagamento
-        ? await reconcileFineCost(unit.finance, actor, created)
+        ? await reconcileFineCost(unit.finance, actor, created, undefined, unit.scope)
         : undefined;
       await this.applyResponsibleStatementEffect(actor, created, responsibleInstallmentTotal, unit.statementEffects);
       return accountingPosting ? { ...created, accountingPosting } : created;
@@ -396,7 +397,7 @@ export class FineService {
   }
 
   private async getEntity(actor: FineActorContext, fineId: string, repository = this.repository): Promise<Fine> {
-    const fine = await repository.findById(actor.tenantId, parseRequiredUuid(fineId, "fineId"));
+    const fine = await repository.findById(actor.tenantId, parseRequiredUuid(fineId, "fineId"), actor.userId);
 
     if (!fine) {
       throw new FineError(404, "FINE_NOT_FOUND", "not_found", "Fine was not found.");
@@ -515,7 +516,8 @@ async function reconcileFineCost(
     ...cost,
     incurredAt: current && current.competencia !== incurredPeriod ? current.issueDate : cost.incurredAt,
     postLateAt: previous ? undefined : new Date(),
-  }, (title) => assertFleetSourceTitleAccess(title, scope, actor.userId, fine.createdBy));
+  }, (title) => assertFleetSourceTitleAccess(title, scope, actor.userId, fine.createdBy),
+  newFleetYardAccess(scope, () => new FineError(404, "FINE_NOT_FOUND", "not_found", "Fine was not found.")));
   if ("title" in outcome && outcome.kind !== "removed" && outcome.title.competencia !== incurredPeriod) {
     return { incurredPeriod, postedPeriod: outcome.title.competencia };
   }
@@ -525,7 +527,7 @@ async function reconcileFineCost(
 function fineCost(fine: Fine, legacy: boolean): FleetCost | undefined {
   if (!fine.prazoPagamento) return undefined;
   return {
-    sourceType: "fine", sourceId: fine.id, amount: fine.valor,
+    sourceType: "fine", sourceId: fine.id, vehicleId: fine.vehicleId, amount: fine.valor,
     active: fine.isActive, eligible: fine.status !== "cancelada" && fine.status !== "deferida",
     legacy, partyName: fine.orgao,
     incurredAt: fine.dataInfracao, dueDate: fine.prazoPagamento,
@@ -629,7 +631,7 @@ function createDefaultReferenceResolvers(coreService: ICoreSaasService): FineRef
     resolveVehicle: async (actor, id) => {
       try {
         const service = await createDefaultVehicleService();
-        await service.get(actor, id);
+        await service.getVisible(actor, id);
 
         return true;
       } catch {

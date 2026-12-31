@@ -88,6 +88,7 @@ const StockCustodyPage = lazy(() => import("./modules/stock-custody/pages/StockC
 const NotificationEdictPage = lazy(() => import("./modules/notification-edict/pages/NotificationEdictPage").then((m) => ({ default: m.NotificationEdictPage })));
 const BillingReportPage = lazy(() => import("./modules/billing-report/BillingReportPage").then((m) => ({ default: m.BillingReportPage })));
 const RemovalsPage = lazy(() => import("./modules/process-reports/pages/RemovalsPage").then((m) => ({ default: m.RemovalsPage })));
+const PaymentReceiptsPage = lazy(() => import("./modules/payment-receipts/PaymentReceiptsPage").then((m) => ({ default: m.PaymentReceiptsPage })));
 const FinancialReportPage = lazy(() => import("./modules/financial-reports/FinancialReportPage").then((m) => ({ default: m.FinancialReportPage })));
 const MonthlyAuthorityPage = lazy(() => import("./modules/monthly-authority/MonthlyAuthorityPage").then((m) => ({ default: m.MonthlyAuthorityPage })));
 const VehicleTypesPage = lazy(() => import("./modules/registry/vehicle-types/pages/VehicleTypesPage").then((m) => ({ default: m.VehicleTypesPage })));
@@ -168,6 +169,13 @@ const LegacyReactivationPage = lazy(() => import("./modules/legacy-reactivation/
 const PlatformCloudBillingPage = lazy(() =>
   import("./modules/platform/cloud-billing/pages/PlatformCloudBillingPage").then((m) => ({
     default: m.PlatformCloudBillingPage,
+  })),
+);
+
+// B-LEG-M14-11 (T5) — console de acompanhamento da volta (`/platform/legacy-cutover`).
+const LegacyCutoverPage = lazy(() =>
+  import("./modules/platform/legacy-cutover/pages/LegacyCutoverPage").then((m) => ({
+    default: m.LegacyCutoverPage,
   })),
 );
 
@@ -426,6 +434,15 @@ export function App() {
                 </PermissionGuard>
               }
             />
+            {/* B-LEG-M14-11 (T5) — o acompanhamento da volta: leitura exige `legacy_import:read` (o servidor confere de novo). */}
+            <Route
+              path="/platform/legacy-cutover"
+              element={
+                <PermissionGuard permissions={["legacy_import:read"]}>
+                  <LegacyCutoverPage />
+                </PermissionGuard>
+              }
+            />
             {/* B-ASS-10c-OPERACAO — a cobrança das organizações: a leitura exige `platform:billing:read` (o servidor confere de novo). */}
             <Route
               path="/platform/billing"
@@ -623,6 +640,18 @@ export function App() {
                   <PermissionGuard permissions={["reports:read"]}>
                     <PermissionGuard permissions={["reports:money:read"]}>
                       <FinancialReportPage />
+                    </PermissionGuard>
+                  </PermissionGuard>
+                </GovernedMenuRouteGuard>
+              }
+            />
+            <Route
+              path="/relatorios/recebimentos"
+              element={
+                <GovernedMenuRouteGuard path="/relatorios/recebimentos">
+                  <PermissionGuard permissions={["reports:read"]}>
+                    <PermissionGuard permissions={["reports:money:read"]}>
+                      <PaymentReceiptsPage />
                     </PermissionGuard>
                   </PermissionGuard>
                 </GovernedMenuRouteGuard>

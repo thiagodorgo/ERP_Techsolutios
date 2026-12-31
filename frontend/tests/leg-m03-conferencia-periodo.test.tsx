@@ -10,6 +10,8 @@ import { elements, installMiniDom, propsOf, text, type MiniDomElement, type Mini
 process.env.VITE_USE_MOCKS = "false";
 process.env.VITE_API_BASE_URL = "/api/v1";
 const dom = installMiniDom();
+// A busca da barra lateral põe o foco no campo por aqui; o mini-DOM não tem.
+Object.assign(globalThis, { requestAnimationFrame: (run: () => void) => setTimeout(run, 0), cancelAnimationFrame: clearTimeout });
 
 const consoleErrors: string[] = [];
 const originalConsoleError = console.error;
@@ -24,6 +26,7 @@ after(() => {
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter } = await import("react-router-dom");
+const { CommandPalette } = await import("../src/components/command-palette/CommandPalette");
 const { LiberacoesPage } = await import("../src/modules/patios/release/pages/LiberacoesPage");
 const { ConferenciaPeriodoAviso } = await import("../src/modules/patios/legacy-billing/ConferenciaPeriodoAba");
 const { LiberacaoPanel } = await import("../src/modules/patios/release/components/LiberacaoPanel");
@@ -134,7 +137,6 @@ let onReview: Handler;
 let onPost: Handler;
 let onGate: Handler;
 let onRelease: Handler;
-let onBatch: Handler;
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const refuse = (status: number, reason: string) => json(status, { error: { code: "ERR", reason, message: reason } });
 const offline: Handler = () => {
@@ -149,14 +151,12 @@ function resetNetwork() {
   onQueue = () => json(200, QUEUE);
   onReview = (call) => json(200, review(throughOf(call)));
   onPost = () => json(201, CREATED);
-  onBatch = () => refuse(500, "unexpected_batch_request");
   onRelease = () => refuse(404, "release_not_found");
   onGate = () => json(200, { data: { applies: true, status: "pending", checkedAt: null, legacyBilledThrough: null } });
 }
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const call: Call = { method: init?.method ?? "GET", url: String(input), body: init?.body ? (JSON.parse(String(init.body)) as Json) : null, signal: init?.signal ?? undefined };
   calls.push(call);
-  if (call.url.endsWith("/legacy-billed-periods/batch")) return onBatch(call);
   if (call.url.includes("/legacy-billed-periods/queue")) return onQueue(call);
   if (call.url.includes("/legacy-billed-period/review")) return onReview(call);
   if (call.url.includes("/release/legacy-billed-period")) return call.method === "POST" ? onPost(call) : onGate(call);
@@ -170,7 +170,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 
 const BOTH = ["impound:read", "charging:settle", "release:process", "charging:create"];
 
-async function mount(node: React.ReactElement, permissions: string[], path = "/patios/liberacoes?aba=conferencia", roles: string[] = []) {
+async function mount(node: React.ReactElement, permissions: string[], path = "/patios/liberacoes?aba=conferencia", roles: string[] = [], palette = false) {
   dom.storage.clear();
   setStoredSessionPermissions({ ...mockSession, user: { ...mockSession.user, roles: roles as never } }, permissions);
   dom.win.localStorage.setItem(
@@ -181,11 +181,20 @@ async function mount(node: React.ReactElement, permissions: string[], path = "/p
   dom.doc.body.appendChild(container);
   const root = createRoot(container as unknown as Element);
   await act(async () => {
-    root.render(h(MemoryRouter, { initialEntries: [path] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, node))) as never) as never);
+    root.render(h(MemoryRouter, { initialEntries: [path] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null,
+      palette ? h("aside", null, h(CommandPalette, { open: true, onClose: () => undefined, destinations: [] })) : null, node))) as never) as never);
   });
   await settle();
+  const field = () => all(container, (el) => el.getAttribute("role") === "combobox")[0];
   return {
     container,
+    /** Digita no campo real da busca da barra lateral. */
+    type: (value: string) => change(field(), value, "busca da barra lateral"),
+    options: () => all(container, (el) => el.getAttribute("role") === "option"),
+    async key(name: string) {
+      await act(async () => (propsOf(field()!).onKeyDown as (event: unknown) => void)({ key: name, preventDefault() {} }));
+      await settle();
+    },
     unmount: async () => {
       await act(async () => root.unmount());
       dom.doc.body.removeChild(container);
@@ -193,6 +202,7 @@ async function mount(node: React.ReactElement, permissions: string[], path = "/p
   };
 }
 const mountPage = (permissions = BOTH) => mount(h(LiberacoesPage), permissions);
+const mountWithSearch = () => mount(h(LiberacoesPage), BOTH, undefined, [], true);
 
 const all = (root: MiniDomNode, match: (el: MiniDomElement) => boolean) => elements(root, match);
 const button = (root: MiniDomNode, label: string) => all(root, (el) => el.localName === "button" && (text(el).trim() === label || el.getAttribute("aria-label") === label))[0];
@@ -251,8 +261,6 @@ test("aba e botao so com as duas chaves", async () => {
     resetNetwork();
     const page = await mountPage(BOTH.filter((key) => key !== missing));
     assert.doesNotMatch(text(page.container), /sistema antigo/i, `sem ${missing}, a aba não aparece`);
-    assert.equal(button(page.container, "Batem exatamente"), undefined);
-    assert.equal(button(page.container, "Conferir em lote"), undefined);
     assert.equal(legacyCalls().length, 0, `sem ${missing}, nenhuma chamada`);
     await page.unmount();
 
@@ -283,7 +291,6 @@ test("aba e botao so com as duas chaves", async () => {
 
   // Perfil de pátio que o servidor não deixa ler a liberação pelo dossiê: o aviso e o botão continuam lá.
   resetNetwork();
-  onBatch = () => refuse(500, "unexpected_batch_request");
   onRelease = () => refuse(403, "screen_permission_required");
   const process = { id: PID, status: "ACTIVE_CUSTODY", vehiclePlate: "TST1A11", vehicleBrand: null, vehicleModel: null, enteredAt: null };
   const panel = await mount(h(LiberacaoPanel, { process: process as never, statement: null, context: {}, onDone: () => undefined }), BOTH);
@@ -298,13 +305,13 @@ test("aba e botao so com as duas chaves", async () => {
   await common.unmount();
 });
 
-/** Relógio da busca: só as esperas de 350 ms ficam nas mãos do teste; as demais seguem o relógio de verdade. */
+/** Relógio da busca: as esperas da barra lateral (200 ms) e da lista (350 ms) ficam nas mãos do teste. */
 function holdSearchDelay() {
   const real = { set: globalThis.setTimeout, clear: globalThis.clearTimeout };
   const waiting = new Map<number, () => void>();
   let next = -1;
   globalThis.setTimeout = ((run: () => void, delay?: number, ...rest: unknown[]) => {
-    if (delay !== 350) return (real.set as (...args: unknown[]) => unknown)(run, delay, ...rest);
+    if (delay !== 350 && delay !== 200) return (real.set as (...args: unknown[]) => unknown)(run, delay, ...rest);
     next -= 1;
     waiting.set(next, run);
     return next;
@@ -324,64 +331,108 @@ function holdSearchDelay() {
     },
   };
 }
-const typeSearch = async (container: MiniDomNode, value: string) => {
-  const box = all(container, (el) => el.localName === "input" && propsOf(el).placeholder === "Placa ou modelo…")[0];
-  await change(box, value, "campo de busca");
-};
+const queueParams = () => calls.filter((call) => call.url.includes("/queue")).map((call) => new URL(call.url, "http://x").searchParams);
+const isPalette = (params: URLSearchParams) => params.get("limit") === "8";
+const expandedOf = (root: MiniDomNode) => all(root, (el) => el.getAttribute("data-detail") !== null).map((el) => el.getAttribute("data-detail"));
 
-test("busca da fila espera a pessoa parar de digitar e cancela o pedido velho", async () => {
+test("busca da barra lateral acha por placa ou modelo e abre o veículo na fila", async () => {
   resetNetwork();
-  const queueCalls = () => calls.filter((call) => call.url.includes("/queue"));
+  const confirmed = { ...row(PID_DIVERGENT, "ZZZ9Z99", "confirmed"), vehicle: "Caminhão Teste" };
+  onQueue = (call) => json(200, new URL(call.url, "http://x").searchParams.get("q") ? { ...QUEUE, data: [confirmed], meta: { ...QUEUE.meta, total: 1 } } : QUEUE);
   const clock = holdSearchDelay();
   try {
-    const page = await mountPage();
+    const page = await mountWithSearch();
     await clock.pass();
-    assert.equal(queueCalls().length, 1);
-    let release: (response: Response) => void = () => undefined;
-    onQueue = () => new Promise<Response>((resolve) => { release = resolve; });
-    for (const value of ["T", "TS", "TST", "TST2", "TST2B", "TST2B2", "TST2B22"]) await typeSearch(page.container, value);
-    assert.equal(queueCalls().length, 1, "digitando, nenhum pedido");
-    assert.equal(clock.pending(), 1, "cada letra recomeça a espera");
-    await clock.pass();
-    assert.deepEqual(queueCalls().slice(1).map((call) => new URL(call.url, "http://x").searchParams.get("q")), ["TST2B22"], "uma placa, um pedido");
+    for (const term of ["ZZZ9", "Caminhão"]) {
+      calls = [];
+      for (const size of [1, 2, 3]) await page.type(term.slice(0, size));
+      await page.type(term);
+      assert.deepEqual(queueParams(), [], "digitando, nenhum pedido");
+      await clock.pass();
+      assert.deepEqual(queueParams().map((params) => [params.get("q"), params.get("status"), params.get("yard_id"), params.get("limit")]), [[term, null, null, "8"]], "uma leitura, em todas as situações");
+      assert.deepEqual(page.options().map((option) => text(option)), ["ZZZ9Z99 · Caminhão Teste"]);
+      assert.deepEqual(expandedOf(page.container), []);
 
-    // Trocou a busca com o pedido no ar: o velho é cancelado, e a resposta atrasada dele não aparece.
-    const late = release;
-    onQueue = () => json(200, { ...QUEUE, data: [row(PID, "NOV4D44", "pending")] });
-    await typeSearch(page.container, "NOV");
+      await page.key("Enter");
+      await clock.pass();
+      assert.deepEqual(expandedOf(page.container), [PID_DIVERGENT], "o conferido aparece mesmo com a fila aberta em Aguardando");
+      assert.equal(queueParams().filter((params) => !isPalette(params)).at(-1)?.get("q"), "ZZZ9Z99");
+      assert.match(text(page.container), /Busca: ZZZ9Z99/);
+
+      await press(button(page.container, "Tirar a busca"), "Tirar a busca");
+      await clock.pass();
+      assert.equal(queueParams().at(-1)?.get("q"), null);
+      assert.deepEqual(expandedOf(page.container), []);
+      assert.match(text(page.container), /TST1A11/);
+    }
+    await page.type("T");
+    calls = [];
     await clock.pass();
-    const [, old, current] = queueCalls();
-    assert.deepEqual([old?.signal?.aborted, current?.signal?.aborted, queueCalls().length], [true, false, 3]);
-    late(json(200, { ...QUEUE, data: [row(PID, "VEL0A00", "pending")] }));
-    await settle();
-    assert.match(text(page.container), /NOV4D44/);
-    assert.doesNotMatch(text(page.container), /VEL0A00/);
+    assert.deepEqual(queueParams(), [], "uma letra não procura");
     await page.unmount();
   } finally {
     clock.restore();
   }
 });
 
-test("busca nova volta para a primeira pagina num pedido so", async () => {
+test("escolher outro veículo na busca cancela o pedido velho e volta para a primeira página", async () => {
   resetNetwork();
-  onQueue = () => json(200, { ...QUEUE, meta: { ...QUEUE.meta, total: 60 } });
-  const asked = () => calls.filter((call) => call.url.includes("/queue")).map((call) => new URL(call.url, "http://x").searchParams).map((params) => [params.get("q"), params.get("offset")]);
+  const plate = (term: string | null) => (term?.startsWith("NOV") ? row(PID, "NOV4D44", "pending") : row(PID_DIVERGENT, "VEL0A00", "pending"));
+  const meta = { ...QUEUE.meta, total: 60 };
+  let release: (response: Response) => void = () => undefined;
+  let hold = false;
+  onQueue = (call) => {
+    const params = new URL(call.url, "http://x").searchParams;
+    if (hold && !isPalette(params) && params.get("q") === "VEL0A00") return new Promise<Response>((resolve) => { release = resolve; });
+    return json(200, { ...QUEUE, data: [plate(params.get("q"))], meta });
+  };
   const clock = holdSearchDelay();
-  try {
-    const page = await mountPage();
+  const choose = async (page: Awaited<ReturnType<typeof mountWithSearch>>, term: string) => {
+    await page.type(term);
     await clock.pass();
-    const goNext = () => press(all(page.container, (el) => el.localName === "button" && text(el).includes("Próxima"))[0], "Próxima");
-    await goNext();
-    for (const value of ["TST", "", "TST"]) {
-      await typeSearch(page.container, value);
-      await clock.pass();
-      if (value) await goNext();
-    }
-    assert.deepEqual(asked(), [[null, "0"], [null, "25"], ["TST", "0"], ["TST", "25"], [null, "0"], ["TST", "0"], ["TST", "25"]]);
+    await page.key("Enter");
+    await clock.pass();
+  };
+  try {
+    const page = await mountWithSearch();
+    await clock.pass();
+    await press(all(page.container, (el) => el.localName === "button" && text(el).includes("Próxima"))[0], "Próxima");
+    hold = true;
+    await choose(page, "VEL");
+    const listCall = () => calls.filter((call) => call.url.includes("/queue") && !call.url.includes("limit=8&"));
+    const old = listCall().at(-1);
+    assert.match(old?.url ?? "", /q=VEL0A00.*offset=0/, "busca nova começa na primeira página");
+    await choose(page, "NOV");
+    const current = listCall().at(-1);
+    assert.match(current?.url ?? "", /q=NOV4D44/);
+    assert.deepEqual([old?.signal?.aborted, current?.signal?.aborted], [true, false]);
+    release(json(200, { ...QUEUE, data: [row(PID_DIVERGENT, "VEL0A00", "pending")], meta }));
+    await settle();
+    const lines = text(all(page.container, (el) => el.localName === "tbody")[0]!);
+    assert.match(lines, /NOV4D44/);
+    assert.doesNotMatch(lines, /VEL0A00/);
     await page.unmount();
   } finally {
     clock.restore();
   }
+});
+
+test("prova anterior maior: a tela avisa, mantém os dias pagos e pede motivo para reconhecer menos", async () => {
+  resetNetwork();
+  onReview = (call) => json(200, review(throughOf(call), null, { evidenceReview: { largerProof: { settledAmount: "61.75", billedThrough: "2026-06-14" } } }));
+  const page = await mountPage();
+  await openRow(page.container, "TST1A11");
+  assert.match(text(page.container), /pagamento até 14\/06\/2026.*61,75/);
+  await press(button(page.container, "Registrar conferência"), "Registrar conferência");
+  await fillConfirmed(page.container, "2026-06-12");
+  assert.match(text(dialog(page.container)!), /pagamento até 14\/06\/2026/);
+  assert.match(text(dialog(page.container)!), /Falta escrever o motivo/);
+  await submit(page.container);
+  assert.equal(posts().length, 0);
+  await fillConfirmed(page.container, "2026-06-14");
+  assert.doesNotMatch(text(dialog(page.container)!), /Falta escrever o motivo/);
+  await page.unmount();
+  assert.throws(() => adaptReview(review(null, null, { evidenceReview: { largerProof: { settledAmount: "61.75" } } })), "aviso pela metade é recusado");
 });
 
 test("efeito antes de confirmar e 409 sem reenvio", async () => {
@@ -951,82 +1002,4 @@ test("serviço parecido: mudar a descrição desfaz a resposta daquele item, e '
   await submit(page.container);
   assert.equal(sentItems(1).length, 1);
   await page.unmount();
-});
-
-test("J1-01: aba filtra, abre o lote e relê a fila e o total após a confirmação", async () => {
-  resetNetwork();
-  const hash = "a".repeat(64);
-  let saved = false;
-  let readsAfterSave = 0;
-  onQueue = (call) => {
-    const params = new URL(call.url, "http://x").searchParams;
-    assert.equal(params.get("batch_preview"), "1");
-    const exact = params.get("batch_only") === "1";
-    if (saved) readsAfterSave += 1;
-    return json(200, {
-      data: exact ? (saved ? [] : [QUEUE.data[0]]) : QUEUE.data,
-      meta: {
-        ...QUEUE.meta, total: exact ? (saved ? 0 : 27) : QUEUE.meta.total,
-        batchCount: saved ? 0 : 27,
-        ...(exact ? { batchCandidates: saved ? [] : [{ processId: PID, evidenceHash: hash, verdict: "nothing_billed", billedThrough: null }] } : {}),
-      },
-    });
-  };
-  onBatch = (call) => {
-    assert.equal(call.method, "POST");
-    assert.deepEqual(call.body, { items: [{ process_id: PID, evidence_hash: hash }], acknowledged_count: 1 });
-    saved = true;
-    return json(200, { data: {
-      acceptedCount: 1, refusedCount: 0,
-      results: [{ processId: PID, accepted: true, verdict: "nothing_billed", status: "confirmed" }],
-    } });
-  };
-  const page = await mountPage();
-  try {
-    const card = button(page.container, "Batem exatamente");
-    assert.ok(card, "falta o cartão Batem exatamente na aba de conferência");
-    assert.match(text(card), /27/);
-    await press(card, "Batem exatamente");
-    assert.equal(button(page.container, "Batem exatamente").getAttribute("aria-pressed"), "true");
-    assert.match(text(page.container), /TST1A11/);
-    assert.doesNotMatch(text(page.container), /TST2B22/);
-    await press(button(page.container, "Conferir em lote"), "Conferir em lote");
-    assert.ok(dialog(page.container), "a aba abriu a janela do lote");
-    assert.match(text(dialog(page.container)), /TST1A11/);
-    assert.ok(isDisabled(primary(page.container)));
-    await change(input(page.container, "conferi-a-lista"), "", "Conferi a lista");
-    assert.equal(text(primary(page.container)), "Confirmar 1 veículo");
-    await submit(page.container);
-    assert.match(text(dialog(page.container)), /1 veículo conferido/);
-    assert.ok(readsAfterSave > 0);
-    await press(button(page.container, "Concluir"), "Concluir");
-    assert.match(text(button(page.container, "Batem exatamente")), /^0/);
-    assert.match(text(page.container), /Nenhum veículo bate exatamente neste filtro/);
-    assert.equal(button(page.container, "Conferir em lote"), undefined);
-  } finally {
-    await page.unmount();
-  }
-});
-
-test("J1-01: erro na lista do lote permite tentar novamente e vazio tem mensagem própria", async () => {
-  resetNetwork();
-  let failed = true;
-  onQueue = (call) => {
-    const exact = new URL(call.url, "http://x").searchParams.get("batch_only") === "1";
-    if (exact && failed) return refuse(502, "temporary");
-    return json(200, exact
-      ? { data: [], meta: { ...QUEUE.meta, total: 0, batchCount: 0, batchCandidates: [] } }
-      : { ...QUEUE, meta: { ...QUEUE.meta, batchCount: 1 } });
-  };
-  const page = await mountPage();
-  try {
-    await press(button(page.container, "Batem exatamente"), "Batem exatamente");
-    assert.match(text(page.container), /Não foi possível carregar os veículos para o lote/);
-    assert.equal(button(page.container, "Conferir em lote"), undefined);
-    failed = false;
-    await press(button(page.container, "Tentar novamente"), "Tentar novamente");
-    assert.match(text(page.container), /Nenhum veículo bate exatamente neste filtro/);
-  } finally {
-    await page.unmount();
-  }
 });

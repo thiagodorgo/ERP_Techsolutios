@@ -88,6 +88,8 @@ if (!connectionString) {
 async function removeMigrationObjects(db: ReturnType<typeof createPrismaClient>): Promise<void> {
   // M11-02 é posterior ao objeto deste drill e referencia lote/registro histórico. A base é
   // descartável e exclusiva: remova o dependente nominalmente, nunca por CASCADE.
+  // B-CONCILIACAO-MIGRADOR: historical_record_versions referencia o lote; sai nominalmente, antes do lote.
+  await db.$executeRawUnsafe('DROP TABLE "historical_record_versions"');
   // B-GRV-MIGRACAO-MIDIA: legacy_media_uploads referencia o lote; sai nominalmente, antes do lote.
   await db.$executeRawUnsafe('DROP TABLE "legacy_media_uploads"');
   // B-LEG-M02-15b-fix: legacy_m02_media_counters referencia o lote; sai nominalmente, antes do lote.

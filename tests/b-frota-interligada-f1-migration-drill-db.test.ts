@@ -108,6 +108,8 @@ if (!connectionString) {
     const dir = path.join(tempRoot, `migrations-${rotulo}`);
     mkdirSync(dir);
     for (const entrada of readdirSync(MIGRATIONS)) {
+      // As migrações posteriores ficam fora: algumas dependem das colunas deste bloco (cartões da frota usa payment_mode).
+      if (entrada > MIGRATION_NAME && entrada !== "migration_lock.toml") continue;
       if (entrada === MIGRATION_NAME) {
         if (sqlDoBloco === null) continue;
         mkdirSync(path.join(dir, entrada));

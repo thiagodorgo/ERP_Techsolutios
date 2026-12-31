@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
 import {
-  PayoutOutboxDispatcher, type PayoutDispatchCommand, type PayoutDispatchLease, type PayoutDispatchResult, type PayoutDispatchStore,
+  PayoutOutboxDispatcher, type ConfirmedRefundRecovery, type ObservedRefundRecovery, type PayoutDispatchCommand,
+  type PayoutDispatchLease, type PayoutDispatchResult, type PayoutDispatchStore,
 } from "../src/modules/payouts/payout-outbox.dispatcher.js";
 import type { RecoveryPart, SplitPart, SplitPaymentProviderPort } from "../src/modules/subscription-billing/providers/payment/split-payment-provider.port.js";
 import { PAYOUT_REFUND_RECOVERY_SEEN, PAYOUT_SEND_NOT_STARTED, PAYOUT_SEND_OUTCOME_UNKNOWN } from "../src/modules/payouts/payout-outbox.types.js";
@@ -62,9 +63,10 @@ function fixture(command: PayoutDispatchCommand, enabled?: boolean, priorAttempt
       return true;
     },
     async checkRefundCounters() {},
-    async noteRecovery(current) {
+    async beginRefundObservation() { return true; },
+    async endRefundObservation(current, evidence) {
       assert.equal(current.id, "event");
-      if (!terminal) fingerprint = PAYOUT_REFUND_RECOVERY_SEEN;
+      if (!terminal && evidence.length) fingerprint = PAYOUT_REFUND_RECOVERY_SEEN;
     },
     async finish(current, input, result) {
       assert.equal(open, false);
@@ -332,6 +334,47 @@ test("G1 · recusa de toda a devolução encerra após duas consultas, sem reenv
   assert.equal(sends, 0);
 });
 
+test("DIN-02 · confirmação integral sobrevive à perda da concessão e à reconsulta indisponível", async () => {
+  type Proof = Extract<PayoutDispatchResult, { status: "SENT" }>["evidence"];
+  const { dispatcher, port, store, results } = fixture(refund, true, 7);
+  let saved: Proof | undefined;
+  let reads = 0;
+  port.getRefundStatus = async () => {
+    reads++;
+    if (reads === 1) return recovered;
+    throw new Error("Reconsulta indisponível");
+  };
+  const end = store.endRefundObservation;
+  store.endRefundObservation = async (lease, evidence, confirmed?: ConfirmedRefundRecovery) => {
+    await end(lease, evidence);
+    saved = confirmed?.confirmedParts;
+  };
+  const read = store.readCommand;
+  store.readCommand = async (lease) => {
+    const command = await read(lease);
+    return command?.kind === "refund" ? { ...command, confirmedRecovery: saved } : command;
+  };
+  const finish = store.finish;
+  let lost = true;
+  store.finish = async (lease, _command, result, now) => {
+    if (lost) {
+      lost = false;
+      return false;
+    }
+    return finish(lease, refund, result, now);
+  };
+
+  assert.equal(await dispatcher.dispatchOne("org"), "LEASE_LOST");
+  assert.equal(await dispatcher.dispatchOne("org"), "SENT");
+  assert.equal(reads, 1);
+  assert.deepEqual(results, [{ status: "SENT", evidence: recovered.map((part, index) => ({
+    role: part.role,
+    amountCents: part.amountCents,
+    referenceHash: createHash("sha256").update(part.recoveryRef!).digest("hex"),
+    partKeys: refund.debits[index]!.partIds.map((id) => `payout-refund-part:${id}`),
+  })) }]);
+});
+
 test("G1 · falha local após confirmação agenda reconsulta e preserva um lançamento", async () => {
   const { dispatcher, port, store, results } = fixture(refund, true, 7);
   let sends = 0;
@@ -453,6 +496,88 @@ test("DIN-02 · devolução vista por quem perdeu a vez continua valendo para o 
   }
 });
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+test("DIN-02 · fechamento chega antes da anotação de uma consulta antiga", async () => {
+  const refused: readonly RecoveryPart[] = recovered.map((part) => ({
+    ...part, status: "FAILED", recoveredCents: 0, recoveryRef: undefined,
+  }));
+  const started = deferred<void>();
+  const reply = deferred<readonly RecoveryPart[]>();
+  const observations = new Set<string>();
+  let owner = "";
+  let attempt = 0;
+  let sends = 0;
+  let recordedEvidence: unknown;
+  let status: PayoutDispatchResult["status"] = "PENDING";
+  let fingerprint = PAYOUT_SEND_OUTCOME_UNKNOWN;
+  const store = {
+    async claim(tenantId: string): Promise<PayoutDispatchLease | undefined> {
+      if (status !== "PENDING") return;
+      owner = String(++attempt);
+      return {
+        tenantId, token: owner, id: "event", aggregateId: refund.refundId, eventType: "refund",
+        attempt, sendWindowOpen: true, operationFingerprint: fingerprint, reclaimed: attempt === 2, target: "stripe",
+      };
+    },
+    async readCommand() { return refund; },
+    async beginSend() { sends++; throw new Error("envio inesperado"); },
+    async checkRefundCounters() {},
+    async beginRefundObservation(lease: PayoutDispatchLease) {
+      observations.add(lease.token);
+      return true;
+    },
+    async endRefundObservation(lease: PayoutDispatchLease, recovered: readonly ObservedRefundRecovery[]) {
+      if (status === "PENDING" && observations.delete(lease.token) && recovered.length) {
+        fingerprint = PAYOUT_REFUND_RECOVERY_SEEN;
+        if (lease.token === "1") recordedEvidence = recovered;
+      }
+    },
+    async finish(lease: PayoutDispatchLease, _command: PayoutDispatchCommand | undefined, result: PayoutDispatchResult) {
+      if (lease.token !== owner || status !== "PENDING") return false;
+      if (result.status === "FAILED" && (observations.size || fingerprint !== "refund_refused_once")) return false;
+      status = result.status;
+      if (result.status === "PENDING" && fingerprint !== PAYOUT_REFUND_RECOVERY_SEEN) {
+        fingerprint = result.operationFingerprint ?? fingerprint;
+      }
+      return true;
+    },
+  };
+  let queries = 0;
+  const dispatcher = new PayoutOutboxDispatcher({
+    store, enabled: true, targets: ["stripe"],
+    resolvePort: () => ({
+      async getRefundStatus(_chargeRef, key) {
+        assert.equal(key, `payout-refund:${refund.refundId}`);
+        if (++queries > 1) return refused;
+        started.resolve();
+        return reply.promise;
+      },
+      async getSplitStatus() { throw new Error("consulta de crédito inesperada"); },
+      async transferBetweenRecipients() { throw new Error("transferência inesperada"); },
+      async refundSplit() { sends++; throw new Error("envio inesperado"); },
+    }),
+  });
+  const old = dispatcher.dispatchOne("org");
+  await started.promise;
+  const outcomes = [await dispatcher.dispatchOne("org"), await dispatcher.dispatchOne("org")];
+  reply.resolve([recovered[0]!, refused[1]!]);
+  outcomes.push(await old);
+  assert.equal(sends, 0);
+  assert.deepEqual(recordedEvidence, [{
+    role: recovered[0]!.role,
+    recoveredCents: recovered[0]!.recoveredCents,
+    referenceHash: createHash("sha256").update(recovered[0]!.recoveryRef!).digest("hex"),
+  }]);
+  assert.deepEqual({ outcomes, status, fingerprint }, {
+    outcomes: ["PENDING", "PENDING", "LEASE_LOST"],
+    status: "PENDING",
+    fingerprint: PAYOUT_REFUND_RECOVERY_SEEN,
+  });
+});
 test("G1 · transferência explicitamente recusada continua terminal", async () => {
   const { dispatcher, port } = fixture(release, true, 7);
   port.transferBetweenRecipients = async () => ({ status: "FAILED", transferRef: "transfer-refused" });

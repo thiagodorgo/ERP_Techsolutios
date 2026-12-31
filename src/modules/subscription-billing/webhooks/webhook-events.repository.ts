@@ -13,6 +13,9 @@ export interface WebhookEventRepository {
     readonly status?: WebhookEventStatus;
     readonly resolvedTenantId?: string | null;
     readonly resolvedStatementId?: string | null;
+    /** O vínculo provado pela reconsulta substitui o que o aviso trouxe (só o job grava). */
+    readonly externalReference?: string;
+    readonly externalResourceId?: string;
     readonly error?: string | null;
     readonly incrementAttempts?: boolean;
   }): Promise<BillingWebhookEvent | undefined>;
@@ -69,6 +72,8 @@ export class InMemoryWebhookEventRepository implements WebhookEventRepository {
       status: patch.status ?? row.status,
       resolvedTenantId: patch.resolvedTenantId === undefined ? row.resolvedTenantId : patch.resolvedTenantId,
       resolvedStatementId: patch.resolvedStatementId === undefined ? row.resolvedStatementId : patch.resolvedStatementId,
+      externalReference: patch.externalReference ?? row.externalReference,
+      externalResourceId: patch.externalResourceId ?? row.externalResourceId,
       error: patch.error === undefined ? row.error : patch.error,
       jobAttempts: patch.incrementAttempts ? row.jobAttempts + 1 : row.jobAttempts,
     };

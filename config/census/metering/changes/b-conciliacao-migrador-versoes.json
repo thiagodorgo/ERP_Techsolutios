@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "b-conciliacao-migrador-versoes",
+  "reason": "Versões anteriores das linhas de origem, com organização obrigatória e RLS forçada.",
+  "decisionRef": "prisma/migrations/20270117093700_historical_record_versions/migration.sql",
+  "operations": [
+    { "kind": "include", "table": "historical_record_versions" }
+  ]
+}

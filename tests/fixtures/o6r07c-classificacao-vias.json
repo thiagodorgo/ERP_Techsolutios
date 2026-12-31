@@ -29,7 +29,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 198
+  "n": 200
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -37,7 +37,7 @@
  },
  "MIDDLEWARE /api/v1 · tenantContextMiddleware": {
   "classe": "MIDDLEWARE",
-  "n": 92
+  "n": 93
  },
  "MIDDLEWARE /api/v1 · yardAreaGate": {
   "classe": "MIDDLEWARE",
@@ -352,6 +352,22 @@
   "n": 1
  },
  "ROTA GET /api/v1/auction-events/:eventId/lots": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/auction-events/:eventId/lots/:lotId/sent-outside": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/auction-events/:eventId/result-differences": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/auction-events/:eventId/result-imports": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/auction-events/:eventId/return": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -791,6 +807,22 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/fleet-cards": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/fleet-cards/invoices": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/fleet-cards/invoices/titles": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/fleet-cards/options": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/fuel-logs": {
   "classe": "LEITURA",
   "n": 1
@@ -1191,6 +1223,14 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/insurance-policies/:id/payable/installments": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/insurance-policies/:id/payable/installments/preview": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/insurance-policies/:insurancePolicyId": {
   "classe": "LEITURA",
   "n": 1
@@ -1308,6 +1348,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/letter-cadastros/auctioneers": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/letter-cadastros/auctioneers/:id/portal-access": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1915,6 +1959,18 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/reports/payment-receipts": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/payment-receipts/export": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/payment-receipts/exports/:exportJobId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/reports/process-movements": {
   "classe": "LEITURA",
   "n": 1
@@ -2359,6 +2415,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA PATCH /api/v1/fleet-cards/:fleetCardId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA PATCH /api/v1/fuel-logs/:fuelLogId": {
   "classe": "R",
   "n": 1
@@ -2663,6 +2723,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/auction-events/:eventId/lots/:lotId/sent-outside": {
+  "classe": "LOTE",
+  "n": 1
+ },
  "ROTA POST /api/v1/auction-events/:eventId/lots/:lotId/withdraw": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2675,12 +2739,32 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/auction-events/:eventId/result-differences": {
+  "classe": "LOTE",
+  "n": 1
+ },
+ "ROTA POST /api/v1/auction-events/:eventId/result-differences/decide": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/auction-events/:eventId/result-import": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
  "ROTA POST /api/v1/auction-events/:eventId/results": {
   "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/auction-events/:eventId/return/entries": {
+  "classe": "LOTE",
+  "n": 1
+ },
+ "ROTA POST /api/v1/auction-events/:eventId/return/entries/:entryId/confirm": {
+  "classe": "LOTE",
+  "n": 1
+ },
+ "ROTA POST /api/v1/auction-events/:eventId/return/entries/:entryId/send-back": {
+  "classe": "LOTE",
   "n": 1
  },
  "ROTA POST /api/v1/auth/active-tenant": {
@@ -2899,6 +2983,10 @@
   "classe": "R",
   "n": 1
  },
+ "ROTA POST /api/v1/expense-reports/:reportId/finance-approval": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/expense-reports/:reportId/items": {
   "classe": "R",
   "n": 1
@@ -2908,6 +2996,14 @@
   "n": 1
  },
  "ROTA POST /api/v1/expense-reports/:reportId/manager-approval": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/expense-reports/:reportId/rejection": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/expense-reports/:reportId/return": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -3049,6 +3145,10 @@
  },
  "ROTA POST /api/v1/fiscal/tax-rules": {
   "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/fleet-cards": {
+  "classe": "LOTE",
   "n": 1
  },
  "ROTA POST /api/v1/fuel-logs": {
@@ -3463,6 +3563,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/insurance-policies/:id/payable/installments": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/inventory-items": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -3560,6 +3664,14 @@
   "n": 1
  },
  "ROTA POST /api/v1/letter-cadastros/auctioneers": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/letter-cadastros/auctioneers/:id/portal-access": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/letter-cadastros/auctioneers/:id/portal-access/revoke": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -4365,7 +4477,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 107
+  "n": 108
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",

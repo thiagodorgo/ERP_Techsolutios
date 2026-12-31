@@ -137,6 +137,15 @@ test("T-F3-DB-01: auditor consulta a regra de repasse e só a gestão confirma n
 
       const path = `/rules/${draftId}/activate`;
       const input = { reason: "Nova regra sintética", expectedActiveRuleId: activeId };
+      const deniedCreation = await request(auditor.token, "/rules", {
+        scope: "YARD", recipientId, percentage: "20", reason: input.reason, effectiveFrom,
+      });
+      assert.deepEqual(
+        [deniedCreation.status, deniedCreation.body?.error?.code, deniedCreation.body?.error?.reason],
+        [403, "FORBIDDEN", "permission_required"],
+      );
+      assert.deepEqual(await snapshot(), before, "recusar a criação preserva regras e trilha de domínio");
+
       const denied = await request(auditor.token, path, input);
       const afterDenial = await snapshot();
       t.diagnostic(`POST auditor: ${denied.status}, ${denied.body?.error?.reason}; regras ${before.rules.length} → ${afterDenial.rules.length}, eventos ${before.trail.length} → ${afterDenial.trail.length}`);

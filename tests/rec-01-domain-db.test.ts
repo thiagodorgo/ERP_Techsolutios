@@ -8,6 +8,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { seedPaymentProviderConnection } from "./helpers/referenced-payment-intent-seed.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-PATIO-REC-01 F4 — o BANCO da cobrança on-line da taxa de pátio (plano v3 §4.1, §4.2, §4.8, §7 M-REC-1/M-REC-2; emenda §3.1
@@ -81,7 +82,7 @@ if (!connectionString) {
     try {
       const ids = [...h.tenants];
       if (ids.length > 0) {
-        for (const table of ["impound_payment_refs", "impound_payment_intents", "provider_connections", "impound_processes", "jurisdiction_profiles", "user_access_scopes", "users"]) {
+        for (const table of ["impound_payment_refs", "impound_payment_intents", "provider_connections", "impound_processes", "yards", "branches", "jurisdiction_profiles", "user_access_scopes", "users"]) {
           await h.admin.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = ANY($1::uuid[])`, ids);
         }
         await h.admin.$executeRawUnsafe(`DELETE FROM tenants WHERE id = ANY($1::uuid[])`, ids);
@@ -120,14 +121,14 @@ if (!connectionString) {
     return { tenantId, userId, roles: ["manager" as const], permissions: [] };
   }
 
-  async function newProcess(h: Harness, tenantId: string): Promise<string> {
+  async function newProcess(h: Harness, tenantId: string, yardId: string | null = null): Promise<string> {
     return h.rls.withTenantRls(h.admin, tenantId, async (tx) => {
       const [profile] = await tx.$queryRaw<Array<{ id: string }>>`
         INSERT INTO jurisdiction_profiles (tenant_id, name, scope) VALUES (${tenantId}::uuid, ${`Perfil ${randomUUID().slice(0, 8)}`}, 'PUBLIC_AGREEMENT') RETURNING id
       `;
       const [proc] = await tx.$queryRaw<Array<{ id: string }>>`
-        INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, frozen_at, custody_seq_head, custody_hash_head)
-        VALUES (${tenantId}::uuid, ${profile!.id}::uuid, 'Autoridade', true, 'Placa ilegível', 'RELEASE_IN_PROGRESS', now() - interval '3 days', now(), 0, NULL)
+        INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, frozen_at, custody_seq_head, custody_hash_head, yard_id)
+        VALUES (${tenantId}::uuid, ${profile!.id}::uuid, 'Autoridade', true, 'Placa ilegível', 'RELEASE_IN_PROGRESS', now() - interval '3 days', now(), 0, NULL, ${yardId}::uuid)
         RETURNING id
       `;
       return proc!.id;
@@ -347,7 +348,10 @@ if (!connectionString) {
     const h = await harness();
     const tenantA = await newTenant(h, "k1a");
     const tenantB = await newTenant(h, "k1b");
-    const processA = await newProcess(h, tenantA);
+    // O pátio do processo é exigido antes da conta (422 `process_yard_missing`, plano B-GRV-PAGAMENTOS-PLATAFORMA): com ele, a prova chega à conta alheia.
+    const branchId = await insertFilialSql(h.admin, tenantA);
+    const yard = await h.admin.yard.create({ data: { tenant_id: tenantA, branch_id: branchId, name: "Pátio K1", address: "Rua K1" }, select: { id: true } });
+    const processA = await newProcess(h, tenantA, yard.id);
     const port = {
       resolve: async () => ({
         ok: true as const,

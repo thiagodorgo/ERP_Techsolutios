@@ -99,6 +99,7 @@ export async function fetchBillingPrintReport(filters: BillingFilters, context?:
     const expectedPageSize = Math.min(SERVICE_PAGE_SIZE, first.total - offset);
     if (page.offset !== offset || page.limit !== SERVICE_PAGE_SIZE || page.total !== first.total ||
         page.currency !== first.currency || page.totals.total !== first.totals.total || page.totals.days !== first.totals.days ||
+        page.totals.processCount !== first.totals.processCount || page.pendingReviewCount !== first.pendingReviewCount ||
         expectedPageSize <= 0 || page.items.length !== expectedPageSize) {
       throw new Error("Conjunto de impressão incompleto ou alterado.");
     }

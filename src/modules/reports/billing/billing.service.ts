@@ -6,7 +6,7 @@ import { RlsUserAccessScopeRepository } from "../../core-saas/repositories/user-
 import { ExportJobStore, ImmediateExportExecutor, type ExportExecutor } from "../report.export-jobs.js";
 import { SYNC_EXPORT_LIMIT } from "../report.service.js";
 import { ReportError, type ReportExportFormat } from "../report.types.js";
-import { canReadBillingReport } from "./billing.access.js";
+import { assertBillingReportRole } from "./billing.role-guard.js";
 import { buildBillingExport } from "./billing.export.js";
 import { buildBillingReport } from "./billing.report.js";
 import { PrismaBillingSource } from "./billing.repository.js";
@@ -14,18 +14,14 @@ import type { BillingRow, HistoricalBillingRows } from "./billing.types.js";
 import type { BillingReportQuery, BillingVehiclesQuery } from "./billing.validators.js";
 
 type MonthlyQuery = Extract<BillingReportQuery, { view: "monthly_dailies" }>;
-type BillingActor = { tenantId: string; userId: string; roles?: readonly string[] };
+type BillingActor = { tenantId: string; userId: string; roles?: readonly string[]; permissions?: readonly string[] };
 type BillingSeries = readonly { competence: string; total: string }[];
 
-function assertBillingReportAccess(actor: BillingActor): void {
-  if (!canReadBillingReport(actor.roles)) {
-    throw new ReportError(403, "FORBIDDEN", "role_required", "Perfil sem acesso ao relatório de Faturamento.");
-  }
-}
 
 export interface BillingSource {
   list(tenantId: string, scope: EffectiveUserAccessScope, query: BillingReportQuery): Promise<readonly BillingRow[]>;
   listHistorical?(tenantId: string, scope: EffectiveUserAccessScope, query: BillingVehiclesQuery): Promise<HistoricalBillingRows>;
+  listHistoricalServices?(tenantId: string, scope: EffectiveUserAccessScope, query: Extract<BillingReportQuery, {view:"services"}>): Promise<HistoricalBillingRows>;
   countHistoricalServicesForReview?(
     tenantId: string, scope: EffectiveUserAccessScope, query: Extract<BillingReportQuery, { view: "services" }>,
   ): Promise<number>;
@@ -44,8 +40,11 @@ export class BillingReportService {
   ) {}
 
   async list(actor: BillingActor, query: BillingReportQuery, pagination?: { limit: number; offset: number }) {
-    assertBillingReportAccess(actor);
-    return this.readReport(actor, query, await resolveEffectiveActorAccessScope(this.scopes, actor), pagination);
+    assertBillingReportRole(actor.roles);
+    const printIdentity = query.view === "vehicles"
+      ? actor.permissions?.includes("parties:read_personal") ? "full" : "masked"
+      : undefined;
+    return this.readReport(actor, query, await resolveEffectiveActorAccessScope(this.scopes, actor), pagination, printIdentity);
   }
 
   private async readReport(
@@ -53,6 +52,7 @@ export class BillingReportService {
     query: BillingReportQuery,
     scope: EffectiveUserAccessScope,
     pagination?: { limit: number; offset: number },
+    printIdentity?: "full" | "masked",
   ) {
     try {
       if (!scope.organizationWide && ((query.yardId && !scope.yardIds.has(query.yardId)) || (query.branchId && !scope.branchIds.has(query.branchId)))) {
@@ -60,8 +60,8 @@ export class BillingReportService {
       }
       const [current, history, historicalServicesForReview] = await Promise.all([
         this.source.list(actor.tenantId, scope, query),
-        query.view === "vehicles" ? this.source.listHistorical?.(actor.tenantId, scope, query) : undefined,
-        query.view === "services" ? this.source.countHistoricalServicesForReview?.(actor.tenantId, scope, query) : undefined,
+        query.view === "vehicles" ? this.source.listHistorical?.(actor.tenantId, scope, query) : query.view === "services" ? this.source.listHistoricalServices?.(actor.tenantId,scope,query) : undefined,
+        query.view === "services" && !this.source.listHistoricalServices ? this.source.countHistoricalServicesForReview?.(actor.tenantId, scope, query) : undefined,
       ]);
       const rows = [...current, ...(history?.rows ?? [])]
         .filter((row) => canAccessRequiredYard(scope, row.yardId)
@@ -70,6 +70,7 @@ export class BillingReportService {
         .sort((left, right) => (left.date ?? "").localeCompare(right.date ?? "") || left.processId.localeCompare(right.processId));
       const report = buildBillingReport(rows, pagination, {
         view: query.view,
+        printIdentity,
         groupBy: query.view === "vehicles" ? query.groupBy ?? "vehicle" : "vehicle",
         pendingReviewCount: history?.pendingReviewCount ?? historicalServicesForReview,
       });
@@ -90,7 +91,7 @@ export class BillingReportService {
   }
 
   async requestExport(actor: BillingActor, query: BillingReportQuery, format: ReportExportFormat) {
-    assertBillingReportAccess(actor);
+    assertBillingReportRole(actor.roles);
     const scope = await resolveEffectiveActorAccessScope(this.scopes, actor);
     const report = await this.readReport(actor, query, scope);
     const build = async () => {
@@ -128,7 +129,7 @@ export class BillingReportService {
     if (!job || job.scopeKey !== billingScopeKey(await resolveEffectiveActorAccessScope(this.scopes, actor))) throw new ReportError(404, "REPORT_EXPORT_NOT_FOUND", "export_not_found", "A exportação não foi encontrada.");
     // O autor precisa regenerar jobs antigos sem visão.
     if (job.view === undefined) throw new ReportError(404, "REPORT_EXPORT_NOT_FOUND", "export_not_found", "A exportação não foi encontrada.");
-    assertBillingReportAccess(actor);
+    assertBillingReportRole(actor.roles);
     if (job.status === "failed") throw billingUnavailable();
     return job.status === "ready" && job.file ? { status: 200, file: job.file } : { status: 202, jobId };
   }

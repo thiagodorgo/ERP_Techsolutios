@@ -1,6 +1,7 @@
-import { useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useMemo, useRef, useState, type FormEvent } from "react";
 
-import { Alert, Button, Input, Modal, Select } from "../../../../components/ui";
+import { StatePanel } from "../../../../components/patterns";
+import { Button, Input, Modal, Select } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import { ActiveYardsNotice } from "../../authority-credentials/components/ActiveYardsNotice";
 import { useActiveYards } from "../../authority-credentials/useActiveYards";
@@ -9,7 +10,7 @@ import { describeRegistryError, isAmbiguousFailure, RegistryConflict } from "../
 import { createAuthorityUnit, recoverAuthorityUnit, updateAuthorityUnit } from "../authority-units.service";
 import type { AuthorityUnitDraft, AuthorityUnitItem, AuthorityUnitKind, AuthorityUnitNode, RegistryApiContext } from "../authority-units.types";
 
-const grid: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-16)", alignItems: "start" };
+
 
 type Props = {
   readonly context: RegistryApiContext;
@@ -104,14 +105,10 @@ export function AuthorityUnitFormModal({ context, unit, parentUnitId = null, uni
     <Modal open size="lg" title={unit ? `Editar ${unit.name}` : "Nova unidade"} onClose={onClose}>
       <form onSubmit={submit} noValidate className="page-stack">
         {serverError ? (
-          <div role="alert">
-            <Alert title="Não foi possível salvar" tone="danger">
-              {serverError}
-            </Alert>
-          </div>
+          <StatePanel embedded tone="error" title="Não foi possível salvar" detail={serverError} />
         ) : null}
         <ActiveYardsNotice source={source} emptyDetail="Cadastre ou reative um pátio antes de cadastrar a unidade." />
-        <div style={grid}>
+        <div className="pat-authority-units-form-grid">
           <Select id="unit-kind" label="Tipo *" value={draft.kind} onChange={(event) => change({ kind: event.target.value as AuthorityUnitKind })}>
             {UNIT_KINDS.map((kind) => (
               <option key={kind} value={kind}>

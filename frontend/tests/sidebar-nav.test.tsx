@@ -480,6 +480,7 @@ const API_LITERALS_ALLOWED: readonly { readonly file: string; readonly line: str
   { file: "src/modules/financial-reports/financial-reports.service.ts", line: 'export const FINANCIAL_REPORT_PATH = "/reports/financial-titles";' },
   { file: "src/modules/financial-reports/financial-reports.service.ts", line: 'export const FINANCIAL_EXPORT_JOBS_PATH = "/reports/exports";' },
   { file: "src/modules/monthly-authority/monthly-authority.service.ts", line: 'export const MONTHLY_PATH = "/reports/monthly-authority-information";' },
+  { file: "src/modules/payment-receipts/payment-receipts.service.ts", line: 'export const RECEIPTS_API_PATH = "/reports/payment-receipts";' },
 ];
 
 test("[06a·C3] nenhum literal de caminho para as duas telas em frontend/src", () => {

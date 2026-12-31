@@ -1,7 +1,8 @@
 import { validateCutoverEventMetadata } from "./cutover-events.js";
+import type { RollbackActor } from "./rollback-authority.js";
 import {
-  foldRollbackState, readStoredAfterOpenCapture, readStoredAfterOpenReconciliation,
-  type RollbackFactDecision, type RollbackLedgerEvent, type RollbackScope,
+  canRefreshFinanceAfterFreeze, foldRollbackState, readStoredAfterOpenCapture, readStoredAfterOpenReconciliation,
+  type LegacyRollbackState, type RollbackFactDecision, type RollbackLedgerEvent, type RollbackScope,
 } from "./rollback.service.js";
 
 export const ROLLBACK_PENDING_MESSAGES = {
@@ -14,6 +15,40 @@ export const ROLLBACK_PENDING_MESSAGES = {
 } as const;
 
 export type RollbackPending = keyof typeof ROLLBACK_PENDING_MESSAGES;
+
+export type RollbackUserAction =
+  | "REQUEST" | "APPROVE_PLATFORM" | "APPROVE_GROUP" | "APPROVE_FINANCE"
+  | "EXECUTE_BEFORE_OPEN" | "AUTHORIZE_REOPEN" | "CONFIRM_REOPEN" | "FINALIZE_BEFORE_OPEN"
+  | "FREEZE" | "CAPTURE" | "CONFIRM_DESTINATION" | "FINALIZE_AFTER_OPEN";
+
+/** Próximos atos ao alcance desta pessoa. Serve à tela; cada ato é reconferido pelo servidor ao executar. */
+export function availableRollbackActions(
+  { phase, status, captured, confirmed }: LegacyRollbackState,
+  actor: RollbackActor,
+  pending: RollbackPending | null,
+): readonly RollbackUserAction[] {
+  const actions: RollbackUserAction[] = [];
+  const offer = (allowed: boolean, action: RollbackUserAction) => { if (allowed) actions.push(action); };
+  const { platformOperator: platform, groupManager: group, finance } = actor;
+  if (status === "NOT_REQUESTED") offer(platform, "REQUEST");
+  if (status === "REQUESTED") offer(platform, "APPROVE_PLATFORM");
+  if (status === "PLATFORM_APPROVED") offer(group, "APPROVE_GROUP");
+  if (status === "GROUP_APPROVED") offer(finance, "APPROVE_FINANCE");
+  if (phase === "BEFORE_OPEN") {
+    if (status === "PREOPEN_READY") offer(platform, "EXECUTE_BEFORE_OPEN");
+    if (status === "PREOPEN_EXECUTED") offer(group, "AUTHORIZE_REOPEN");
+    if (status === "LEGACY_REOPEN_AUTHORIZED") offer(platform, "CONFIRM_REOPEN");
+    if (status === "LEGACY_REOPEN_CONFIRMED") offer(platform, "FINALIZE_BEFORE_OPEN");
+    return actions;
+  }
+  if (status === "GROUP_APPROVED" || status === "FINANCE_APPROVED") offer(platform, "FREEZE");
+  if (canRefreshFinanceAfterFreeze(status)) {
+    offer(finance && pending === "legacy_rollback_finance_pending", "APPROVE_FINANCE");
+    if (status === "WRITES_FROZEN") offer(platform, "CAPTURE");
+    else offer(platform, confirmed < captured ? "CONFIRM_DESTINATION" : "FINALIZE_AFTER_OPEN");
+  }
+  return actions;
+}
 
 export function describeRollback(
   scope: RollbackScope,
@@ -38,6 +73,8 @@ export function describeRollback(
       kind: eventType,
       when,
       decision,
+      // Referência opaca do fato: é ela que a confirmação de destino recebe de volta.
+      factRef: decision !== null ? String(data.factRef) : null,
       destinationConfirmed: decision !== null && confirmed.has(String(data.factRef)),
     }];
   });

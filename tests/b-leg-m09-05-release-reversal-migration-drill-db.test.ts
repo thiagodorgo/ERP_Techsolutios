@@ -264,11 +264,18 @@ if (!connectionString) {
       try {
         const { withTenantRls } = await import("../src/database/rls.js");
                 const insertFor = async (tenantId: string, tag: string): Promise<void> => {
+          // F13 (credential_unit_not_null): credencial só nasce com unidade; unidade sintética é dado de fixture.
+          const [unit] = (await db.$queryRawUnsafe(
+            `INSERT INTO authority_units (tenant_id, kind, name) VALUES ($1::uuid, 'ORGAO', $2) RETURNING id`,
+            tenantId,
+            `Unidade ${tag}`,
+          )) as Array<{ id: string }>;
           const [credential] = (await db.$queryRawUnsafe(
-            `INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash)
-             VALUES ($1::uuid, 'Orgao de Teste', $2, 'scrypt$1024$8$1$c2FsdA$aGFzaA') RETURNING id`,
+            `INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash, authority_unit_id)
+             VALUES ($1::uuid, 'Orgao de Teste', $2, 'scrypt$1024$8$1$c2FsdA$aGFzaA', $3::uuid) RETURNING id`,
             tenantId,
             `cred-${tag}`,
+            unit!.id,
           )) as Array<{ id: string }>;
           const [profile] = (await db.$queryRawUnsafe(
             `INSERT INTO jurisdiction_profiles (tenant_id, name, scope) VALUES ($1::uuid, $2, 'PUBLIC_AGREEMENT') RETURNING id`,

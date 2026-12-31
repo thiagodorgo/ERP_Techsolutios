@@ -113,6 +113,7 @@ test("GATE-01: em producao flag sozinha ou com aceite invalido nao monta rotas",
   const forbidden = async (): Promise<never> => { throw new Error("Servico nao deve ser resolvido"); };
   const routes = [
     ["GET", "/payment-projection"], ["GET", "/payment-intent"], ["POST", "/payment-intent"],
+    ["POST", "/payment-intent/requery"],
     ["POST", "/payment-intent/checkout-handoff"], ["POST", "/payment-intent/checkout"], ["POST", "/qr-session"],
   ];
   const app = express();
@@ -233,6 +234,7 @@ async function withPaymentHttp(
     resolvePayments: async () => ({
       projectPublicPayment: service.projectPublicPayment.bind(service),
       readPublicPayment: service.readPublicPayment.bind(service),
+      requeryPublicPayment: service.requeryPublicPayment.bind(service),
       createOrReplayPublicView: service.createOrReplayPublicView.bind(service),
       readPublicCheckout: (ownerSession, intentId) => {
         const ownerService = second && ownerSession.processId === second.session.processId ? second.service : service;
@@ -297,6 +299,110 @@ test("T-R1-02/05/06 e T-R2-04: cotação e replay pela rota, pagador persistido 
     assert.equal(f.repository.outboxForTests().length, 1);
     assert.equal((await start({ ...action, method: "credit_card" })).status, 409);
   });
+});
+
+test("CA-AVISTA: cartão público recusa parcelamento com motivo claro e sem criar intenção", async () => {
+  const f = fixture({ paymentMethod: "credit_card" });
+  await withPaymentHttp(f, async ({ request }) => {
+    const response = await request("/payment-intent", {
+      method: "POST", body: JSON.stringify({ method: "credit_card", client_action_id: randomUUID(), installments: 2 }),
+    });
+    assert.equal(response.status, 422);
+    assert.deepEqual(await response.json(), { error: {
+      code: "CARD_INSTALLMENTS_NOT_ALLOWED", message: "O pagamento com cartão está disponível somente à vista, em uma parcela.",
+    } });
+    assert.equal(f.repository.allIntentsForTests().length, 0);
+    assert.equal(f.repository.allRefsForTests().length, 0);
+    assert.equal(f.repository.outboxForTests().length, 0);
+  });
+});
+
+test("CA-AVISTA: a porta do domínio também recusa parcelas antes de qualquer escrita", async () => {
+  const f = fixture({ paymentMethod: "credit_card" });
+  const action = { method: "credit_card" as const, clientActionId: randomUUID(), installments: 3 };
+  await assert.rejects(f.service.createOrReplayPublic(f.session, action), {
+    statusCode: 422, reason: "card_installments_not_allowed",
+  });
+  assert.equal(f.repository.allIntentsForTests().length, 0);
+  assert.equal(f.repository.allRefsForTests().length, 0);
+  assert.equal(f.repository.outboxForTests().length, 0);
+});
+
+test("T-R1-REQUERY: rota consulta o domínio e devolve somente a visão financeira persistida", async t => {
+  const f = fixture();
+  await f.service.createOrReplayPublic(f.session, { method: "pix", clientActionId: randomUUID() });
+  let queries = 0;
+  t.mock.method(f.service, "requeryPublicPayment", async session => {
+    assert.deepEqual(session, f.session);
+    queries++;
+    return { status: "confirmed" as const };
+  });
+  await withPaymentHttp(f, async ({ request, audit }) => {
+    const requestRequery = (body: unknown = {}) => request("/payment-intent/requery", { method: "POST", body: JSON.stringify(body) });
+    const invalid = await requestRequery({ amount: 1 });
+    assert.equal(invalid.status, 400);
+    assert.equal(queries, 0);
+    const response = await requestRequery();
+    assert.equal(response.status, 200);
+    const read = await request("/payment-intent");
+    assert.deepEqual(await response.json(), await read.json(), "o resultado da consulta externa não fabrica a quitação");
+    assert.equal(queries, 1);
+    assert.equal(f.repository.allIntentsForTests().length, 1);
+    assert.equal(f.repository.outboxForTests().length, 1);
+    assert.equal(audit.readForTests().filter(row => row.action === "PAYMENT_REQUERY_REQUESTED").length, 1);
+  });
+});
+
+test("T-R1-REQUERY: reconsulta sem porta configurada devolve indisponibilidade e preserva o pagamento", async () => {
+  const f = fixture();
+  await f.service.createOrReplayPublic(f.session, { method: "pix", clientActionId: randomUUID() });
+  const before = structuredClone(f.repository.allIntentsForTests());
+  await withPaymentHttp(f, async ({ request }) => {
+    const response = await request("/payment-intent/requery", { method: "POST", body: "{}" });
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { error: {
+      code: "PAYMENT_UNAVAILABLE", message: "Não foi possível consultar o pagamento agora.",
+    } });
+    assert.deepEqual(f.repository.allIntentsForTests(), before);
+  });
+});
+
+test("T-R1-REQUERY-QR: sessão do link conserva a intenção e a forma ao atualizar a situação", async t => {
+  const f = fixture();
+  const intent = await f.service.createOrReplayPublic(f.session, { method: "pix", clientActionId: randomUUID() });
+  let queries = 0;
+  t.mock.method(f.service, "requeryPublicPayment", async (session, binding) => {
+    assert.deepEqual(session, f.session);
+    assert.equal(binding.intentId, intent.id);
+    assert.equal(binding.method, "pix");
+    queries++;
+    return { status: "pending_reconciliation" as const };
+  });
+  await withPaymentHttp(f, async ({ request, secret }) => {
+    const code = await signOwnerPaymentLink({ ...f.session, intentId: intent.id, method: "pix", jti: randomUUID() }, { secret, ttlSeconds: 60 });
+    const exchange = await request("/qr-session", { method: "POST", body: JSON.stringify({ code }) });
+    assert.equal(exchange.status, 200);
+    const { data: { session } } = await exchange.json();
+    const response = await request("/payment-intent/requery", { method: "POST", body: "{}", headers: { authorization: `Bearer ${session}` } });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).data.status, "pending");
+    assert.equal(queries, 1);
+  });
+});
+
+test("T-R1-REQUERY-BINDING: uma jornada antiga não atualiza a intenção que a substituiu", async () => {
+  const f = fixture();
+  const intent = await f.service.createOrReplayPublic(f.session, { method: "pix", clientActionId: randomUUID() });
+  let queries = 0;
+  const service = new ImpoundPaymentService(f.repository, undefined, { isEnabled: async () => true },
+    undefined, undefined, undefined, undefined, undefined, async () => {
+      queries++;
+      return { status: "pending_reconciliation" };
+    });
+  await assert.rejects(service.requeryPublicPayment(f.session, { intentId: randomUUID(), method: "pix" }), { statusCode: 404 });
+  assert.equal(queries, 0);
+  assert.deepEqual(await service.requeryPublicPayment(f.session, { intentId: intent.id, method: "pix" }), { status: "pending_reconciliation" });
+  assert.equal(queries, 1);
 });
 
 const HANDOFF_PATH = "/payment-intent/checkout-handoff";
@@ -582,6 +688,34 @@ test("T-F4 · a leitura pública só entrega Pix válido da intenção vigente",
   assert.equal(view.checkoutAvailable, true);
   assert.equal("pixCopyPaste" in view, false);
   assert.equal("payUrl" in view, false);
+});
+
+test("T-06F · checkout usa a intenção vigente do pagador e só entrega o endereço Stripe", async () => {
+  const { service, repository, session, changePayer } = fixture({ paymentMethod: "credit_card" });
+  const intent = await service.createOrReplayPublic(session, { clientActionId: randomUUID(), method: "credit_card" });
+  const payUrl = "https://checkout.stripe.com/c/pay/checkout-fixture";
+  const checkout = { ...intent, payUrl };
+  repository.seedIntentForTests(checkout);
+  const before = repository.allIntentsForTests();
+  const outbox = repository.outboxForTests();
+  assert.deepEqual(await service.readPublicCheckout(session, intent.id), { intentId: intent.id, url: payUrl });
+  assert.deepEqual(repository.allIntentsForTests(), before);
+  assert.deepEqual(repository.outboxForTests(), outbox);
+  await assert.rejects(service.readPublicCheckout(session, randomUUID()), { statusCode: 404 });
+
+  for (const unavailable of [
+    { ...checkout, expiresAt: intent.createdAt },
+    { ...checkout, status: "cancelled" as const },
+    { ...checkout, payUrl: "https://example.invalid/checkout" },
+  ]) {
+    repository.seedIntentForTests(unavailable);
+    assert.equal((await service.readPublicPayment(session)).checkoutAvailable, false);
+    await assert.rejects(service.readPublicCheckout(session, intent.id), { statusCode: 404 });
+  }
+
+  repository.seedIntentForTests(checkout);
+  changePayer(undefined);
+  await assert.rejects(service.readPublicCheckout(session, intent.id), { statusCode: 404 });
 });
 
 test("T-R1-F2: a validade da intenção pública termina no vencimento sem mudar o livro", async () => {

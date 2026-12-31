@@ -269,6 +269,12 @@ function toRowResultDto(result: RecordSaleResult | AuctionView, canAppraise: boo
   };
 }
 
+export function toResultImportHistoryDto(result: { readonly items: readonly import("./auction.types.js").AuctionResultImportHistoryItem[]; readonly hasMore: boolean; readonly limit: number; readonly offset: number }) {
+  return { data: { items: result.items.map((row) => ({ id: row.id, row_count: row.rowCount,
+    applied_count: row.appliedCount, replayed_count: row.replayedCount, rejected_count: row.rejectedCount,
+    status: row.status, created_at: row.createdAt.toISOString() })), has_more: result.hasMore, limit: result.limit, offset: result.offset } };
+}
+
 // B-LEG-M06-04 — importação de arquivo (importResults): import_id, sha, contagens, linhas
 // §2.8: file_name sem path; sha+contagens; sem base64/bucket/key; linhas só com row/status/code/reason/attempt_id.
 export function toImportResultsDto(result: { readonly importId?: string; readonly fileSha256?: string; readonly rowCount: number; readonly appliedCount: number; readonly replayedCount?: number; readonly rejectedCount?: number; readonly status: string; readonly rows: unknown[]; readonly created: boolean }) {

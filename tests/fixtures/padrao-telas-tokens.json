@@ -12,8 +12,6 @@
     ],
     "--radius-md": [
       "frontend/src/components/dense-list/ColumnSelector.tsx",
-      "frontend/src/modules/patios/legacy-billing/ConferenciaLoteModal.tsx",
-      "frontend/src/modules/registry/tags/components/TagFormModal.tsx",
       "frontend/src/modules/telemetry/pages/RastreamentoPage.tsx",
       "frontend/src/styles/app.css"
     ],

@@ -7,7 +7,7 @@ export async function seedPaymentProviderConnection(
   tx: Prisma.TransactionClient,
   tenantId: string,
   provider: "asaas" | "stripe",
-  id = randomUUID(),
+  id: string = randomUUID(),
 ): Promise<string> {
   await tx.providerConnection.create({ data: {
     tenant_id: tenantId, id, provider, kind: "payment", environment: "sandbox",

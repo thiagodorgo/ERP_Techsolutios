@@ -110,10 +110,11 @@ test("dialog: PERSONALIZADA sem usuários → estado vazio honesto (D-007, mock 
   assert.match(html, /Nenhum usuário disponível/);
 });
 
-test("dialog: feedback inline por Alert (o design system não tem toast)", () => {
+test("dialog: feedback inline com estado de erro padrão", () => {
   const ok = renderForm({ feedback: { tone: "success", message: "Notificação agendada com sucesso." } });
   assert.match(ok, /Notificação agendada com sucesso/);
   const err = renderForm({ feedback: { tone: "danger", message: "Dados inválidos. Revise os campos e tente novamente." } });
+  assert.match(err, /data-state="error"/);
   assert.match(err, /Dados inválidos/);
 });
 

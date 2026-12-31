@@ -150,6 +150,7 @@ export const LEGACY_ACCESS_PERMISSION_KEYS = [
   // (D-DONO 12/12: toda permissão nova bloqueada; P-2 do M07-05 segue aberta). Só concessão individual.
   "fiscal_documents:manual_entry",
   "screen:reports.vehicleMargin", // tela do núcleo: abre por padrão; a chave serve para negar a uma pessoa
+  "screen:reports.paymentReceipts", // abre com reports:read e reports:money:read; a chave serve para negar a uma pessoa
   "faq:read",
   "faq:manage",
   "help_articles:read",
@@ -264,6 +265,7 @@ const YARD_WORK = [
   ...COMMON_READ,
   "auction:manage",
   "auction:record_result",
+  "auction:record_return",
   "checklist_runs:read",
   "checklist_runs:create",
   "checklist_runs:update",
@@ -391,7 +393,8 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
     permissions: [
       ...YARD_WORK.filter((permission) => permission !== "impound:yard_checklist_create" &&
         permission !== "checklist_runs:create" && permission !== "checklist_runs:update" &&
-        permission !== "checklist_runs:complete"),
+        permission !== "checklist_runs:complete" &&
+        permission !== "auction:record_return"), // dinheiro da venda: nenhuma decisão do dono o dá ao Operador de pátio
       "impound:yard_exit_checklist_execute", // D-DONO-2512-OPERADOR-PATIO-SO-WEB (decisoes-dono.md:3135)
       "charging:read", "screen:impound_charges", "charging:entry_items",
     ],

@@ -140,7 +140,19 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     requiredScreenPermissions: ["screen:tenant.legacyRollback"],
     requiredAccessScope: "ORGANIZATION",
     tenantOnly: true,
-    relatedEndpoints: ["GET /api/v1/legacy-import/rollback/current"],
+    relatedEndpoints: [
+      "GET /api/v1/legacy-import/rollback/current",
+      "POST /api/v1/legacy-import/batches/:batchId/rollback/requests",
+      "POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/approvals",
+      "POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/execute-before-open",
+      "POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/authorize-legacy-reopen",
+      "POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/confirm-legacy-reopen",
+      "POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/finalize-before-open",
+      "POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/freeze-after-open",
+      "POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/capture-after-open",
+      "POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/events/:eventId/confirm-reentry",
+      "POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/finalize-after-open",
+    ],
   },
   {
     id: "tenant.legacyHolds",
@@ -918,6 +930,21 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     requiredModules: ["finance"],
     tenantOnly: true,
   },
+  // B-LEG-M13-05 05c — Recebimentos e distribuição: as duas leituras, como o servidor exige. A chave de tela não é
+  // dada a papel nenhum; só serve para negar a tela a uma pessoa.
+  {
+    id: "reports.paymentReceipts",
+    label: "Recebimentos e distribuição",
+    path: "/relatorios/recebimentos",
+    icon: "HandCoins",
+    group: "tenant",
+    order: 278.2,
+    status: "implemented",
+    requiredPermissions: ["reports:money:read"],
+    requiredAllPermissions: ["reports:read"],
+    requiredModules: ["finance"],
+    tenantOnly: true,
+  },
   {
     id: "reports.vehicleMargin",
     label: "Margem de veículos",
@@ -1612,6 +1639,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "POST /api/v1/fuel-logs",
       "GET /api/v1/fuel-logs/:fuelLogId",
       "PATCH /api/v1/fuel-logs/:fuelLogId",
+      "GET /api/v1/fleet-cards/options",
     ],
   },
   {
@@ -1835,6 +1863,12 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "POST /api/v1/financial-titles/installments/preview",
       "GET /api/v1/financial-titles/:financialTitleId",
       "POST /api/v1/financial-titles/:financialTitleId/pay",
+      // B-FROTA-INTERLIGADA F3 — cartões da frota e faturas (subtela do Financeiro).
+      "GET /api/v1/fleet-cards",
+      "POST /api/v1/fleet-cards",
+      "PATCH /api/v1/fleet-cards/:fleetCardId",
+      "GET /api/v1/fleet-cards/invoices",
+      "GET /api/v1/fleet-cards/invoices/titles",
     ],
   },
   // Núcleo (P2(a) do dono): Usuários, Acessos e Sessões nunca se desligam por plano — sem `requiredModules`.

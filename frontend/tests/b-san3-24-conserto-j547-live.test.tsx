@@ -13,8 +13,13 @@ import { elements, installMiniDom, propsOf, text, type MiniDomElement, type Mini
 //          bom, com a faixa de desatualizado (nunca "Indisponível · o servidor não respondeu");
 //   C3-05  Cheques: com as contas atrasadas, a confirmação de compensar diz "na conta do cheque" e mostra o marcador,
 //          nunca "Conta não listada";
-//   C3-12  Fechamento C: a mesma tela, pelos hooks reais, conta no bloco os mesmos meses que o calendário marca abertos;
+//   C3-12  Fechamento: a mesma tela, pelos hooks reais, conta no bloco os mesmos meses que o calendário marca abertos;
 //   C3-10  Fechamento B: clicar na coluna do gráfico abre o mês (a lista mostra só ele, com o detalhe aberto).
+// ACHADO-CONSERTO (colisão D3/D4, desenho único): Cheques e Fechamento saíram do regime de três aparências
+// ("cheques": "B" e "fechamento": "B" em READY_SCREENS). As provas foram adaptadas ao desenho que ficou — o rótulo do
+// bloco de devolvidos na esteira da B é o singular do CHEQUE_STATUS_LABELS ("Devolvido: 1 — filtrar a lista") e o
+// C3-12 roda na B, que tem o MESMO calendário e os MESMOS blocos (FilterBlocks/FechamentoViewB); a substância
+// (contagens no último valor bom, bloco = calendário) não mudou.
 process.env.VITE_USE_MOCKS = "false";
 
 const dom = installMiniDom();

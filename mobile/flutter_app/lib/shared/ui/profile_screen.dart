@@ -109,7 +109,10 @@ class ProfileScreen extends ConsumerWidget {
 
     if (bootstrapAsync.hasError) {
       return Scaffold(
-        body: ErrorState(message: 'Falha ao carregar sessão. Tente novamente.'),
+        body: ErrorState(
+          message: 'Não foi possível carregar os seus dados.',
+          onRetry: () => ref.invalidate(bootstrapSessionProvider),
+        ),
       );
     }
 

@@ -116,7 +116,8 @@ const one = (match: (el: MiniDomElement) => boolean, what: string) => {
   return found;
 };
 const isButton = (label: string) => (el: MiniDomElement) => el.localName === "button" && text(el).trim() === label;
-const card = (label: string) => one((el) => el.localName === "button" && (el.getAttribute("class") ?? "").includes("pat-kpi") && el.getAttribute("aria-label") === label, `bloco "${label}"`);
+/** O atalho "Sem pátio" fica nos filtros avançados, com a contagem entre parênteses. */
+const withoutYard = () => one((el) => el.localName === "button" && text(el).trim().startsWith("Sem pátio ("), 'botão "Sem pátio"');
 const says = (phrase: string) => assert.ok(text(dom.doc.body as MiniDomElement).includes(phrase), `esperava "${phrase}" em: ${text(dom.doc.body as MiniDomElement)}`);
 const silent = (phrase: string) => assert.ok(!text(dom.doc.body as MiniDomElement).includes(phrase), `"${phrase}" não devia aparecer`);
 const click = async (el: MiniDomElement) => {
@@ -147,9 +148,9 @@ test("T-20 Credenciais mostra quem está sem pátio e deixa definir", async () =
   yardsTotal = 130;
   const m = await mount();
   await click(one(isButton("Filtrar"), "botão Filtrar"));
-  assert.match(text(card("Sem pátio")), /^3Sem pátio/, "três credenciais ativas sem pátio ativo");
-  await click(card("Sem pátio"));
-  assert.equal(card("Sem pátio").getAttribute("aria-pressed"), "true");
+  assert.match(text(withoutYard()).trim(), /^Sem pátio \(3\)$/, "três credenciais ativas sem pátio ativo");
+  await click(withoutYard());
+  assert.equal(withoutYard().getAttribute("aria-pressed"), "true");
   says("3 registro(s)");
   for (const agent of ["Pátio desativado", "Unidade vazia", "Sem unidade"]) says(agent);
   for (const agent of ["Com pátio", "Suspensa vazia"]) silent(agent);
@@ -177,7 +178,7 @@ test("T-20 Credenciais mostra quem está sem pátio e deixa definir", async () =
   await submit();
   assert.deepEqual(patches, Array(2).fill({ path: "/authority-units/unidade-2", body: { default_yard_id: NORTE } }));
   assert.equal(select(), undefined, "gravou: a janela fecha");
-  assert.match(text(card("Sem pátio")), /^2Sem pátio/, "a lista foi relida");
+  assert.match(text(withoutYard()).trim(), /^Sem pátio \(2\)$/, "a lista foi relida");
   await m.unmount();
 });
 

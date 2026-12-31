@@ -133,8 +133,12 @@ async function seedTenant(admin: PrismaClient, label: string, divergent: boolean
         }
       }
     }
+    // F13 (credential_unit_not_null): credencial só nasce com unidade; unidade sintética é dado de fixture.
+    const [unit] = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO authority_units (tenant_id,kind,name) VALUES (${tenant.id}::uuid,'ORGAO',${`Unidade ${label} ${suffix}`}) RETURNING id
+    `;
     const [credential] = await tx.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO authority_credentials (tenant_id,authority_name,username,password_hash) VALUES (${tenant.id}::uuid,${`Órgão ${label}`},${`org-${label}-${suffix}`},'scrypt$1024$8$1$c2FsdA$aGFzaA') RETURNING id
+      INSERT INTO authority_credentials (tenant_id,authority_name,username,password_hash,authority_unit_id) VALUES (${tenant.id}::uuid,${`Órgão ${label}`},${`org-${label}-${suffix}`},'scrypt$1024$8$1$c2FsdA$aGFzaA',${unit!.id}::uuid) RETURNING id
     `;
     const call1 = randomUUID();
     const call2 = randomUUID();
@@ -166,6 +170,7 @@ async function cleanup(admin: PrismaClient, tenantId: string): Promise<void> {
   await admin.userAccessScope.deleteMany({ where: { tenant_id: tenantId } });
   await admin.team.deleteMany({ where: { tenant_id: tenantId } });
   await admin.authorityCredential.deleteMany({ where: { tenant_id: tenantId } });
+  await admin.authorityUnit.deleteMany({ where: { tenant_id: tenantId } });
   await admin.user.deleteMany({ where: { tenant_id: tenantId } });
   await admin.yard.deleteMany({ where: { tenant_id: tenantId } });
   await admin.branch.deleteMany({ where: { tenant_id: tenantId } });

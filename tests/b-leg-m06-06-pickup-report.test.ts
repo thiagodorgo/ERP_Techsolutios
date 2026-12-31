@@ -144,7 +144,20 @@ test("sold_amount é exclusivo da projeção de retiradas no roteador do leilão
   const internal: Record<string, string[]> = {
     "auction-result-compare.ts": ['sold_amount: "valor",'],
     "auction-prisma.repository.ts": ["sold_amount: soldAmount,"],
-    "auction.service.ts": ["sold_amount: item.sold_amount,", 'sold_amount: getCol(cols, "sold_amount"),'],
+    "auction.service.ts": [
+      "sold_amount: item.sold_amount,", 'sold_amount: getCol(cols, "sold_amount"),', 'sold_amount: getCol(cols, "sold_amount"),',
+      'sold_amount: read("sold_amount"),', // a linha guardada do arquivo, relida para achar a diferença
+    ],
+    // Diferença de resultado (CA-E07): a lista só mostra valor a quem passa em canReadNonDebtMoney; aos outros, null.
+    "auction-result-difference.service.ts": ["sold_amount: amount(row.savedSoldAmount)", "sold_amount: amount(row.proposedSoldAmount)"],
+    // Os dois valores guardados na cadeia de custódia; toCustodyEventDto os esconde de quem não vê a venda.
+    "auction-result-difference-prisma.repository.ts": [
+      "sold_amount: decimalText(row.saved_sold_amount) ?? null", "sold_amount: decimalText(row.proposed_sold_amount) ?? null",
+    ],
+    "auction.repository.ts": ["sold_amount: difference.savedSoldAmount ?? null", "sold_amount: difference.proposedSoldAmount ?? null"],
+    // Retorno do leiloeiro: tipo da linha lida do banco e valor conferido que segue para o registro da venda.
+    "auction-return-prisma.repository.ts": ["sold_amount: string | null;"],
+    "auction-return.service.ts": ["sold_amount: entry.saleAmount,"],
   };
   const projections: string[] = [];
   for (const file of readdirSync(moduleDir).filter((name) => name.endsWith(".ts"))) {

@@ -479,6 +479,16 @@ test('[U1] "consultado em <data>" só depois de consulta; antes é "não consult
     assert.ok(!after.includes("Não consultado"), "depois: não diz mais Não consultado");
     assert.ok(calls.filter((call) => call.startsWith("GET /parties/external-lookups/me")).length >= 2, "relê o saldo depois de consultar");
   });
+  // 13r: a consulta grava restrição no processo, então a ficha é relida mesmo sem campo preenchido; sem uma coisa nem outra, não.
+  for (const [restrictions, reread] of [[[{ code: "RENAJUD TRANSFERENCIA" }], true], [[], false]] as const) {
+    await withPanel(() => { net.postResult = { ...FOUND, id: "call-10", vehicleApplication: "NO_EMPTY_FIELD", filledFields: null, restrictions }; }, "C", async (container) => {
+      const fichaReads = () => calls.filter((call) => call === `GET /impound-processes/${PROCESS_ID}`).length;
+      const before = fichaReads();
+      await press(consultButton(container));
+      await press(elements(dialogOf(container), (el) => el.getAttribute("data-cv") === "confirmar")[0]);
+      assert.equal(fichaReads() > before, reread, `ficha relida com ${restrictions.length} restrição`);
+    });
+  }
   // Erro da base: o painel diz o que aconteceu e nada é cobrado.
   await withPanel(() => { net.postStatus = 503; net.postReason = "provider_unavailable"; }, "C", async (container) => {
     await press(consultButton(container));

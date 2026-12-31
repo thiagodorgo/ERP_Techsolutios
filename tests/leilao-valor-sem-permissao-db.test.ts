@@ -177,6 +177,16 @@ if (!connectionString) {
     }
     assert.match((await call(org, "manager", "POST", `${base}/sale`, wrong)).text, /Valor gravado: 87612\.34/, "quem vê dinheiro continua lendo o valor");
 
+    // A planilha com outro valor abriu uma diferença: o pagamento espera (CA-E07) até outra pessoa decidir. O gestor recusa.
+    const waiting = await call(org, "manager", "POST", `${base}/close`, { round_number: 1, payment_confirmed: true });
+    assert.equal(waiting.status, 409, waiting.text);
+    assert.match(waiting.text, /result_difference_pending/);
+    const listed = await call(org, "manager", "GET", `/auction-events/${eventId}/result-differences`);
+    const pending = (listed.body as { differences: Array<{ id: string }> }).differences;
+    assert.equal(pending.length, 1, listed.text);
+    const rejected = await call(org, "manager", "POST", `/auction-events/${eventId}/result-differences/decide`, { difference_ids: [pending[0]!.id], decision: "reject", reason: "valor digitado errado na planilha" });
+    assert.equal(rejected.status, 200, rejected.text);
+
     // 3. Liquidação e saldo pelo Operador; o fechamento é de outra pessoa.
     const closed = await call(org, "manager", "POST", `${base}/close`, { round_number: 1, payment_confirmed: true });
     assert.equal(closed.status, 200, closed.text);

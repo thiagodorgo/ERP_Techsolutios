@@ -38,7 +38,13 @@ export type FinesPagination = {
 
 export type FinesSource = "api" | "mock" | "fallback";
 
+export type FineSummary = {
+ readonly count: number; readonly totalValor: string; readonly dueSoonCount: number;
+ readonly byStatus: readonly {status: string; count: number}[];
+ readonly byAgency: readonly {key: string; label: string; amount: string}[];
+};
 export type FinesData = {
+ readonly summary?: FineSummary;
   readonly items: Fine[];
   readonly pagination: FinesPagination;
   readonly source: FinesSource;

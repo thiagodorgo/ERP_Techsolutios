@@ -1,6 +1,9 @@
 {
   "schemaVersion": 1,
   "rotulos": {
+    "operator_name": "Operadora",
+    "closing_day": "Dia de fechamento",
+    "due_day": "Dia de vencimento",
     "cost_or_budget_due_date": "Custo ou prazo de orçamento",
     "workshop": "Oficina ou prestador",
     "client_action_id": "Identificador da operação",
@@ -63,6 +66,7 @@
     "cheque_number único por conta": "Número único por conta",
     "instance_key": "Instância do rastreador",
     "kind": "Tipo",
+    "card_label": "Apelido",
     "label": "Nome da conexão",
     "leader_user_id": "Líder",
     "model": "Modelo",
@@ -1237,6 +1241,24 @@
       "falta": null,
       "naoCobrados": []
     },
+    "fleetCard": {
+      "classe": "CADASTRO",
+      "exige": [
+        "card_label",
+        "operator_name",
+        "closing_day",
+        "due_day"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/fleet-cards/fleet-card.service.ts",
+        "funcao": "create"
+      },
+      "tela": "frontend/src/modules/finance/fleet-cards/FleetCardModal.tsx",
+      "teste": "tests/b-frota-interligada-f3.test.ts",
+      "rotas": [
+        "POST /api/v1/fleet-cards"
+      ]
+    },
     "fuelLog": {
       "classe": "CADASTRO",
       "exige": [
@@ -1357,7 +1379,7 @@
       "tela": null,
       "teste": "tests/b-leg-m06-02-portas-db.test.ts",
       "rotas": [
-        "POST /api/v1/auction-events/:eventId/lots"
+        "POST /api/v1/auction-events/:eventId/lots", "POST /api/v1/auction-events/:eventId/lots/:lotId/sent-outside"
       ],
       "falta": null
     },
@@ -1760,6 +1782,20 @@
       "falta": null,
       "motivo": "Confirma a seleção de custos existentes de multa, abastecimento ou manutenção. O servidor confere o retrato enviado contra o custo atual antes de criar o título a pagar."
     },
+    "insurancePayableSchedule": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["first_due_date", "installment_count", "due_date", "amount"],
+      "conferidoEm": {
+        "arquivo": "src/modules/insurance-policies/insurance-installment-amounts.ts",
+        "funcao": "parseInsuranceScheduleInput"
+      },
+      "tela": null,
+      "teste": "tests/b-frota-seguro-parcelas.test.ts",
+      "rotas": ["POST /api/v1/insurance-policies/:id/payable/installments"],
+      "falta": null,
+      "motivo": "Grava a agenda de parcelas de uma apólice já cadastrada e vigente. O servidor exige datas e valores e recusa a agenda cuja soma difere do prêmio."
+    },
     "expenseReportManagerApproval": {
       "classe": "INTERNO",
       "door": "internal",
@@ -1773,6 +1809,48 @@
       "rotas": ["POST /api/v1/expense-reports/:reportId/manager-approval"],
       "falta": null,
       "motivo": "Aprova um relatório de despesas já enviado. Exige alcance sobre o responsável e impede a aprovação do próprio relatório."
+    },
+    "expenseApprovalStep": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["tenant_id", "report_id", "step_type", "actor_user_id", "decision", "decided_at"],
+      "conferidoEm": {
+        "arquivo": "src/modules/expense-management/expense-management-prisma.repository.ts",
+        "funcao": "recordReportDecision"
+      },
+      "tela": null,
+      "teste": "tests/b-frota-interligada-f1-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Etapa gravada pelo servidor junto com a decisão do relatório de despesas: quem decidiu, quando e o resultado. Ninguém a cadastra."
+    },
+    "expenseReportReturnOrRejection": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["reportId", "reason"],
+      "conferidoEm": {
+        "arquivo": "src/modules/expense-management/expense-management.service.ts",
+        "funcao": "decideReport"
+      },
+      "tela": "frontend/src/modules/finance/expenses/field-expenses.service.ts",
+      "teste": "tests/b-frota-interligada-f1-db.test.ts",
+      "rotas": ["POST /api/v1/expense-reports/:reportId/return", "POST /api/v1/expense-reports/:reportId/rejection"],
+      "falta": null,
+      "motivo": "Devolve ou recusa um relatório de despesas já enviado. Exige o motivo e alcance sobre o responsável, e impede decidir o próprio relatório."
+    },
+    "expenseReportFinanceApproval": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["reportId"],
+      "conferidoEm": {
+        "arquivo": "src/modules/expense-management/expense-management.service.ts",
+        "funcao": "decideReport"
+      },
+      "tela": "frontend/src/modules/finance/expenses/field-expenses.service.ts",
+      "teste": "tests/b-frota-interligada-f1-db.test.ts",
+      "rotas": ["POST /api/v1/expense-reports/:reportId/finance-approval"],
+      "falta": null,
+      "motivo": "Aprova no Financeiro um relatório já aprovado pelo gestor. Havendo reembolso a lançar, o servidor exige o vencimento; impede a aprovação do próprio relatório."
     },
     "authorityUnitYard": {
       "classe": "INTERNO",
@@ -2144,6 +2222,32 @@
       "rotas": [],
       "falta": null,
       "motivo": "Enfileira o aviso para um despacho de leilão existente na mesma transação em que a restrição é gravada."
+    },
+    "auction_result_differences": {
+      "classe": "INTERNO",
+      "exige": ["tenant_id", "event_id", "process_id", "round_number", "saved_outcome", "proposed_outcome", "changed_fields"],
+      "conferidoEm": {
+        "arquivo": "src/modules/auction/auction.service.ts",
+        "funcao": "proposeResultDifference"
+      },
+      "tela": "frontend/src/modules/patios/auction/pages/RetornoLeilaoCorrecoes.tsx",
+      "teste": "tests/leilao-correcao-resultado-rota.test.ts",
+      "rotas": ["POST /api/v1/auction-events/:eventId/result-differences", "POST /api/v1/auction-events/:eventId/result-differences/decide", "POST /api/v1/auction-events/:eventId/result-import"],
+      "falta": null,
+      "motivo": "Guarda a correção pedida para um resultado já gravado, à espera da decisão de outra pessoa; não cria cadastro."
+    },
+    "auction_return_entries": {
+      "classe": "INTERNO",
+      "exige": ["tenant_id", "event_id", "lot_id", "client_action_id", "sale_amount", "created_by"],
+      "conferidoEm": {
+        "arquivo": "src/modules/auction/auction-return-prisma.repository.ts",
+        "funcao": "launch"
+      },
+      "tela": null,
+      "teste": "tests/auction-return.test.ts",
+      "rotas": ["POST /api/v1/auction-events/:eventId/return/entries", "POST /api/v1/auction-events/:eventId/return/entries/:entryId/confirm", "POST /api/v1/auction-events/:eventId/return/entries/:entryId/send-back"],
+      "falta": null,
+      "motivo": "Guarda o valor lançado para um lote já enviado ao leiloeiro, à espera da conferência de outra pessoa."
     },
     "auction_sale_winners": {
       "classe": "INTERNO",
@@ -2826,6 +2930,19 @@
       },
       "motivo": "ordem de retenção reconstruída na importação do legado; infraestrutura da virada"
     },
+    "historicalRecordVersion": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/legacy-import/legacy-import-prisma.repository.ts",
+        "funcao": "archive"
+      },
+      "tela": null,
+      "teste": "tests/b-leg-m03-conferencia-lote-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Guarda a versão anterior da prova de pagamento do sistema antigo quando a recarga traz conteúdo diferente; gravada pela carga, sem cadastro."
+    },
     "legacyBilledPeriodCheck": {
       "classe": "INTERNO",
       "exige": [],
@@ -3265,6 +3382,45 @@
       ],
       "falta": null,
       "motivo": "reenvia o link de convite a um administrador que já existe; troca o convite anterior por um novo e não cria pessoa nem cadastro"
+    },
+    "auctioneerPortalKey": {
+      "classe": "INTERNO",
+      "exige": ["valid_days"],
+      "conferidoEm": {
+        "arquivo": "src/modules/letter-cadastros/auctioneer-portal-access.service.ts",
+        "funcao": "issue"
+      },
+      "tela": "frontend/src/modules/patios/auction/components/AcessoDoLeiloeiro.tsx",
+      "teste": "tests/auctioneer-portal-access.test.ts",
+      "rotas": ["POST /api/v1/letter-cadastros/auctioneers/:id/portal-access"],
+      "falta": null,
+      "motivo": "gera a chave do portal para um leiloeiro já cadastrado, substitui a anterior e não cria cadastro"
+    },
+    "auctioneerPortalKeyRevoke": {
+      "classe": "INTERNO",
+      "exige": ["reason"],
+      "conferidoEm": {
+        "arquivo": "src/modules/letter-cadastros/auctioneer-portal-access.service.ts",
+        "funcao": "revoke"
+      },
+      "tela": "frontend/src/modules/patios/auction/components/AcessoDoLeiloeiro.tsx",
+      "teste": "tests/auctioneer-portal-access.test.ts",
+      "rotas": ["POST /api/v1/letter-cadastros/auctioneers/:id/portal-access/revoke"],
+      "falta": null,
+      "motivo": "cancela a chave vigente de um leiloeiro, registra o motivo e não cria cadastro"
+    },
+    "auctioneer_portal_accesses": {
+      "classe": "INTERNO",
+      "exige": ["tenant_id", "key_id"],
+      "conferidoEm": {
+        "arquivo": "src/modules/auction/auctioneer-portal.repository.ts",
+        "funcao": "recordUse"
+      },
+      "tela": null,
+      "teste": "tests/auctioneer-portal-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "trilha gravada pelo servidor a cada entrada, download ou confirmação no portal do leiloeiro; não cria cadastro"
     },
     "externalConsultationCredentialRevoke": {
       "classe": "INTERNO",

@@ -106,8 +106,10 @@ class _SecondFactorScreenState extends State<SecondFactorScreen> {
                         child: Text(_sending ? 'Confirmando…' : 'Confirmar'),
                       ),
                     ),
+                    // Sair daqui com a sessão sendo gravada deixaria no aparelho
+                    // um acesso que a pessoa abandonou.
                     TextButton(
-                      onPressed: widget.onBack,
+                      onPressed: _sending ? null : widget.onBack,
                       child: const Text('Voltar ao login'),
                     ),
                   ],

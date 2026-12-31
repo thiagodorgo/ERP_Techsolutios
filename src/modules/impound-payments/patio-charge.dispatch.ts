@@ -1,5 +1,7 @@
+import { CutoverInProgress, runCutoverWork, type CutoverAdmission } from "../legacy-import/cutover-work.js";
 import type { CreateChargeInput, PaymentProviderPort } from "../subscription-billing/providers/payment/payment-provider.port.js";
 import {
+  IDEMPOTENCY_FENCE_MS,
   PATIO_CHARGE_LEASE_MS,
   PATIO_CHARGE_MAX_ATTEMPTS,
   PatioChargeIntentExpiredError,
@@ -12,6 +14,8 @@ import {
 } from "./patio-charge.repository.js";
 
 export const PATIO_CHARGE_PROVIDER = "stripe";
+// Repetir não muda o resultado: a linha para já na primeira falha.
+const FINAL_CREATE_ERRORS = new Set(["ambiguous_charge_reference", "checkout_window_too_short"]);
 
 export type PatioChargeDispatchOutcome = "sent" | "retry" | "rate_limited" | "failed" | "lease_lost" | "provider_missing";
 
@@ -22,6 +26,7 @@ export type PatioChargeDispatchDeps = {
   readonly resolvePort?: (payment: { tenantId: string; intentId: string }, provider: string) => Promise<PaymentProviderPort | undefined>;
   readonly now?: () => Date;
   readonly leaseMs?: number;
+  readonly admission?: CutoverAdmission;
 };
 
 export type PatioChargeDispatchRunResult = {
@@ -48,6 +53,7 @@ export function buildPatioChargeInput(context: PatioChargeContext, customerId: s
     // Idempotency key ESTÁVEL = referência persistida do ledger (a porta Stable ia para o provedor): replay do claim (crash
     // entre o createCharge e o registro) nunca cria uma 2ª cobrança no provedor — o provedor devolve a mesma.
     idempotencyKey: context.externalReference,
+    ...(context.expiresAt ? { expiresAt: context.expiresAt } : {}),
   };
 }
 
@@ -89,9 +95,20 @@ export async function runPatioChargeDispatch(deps: PatioChargeDispatchDeps): Pro
     const row = await deps.repo.claimNext(clock(), leaseMs);
     if (!row) break;
     processed += 1;
-    outcomes[await dispatchOne(deps, row, clock)] += 1;
+    outcomes[await dispatchAdmitted(deps, row, clock)] += 1;
   }
   return { processed, outcomes };
+}
+
+/** O recibo da virada só sai quando o resultado no provedor é conhecido; congelada, a linha fica para depois. */
+async function dispatchAdmitted(deps: PatioChargeDispatchDeps, row: PatioChargeOutboxRow, clock: () => Date): Promise<PatioChargeDispatchOutcome> {
+  try {
+    return await runCutoverWork(row.tenantId, "dispatch", () => dispatchOne(deps, row, clock),
+      (outcome) => outcome !== "retry" && outcome !== "lease_lost", deps.admission);
+  } catch (error) {
+    if (error instanceof CutoverInProgress) return "lease_lost";
+    throw error;
+  }
 }
 
 async function dispatchOne(deps: PatioChargeDispatchDeps, row: PatioChargeOutboxRow, clock: () => Date): Promise<PatioChargeDispatchOutcome> {
@@ -100,7 +117,15 @@ async function dispatchOne(deps: PatioChargeDispatchDeps, row: PatioChargeOutbox
   let context: PatioChargeContext;
   let port: PaymentProviderPort | undefined;
   try {
-    context = await deps.repo.loadContext(row, clock());
+    const now = clock();
+    context = await deps.repo.loadContext(row, now);
+    if (context.externalChargeId) {
+      return await deps.repo.markAlreadyCharged(row, lease) ? "sent" : "lease_lost";
+    }
+    // Sem a memória do provedor, repetir a criação pode cobrar duas vezes. A linha para e espera revisão.
+    if (context.firstAttemptAt && now.getTime() - context.firstAttemptAt.getTime() >= IDEMPOTENCY_FENCE_MS) {
+      return await deps.repo.markFailed(row, lease, "idempotency_window_expired") ? "failed" : "lease_lost";
+    }
     if (context.hasExternalPlatformMargin) {
       return await deps.repo.markFailed(row, lease, "platform_margin_external_destination") ? "failed" : "lease_lost";
     }
@@ -164,8 +189,8 @@ async function registerFailure(
   error: unknown,
   clock: () => Date,
 ): Promise<PatioChargeDispatchOutcome> {
-  if (error instanceof PatioChargeIntentExpiredError) {
-    return await deps.repo.markFailed(row, lease, error.code) ? "failed" : "lease_lost";
+  if (error instanceof PatioChargeIntentExpiredError || FINAL_CREATE_ERRORS.has(errorCode(error))) {
+    return await deps.repo.markFailed(row, lease, errorCode(error)) ? "failed" : "lease_lost";
   }
   const retryMs = rateLimitRetryMs(error);
   if (retryMs !== null && row.attempts < PATIO_CHARGE_MAX_ATTEMPTS) {

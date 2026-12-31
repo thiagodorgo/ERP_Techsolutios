@@ -348,6 +348,7 @@ async function writeOnlineReceipt(
   const port = composePatioSettlement({
     runner, resolveReference: async () => ({ tenantId, intentId: intent.id }),
     findIntent: (tenant, id) => intents.findById(tenant, id), now: () => receivedAt,
+    async projectConfirmedStripe05bFee() {}, payoutAllocation: "outside_provider",
   });
   assert.equal(await port.reconcileTrustedImpoundPaymentAdjustment!(adjustment), "applied");
   const data = await runner.run(tenantId, unit => unit.onlinePayments.read(input, false));

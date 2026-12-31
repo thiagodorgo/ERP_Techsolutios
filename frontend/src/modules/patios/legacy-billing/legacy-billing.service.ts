@@ -2,10 +2,9 @@ import { isMockMode } from "../../../config/env";
 import { ApiError, apiBlobRequest, apiRequest, type ApiErrorMixedCharge } from "../../../services/api/client";
 import {
   EMPTY_LEGACY_QUEUE,
-  type LegacyBillingApiContext,
   type LegacyBatchCandidate,
   type LegacyBatchResult,
-  type LegacyBatchResultItem,
+  type LegacyBillingApiContext,
   type LegacyCheckBody,
   type LegacyCheckRecord,
   type LegacyCheckResult,
@@ -59,6 +58,8 @@ export function legacyBillingErrorMessage(reason: string | null, status: number)
       return "Outra pessoa registrou esta conferência agora. Veja o que foi registrado antes de continuar.";
     case "legacy_billed_period_evidence_changed":
       return "O resumo do sistema antigo mudou. Confira os dados atuais antes de confirmar.";
+    case "legacy_billed_period_larger_proof":
+      return "Uma carga anterior mostrava mais dias pagos. Confira o resumo atual e escreva o motivo. Sem acesso ao financeiro antigo, peça a quem tem.";
     case "legacy_billed_period_not_applicable":
       return "Este veículo não veio do sistema antigo. Não há o que conferir.";
     case "legacy_billed_period_release_active":
@@ -129,22 +130,38 @@ export function adaptQueueRow(value: unknown): LegacyQueueRow | null {
     enteredAt: text(value.enteredAt),
     paidOn: day(value.legacyPaidOn),
     status,
+    ...(value.needsEvidenceReview === true ? { needsEvidenceReview: true } : {}),
     billedThrough: day(value.legacyBilledThrough),
   };
+}
+
+function adaptBatchCandidates(value: unknown): LegacyBatchCandidate[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) throw invalidContract();
+  return value.map((candidate) => {
+    if (!isRecord(candidate) || typeof candidate.processId !== "string" ||
+        typeof candidate.evidenceHash !== "string" || !/^[a-f0-9]{64}$/.test(candidate.evidenceHash) ||
+        (candidate.verdict !== "nothing_billed" && candidate.verdict !== "billed_and_received")) {
+      throw invalidContract();
+    }
+    const paidThrough = day(candidate.paidThrough);
+    const { settledAmount, verdict } = candidate;
+    if (typeof settledAmount !== "string" || !/^(?:0|[1-9]\d{0,11})\.\d{2}$/.test(settledAmount) ||
+        (verdict === "nothing_billed" ? candidate.paidThrough !== null || settledAmount !== "0.00" : !paidThrough || settledAmount === "0.00")) {
+      throw invalidContract();
+    }
+    return { processId: candidate.processId, evidenceHash: candidate.evidenceHash, verdict, paidThrough, settledAmount };
+  });
 }
 
 export function adaptQueue(response: unknown): LegacyQueueData {
   if (!isRecord(response) || !Array.isArray(response.data) || !isRecord(response.meta) || !isRecord(response.meta.counts)) throw invalidContract();
   const { meta } = response;
   const summary = response.meta.counts;
-  const items = response.data.map(adaptQueueRow).filter((row): row is LegacyQueueRow => row !== null);
-  const batchCandidates = meta.batchCandidates === undefined ? [] : adaptBatchCandidates(meta.batchCandidates, items);
-  const batchCount = meta.batchCount;
-  if (batchCount !== undefined && (typeof batchCount !== "number" || !Number.isSafeInteger(batchCount) || batchCount < 0)) throw invalidContract();
   return {
-    items,
-    batchCount: batchCount ?? null,
-    batchCandidates,
+    ...(meta.canReviewBatch === undefined ? {} : { canReviewBatch: meta.canReviewBatch === true }),
+    ...(meta.batchCandidates === undefined ? {} : { batchCandidates: adaptBatchCandidates(meta.batchCandidates) }),
+    items: response.data.map(adaptQueueRow).filter((row): row is LegacyQueueRow => row !== null),
     summary: { pending: count(summary.pending), divergent: count(summary.divergent), confirmed: count(summary.confirmed), promoted: count(summary.promoted) },
     byYard: (Array.isArray(meta.pendingByYard) ? meta.pendingByYard : []).filter(isRecord).map((slice) => ({
       yardId: text(slice.yardId),
@@ -154,23 +171,6 @@ export function adaptQueue(response: unknown): LegacyQueueData {
     total: count(meta.total),
     offset: count(meta.offset),
   };
-}
-
-function adaptBatchCandidates(value: unknown, rows: readonly LegacyQueueRow[]): LegacyBatchCandidate[] {
-  if (!Array.isArray(value) || value.length !== rows.length) throw invalidContract();
-  return value.map((item, index) => {
-    const row = rows[index];
-    if (!isRecord(item) || !row || item.processId !== row.processId
-      || typeof item.evidenceHash !== "string" || !/^[a-f0-9]{64}$/.test(item.evidenceHash)
-      || (item.verdict !== "nothing_billed" && item.verdict !== "billed_and_received")) throw invalidContract();
-    const billedThrough = day(item.billedThrough);
-    if (item.verdict === "billed_and_received" && billedThrough === null) throw invalidContract();
-    return {
-      processId: row.processId, plate: row.vehiclePlate, vehicle: row.vehicleModel,
-      yardName: row.yardName, enteredAt: row.enteredAt,
-      evidenceHash: item.evidenceHash, verdict: item.verdict, billedThrough,
-    };
-  });
 }
 
 function adaptRecord(value: unknown): LegacyCheckRecord | null {
@@ -226,7 +226,7 @@ const SIGNALS: readonly LegacyEvidenceSignal[] = ["paid_date", "title_settled", 
 function adaptEvidenceItem(value: unknown): LegacyEvidenceItem {
   if (!isRecord(value)) throw invalidContract();
   const description = text(value.description);
-  if (!description || (value.kind !== null && value.kind !== "REMOVAL" && value.kind !== "ADDITIONAL")) throw invalidContract();
+  if (!description || (value.kind !== null && value.kind !== "REMOVAL" && value.kind !== "ADDITIONAL" && value.kind !== "DAILY")) throw invalidContract();
   if (value.amount !== null && money(value.amount) === null) throw invalidContract();
   return { kind: value.kind, description, amount: money(value.amount) };
 }
@@ -238,13 +238,27 @@ function adaptEvidence(value: unknown): LegacyEvidence | null {
   if (typeof value.frozenUnpaid !== "boolean" || typeof value.openCharge !== "boolean") throw invalidContract();
   const signals = value.signals.map((raw) => SIGNALS.find((signal) => signal === raw));
   if (signals.includes(undefined)) throw invalidContract();
+  const settledAmount = money(value.settledAmount);
   return {
     hash: value.hash as string,
     signals: signals as LegacyEvidenceSignal[],
     frozenUnpaid: value.frozenUnpaid,
     openCharge: value.openCharge,
     items: value.items.map(adaptEvidenceItem),
+    ...(settledAmount === null ? {} : { settledAmount }),
   };
+}
+
+function adaptEvidenceReview(value: unknown): LegacyReview["evidenceReview"] {
+  if (value === undefined || value === null) return undefined;
+  if (!isRecord(value)) throw invalidContract();
+  const previousSettledAmount = money(value.previousSettledAmount);
+  if (value.largerProof === undefined) return previousSettledAmount === null ? undefined : { previousSettledAmount };
+  // Aviso de prova maior pela metade é erro: a pessoa não pode decidir sem ver o dia e o valor.
+  const proof = isRecord(value.largerProof) ? value.largerProof : {};
+  const [settledAmount, billedThrough] = [money(proof.settledAmount), day(proof.billedThrough)];
+  if (settledAmount === null || billedThrough === null) throw invalidContract();
+  return { ...(previousSettledAmount === null ? {} : { previousSettledAmount }), largerProof: { settledAmount, billedThrough } };
 }
 
 export function adaptReview(response: unknown): LegacyReview {
@@ -254,8 +268,10 @@ export function adaptReview(response: unknown): LegacyReview {
   const current = data.current === null ? null : adaptRecord(data.current);
   if (data.current !== null && current === null) throw invalidContract();
   const evidence = adaptEvidence(data.evidence);
+  const evidenceReview = adaptEvidenceReview(data.evidenceReview);
   return {
     evidence,
+    ...(evidenceReview ? { evidenceReview } : {}),
     suggestion: evidence !== null && data.suggestion === "nothing_received" ? "nothing_received" : "person",
     current,
     history: data.history.map(adaptRecord).filter((record): record is LegacyCheckRecord => record !== null),
@@ -274,12 +290,12 @@ export function adaptReview(response: unknown): LegacyReview {
 export function buildQueueQuery(query: LegacyQueueQuery): string {
   const params = new URLSearchParams();
   if (query.status !== "all") params.set("status", query.status);
-  if (query.batchPreview) params.set("batch_preview", "1");
-  if (query.batchOnly) params.set("batch_only", "1");
   if (query.yardId) params.set("yard_id", query.yardId);
   if (query.search.trim()) params.set("q", query.search.trim().slice(0, 100));
   params.set("limit", String(query.limit));
   params.set("offset", String(query.offset));
+  if (query.batchAccess) params.set("batch_access", "1");
+  if (query.batchCandidates) params.set("batch_candidates", "1");
   return `?${params.toString()}`;
 }
 
@@ -290,9 +306,7 @@ export async function listLegacyQueue(context: LegacyBillingApiContext, query: L
   if (isMockMode()) return EMPTY_LEGACY_QUEUE;
   try {
     const { blob } = await apiBlobRequest(`/impound-processes/legacy-billed-periods/queue${buildQueueQuery(query)}`, { ...context, signal });
-    const data = adaptQueue(JSON.parse(await blob.text()) as unknown);
-    if (query.batchOnly && (data.batchCount === null || data.batchCandidates.length !== data.items.length)) throw invalidContract();
-    return data;
+    return adaptQueue(JSON.parse(await blob.text()) as unknown);
   } catch (error) {
     rethrow(error);
   }
@@ -319,6 +333,35 @@ export async function getLegacyReview(
   }
 }
 
+export async function confirmLegacyBatch(
+  context: LegacyBillingApiContext,
+  selected: readonly LegacyBatchCandidate[],
+): Promise<LegacyBatchResult> {
+  try {
+    const body = {
+      items: selected.map(({ processId, evidenceHash }) => ({ process_id: processId, evidence_hash: evidenceHash })),
+      acknowledged_count: selected.length,
+    };
+    const response = await apiRequest<unknown>("/impound-processes/legacy-billed-periods/batch", { ...context, method: "POST", body });
+    if (!isRecord(response) || !isRecord(response.data) || !Array.isArray(response.data.results)) throw invalidContract();
+    const remaining = new Set(selected.map(({ processId }) => processId));
+    const results = response.data.results.map((item) => {
+      if (!isRecord(item) || typeof item.processId !== "string" || typeof item.accepted !== "boolean" ||
+          !remaining.delete(item.processId) || (!item.accepted && typeof item.message !== "string")) throw invalidContract();
+      const currentSettledAmount = money(item.currentSettledAmount);
+      return {
+        processId: item.processId, accepted: item.accepted,
+        ...(typeof item.message === "string" ? { message: item.message } : {}),
+        ...(currentSettledAmount === null ? {} : { currentSettledAmount }),
+      };
+    });
+    if (remaining.size > 0) throw invalidContract();
+    return { acceptedCount: results.filter((item) => item.accepted).length, results };
+  } catch (error) {
+    rethrow(error);
+  }
+}
+
 export async function registerLegacyCheck(context: LegacyBillingApiContext, processId: string, body: LegacyCheckBody): Promise<LegacyCheckResult> {
   try {
     const response = await apiRequest<unknown>(checkPath(processId), { ...context, method: "POST", body });
@@ -326,49 +369,6 @@ export async function registerLegacyCheck(context: LegacyBillingApiContext, proc
     // Gravou, mas a resposta não é a do contrato: quem chama relê antes de afirmar.
     if (!effect) throw invalidContract();
     return { reversedDailies: count(effect.reversedDailies), postedDailies: count(effect.postedDailies), postingBlocked: effect.postingBlocked === true };
-  } catch (error) {
-    rethrow(error);
-  }
-}
-
-function adaptBatchResultItem(value: unknown): LegacyBatchResultItem | null {
-  if (!isRecord(value)) return null;
-  const processId = text(value.processId);
-  if (!processId) return null;
-  if (value.accepted !== true && value.accepted !== false) return null;
-  if (value.accepted === false) {
-    const reason = text(value.reason);
-    const message = text(value.message) ?? legacyBillingErrorMessage(reason, 409);
-    if (!message) return null;
-    return { processId, accepted: false, reason, message };
-  }
-  const accepted = value as Json;
-  if (accepted.verdict !== "nothing_billed" && accepted.verdict !== "billed_and_received") return null;
-  const status = text(accepted.status);
-  if (!status) return null;
-  return { processId, accepted: true, verdict: accepted.verdict, status };
-}
-
-/** F5 — grava o lote. Cada item é reconferido pelo servidor (hash); o que mudou volta recusado. */
-export async function registerLegacyBatch(
-  context: LegacyBillingApiContext,
-  items: readonly { readonly processId: string; readonly evidenceHash: string }[],
-): Promise<LegacyBatchResult> {
-  try {
-    const response = await apiRequest<unknown>(`/impound-processes/legacy-billed-periods/batch`, {
-      ...context,
-      method: "POST",
-      body: { items: items.map((item) => ({ process_id: item.processId, evidence_hash: item.evidenceHash })), acknowledged_count: items.length },
-    });
-    const data = isRecord(response) ? response.data : null;
-    if (!isRecord(data) || !Array.isArray(data.results) || typeof data.acceptedCount !== "number" || typeof data.refusedCount !== "number") throw invalidContract();
-    const results = data.results.map(adaptBatchResultItem);
-    if (results.some((item) => item === null)) throw invalidContract();
-    return {
-      acceptedCount: count(data.acceptedCount),
-      refusedCount: count(data.refusedCount),
-      results: results as LegacyBatchResultItem[],
-    };
   } catch (error) {
     rethrow(error);
   }

@@ -12,6 +12,16 @@ test("CI: seleção-base permanece coberta e suíte nova -db entra sem editar YA
   const result = discoverPostgresSuites();
   assert.equal(result.basePreserved, true);
   assert.ok(result.byDestination.postgres.includes("tests/census-rls-db.test.ts"));
+  for (const suite of [
+    "tests/b-leg-m05-10-yard-payout-rule-route-db.test.ts",
+    "tests/leg-m05-01-rules-db.test.ts",
+    "tests/n9-yard-payout-rules-screen-migration-drill-db.test.ts",
+    "tests/repasseconfirmagestao-db.test.ts",
+    "tests/repasseindices-db.test.ts",
+    "tests/repassereverte-db.test.ts",
+  ]) {
+    assert.ok(result.byDestination.postgres.includes(suite), `F3 de repasse deve rodar no backend-postgres: ${suite}`);
+  }
   // Processo isolado: a HC1b (latência) e as suítes que seguram trava GLOBAL do caminho da criação de usuário
   // (concessao, senha, senha-corrida) ou dependem de nenhuma trava alheia (trava-rotas). Em paralelo no mesmo
   // banco, as barreiras das primeiras viravam 503 K14 nas vizinhas.

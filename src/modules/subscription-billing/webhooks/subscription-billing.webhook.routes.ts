@@ -19,7 +19,7 @@ import { isIP } from "node:net";
 import express, { type NextFunction, type Request, type Response, type Router } from "express";
 
 import type { WebhookEventRepository } from "./webhook-events.repository.js";
-import { stripeRecoveryReplayMatches, type BillingWebhookEvent } from "./webhook-events.types.js";
+import { isUnboundStripeAdjustment, stripeRecoveryReplayMatches, type BillingWebhookEvent } from "./webhook-events.types.js";
 import type { WebhookRateLimiter } from "./webhook.rate-limit.js";
 
 /** O corpo 404 PADRÃO da casa (o handler final de `/api/v1` em `src/app.ts`). O router NÃO o emite: com a decisão negativa ele
@@ -189,6 +189,9 @@ export function createSubscriptionBillingWebhookRouter(deps: WebhookRouterDeps):
     }
 
     // (5) grava o evento (só digest, nunca o corpo). Replay (mesmo id) → 200 sem novo trabalho.
+    // Ajuste sem referência: o job descobre o vínculo; a retenção da virada também espera por ele.
+    const unbound = provider === "stripe" &&
+      isUnboundStripeAdjustment(verification.kind, verification.externalReference, verification.externalResourceId);
     const digest = sha256Hex(rawBody);
     const externalEventId = verification.eventId ?? digest;
     const at = now();
@@ -205,19 +208,19 @@ export function createSubscriptionBillingWebhookRouter(deps: WebhookRouterDeps):
         at,
       );
       if (!inserted.created) {
-        if (inserted.event.provenance === "stripe_api" &&
+        if (inserted.event.provenance === "stripe_api" && !unbound &&
             !stripeRecoveryReplayMatches(inserted.event, verification.externalReference, verification.externalResourceId)) {
           res.status(409).json({ error: { code: "event_conflict" } });
           return;
         }
         // O envelope global pode ter sido gravado antes de uma falha da caixa.
-        if (inserted.event.status === "received") await deps.holdVerifiedNotice?.(inserted.event);
+        if (inserted.event.status === "received" && inserted.event.externalReference) await deps.holdVerifiedNotice?.(inserted.event);
         res.status(200).json({});
         return;
       }
 
       // (6) enfileira o reconcile (o corpo NÃO decide — a baixa vem da reconsulta no job). 200 rápido.
-      if (await deps.holdVerifiedNotice?.(inserted.event)) {
+      if (!unbound && await deps.holdVerifiedNotice?.(inserted.event)) {
         res.status(200).json({});
         return;
       }

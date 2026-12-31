@@ -121,6 +121,39 @@ test("ciclo completo: GET → PATCH → PATCH /status (open→scheduled) → DEL
   });
 });
 
+test("PATCH com null apaga documento, categoria e descrição; campo ausente fica como estava; a conta não se apaga", async () => {
+  await withFinancialTitleApi(async ({ baseUrl, seed }) => {
+    const accountId = await seedMemoryTitleAccount(seed.tenantA.id);
+    const created = await requestJson(baseUrl, "/api/v1/financial-titles", {
+      method: "POST",
+      headers: authHeaders(seed.tenantA, "finance"),
+      body: {
+        account_id: accountId, direction: "receivable", party_type: "customer", party_name: "Limpeza", amount: 100,
+        due_date: "2026-08-10", document: "NF 10", category: "Serviços", description: "Observação",
+      },
+    });
+    assert.equal(created.status, 201);
+    const url = `/api/v1/financial-titles/${created.body.data.id}`;
+    const patch = (body: Record<string, unknown>) =>
+      requestJson(baseUrl, url, { method: "PATCH", headers: authHeaders(seed.tenantA, "finance"), body });
+    const read = async () => (await requestJson(baseUrl, url, { headers: authHeaders(seed.tenantA, "tenant_admin") })).body.data;
+
+    assert.equal((await patch({ document: null })).status, 200);
+    let title = await read();
+    assert.deepEqual([title.document, title.category, title.description], [null, "Serviços", "Observação"]);
+
+    assert.equal((await patch({ category: null, description: null })).status, 200);
+    title = await read();
+    assert.deepEqual([title.document, title.category, title.description], [null, null, null]);
+
+    // O título nasce com conta: apagar a conta na edição seria voltar a um cadastro incompleto.
+    const semConta = await patch({ account_id: null, description: "não pode gravar" });
+    assert.equal(semConta.status, 422);
+    title = await read();
+    assert.deepEqual([title.accountId, title.description], [accountId, null]);
+  });
+});
+
 test("PATCH /:id/status com transição inválida (open→paid) → 422 invalid_status_transition", async () => {
   await withFinancialTitleApi(async ({ baseUrl, seed }) => {
     const created = await requestJson(baseUrl, "/api/v1/financial-titles", {

@@ -121,8 +121,10 @@ if (!connectionString) {
     admin.auditLog.findMany({ where: { tenant_id: org, action: "work_order.yard_changed", entity_id: id } });
 
   async function credencial(tenant_id: string): Promise<string> {
+    // F13 (credential_unit_not_null): credencial só nasce com unidade da MESMA organização (dado de fixture).
+    const unit = await admin.authorityUnit.create({ data: { tenant_id, kind: "ORGAO", name: `Unidade ${randomUUID().slice(0, 8)}` } });
     return (await admin.authorityCredential.create({
-      data: { tenant_id, authority_name: "Órgão sintético", username: `org-${randomUUID().slice(0, 8)}`, password_hash: "sintetico", status: "ACTIVE" },
+      data: { tenant_id, authority_name: "Órgão sintético", username: `org-${randomUUID().slice(0, 8)}`, password_hash: "sintetico", status: "ACTIVE", authority_unit_id: unit.id },
       select: { id: true },
     })).id;
   }

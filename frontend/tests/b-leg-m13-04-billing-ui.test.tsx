@@ -15,6 +15,16 @@ const dom = installMiniDom();
 const tab = new Map<string, string>();
 (dom.win as unknown as { sessionStorage: unknown }).sessionStorage = { getItem: (key: string) => tab.get(key) ?? null, setItem: (key: string, value: string) => void tab.set(key, value), removeItem: (key: string) => void tab.delete(key) };
 (dom.win as unknown as { matchMedia: unknown }).matchMedia = () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined });
+Object.assign(dom.win, {
+  print: () => undefined,
+  requestAnimationFrame: (callback: () => void) => setTimeout(callback, 0),
+  cancelAnimationFrame: (id: ReturnType<typeof setTimeout>) => clearTimeout(id),
+});
+const bodyClasses = new Set<string>();
+Object.assign(dom.doc.body, { classList: {
+  add: (name: string) => void bodyClasses.add(name),
+  remove: (name: string) => void bodyClasses.delete(name),
+} });
 const consoleErrors: string[] = [];
 const originalConsoleError = console.error;
 console.error = (...args: unknown[]) => void consoleErrors.push(args.map(String).join(" "));
@@ -32,7 +42,7 @@ const { buildCommandDestinations } = await import("../src/components/command-pal
 const { MVP_NAV_PATHS, buildSidebarNav } = await import("../src/layouts/appSidebarNav");
 const { BillingReportPage } = await import("../src/modules/billing-report/BillingReportPage");
 const { adaptBillingReport, adaptBillingScopes } = await import("../src/modules/billing-report/billing-report.adapter");
-const { buildBillingExportPath, buildBillingPath, businessToday, chartFilters, defaultPeriod, downloadBilling, filtersFromSearch, monthPeriod, searchFromFilters } = await import("../src/modules/billing-report/billing-report.service");
+const { buildBillingExportPath, buildBillingPath, businessToday, chartFilters, defaultPeriod, downloadBilling, fetchBillingPrintReport, filtersFromSearch, monthPeriod, searchFromFilters } = await import("../src/modules/billing-report/billing-report.service");
 
 const h = React.createElement;
 const act = (React as unknown as { act: (callback: () => Promise<void> | void) => Promise<void> }).act;
@@ -46,7 +56,7 @@ const TODAY = businessToday();
 const PERIOD = defaultPeriod(TODAY);
 
 const common = { currency: "BRL", source: "erp" as const, yardId: YARD, yardName: "Pátio Norte", branchId: null, branchName: null };
-const car = { ...common, processId: "p-1", plate: "TST7B81", brand: "Ford", model: "Ka SE", enteredAt: "2026-12-01T01:30:00.000Z", exitedAt: "2026-12-05T18:00:00.000Z", adjusted: true };
+const car = { ...common, processId: "p-1", plate: "TST7B81", removalDocumentNumber: "DRV-100", ownerName: "Pessoa Fictícia", brand: "Ford", model: "Ka SE", enteredAt: "2026-12-01T01:30:00.000Z", exitedAt: "2026-12-05T18:00:00.000Z", adjusted: true };
 const ROWS: BillingRow[] = [
   { ...car, amount: "300.00", description: "Diária", quantity: "3", unitAmount: "100.00", date: "2026-12-05", paymentDate: "2026-12-05", eventKind: "receipt", publicDfeReference: ["1234"] },
   { ...car, amount: "-50.00", description: "Diária", quantity: "3", unitAmount: "100.00", date: "2026-12-08", paymentDate: "2026-12-05", eventKind: "reversal" },
@@ -57,7 +67,7 @@ const MONTHS = Array.from({ length: 12 }, (_, index) => { const date = new Date(
 type Overrides = { readonly rows?: readonly BillingRow[]; readonly groupBy?: "vehicle" | "item" | "yard" | "branch"; readonly pending?: number };
 /** Os totais NÃO são a soma das linhas, de propósito: se a tela somasse, apareceria R$ 530,00 no lugar de R$ 987.654,32. */
 function payload({ rows = ROWS, groupBy = "vehicle", pending = 0 }: Overrides = {}) {
-  const report = buildBillingReport(rows, { limit: 50, offset: 0 }, { groupBy, pendingReviewCount: pending });
+  const report = buildBillingReport(rows, { limit: 50, offset: 0 }, { groupBy, pendingReviewCount: pending, printIdentity: "full" });
   return { ...report, view: "vehicles", appliedFilters: {}, series12Months: MONTHS, totals: { ...report.totals, total: rows.length ? "987654.32" : "0.00", average: rows.length ? "4321.09" : "0.00", processCount: rows.length ? 228 : 0, adjustedProcessCount: rows.length ? 17 : 0, yardCount: rows.length ? 9 : 0 } };
 }
 
@@ -410,4 +420,121 @@ test("filtros no endereço, gráfico parado e resposta fora do contrato", () => 
   assert.equal(adaptBillingReport({ data: good }).items.length, 3);
   for (const broken of [{ ...good, total: undefined }, { ...good, totals: { ...good.totals, total: 10 } }, { ...good, series12Months: undefined }, { ...good, items: [{ ...good.items[0], amount: undefined }] }, null]) assert.throws(() => adaptBillingReport({ data: broken }), /fora do contrato/);
   assert.deepEqual(adaptBillingScopes({ data: { yards: [{ id: YARD, label: "Pátio Norte" }, { id: "x" }] } }), { yards: [{ id: YARD, name: "Pátio Norte" }], branches: [] });
+});
+
+test("T-04c-06: folha por pátio preserva as colunas, o recorte e os totais do servidor", async () => {
+  billing = (query) => {
+    const groupBy = query.get("group_by") as "yard";
+    return json({ ...payload({ groupBy }), limit: Number(query.get("limit")) });
+  };
+  const page = await mount({ url: `${PATH}?ver=patio&patio=${YARD}` });
+  try {
+    calls = [];
+    await press(button(page.root, /^Imprimir/), "imprimir faturamento");
+    assert.deepEqual(billingCalls().map((call) => {
+      const query = queryOf(call);
+      return [query.group_by, query.yard_id, query.limit, query.offset];
+    }), [["yard", YARD, "200", "0"]]);
+    const sheet = elements(dom.doc.body, (el) => el.getAttribute("data-print") === "billing-revenue")[0];
+    assert.ok(sheet, "folha pronta");
+    assert.equal(plain(all(sheet, "h1")[0]!), "Relação de Faturamento");
+    assert.deepEqual(all(all(sheet, "thead")[0]!, "th").map(plain), ["Setor", "Pátio", "Total"]);
+    assert.match(plain(sheet), /Total de Veículos:228/);
+    assert.match(plain(sheet), /Valor Total:R\$\s*987\.654,32/);
+  } finally {
+    billing = byGroup;
+    await page.close();
+  }
+});
+
+test("T-04c-06: folha por veículo usa as colunas da impressão e preserva centavos", async () => {
+  billing = (query) => {
+    const report = payload();
+    return json({ ...report, limit: Number(query.get("limit")), totals: { ...report.totals, total: "90071992547409.99" } });
+  };
+  const page = await mount();
+  try {
+    await press(button(page.root, /^Imprimir/), "imprimir por veículo");
+    const sheet = elements(dom.doc.body, (el) => el.getAttribute("data-print") === "billing-revenue")[0];
+    assert.ok(sheet);
+    assert.deepEqual(all(all(sheet, "thead")[0]!, "th").map(plain), ["Placa", "Marca", "Modelo", "DRV", "Proprietário", "Pátio", "Entrada", "Pagto.", "Valor"]);
+    assert.match(plain(sheet), /DRV-100Pessoa FictíciaPátio Norte30\/11\/2026/);
+    assert.match(plain(sheet), /90\.071\.992\.547\.409,99/);
+  } finally {
+    billing = byGroup;
+    await page.close();
+  }
+});
+
+test("T-04c-06: imprimir fica oculto sem a permissão de exportar", async () => {
+  const page = await mount({ permissions: READ });
+  try {
+    assert.equal(button(page.root, /^Imprimir/), undefined);
+  } finally {
+    await page.close();
+  }
+});
+
+test("T-04c-01: página fora do resultado oferece volta sem apagar o recorte", async () => {
+  billing = (query) => {
+    const page = payload();
+    const offset = Number(query.get("offset"));
+    return json({ ...page, offset, items: offset > 0 ? [] : page.items });
+  };
+  const page = await mount({ url: `${PATH}?pagina=4&patio=${YARD}` });
+  try {
+    await press(button(page.root, /Voltar à primeira página/), "voltar à primeira página");
+    assert.equal(page.address().get("pagina"), null);
+    assert.equal(page.address().get("patio"), YARD);
+    assert.equal(lines(page.root).length, 3);
+  } finally {
+    billing = byGroup;
+    await page.close();
+  }
+});
+
+test("T-04c-06: a folha inteira recusa a mudança do total de veículos entre páginas", async () => {
+  const rows = Array.from({ length: 201 }, (_, index) => ({ ...car, processId: `vehicle-${index}`, amount: "0.01" }));
+  let countChanged = false;
+  billing = (query) => {
+    const limit = Number(query.get("limit"));
+    const offset = Number(query.get("offset"));
+    const report = buildBillingReport(rows, { limit, offset }, { groupBy: "vehicle" });
+    return json({
+      ...report,
+      series12Months: MONTHS,
+      totals: { ...report.totals, processCount: countChanged && offset > 0 ? 200 : report.totals.processCount },
+    });
+  };
+  try {
+    const filters = filtersFromSearch(new URLSearchParams(), TODAY);
+    const full = await fetchBillingPrintReport(filters);
+    assert.equal(full.items.length, 201);
+    assert.equal(full.totals.total, "2.01");
+    countChanged = true;
+    await assert.rejects(() => fetchBillingPrintReport(filters), /Conjunto de impressão incompleto ou alterado/);
+  } finally {
+    billing = byGroup;
+  }
+});
+
+test("T-04c-06: a marca da folha sem filtro só consulta um pátio inequívoco", async (t) => {
+  for (const [title, rows, expected] of [
+    ["único pátio", ROWS, [`/branches/logo-by-yard/${YARD}`]],
+    ["pátios diferentes", [...ROWS, { ...car, processId: "outro", yardId: "outro-patio", amount: "1.00" }], []],
+    ["pátio não identificado", [...ROWS, { ...car, processId: "sem-patio", yardId: undefined, amount: "1.00" }], []],
+  ] as const) {
+    await t.test(title, async () => {
+      billing = (query) => json({ ...payload({ rows }), limit: Number(query.get("limit")) });
+      const page = await mount();
+      try {
+        calls = [];
+        await press(button(page.root, /^Imprimir/), "imprimir sem filtro de pátio");
+        assert.deepEqual(calls.filter((path) => path.startsWith("/branches/logo-by-yard/")), expected);
+      } finally {
+        billing = byGroup;
+        await page.close();
+      }
+    });
+  }
 });

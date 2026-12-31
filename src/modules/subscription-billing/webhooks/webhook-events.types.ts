@@ -7,6 +7,14 @@ export type WebhookEventProvenance = "webhook" | "stripe_api";
 
 const checkoutSessionId = /^cs_[A-Za-z0-9_-]+$/;
 const paymentIntentId = /^pi_[A-Za-z0-9_-]+$/;
+const adjustmentKind = /^charge\.(?:refunded|dispute\.(?:created|closed|updated|funds_withdrawn|funds_reinstated))$/;
+const adjustmentResource = /^(?:pi|ch)_[A-Za-z0-9_-]+$/;
+
+/** Devolução ou contestação do Stripe: o aviso assinado não diz a cobrança do pátio, e o job a descobre. */
+export function isUnboundStripeAdjustment(kind: string | undefined, reference: string | undefined, resource: string | undefined): boolean {
+  return reference === undefined && kind !== undefined && adjustmentKind.test(kind) &&
+    resource !== undefined && adjustmentResource.test(resource);
+}
 
 /** O webhook e a consulta podem nomear o mesmo evt_ pela sessão ou pela intenção. */
 export function stripeRecoveryReplayMatches(

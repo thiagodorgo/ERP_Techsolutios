@@ -194,6 +194,7 @@ export type LockedRemoval = {
   readonly receivedAt: Date | null;
   readonly receivedBy: string | null;
   readonly receiveClientActionId: string | null;
+  readonly receiveExpectedUpdatedAt: Date | null;
   readonly requestedAt: Date;
   readonly updatedAt: Date;
 };
@@ -261,7 +262,7 @@ export interface RemovalUnit {
   pinLegacyPhotoTarget(entry: JoinedRemovalEntry, rows: readonly LockedRemoval[]): Promise<string>;
   saveTriage(id: string, userId: string, columns: RemovalTriageColumns, clearNewInfo: boolean): Promise<void>;
   originateWorkOrder(input: Omit<SystemRemovalWorkOrderInput, "tenantId">): Promise<string>;
-  markReceived(id: string, userId: string, workOrderId: string, clientActionId?: string): Promise<Date>;
+  markReceived(id: string, userId: string, workOrderId: string, clientActionId?: string, expectedUpdatedAt?: Date): Promise<Date>;
   markMerged(id: string, targetId: string): Promise<void>;
   audit(entry: { readonly actorUserId: string | null; readonly action: string; readonly callId: string; readonly metadata: Record<string, unknown> }): Promise<void>;
 }
@@ -306,7 +307,8 @@ export async function runRemovalUnit<T>(
                  r.service_catalog_id AS "serviceCatalogId", r.work_order_id AS "workOrderId", o.status AS "workOrderStatus",
                  r.merged_into_id AS "mergedIntoId", r.raw_input AS "rawInput", r.joined_entries AS "joinedEntries",
                  r.requested_at AS "requestedAt", r.updated_at AS "updatedAt", r.received_at AS "receivedAt",
-                 r.received_by AS "receivedBy", r.receive_client_action_id AS "receiveClientActionId"
+                 r.received_by AS "receivedBy", r.receive_client_action_id AS "receiveClientActionId",
+                 r.receive_expected_updated_at AS "receiveExpectedUpdatedAt"
           FROM authority_removal_requests r
           LEFT JOIN work_orders o ON o.tenant_id = r.tenant_id AND o.id = r.work_order_id
           WHERE r.tenant_id = ${tenantId}::uuid AND r.id = ANY(${locked.map((row) => row.id)}::uuid[])
@@ -472,11 +474,12 @@ export async function runRemovalUnit<T>(
         const workOrder = await originateSystemRemovalWorkOrder(new PrismaWorkOrderRepository(tx), { ...input, tenantId });
         return workOrder.id;
       },
-      async markReceived(id, userId, workOrderId, clientActionId) {
+      async markReceived(id, userId, workOrderId, clientActionId, expectedUpdatedAt) {
         const rows = await tx.$queryRaw<Array<{ received_at: Date }>>`
           UPDATE authority_removal_requests
           SET status = 'RECEIVED', received_at = clock_timestamp(), received_by = ${userId}::uuid, work_order_id = ${workOrderId}::uuid,
               receive_client_action_id = ${clientActionId ?? null},
+              receive_expected_updated_at = ${expectedUpdatedAt ?? null},
               new_info_at = NULL, updated_at = GREATEST(clock_timestamp(), updated_at + interval '1 millisecond')
           WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid
           RETURNING received_at`;

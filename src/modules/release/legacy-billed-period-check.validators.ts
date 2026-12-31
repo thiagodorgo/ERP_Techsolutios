@@ -191,7 +191,7 @@ function otherChargesRequiredError(): ReleaseError {
   return invalid("other_charges_required", "Responda se ficou alguma cobrança do sistema antigo sem receber, como reboque ou taxa.");
 }
 
-function parseOtherCharges(raw: unknown): LegacyOtherChargesAnswer {
+export function parseOtherCharges(raw: unknown): LegacyOtherChargesAnswer {
   const value = record(raw, "other_charges");
   onlyKeys(value, OTHER_KEYS);
   const newItems = list(value.new_items, "new_items").map(parseItem);

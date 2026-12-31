@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:erp_techsolutions_mobile/core/auth/auth_repository.dart';
 import 'package:erp_techsolutions_mobile/features/auth/auth_models.dart';
@@ -93,6 +95,39 @@ void main() {
       expect(submitted, 'AAAA-BBBB-CCCC-DDDD-EEEE');
       await tester.tap(find.text('Voltar ao login'));
       expect(wentBack, isTrue);
+    },
+  );
+
+  testWidgets(
+    'T-F3b "Voltar ao login" espera a confirmação em curso e volta a valer '
+    'quando ela termina',
+    (tester) async {
+      final gravando = Completer<void>();
+      var voltas = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SecondFactorScreen(
+            challenge: SecondFactorChallenge(
+              token: 'passe-sentinela-nao-persistir',
+              purpose: SecondFactorPurpose.verify,
+              expiresIn: const Duration(minutes: 5),
+            ),
+            onSubmit: (_) => gravando.future,
+            onBack: () => voltas++,
+          ),
+        ),
+      );
+      await tester.enterText(find.byType(TextField), '123456');
+      await tester.tap(find.text('Confirmar'));
+      await tester.pump();
+      expect(find.text('Confirmando…'), findsOneWidget);
+      await tester.tap(find.text('Voltar ao login'));
+      expect(voltas, 0);
+
+      gravando.complete();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Voltar ao login'));
+      expect(voltas, 1);
     },
   );
 

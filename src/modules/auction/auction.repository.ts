@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import type { AuctionEligibilityCandidateData } from "./auction.service.js";
 import { buildAccrualParams, computeDuePeriods, localDateStr, type AccrualSuspension } from "../charging/charge.accrual.js";
 import { AUCTION_DAILY_REVERSAL_TEXT, dailyNetCents, type ChargeRepository } from "../charging/charge.repository.js";
@@ -12,9 +13,10 @@ import { canAccessRequiredYard, canAccessScopedResource, resolveActorAccessScope
 import { AUCTION_ELIGIBILITY_REASONS, auctionRestrictionReasons } from "./auction.eligibility.js";
 import { MemoryAuctionWinnerRepository } from "./auction-winner.repository.js";
 import { requireNewAuctionLotClassification } from "./auction-readiness-error.js";
-import type { AuctionClassification, AuctionLotCreationFields, AuctionEventChangeRecord, AuctionEventFields, AuctionEventListQuery, AuctionEventRecord, AuctionEventSummary, AuctionLotListResult, AuctionLotProcessSnapshot, AuctionLotRecord, AuctionResultImportRecord, AuctionResultImportRowRecord } from "./auction.types.js";
+import type { AuctionClassification, AuctionLotCreationFields, AuctionEventChangeRecord, AuctionEventFields, AuctionEventListQuery, AuctionEventRecord, AuctionEventSummary, AuctionLotListResult, AuctionLotProcessSnapshot, AuctionLotRecord, AuctionResultDifferenceDecision, AuctionResultDifferenceProposal, AuctionResultDifferenceRecord, AuctionResultDifferenceRepository, AuctionResultImportRecord, AuctionResultImportRowRecord } from "./auction.types.js";
 import { AUCTION_CLASSIFICATIONS } from "./auction.types.js";
 
+import type { EntryCorrectionScope } from "../impound/impound-entry-correction.js";
 import { isActiveRenajud, physicalExitBlockedError } from "../impound/impound-renajud.js";
 import { isIntakeComplete } from "../impound/impound.intake.js";
 import type { LegacyInspectionRepository } from "../impound/impound.legacy-inspection.service.js";
@@ -946,7 +948,18 @@ export function assertSaleDailiesAccrued(result: AccrueProcessResult): void {
 }
 
 export type AuctionSaleAccrualCheck = typeof assertSaleDailiesAccrued;
-export type AuctionSaleWriteInput = RecordSaleInput & { readonly checkLegalRestrictions?: boolean };
+export type AuctionSaleWriteInput = RecordSaleInput & {
+  readonly checkLegalRestrictions?: boolean;
+  /** Autor da venda quando não é quem grava: no retorno do leilão, quem lançou o valor. */
+  readonly recordedBy?: string;
+  /** Roda na MESMA transação da venda nova. Se lançar, nada fica gravado. */
+  readonly onSold?: (tx: Prisma.TransactionClient | undefined, saleId: string) => Promise<void>;
+};
+
+/** Venda que nasce de um lançamento conferido nunca se apoia numa venda que já existia. */
+export function assertNoStandingSale(input: Pick<AuctionSaleWriteInput, "onSold">): void {
+  if (input.onSold) throw new AuctionError(409, "AUCTION_CONFLICT", "auction_round_already_sold", "Este lote já tem uma venda registrada.");
+}
 
 export function assertAuctionRestrictions(restrictions: readonly { type: string }[]): void {
   const [reason] = auctionRestrictionReasons(restrictions);
@@ -973,7 +986,7 @@ export function saleDebtSnapshot(context: AccrualContext, book: readonly Process
 // probatório mergeado — NÃO duplica a lógica de hash).
 export type AuctionImpoundDep = Pick<ImpoundRepository, "findProcessById" | "applyTransition" | "appendEvent"> & MemoryImpoundAuctionDep
   & Partial<Pick<ImpoundRepository, "listLegalRestrictions" | "listActiveLegalRestrictions">>
-  & Partial<Pick<InMemoryImpoundRepository, "assertNoOpenYardTransfer" | "runEntryCorrection">>;
+  & Partial<Pick<InMemoryImpoundRepository, "assertNoOpenYardTransfer" | "runEntryCorrection" | "releaseBillingEntry">>;
 
 // Port da checagem de liberação em curso (dono = release), re-verificada sob o lock em markEligibleAtomic (anti-TOCTOU
 // do for-repair-montar, que cria dossiê SEM transicionar o processo). Injetado por DI (testável).
@@ -1035,6 +1048,7 @@ export interface AuctionRepository {
   // B-LEG-M06-04 — resultado do certame e retirada de lote (optional para compatibilidade retroativa)
   getLotById?(tenantId: string, eventId: string, lotId: string): Promise<import("./auction.types.js").AuctionLotRecord | undefined>;
   withdrawLotAtomic(input: WithdrawAuctionLotInput): Promise<AuctionLotRecord>;
+  listResultImports?(tenantId: string, eventId: string, limit: number, offset: number): Promise<readonly import("./auction.types.js").AuctionResultImportHistoryItem[]>;
   getResultImportBySha256?(tenantId: string, eventId: string, fileSha256: string): Promise<import("./auction.types.js").AuctionResultImportRecord | undefined>;
   // R2-1886 G2 — import por linha idempotente (recibos)
   createResultImport?(record: import("./auction.types.js").AuctionResultImportRecord): Promise<void>;
@@ -1259,7 +1273,7 @@ const NO_PICKUP_SCOPE: EffectiveUserAccessScope = { organizationWide: false, bra
 // InMemory (espelha a lógica do Prisma repo 1:1; a corrida/atomicidade REAL roda no teste DB-gated). Compõe o impound
 // repo de MEMÓRIA (ler o processo + transicionar/encadear a cadeia) + a checagem de liberação em curso. Perfis são
 // injetados por teste (auction.service os lê via port, não por aqui).
-export class InMemoryAuctionRepository implements AuctionRepository {
+export class InMemoryAuctionRepository implements AuctionRepository, AuctionResultDifferenceRepository {
   readonly winners = new MemoryAuctionWinnerRepository();
   private samePersonDeps?: MemorySamePersonDeps;
   private readonly samePersonExceptions: MemorySamePersonException[] = [];
@@ -1783,6 +1797,7 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     const existing = this.attemptForRound(input.tenantId, input.processId, input.roundNumber);
     if (existing) {
       if (existing.outcome === "SOLD") {
+        assertNoStandingSale(input);
         assertSameSale(existing, this.attemptsFor(input.tenantId, input.processId), input);
         if (input.auctionOn !== undefined && input.auctionOn !== existing.auctionedOn) {
           const linkedEvent = input.eventId ?? edict?.eventId;
@@ -1840,16 +1855,17 @@ export class InMemoryAuctionRepository implements AuctionRepository {
       auctionedOn,
       debtSnapshotAmount,
       debtSnapshotAt: input.occurredAt,
-      recordedBy: input.actorId,
+      recordedBy: input.recordedBy ?? input.actorId,
       createdAt: now,
       updatedAt: now,
     };
     try {
       if (input.winner && input.actorId) {
         await this.winners.save(undefined, {
-          ...input.winner, tenantId: input.tenantId, saleId: attempt.id, recordedBy: input.actorId,
+          ...input.winner, tenantId: input.tenantId, saleId: attempt.id, recordedBy: input.recordedBy ?? input.actorId,
         });
       }
+      await input.onSold?.(undefined, attempt.id);
       // B-LEG-M06-04 §2.2: fecha a suspensão AUCTION no arremate (espelha o repo Prisma recordSaleAtomic) — a diária
       // deixa de ser suspensa no mesmo instante em que a dívida congela (não no fechamento).
       const suspensions = await this.impound.listDailySuspensions(input.tenantId, input.processId);
@@ -1885,6 +1901,10 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     const attempts = this.attemptsFor(input.tenantId, input.processId);
     const exceptionReason = await resolveSecondPerson(attempts, input.actorId, "self_confirmation_forbidden", input.samePerson,
       () => this.isActiveGroupManager(input.tenantId, input.actorId ?? "", input.occurredAt));
+    // B-LEILAO V2 (CA-E07): com diferença pendente, o pagamento NÃO se confirma (espelha o assertNoPendingDifferenceTx do Prisma).
+    if (await this.hasPendingForProcess(input.tenantId, input.processId)) {
+      throw new AuctionError(409, "AUCTION_CONFLICT", "result_difference_pending", "Payment cannot be confirmed while a result difference is pending.");
+    }
     // B-LEG-M06-04 §2.2: o frozen_at já foi setado no arremate — o close NÃO recongela nem descongela; exige o do arremate.
     if (!process.frozenAt) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "auction_not_frozen_at_sale", "Process was not frozen at sale time; ensure recordSale was called first.");
@@ -2222,6 +2242,185 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     if (this.lotsById.has(input.lotId)) this.lotsById.set(input.lotId, updated);
     else Object.assign(lot, updated);
     return updated;
+  }
+
+  // B-LEILAO-ENVIO-E-RETORNO (V2) — proposta pendente por processo e rodada, com decisão do conjunto integrada
+  // à custódia e ao razão. O PostgreSQL prova a transação real e a memória exercita as regras do ato.
+  private readonly resultDifferences: Array<{ -readonly [K in keyof AuctionResultDifferenceRecord]: AuctionResultDifferenceRecord[K] }> = [];
+
+  async createPending(proposal: AuctionResultDifferenceProposal): Promise<AuctionResultDifferenceRecord> {
+    const pending = this.resultDifferences.find((row) => row.tenantId === proposal.tenantId && row.processId === proposal.processId
+      && row.roundNumber === proposal.roundNumber && row.status === "PENDING");
+    if (pending) return pending;
+    const now = proposal.proposedAt;
+    const record = {
+      id: randomUUID(), tenantId: proposal.tenantId, eventId: proposal.eventId, processId: proposal.processId,
+      roundNumber: proposal.roundNumber, importId: proposal.importId, importRowNumber: proposal.importRowNumber,
+      savedOutcome: proposal.saved.outcome, savedSoldAmount: proposal.saved.soldAmount, savedWinnerRef: proposal.saved.winnerRef,
+      savedSaleNoteReference: proposal.saved.saleNoteReference,
+      proposedOutcome: proposal.proposed.outcome, proposedSoldAmount: proposal.proposed.soldAmount,
+      proposedWinnerRef: proposal.proposed.winnerRef, proposedSaleNoteReference: proposal.proposed.saleNoteReference,
+      changedFields: [...proposal.changedFields], status: "PENDING" as const, proposedBy: proposal.proposedBy,
+      proposedAt: now, decidedBy: undefined, decidedAt: undefined, decisionReason: undefined, samePersonReason: undefined,
+    };
+    this.resultDifferences.push(record);
+    return record;
+  }
+
+  async listPendingByEvent(tenantId: string, eventId: string): Promise<readonly AuctionResultDifferenceRecord[]> {
+    return this.resultDifferences
+      .filter((row) => row.tenantId === tenantId && row.eventId === eventId && row.status === "PENDING")
+      .sort((left, right) => left.processId.localeCompare(right.processId) || left.roundNumber - right.roundNumber);
+  }
+
+  async listByIds(tenantId: string, ids: readonly string[]): Promise<readonly AuctionResultDifferenceRecord[]> {
+    const wanted = new Set(ids);
+    return this.resultDifferences
+      .filter((row) => row.tenantId === tenantId && wanted.has(row.id))
+      .sort((left, right) => left.processId.localeCompare(right.processId) || left.roundNumber - right.roundNumber);
+  }
+
+  async hasPendingForProcess(tenantId: string, processId: string): Promise<boolean> {
+    return this.resultDifferences.some((row) => row.tenantId === tenantId && row.processId === processId && row.status === "PENDING");
+  }
+
+  async decideAllTx(ordered: readonly AuctionResultDifferenceRecord[], decision: AuctionResultDifferenceDecision): Promise<void> {
+    const rows = [...ordered].sort((left, right) => left.processId.localeCompare(right.processId) || left.roundNumber - right.roundNumber);
+    const tenantId = rows[0]?.tenantId;
+    if (!tenantId) return;
+    // A unidade de custódia em memória restaura a cadeia e o razão na exceção. Mantém todas as
+    // travas até o conjunto terminar; as tentativas e as decisões só são publicadas no sucesso.
+    const run = this.impound.runEntryCorrection?.bind(this.impound);
+    if (!run) throw new Error("auction_result_difference_transaction_unavailable");
+    const processIds = [...new Set(rows.map((row) => row.processId))];
+    const lockFrom = (index: number): Promise<void> => run(tenantId, processIds[index]!, (scope) =>
+      index + 1 < processIds.length ? lockFrom(index + 1) : this.decideResultDifferencesInMemory(rows, decision, scope));
+    await lockFrom(0);
+  }
+
+  private async decideResultDifferencesInMemory(
+    rows: readonly AuctionResultDifferenceRecord[], decision: AuctionResultDifferenceDecision, scope: EntryCorrectionScope,
+  ): Promise<void> {
+    const pending = rows.map((difference) => {
+      const stored = this.resultDifferences.find((row) => row.id === difference.id);
+      if (!stored || stored.status !== "PENDING") {
+        throw new AuctionError(409, "AUCTION_CONFLICT", "result_difference_not_pending", "The result difference was already decided; reload and retry.");
+      }
+      return stored;
+    });
+
+    const updates = new Map<number, AuctionAttempt>();
+    if (decision.decision === "confirm") {
+      for (const difference of pending) {
+        const index = this.attempts.findIndex((attempt) => attempt.tenantId === difference.tenantId
+          && attempt.processId === difference.processId && attempt.roundNumber === difference.roundNumber);
+        const attempt = this.attempts[index];
+        if (!attempt || attempt.outcome !== difference.savedOutcome || attempt.soldAmount !== (difference.savedSoldAmount ?? undefined)
+          || attempt.winnerRef !== (difference.savedWinnerRef ?? undefined)
+          || attempt.saleNoteReference !== (difference.savedSaleNoteReference ?? undefined)) {
+          throw new AuctionError(409, "AUCTION_CONFLICT", "result_difference_stale", "The recorded result changed since the proposal; resend the sheet.");
+        }
+        updates.set(index, await this.correctResultInMemory(attempt, difference, decision, scope));
+      }
+    }
+
+    for (const [index, attempt] of updates) this.attempts[index] = attempt;
+    for (const stored of pending) {
+      stored.status = decision.decision === "confirm" ? "CONFIRMED" : "REJECTED";
+      stored.decidedBy = decision.actorId;
+      stored.decidedAt = decision.occurredAt;
+      stored.decisionReason = decision.reason;
+      stored.samePersonReason = decision.samePersonReason;
+    }
+  }
+
+  private async correctResultInMemory(
+    attempt: AuctionAttempt, difference: AuctionResultDifferenceRecord, decision: AuctionResultDifferenceDecision, scope: EntryCorrectionScope,
+  ): Promise<AuctionAttempt> {
+    const { tenantId, processId, roundNumber } = difference;
+    const from = attempt.outcome;
+    const to = difference.proposedOutcome;
+    if (to !== "SOLD" && !(from === "SOLD" && to === "DESERTED")) {
+      throw new AuctionError(409, "AUCTION_CONFLICT", "result_difference_unsupported", "This correction is not supported; resend the sheet.");
+    }
+    const process = await this.impound.findProcessById(tenantId, processId);
+    if (!process) throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    if (from === "SOLD" && to === "DESERTED" && process.status !== "AUCTIONED" && process.status !== "AUCTION_CLOSED") {
+      throw new AuctionError(409, "AUCTION_CONFLICT", "vehicle_moved_on", "The vehicle moved on; the correction cannot be confirmed.");
+    }
+    const event = {
+      type: "AUCTION_RESULT_CORRECTED" as const,
+      payload: {
+        round: roundNumber, difference_id: difference.id, changed: [...difference.changedFields],
+        from: { outcome: from, sold_amount: difference.savedSoldAmount ?? null },
+        to: { outcome: to, sold_amount: difference.proposedSoldAmount ?? null },
+        reason: decision.reason,
+      },
+      occurredAt: decision.occurredAt,
+      actorId: decision.actorId,
+    };
+    const chargeInput = { tenantId, processId, roundNumber, expectedFrom: process.status, occurredAt: decision.occurredAt, actorId: decision.actorId };
+    let auctionedOn = attempt.auctionedOn;
+    if (from !== "SOLD" && to === "SOLD") {
+      const statusAllowsSale = process.status === "LOTTED" || (from === "DESERTED" && process.status === "ACTIVE_CUSTODY");
+      const activeLot = await this.eventRepository?.findActiveLotForProcess(tenantId, processId);
+      const otherLot = [...this.lotsById.values()].some((lot) => lot.tenantId === tenantId && lot.processId === processId
+        && lot.eventId !== difference.eventId && lot.status === "PLANNED" && !lot.withdrawnAt);
+      if (!statusAllowsSale || process.frozenAt || otherLot || (activeLot && activeLot.eventId !== difference.eventId)
+        || this.attemptsFor(tenantId, processId).some((row) => row.roundNumber > roundNumber)
+        || await this.hasActiveReleaseCheck(tenantId, processId)) {
+        throw new AuctionError(409, "AUCTION_CONFLICT", "vehicle_moved_on", "The vehicle moved on; the correction cannot be confirmed.");
+      }
+      const calendar = await this.getSaleCalendar(tenantId, processId, difference.eventId);
+      auctionedOn ??= calendar.eventDate;
+      if (!auctionedOn) {
+        throw new AuctionError(409, "AUCTION_CONFLICT", "vehicle_moved_on", "The auction day is unknown; the correction cannot be confirmed.");
+      }
+      const stop = auctionDailyStop({ auctionOn: auctionedOn, timezone: calendar.timezone });
+      const billing = this.saleCharges;
+      if (!billing) throw saleDailiesUnpostable();
+      const context = await billing.repository.loadAccrualContext(tenantId, processId);
+      assertSaleChargeContext(context);
+      const excess = await auctionDailiesAfterStop(billing.repository, chargeInput, stop, context);
+      await reverseAuctionDailies(billing.repository, chargeInput, excess, () => assertMemoryFiscalRito(tenantId, processId));
+      assertSaleDailiesAccrued(await billing.accrue(tenantId, processId, stop, decision.actorId));
+      await this.impound.applyTransition({ ...chargeInput, to: "AUCTIONED", setEnteredAt: false, setFrozenAt: true, freezeAt: stop, event });
+    } else if (to === "DESERTED") {
+      await this.impound.applyTransition({ ...chargeInput, to: "LOTTED", setEnteredAt: false, setFrozenAt: false, event });
+      if (process.frozenAt) {
+        const hadOpenSuspension = (await this.impound.listDailySuspensions(tenantId, processId)).some((period) => !period.to);
+        // O descongelamento compartilhado pode abrir um período legado. A correção remove o
+        // corte da venda, por isso encerra esse período no instante em que ele foi criado.
+        const thawed = await this.impound.clearLegacyFreeze(tenantId, processId);
+        if (thawed && !hadOpenSuspension) await this.impound.closeDailySuspension(tenantId, processId, process.frozenAt);
+      }
+      // Venda encerrada que reabre solta a data presa da cobrança; as diárias se acertam da data presa para a corrigida.
+      if (process.billingEntryLockedAt) {
+        await this.impound.releaseBillingEntry!(tenantId, processId);
+        await scope.reconcileDailyAccrual({ tenantId, processId, actorId: decision.actorId, previousEnteredAt: process.billingEnteredAt });
+      }
+      const billing = this.saleCharges;
+      if (!billing) throw saleDailiesUnpostable();
+      assertSaleDailiesAccrued(await billing.accrue(tenantId, processId, decision.occurredAt, decision.actorId));
+    } else {
+      await this.impound.appendEvent({ tenantId, processId, event });
+    }
+    return {
+      ...attempt, outcome: to, auctionedOn,
+      soldAmount: to === "SOLD" ? difference.proposedSoldAmount ?? undefined : undefined,
+      winnerRef: to === "SOLD" ? difference.proposedWinnerRef ?? undefined : undefined,
+      saleNoteReference: to === "SOLD" ? difference.proposedSaleNoteReference ?? undefined : undefined,
+      updatedAt: decision.occurredAt,
+    };
+  }
+
+  async listResultImports(tenantId: string, eventId: string, limit: number, offset: number): Promise<readonly import("./auction.types.js").AuctionResultImportHistoryItem[]> {
+    return [...this.resultImports.values()]
+      .filter((row) => row.tenantId === tenantId && row.eventId === eventId)
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id))
+      .slice(offset, offset + limit)
+      .map(({ id, rowCount, appliedCount, replayedCount, rejectedCount, status, createdAt }) =>
+        ({ id, rowCount, appliedCount, replayedCount, rejectedCount, status, createdAt }));
   }
 
   // B-LEG-M06-04 — in-memory getResultImportBySha256

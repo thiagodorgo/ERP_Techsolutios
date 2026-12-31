@@ -62,6 +62,7 @@ function Harness() {
       order,
       onQueryChange: (value: string) => write("q", value),
       onGroupChange: (value: string) => write("grupo", value),
+      onClearQuery: () => write("q", ""),
       onStatusFilterChange: (value: string) => write("situacao", value === "all" ? "" : value),
       onOrderChange: (value: string | null) => write("ordem", value ?? ""),
     }),
@@ -168,9 +169,10 @@ test("LK4 Usuários totais ordena, publica a ordem e não inventa soma parcial",
   await settle();
   assert.doesNotMatch(text(container), /Ordenado por: usuários/);
   await act(async () => root.render(createElement(MemoryRouter, null,
-    createElement(PlatformTenantsView, { rows: orderedRows.map((row) => row.id === ORGANIZATION_C.id ? { ...row, userCount: null } : row) }),
+    createElement(PlatformTenantsView, { rows: orderedRows.map((row) => row.id === ORGANIZATION_C.id ? { ...row, countsStale: true, userCount: null } : row) }),
   )));
   await settle();
+  assert.match(text(container), /Contagens desatualizadas/);
   assert.match(text(buttonByText(container, "Usuários totais")), /—/);
   await act(async () => root.unmount());
   container.parentNode?.removeChild(container);
@@ -342,5 +344,38 @@ test("LH4 primeira carga que falha é erro, não dado desatualizado", async () =
   const page = await mountHookPage("initial-500");
   assert.match(text(page.container), /Não foi possível carregar as organizações|Tentar novamente/);
   assert.doesNotMatch(text(page.container), /Organização A|Dados desatualizados/);
+  await page.unmount();
+});
+
+test("A lista não duplica a busca da barra lateral", async () => {
+  const page = await mount();
+  assert.equal(elements(page.container, (element) => element.localName === "input").length, 0);
+  await page.unmount();
+});
+
+test("A busca lateral abre a lista recortada pelo endereço", async () => {
+  const page = await mount("/platform/tenants?q=Organização%20A");
+  assert.match(text(page.container), /Organização A/);
+  assert.doesNotMatch(text(page.container), /Organização B/);
+  await page.unmount();
+});
+
+test("A paleta encontra organizações e abre a linha escolhida", async () => {
+  const { getPaletteSources } = await import("../src/components/command-palette/sources");
+  const page = await mountHookPage("background-500");
+  const source = Array.from(getPaletteSources())[0]!;
+  const hits = await source.search("Organização B");
+  assert.deepEqual(hits.map((hit) => hit.label), ["Organização B"]);
+  await act(async () => hits[0]!.open());
+  await settle();
+  assert.equal(elements(page.container, (element) => hasClass(element, "pat-ab-detail-row")).length, 1);
+  await page.unmount();
+});
+
+test("O recorte recebido pela URL pode ser removido pela lista", async () => {
+  const page = await mount("/platform/tenants?q=Organização%20A");
+  await act(async () => buttonByText(page.container, "Limpar busca").click());
+  await settle();
+  assert.match(text(page.container), /Organização B/);
   await page.unmount();
 });

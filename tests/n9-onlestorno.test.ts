@@ -97,6 +97,7 @@ async function setup() {
   const port = composePatioSettlement({
     runner, resolveReference: async () => ({ tenantId, intentId: intent.id }),
     findIntent: (tenant, id) => w.intents.findById(tenant, id), now: () => registeredAt,
+    async projectConfirmedStripe05bFee() {}, payoutAllocation: "outside_provider",
   });
   const notify = (adjustment: Partial<TrustedImpoundPayment>, externalEventId = "evt_adjustment") =>
     port.reconcileTrustedImpoundPaymentAdjustment!({

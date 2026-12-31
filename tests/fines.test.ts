@@ -418,3 +418,39 @@ test("[MUL-03] responsável cross-tenant/inexistente → 400 invalid_operator_pr
     },
   );
 });
+
+
+test("T-MULTA-BUSCA consulta placa e condutor no servidor antes da janela e usa o mesmo recorte no total", async () => {
+  const { PrismaFineRepository } = await import("../src/modules/fines/fine-prisma.repository.js");
+  const userReads: unknown[] = [];
+  const queries: Array<{ where: import("@prisma/client").Prisma.FineWhereInput; take?: number; skip?: number }> = [];
+  const client = {
+    user: { findMany: async (query: unknown) => { userReads.push(query); return [{ id: DRIVER_OK }]; } },
+    fine: {
+      findMany: async (query: typeof queries[number]) => { queries.push(query); return []; },
+      count: async (query: typeof queries[number]) => { queries.push(query); return 101; },
+    },
+  };
+  const repo = new PrismaFineRepository(client as unknown as import("@prisma/client").PrismaClient);
+  const result = await repo.list({ tenantId: TENANT, search: "Condutor", limit: 20, offset: 100 });
+  assert.deepEqual(userReads, [{ where: { tenant_id: TENANT, name: { contains: "Condutor", mode: "insensitive" } }, select: { id: true } }]);
+  assert.equal(result.total, 101);
+  assert.equal(queries[0].skip, 100);
+  assert.deepEqual(queries[0].where, queries[1].where);
+  assert.equal(queries[0].where.tenant_id, TENANT);
+  const clauses = queries[0].where.OR!;
+  assert.ok(clauses.some((part) => JSON.stringify(part) === JSON.stringify({ driver_id: { in: [DRIVER_OK] } })));
+  assert.ok(clauses.some((part) => JSON.stringify(part) === JSON.stringify({ vehicle: { is: { tenant_id: TENANT, plate: { contains: "Condutor", mode: "insensitive" } } } })));
+  assert.ok(clauses.some((part) => JSON.stringify(part) === JSON.stringify({ responsible_operator: { is: { tenant_id: TENANT, full_name: { contains: "Condutor", mode: "insensitive" } } } })));
+});
+
+
+test("T-MULTA-TOTAIS-REPO resumo usa registros anteriores à paginação e decimal exato", async () => {
+ const { PrismaFineRepository } = await import("../src/modules/fines/fine-prisma.repository.js");
+ const rows = [{valor: "90071992547409.93", status: "recebida", orgao: "Órgão", prazo_recurso: new Date("2000-01-01"), prazo_pagamento: null}];
+ const client = {fine: {findMany: async (q: {select?: unknown}) => q.select ? rows : [], count: async () => 101}};
+ const result = await new PrismaFineRepository(client as unknown as import("@prisma/client").PrismaClient).list({tenantId: TENANT, limit: 1, offset: 100});
+ assert.equal(result.summary?.totalValor, "90071992547409.93");
+ assert.equal(result.summary?.dueSoonCount, 1);
+ assert.deepEqual(result.items, []);
+});

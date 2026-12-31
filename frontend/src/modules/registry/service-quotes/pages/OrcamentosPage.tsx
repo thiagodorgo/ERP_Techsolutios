@@ -3,10 +3,11 @@ import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
+import { usePaletteSource } from "../../../../components/command-palette/sources";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
-import { Alert, Button, Card, Chip, SearchBar, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Chip, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -304,7 +305,21 @@ export function OrcamentosPage() {
 
   const dense = useDenseList<ServiceQuoteRow>({ items: visibleItems, columns, filter: filterWithLabels, defaultSort: { key: "frozenTotal", dir: "desc" } });
 
-  const visibleColumns = narrow ? columns.filter((column) => !SECONDARY_COLUMNS.has(column.key)) : columns;
+  // A busca da sidebar usa a mesma janela, ordenação e filtros da lista; a escolha abre o detalhe.
+  const { firstSearchPage, setSearch } = dense;
+  const findInSidebar = useCallback((search: string) => firstSearchPage(search).map((item) => ({
+    id: item.id,
+    label: [item.number ? `Orçamento ${item.number}` : "Orçamento", references.serviceLabelById.get(item.serviceCatalogId), item.vehiclePlate, formatMoney(item.frozenTotal, item.frozenCurrency)].filter(Boolean).join(" · "),
+    open: () => {
+      setSearch(search);
+      setExpandedId(item.id);
+    },
+  })), [firstSearchPage, setSearch, references.serviceLabelById]);
+  usePaletteSource(permissions.includes("service_quotes:read") && !refused && source === "api" && !loading ? findInSidebar : null);
+
+  // Na janela estreita, larguras proporcionais reservam espaço para nome, valor e situação.
+  const narrowWidths: Readonly<Record<string, string>> = {serviceCatalogId: "28%",customerId: "26%",frozenTotal: "25%",status: "21%"};
+  const visibleColumns = narrow ? columns.filter((column) => !SECONDARY_COLUMNS.has(column.key)).map((column) => ({ ...column, width: narrowWidths[column.key] ?? column.width })) : columns;
 
   // Cartões e barras contam o mesmo recorte da busca: o número é o de linhas que aparecem ao clicar.
   const counted = useMemo(() => filterWithLabels(items, { search: dense.search, isActive: "all" }), [filterWithLabels, items, dense.search]);
@@ -350,7 +365,6 @@ export function OrcamentosPage() {
       actions={
         refused ? undefined : (
           <>
-            <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por OS, serviço, cliente, placa ou situação…" />
             {canCreate ? (
               <Button type="button" onClick={() => setModalOpen(true)}>
                 <Plus size={16} aria-hidden /> Novo orçamento
@@ -446,6 +460,7 @@ export function OrcamentosPage() {
         }
       >
         <FilterChip label={filterLabel} onClear={() => applyFilter({})} />
+      <FilterChip label={dense.search.trim() ? `Busca: ${dense.search.trim()}` : null} onClear={() => { dense.setSearch(""); setExpandedId(null); }} />
 
         {loading && items.length === 0 ? <Skeleton lines={5} /> : null}
 
