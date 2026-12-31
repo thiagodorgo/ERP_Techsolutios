@@ -71,7 +71,7 @@ function BatchForm({ eventId, lots, access }: { readonly eventId: string; readon
         <p role="status">Recibo dos resultados: {state.receipt.accepted} confirmado(s), {state.receipt.rejected} recusado(s).</p>
         {state.notice ? <Alert tone="warning" title="Atualizar a lista">{state.notice}</Alert> : null}
         <DenseTable key={state.receipt.rows.map((row) => row.row).join("|")} columns={receiptColumns} rows={state.receipt.rows} keyForRow={(row) => String(row.row)} sort={null} onSort={() => undefined} />
-        <Button size="sm" variant="secondary" onClick={() => edit(lines)}>{lines.length ? `Corrigir ${lines.length} resultado(s) recusado(s)` : "Nova seleção"}</Button>
+        <div className="pat-ab-detail-actions"><Button size="sm" variant="secondary" onClick={() => edit(lines)}>{lines.length ? `Corrigir ${lines.length} resultado(s) recusado(s)` : "Nova seleção"}</Button></div>
       </> : <>
         <p className="rnota">Adicione até 20 arremates dos veículos carregados nesta lista. Nada é gravado antes da confirmação da seleção. Deserto e sem pagamento aguardam a liberação do retorno à custódia.</p>
         {state.kind === "editing" && state.error ? <div role="alert"><Alert tone="warning" title="Resultados não confirmados">{state.error}</Alert></div> : null}
