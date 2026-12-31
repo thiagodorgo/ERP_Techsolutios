@@ -387,6 +387,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/auction-events/writable-branches": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/auction-pickups": {
   "classe": "LEITURA",
   "n": 1
@@ -1368,6 +1372,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/letter-cadastros/auctioneers/:id/portal-access": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/letter-cadastros/auctioneers/branches": {
   "classe": "LEITURA",
   "n": 1
  },

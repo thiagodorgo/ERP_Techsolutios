@@ -311,6 +311,7 @@ export const SCREEN_EMBEDDED_OPERATIONS: Readonly<Record<string, readonly string
   "patios.processDetail": [
     "GET /api/v1/impound-processes/spot-options",
     "GET /api/v1/fiscal/documents",
+    "GET /api/v1/yards/:yardId",
     "GET /api/v1/impound-processes/:processId/legacy-inspection-confirmation",
     "GET /api/v1/impound-processes/:processId/yard-transfer-options",
     "GET /api/v1/impound-processes/:processId/inspection",

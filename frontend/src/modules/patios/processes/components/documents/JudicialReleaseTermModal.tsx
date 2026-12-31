@@ -29,7 +29,7 @@ type Load =
   | { readonly status: "failed"; readonly kind: JudicialTermError["kind"] };
 
 const FAILURES = {
-  forbidden: { tone: "forbidden", title: "Acesso não permitido", detail: "O seu perfil não pode abrir o termo deste veículo." },
+  forbidden: { tone: "forbidden", title: null, detail: "O seu perfil não pode abrir o termo deste veículo." },
   not_found: { tone: "empty", title: "Termo não encontrado", detail: "Não há termo de liberação judicial guardado para este veículo." },
   invalid: { tone: "error", title: "Termo incompleto", detail: "O termo guardado está sem dados obrigatórios e não pode ser impresso." },
   unavailable: { tone: "error", title: "Não foi possível abrir o termo", detail: "Os dados do termo não chegaram." },
@@ -73,7 +73,7 @@ export function JudicialReleaseTermModal({ context, processId, documentId, versi
         <style>{PRINT_STYLE}</style>
         {load.status === "loading" ? <div role="status" aria-label="Carregando o termo"><Skeleton lines={8} /></div> : null}
         {failure ? (
-          <StatePanel embedded tone={failure.tone} title={failure.title} detail={<>
+          <StatePanel embedded tone={failure.tone} title={failure.title ?? "Acesso não permitido"} detail={<>
             <span>{failure.detail} </span>
             {load.status === "failed" && load.kind === "unavailable" ? (
               <button type="button" className="pat-btn" onClick={() => setAttempt((current) => current + 1)}>Tentar de novo</button>

@@ -232,12 +232,15 @@ function Stale({ model }: { readonly model: NotificacoesViewModel }) {
   return <StaleDataBanner lastUpdatedAt={model.lastUpdatedAt ? model.lastUpdatedAt.toISOString() : null} onRetry={model.onRetry} />;
 }
 
+/** O que exige notificação hoje: prazos vencidos e reapresentações devidas (o mesmo que o filtro "vencidas" lista). */
+const notifyNow = (model: NotificacoesViewModel) => model.queue.counts.overdue + (model.work?.repairsTotal ?? 0);
+
 type BlockSpec = { readonly target: NotificationsTarget; readonly icon: LucideIcon; readonly tone: "perigo" | "info" | "laranja" | "aviso"; readonly label: string; readonly hint: string; readonly value: number };
 
 function Blocks({ shared }: { readonly shared: Shared }) {
   const { model, press, hasNumbers } = shared;
   const blocks: readonly BlockSpec[] = [
-    { target: "vencidas", icon: AlertTriangle, tone: "perigo", label: "Notificar agora", hint: "prazo vencido", value: model.queue.counts.overdue },
+    { target: "vencidas", icon: AlertTriangle, tone: "perigo", label: "Notificar agora", hint: "prazo vencido", value: notifyNow(model) },
     { target: "aguardando-retorno", icon: History, tone: "info", label: "Registrar retorno", hint: "carta enviada, AR sem retorno", value: model.trail.deliveryCounts.awaitingReturn },
     { target: "cartas-devolvidas", icon: Inbox, tone: "laranja", label: "Reenviar ou publicar edital", hint: "carta devolvida", value: model.trail.deliveryCounts.returnedUndelivered },
     { target: "vencem-7-dias", icon: CalendarClock, tone: "aviso", label: "Vencem em 7 dias", hint: "prazo nos próximos 7 dias", value: model.queue.counts.dueSoon },
@@ -267,11 +270,11 @@ const DUE_BANDS = [
 
 function DueBands({ shared }: { readonly shared: Shared }) {
   const { model, press } = shared;
-  const peak = Math.max(1, ...DUE_BANDS.map(([, , , count]) => model.queue.counts[count]));
+  const peak = Math.max(1, ...DUE_BANDS.map(([target, , , count]) => target === "vencidas" ? notifyNow(model) : model.queue.counts[count]));
   return (
     <div className="nt-colunas" role="group" aria-label="Prazos de notificação por dias até o vencimento">
       {DUE_BANDS.map(([target, short, label, count]) => {
-        const value = model.queue.counts[count];
+        const value = target === "vencidas" ? notifyNow(model) : model.queue.counts[count];
         return (
           <button key={target} type="button" className="nt-coluna" title={`${label}: ${value}`} aria-pressed={model.target === target} aria-label={`${label}: ${value} — filtrar a lista`} onClick={() => press(target)}>
             <strong>{value}</strong>
@@ -495,7 +498,8 @@ function Pager({ shared }: { readonly shared: Shared }) {
   const { model, onWork, total, pages } = shared;
   if (total === 0 || !(model.status === "ready" || model.stale)) return null;
   // Sem filtro, a Fila de trabalho lê a mesma página de três listas: com mais de uma página, "1–25" seria falso.
-  const range = onWork && model.target === null && pages > 1
+  const severalLists = model.target === null || (model.target === "vencidas" && (model.work?.repairsTotal ?? 0) > 0);
+  const range = onWork && severalLists && pages > 1
     ? `Página ${model.page} de ${pages} · até ${model.pageSize} de cada lista`
     : `${(model.page - 1) * model.pageSize + 1}–${pages === 1 ? total : Math.min(model.page * model.pageSize, total)} de ${total}`;
   return (
@@ -573,7 +577,7 @@ export function NotificacoesView(model: NotificacoesViewModel) {
   const { awaitingReturn, returnedUndelivered } = model.trail.deliveryCounts;
   // As listas que compõem a visão ativa: sem filtro são três; com filtro ou em "Todas as notificações", uma.
   const shown = model.dataTarget === undefined ? model.target : model.dataTarget;
-  const totals = shown === null ? [model.queue.total, awaitingReturn, returnedUndelivered, model.work?.repairsTotal ?? 0] : isQueueTarget(shown) ? [model.queue.total] : [model.trail.total];
+  const totals = shown === null ? [model.queue.total, awaitingReturn, returnedUndelivered, model.work?.repairsTotal ?? 0] : shown === "vencidas" ? [model.queue.total, model.work?.repairsTotal ?? 0] : isQueueTarget(shown) ? [model.queue.total] : [model.trail.total];
   const shared: Shared = {
     model,
     onWork,

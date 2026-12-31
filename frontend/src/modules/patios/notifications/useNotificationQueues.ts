@@ -60,15 +60,17 @@ export function useNotificationQueues(target: NotificationsTarget | null, plate:
     }
     const queueActive = isQueueTarget(target);
     const id = ++request.current;
-    const readRepairs = target === null && (kind === null || kind === "REPAIR_PRESENTATION_OVERDUE");
+    // As reapresentações devidas entram na fila e em "Notificar agora"; nos outros filtros só a contagem do cartão interessa.
+    const listRepairs = target === null || target === "vencidas";
+    const readRepairs = (kind === null || kind === "REPAIR_PRESENTATION_OVERDUE");
     try {
-      const [nextQueue, nextTrail, nextReturned, nextRepairs] = await Promise.all([
+      const [nextRepairs, nextQueue, nextTrail, nextReturned] = await Promise.all([
+        readRepairs ? fetchTrail(context, trailQuery("devidas", plate, listRepairs ? page : 1, listRepairs ? pageSize : 1, "REPAIR_PRESENTATION_OVERDUE")) : null,
         fetchToNotify(context, toNotifyQuery(queueActive ? target : null, plate, queueActive ? page : 1, queueActive ? pageSize : 1, kind)),
         target === null
           ? fetchTrail(context, trailQuery("aguardando-retorno", plate, page, pageSize, kind))
           : fetchTrail(context, trailQuery(queueActive ? null : target, plate, queueActive ? 1 : page, queueActive ? 1 : pageSize, kind)),
         target === null ? fetchTrail(context, trailQuery("cartas-devolvidas", plate, page, pageSize, kind)) : null,
-        readRepairs ? fetchTrail(context, trailQuery("devidas", plate, page, pageSize, "REPAIR_PRESENTATION_OVERDUE")) : null,
       ]);
       // Com placa ou tipo, as contagens já vêm recortadas: para dizer quantos prazos ficaram de fora, lê sem filtro.
       const outside = nextQueue.total === 0 && (plate.trim() || kind)
@@ -77,7 +79,7 @@ export function useNotificationQueues(target: NotificationsTarget | null, plate:
       if (id !== request.current) return;
       const repairs = (nextRepairs?.items ?? []).filter((item) => item.kind === "REPAIR_PRESENTATION_OVERDUE" && item.status === "DUE");
       const repairsTotal = nextRepairs && repairs.length === nextRepairs.items.length ? nextRepairs.total : repairs.length;
-      setWork(nextReturned ? { awaiting: nextTrail.items, returned: nextReturned.items, repairs, repairsTotal } : EMPTY_WORK);
+      setWork(nextReturned ? { awaiting: nextTrail.items, returned: nextReturned.items, repairs, repairsTotal } : { ...EMPTY_WORK, repairs: listRepairs ? repairs : [], repairsTotal });
       setDataTarget(target);
       setDueOutside(outside);
       setQueue(nextQueue);

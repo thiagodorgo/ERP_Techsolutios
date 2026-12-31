@@ -239,8 +239,8 @@ export function toSetAppraisalDto(edict: AuctionEdict) {
 // B-LEG-M06-04 — resultado em lote (recordResults): 207 Multi-Status, lista de linhas por item
 // §2.8: allowlist por linha. O serviço devolve o registro interno (tenantId, arrematante cru e, no deserto, os editais
 // com a avaliação sigilosa): nada disso sai sem passar pelos DTOs do processo.
-export function toRecordResultsDto(result: { readonly rows: unknown[]; readonly appliedCount: number; readonly failedCount: number }, canAppraise = false) {
-  return { data: { applied_count: result.appliedCount, failed_count: result.failedCount, rows: result.rows.map((row) => toResultRowDto(row, canAppraise)) } };
+export function toRecordResultsDto(result: { readonly rows: unknown[]; readonly appliedCount: number; readonly failedCount: number }, canAppraise = false, internalConductEnabled = false) {
+  return { data: { applied_count: result.appliedCount, failed_count: result.failedCount, rows: result.rows.map((row) => toResultRowDto(row, canAppraise, internalConductEnabled)) } };
 }
 
 type ResultRow = {
@@ -248,17 +248,17 @@ type ResultRow = {
   readonly processId?: string; readonly created?: boolean; readonly result?: RecordSaleResult | AuctionView;
 };
 
-function toResultRowDto(input: unknown, canAppraise: boolean) {
+function toResultRowDto(input: unknown, canAppraise: boolean, internalConductEnabled: boolean) {
   const row = input as ResultRow;
   if (!row.result) {
     return { row: row.row, code: row.code, reason: row.reason, ...(row.changed ? { changed: row.changed } : {}) };
   }
-  return { row: row.row, processId: row.processId, result: toRowResultDto(row.result, canAppraise), created: row.created };
+  return { row: row.row, processId: row.processId, result: toRowResultDto(row.result, canAppraise, internalConductEnabled), created: row.created };
 }
 
-function toRowResultDto(result: RecordSaleResult | AuctionView, canAppraise: boolean) {
+function toRowResultDto(result: RecordSaleResult | AuctionView, canAppraise: boolean, internalConductEnabled: boolean) {
   if ("attempts" in result) {
-    const { data, ...lists } = toAuctionViewDto(result, canAppraise);
+    const { data, ...lists } = toAuctionViewDto(result, canAppraise, false, internalConductEnabled);
     return { ...data, ...lists };
   }
   const { attempt } = result;

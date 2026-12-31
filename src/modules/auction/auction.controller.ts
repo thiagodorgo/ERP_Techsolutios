@@ -151,7 +151,7 @@ export class AuctionEventController {
     await recordRequestAuditBestEffort(request, { action: "auction.result.recorded", resourceType: "auction_event",
       resourceId: readRouteParam(request.params.eventId), outcome: "success", severity: "info",
       metadata: { eventId: readRouteParam(request.params.eventId), count: result.appliedCount + result.failedCount, appliedCount: result.appliedCount, differs_count: countDiffers(result.rows) } });
-    return { status: 207, body: toRecordResultsDto(result, (actor.permissions ?? []).includes("auction:appraise")) };
+    return { status: 207, body: toRecordResultsDto(result, (actor.permissions ?? []).includes("auction:appraise"), env.AUCTION_INTERNAL_CONDUCT_ENABLED) };
   }
 
   async listResultImports(request: Request) {

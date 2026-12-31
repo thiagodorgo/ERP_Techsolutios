@@ -64,7 +64,7 @@ export function workRowsFor(target: NotificationsTarget | null, queue: readonly 
   if (target === null) return buildWorkRows(queue, work, now);
   if (target === "aguardando-retorno") return buildWorkRows([], { awaiting: trail, returned: [] }, now);
   if (target === "cartas-devolvidas") return buildWorkRows([], { awaiting: [], returned: trail }, now);
-  return buildWorkRows(queue, { awaiting: [], returned: [] }, now);
+  return buildWorkRows(queue, { awaiting: [], returned: [], repairs: target === "vencidas" ? work.repairs : [] }, now);
 }
 
 export const WORK_CSV_HEADER = ["Próximo passo", "Placa", "Veículo", "Notificação", "Prazo", "Emissão", "Canal", "Envios", "Último envio", "Último retorno", "Situação"] as const;

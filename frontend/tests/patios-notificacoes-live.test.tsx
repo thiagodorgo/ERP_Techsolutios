@@ -1067,6 +1067,14 @@ test("A3 · reapresentação após reparo devida entra na Fila de trabalho", asy
   try {
     assert.ok(rowByKey(page.container, "n-rep"), "a reapresentação devida aparece na fila");
     assert.match(serialize(page.container), /Notificar agora · prazo vencido/);
+    assert.match(kpiButton(page.container, "Notificar agora").getAttribute("aria-label") ?? "", /: 1 —/, "o cartão conta a reapresentação");
+    await click(kpiButton(page.container, "Notificar agora"));
+    await settle();
+    assert.ok(rowByKey(page.container, "n-rep"), "o filtro do cartão mostra o que ele contou");
+    await click(kpiButton(page.container, "Registrar retorno"));
+    await settle();
+    assert.match(kpiButton(page.container, "Notificar agora").getAttribute("aria-label") ?? "", /: 1 —/, "a contagem não muda com outro filtro");
+    assert.equal(rowByKey(page.container, "n-rep"), undefined, "e a reapresentação não entra no filtro alheio");
   } finally {
     extraRoute = null;
     await page.unmount();
