@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 
-import { INVOICE_BASIS_SELECT, invoiceBasisOf, toInvoiceBasisLine } from "../charging/charge.invoice-basis.js";
+import { INVOICE_BASIS_SELECT, invoiceLineOf, toInvoiceBasisLine } from "../charging/charge.invoice-basis.js";
 import type { ChargeKind } from "../charging/charge.types.js";
 import { parseCanonicalAmountCents } from "./fiscal-document.repository.js";
 import { classifyNfseLine } from "./nfse-situation.js";
@@ -148,12 +148,10 @@ export async function readNfseReleasePending(
       status: row.status,
       release: release ? { id: release.id, kind: release.kind, status: release.status, releasedAt: release.released_at } : null,
       releaseEvent: event ? { releaseId } : null,
-      charges: row.charges.filter((charge) => charge.fiscal_documents.length === 0).map((charge) => ({
-        id: charge.id,
-        kind: charge.kind as ChargeKind,
-        amountCents: parseCanonicalAmountCents(charge.total_amount.toFixed(2)),
-        settled: invoiceBasisOf(toInvoiceBasisLine(charge), book).settledAt !== null,
-      })),
+      charges: row.charges.filter((charge) => charge.fiscal_documents.length === 0).map((charge) => {
+        const { settledAt, totalAmount } = invoiceLineOf(toInvoiceBasisLine(charge), book);
+        return { id: charge.id, kind: charge.kind as ChargeKind, amountCents: parseCanonicalAmountCents(totalAmount), settled: settledAt !== null };
+      }),
     }];
   });
   return projectNfseReleasePending(candidates, now);

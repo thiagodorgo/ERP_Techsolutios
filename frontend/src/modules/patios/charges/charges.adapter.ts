@@ -230,6 +230,7 @@ function adaptLine(input: unknown, fallbackCurrency: string): ChargeLine | null 
   const totalAmount = readMoney(item, ["totalAmount", "total_amount"]);
   if (quantity === undefined || unitAmount === undefined || totalAmount === undefined) return null;
   const invoiceBasis = readString(item, ["invoiceBasis"]);
+  const invoiceAmount = readMoney(item, ["invoiceAmount"]);
   return {
     id,
     kind,
@@ -254,6 +255,7 @@ function adaptLine(input: unknown, fallbackCurrency: string): ChargeLine | null 
     paymentNotRequired: readBoolean(item, ["paymentNotRequired"]) === true,
     settledAt: readString(item, ["settledAt", "settled_at"]) ?? null,
     ...(invoiceBasis === "paid" || invoiceBasis === "unpaid" || invoiceBasis === "none" ? { invoiceBasis } : {}),
+    ...(invoiceAmount !== undefined ? { invoiceAmount } : {}),
     createdAt: readString(item, ["createdAt", "created_at"]) ?? null,
   };
 }

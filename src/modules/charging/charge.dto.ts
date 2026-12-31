@@ -12,7 +12,7 @@ import type {
   SettleResult,
   SettlementReceiptListItem,
 } from "./charge.types.js";
-import { invoiceBasisOf, isManualAdjustment } from "./charge.invoice-basis.js";
+import { invoiceBasisOf, invoiceLineOf, isManualAdjustment } from "./charge.invoice-basis.js";
 import type { SettlementPreview } from "./charge.service.js";
 import { chargePayableCents, isExigibleCharge } from "./charge.repository.js";
 
@@ -72,6 +72,12 @@ export function toEntryCompositionDto(result: RegisterEntryCompositionResult, au
   };
 }
 
+// Só no encargo com desconto: o valor pelo qual a nota de serviço sai. O valor lançado (`totalAmount`) não muda.
+function toInvoiceAmount(charge: ChargeStatement["lines"][number], book: ChargeStatement["lines"]) {
+  const { totalAmount } = invoiceLineOf(charge, book);
+  return totalAmount === charge.totalAmount ? {} : { invoiceAmount: totalAmount };
+}
+
 // Memória de cálculo (RN-DIA-06) — linhas discriminadas + subtotais por kind + status do teto + projeção até asOf.
 export function toChargeStatementDto(statement: ChargeStatement, authorNames: ReadonlyMap<string, string> = new Map()) {
   return {
@@ -80,6 +86,7 @@ export function toChargeStatementDto(statement: ChargeStatement, authorNames: Re
     currency: statement.currency,
     lines: statement.lines.map((charge) => ({
       ...toProcessChargeDto(charge, authorNames),
+      ...toInvoiceAmount(charge, statement.lines),
       ...(!isExigibleCharge(charge) || chargePayableCents(charge, statement.lines) === 0 ? { paymentNotRequired: true } : {}),
       // Só no ajuste manual, cujo `settledAt` é sempre nulo: diz à tela se o acréscimo já foi pago junto com o encargo.
       ...(isManualAdjustment(charge) ? { invoiceBasis: invoiceBasisOf(charge, statement.lines).basis } : {}),

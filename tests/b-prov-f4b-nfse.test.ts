@@ -234,6 +234,7 @@ function reservationFixture() {
     yard: { findFirst: async () => ({ id: "yard-test", city_ibge_code: "3550308" }) },
     processCharge: {
       findFirst: async () => ({ id: "charge-test", kind: "REMOVAL", total_amount: 100, currency: "BRL", settled_at: now }),
+      findMany: async () => [], // sem ajustes manuais
     },
     yardProviderAssignment: { findFirst: async ({ where }: { where: { tenant_id: string; kind: string; environment: string; yard_id: string } }) => {
       assert.deepEqual(where, { tenant_id: tenantId, kind: "invoice", environment: "sandbox", yard_id: "yard-test", ended_at: null });

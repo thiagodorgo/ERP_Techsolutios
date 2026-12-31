@@ -46,7 +46,7 @@ export type NfseSummaryDocument = NfseCurrentDocument & {
   readonly number?: string | null;
   readonly rejectionMessage?: string | null;
 };
-export type NfseSummaryCharge = Pick<FiscalLedgerCharge, "id" | "kind" | "totalAmount" | "settledAt" | "fiscalOrigin"> & {
+export type NfseSummaryCharge = Pick<FiscalLedgerCharge, "id" | "kind" | "totalAmount" | "settledAt" | "absorbed" | "fiscalOrigin"> & {
   readonly description?: string | null;
 };
 export type NfseSummaryProcess = {
@@ -171,6 +171,7 @@ export function toNfseLineInput(charge: NfseSummaryCharge, isCte: boolean, row: 
   return {
     kind: charge.kind as ChargeKind,
     amountCents: parseCanonicalAmountCents(charge.totalAmount),
+    ...(charge.absorbed ? { absorbed: charge.absorbed } : {}),
     settled: !!charge.settledAt,
     isCte,
     document,
