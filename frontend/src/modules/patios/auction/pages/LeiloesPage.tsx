@@ -149,15 +149,20 @@ function LeiloesListPage() {
     void Promise.allSettled([getAuctionEvent(context, openId), listAuctionLots(context, openId)]).then(([event, lots]) => {
       if (cancelled) return;
       const lotsError = lots.status === "fulfilled" ? null
-        : lots.reason instanceof ApiError && (lots.reason.status === 403 || lots.reason.status === 404) ? "forbidden" : "error";
-      setDetail({
+        : lots.reason instanceof ApiError && (lots.reason.status === 401 || lots.reason.status === 403 || lots.reason.status === 404) ? "forbidden" : "error";
+      setDetail((current) => {
+        const previous = current?.context === context && current.eventId === openId ? current : null;
+        const keepLots = lots.status === "rejected" && lotsError !== "forbidden" ? previous : null;
+        return {
         ...empty,
         changes: event.status === "fulfilled" ? event.value?.changes ?? [] : [],
         historyFailed: event.status === "rejected",
-        lots: lots.status === "fulfilled" ? lots.value.items : [],
-        lotsTotal: lots.status === "fulfilled" ? lots.value.total : 0,
+        lots: lots.status === "fulfilled" ? lots.value.items : keepLots?.lots ?? [],
+        lotsTotal: lots.status === "fulfilled" ? lots.value.total : keepLots?.lotsTotal ?? 0,
+        lotsPage: keepLots?.lotsPage ?? 1,
         lotsError,
         loading: false,
+        };
       });
     });
     return () => {

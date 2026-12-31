@@ -542,6 +542,43 @@ test("T-LOTE-DESERTO-UI · mostra o lote sem lance no histórico e oculta açõe
   }
 });
 
+test("D7: recibo e seleção recusada permanecem após a releitura real da página", async () => {
+  const { container, unmount } = await mount("/patios/leiloes", 200, [...PERMISSIONS, "screen:patios.auctions", "auction:record_result", "impound:transition"]);
+  const installed = globalThis.fetch;
+  let posted = false;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).includes("/auction-events/evt-draft/lots")) {
+      if (posted) throw new TypeError("Falha sintética ao atualizar a lista");
+      const { items } = eventLots("evt-draft") as { items: Record<string, unknown>[] };
+      return json(200, { items: items.map((item) => ({ ...item, process: { ...(item.process as object), conduct: "INTERNAL" } })), total: items.length });
+    }
+    if (init?.method === "POST" && String(input).endsWith("/auction-events/evt-draft/results")) { posted = true; return json(207, { data: { applied_count: 0, failed_count: 1, rows: [{ row: 1, code: "invalid_transition" }] } }); }
+    return installed(input, init);
+  }) as typeof fetch;
+  try {
+    await press(row(container, "evt-draft"));
+    const click = async (label: string) => {
+      const button = elements(container, (element) => element.localName === "button" && text(element).trim() === label)[0];
+      assert.ok(button, label);
+      await act(async () => button.click());
+    };
+    await click("Registrar resultados em lote");
+    for (const [label, value] of [["Arrematante *", "Arrematante sintético"], ["Valor arrematado", "12500,00"], ["Nota do leilão", "Nota sintética"]]) {
+      const field = elements(container, (element) => element.localName === "label" && text(element).includes(label!))[0]!;
+      const input = elements(field, (element) => element.localName === "input")[0] ?? elements(container, (element) => element.localName === "input" && element.getAttribute("id") === field.getAttribute("for"))[0]!;
+      await act(async () => (propsOf(input).onChange as (event: unknown) => void)({ target: { value }, currentTarget: { value } }));
+    }
+    const form = elements(container, (element) => element.localName === "form")[0]!;
+    await act(async () => (propsOf(form).onSubmit as (event: unknown) => void)({ preventDefault() {} }));
+    const check = elements(container, (element) => element.localName === "input" && propsOf(element).type === "checkbox")[0]!;
+    await act(async () => (propsOf(check).onChange as (event: unknown) => void)({ currentTarget: { checked: true } }));
+    await click("Confirmar resultados da seleção");
+    assert.match(text(container), /Recibo dos resultados: 0 confirmado.*1 recusado/);
+    await click("Corrigir 1 resultado(s) recusado(s)");
+    assert.match(text(container), /Conferi os 1 resultado/);
+  } finally { globalThis.fetch = installed; await unmount(); }
+});
+
 test("[LL7] 403 no resumo vira 'acesso não permitido' (sem derrubar a tela)", async () => {
   const { container, unmount } = await mount("/patios/leiloes", 403);
   try {

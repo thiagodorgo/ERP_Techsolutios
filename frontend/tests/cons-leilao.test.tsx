@@ -58,6 +58,16 @@ test("D4/D9c: recusas dizem o que falta e onde corrigir", () => {
   assert.match(auctionActionErrorMessage("auction_external_sale_disabled", 409), /Retorno do leilão/);
 });
 
+test("D2: data do edital é obrigatória no formulário", async (t) => {
+  const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+  const root = createRoot(container as unknown as Element);
+  t.after(async () => { await act(() => root.unmount()); dom.doc.body.removeChild(container); });
+  await act(() => root.render(h(LeilaoCadastroModal, { open: true, branches: [{ id: "branch", name: "Filial sintética", events: 0 }], busy: false, error: null, onClose() {}, onSubmit() {} })));
+  const edital = elements(dom.doc.body, (node) => node.getAttribute("id") === "leilao-edital")[0]!;
+  assert.equal(propsOf(edital).required, true);
+  assert.doesNotMatch(text(dom.doc.body), /opcional; informação do rito/);
+});
+
 test("D9a: Arrematado só aparece para condução interna confirmada pelo servidor", () => {
   const access = { context: {}, canRecordResult: true, canWithdraw: false, onChanged() {} };
   const render = (conduct: string) => renderToStaticMarkup(h(EventLotActions, { eventId: "event", lot: { id: "lot", conduct } as never, access, onDone() {} }));
