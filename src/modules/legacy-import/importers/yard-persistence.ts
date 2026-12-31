@@ -139,9 +139,10 @@ export function createPrismaLegacyImportRepositoryWithYards(
   client: PrismaClient,
   guardBatchCreation?: GuardLegacyImportBatchCreation,
   guardLoad?: import("../legacy-import-prisma.repository.js").GuardLegacyLoad,
+  proveM04Source?: import("./m04.import.js").M04ProveSource,
 ): PrismaLegacyImportRepository {
   return new PrismaLegacyImportRepository(
-    client, undefined, legacyM05TaxReader, undefined, undefined, persistLegacyYards, undefined, guardBatchCreation, applyLegacyM02Media, guardLoad, previewLegacyYards,
+    client, undefined, legacyM05TaxReader, undefined, undefined, persistLegacyYards, proveM04Source, guardBatchCreation, applyLegacyM02Media, guardLoad, previewLegacyYards,
   );
 }
 

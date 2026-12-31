@@ -254,8 +254,8 @@ export type M04SourceProof = {
   /** Origem da contraparte devedora confirmada para ambas as metades pelo extrator. */
   readonly pairParty?: M04Origin;
   readonly revisionProof?: { readonly id: string; readonly predecessorId?: string; readonly previousCents: string };
-  /** Baixa comprovada. Sem `author`, o sistema antigo não registrou quem baixou. */
-  readonly settlementProof?: { readonly author?: M04Origin; readonly paymentMethod: NonNullable<M04ResolvedMoney["settlement"]>["paymentMethod"] };
+  /** Baixa comprovada. Sem `author`, o sistema antigo não registrou quem baixou; sem `paymentMethod`, a forma antiga não tem tradução certa. */
+  readonly settlementProof?: { readonly author?: M04Origin; readonly paymentMethod?: NonNullable<M04ResolvedMoney["settlement"]>["paymentMethod"] };
 };
 
 export type M04AccountPartyDecision =
@@ -888,6 +888,8 @@ export type M04AccountDestinations = {
   readonly totals: Readonly<Record<"source" | "obligation" | "history" | "review", M04DestinationTotal>>;
   /** Contas para conferir à mão: só a chave do sistema antigo, o valor e o motivo. Nenhum dado de pessoa. */
   readonly review: readonly { readonly sourceKey: string; readonly cents: string | null; readonly motives: readonly string[] }[];
+  /** Chaves das contas que foram ao histórico sem valor legível. Ficam só guardadas: não esperam conferência nem param a carga. */
+  readonly historyWithoutValue: readonly string[];
   readonly balanced: boolean;
 };
 
@@ -918,6 +920,7 @@ export function reconcileM04AccountDestinations(
   const stored = archive && new Map(archive.map((row) => [m04OriginKey(row), row]));
   const seen = new Set<string>();
   const review: { sourceKey: string; cents: string | null; motives: string[] }[] = [];
+  const historyWithoutValue: string[] = [];
   for (const { origin, record, issues, money } of prepared.units.flat()) {
     if (origin.table !== "contas") continue;
     const saved = stored?.get(m04OriginKey(origin));
@@ -927,7 +930,8 @@ export function reconcileM04AccountDestinations(
     const waiting = (saved?.openRetentionReasons ?? saved?.retentionReasons ?? []).filter((reason) => reason !== "credencial_de_gateway");
     const value = (saved ? saved.payload : record.payload)?.ct_valor;
     if (money && money.kind !== "hold" && !planned.length && !waiting.length) {
-      add(money.kind === "ready" ? "obligation" : "history", value);
+      const read = add(money.kind === "ready" ? "obligation" : "history", value);
+      if (money.kind === "history" && read === null) historyWithoutValue.push(origin.sourceKey);
       continue;
     }
     const cents = add("review", value);
@@ -939,10 +943,12 @@ export function reconcileM04AccountDestinations(
     && obligation.count + history.count + listed.count === read.count
     && obligation.cents + history.cents + listed.cents === read.cents
     && obligation.withoutValue + history.withoutValue + listed.withoutValue === read.withoutValue;
+  const byKey = (a: string, b: string) => a.localeCompare(b, "pt-BR", { numeric: true });
   const text = ({ count, cents, withoutValue }: typeof read) => ({ count, cents: cents.toString(), withoutValue });
   return {
     totals: { source: text(read), obligation: text(obligation), history: text(history), review: text(listed) },
-    review: review.sort((a, b) => a.sourceKey.localeCompare(b.sourceKey, "pt-BR", { numeric: true })),
+    review: review.sort((a, b) => byKey(a.sourceKey, b.sourceKey)),
+    historyWithoutValue: historyWithoutValue.sort(byKey),
     balanced,
   };
 }
@@ -1669,8 +1675,8 @@ function prepareM04PairMoney(
     const paidOn = m04FinancialDay(candidate.entry.occurredAt);
     if (!paidOn || a?.author?.table !== "usuarios" || !a.author.sourceKey.trim()
       || b?.author?.table !== a.author.table || b.author.sourceKey !== a.author.sourceKey
-      || b.paymentMethod !== a.paymentMethod || first.row.cc_tipo_docto !== second.row.cc_tipo_docto) return undefined;
-    settlement = { ...a, paidOn, cents: candidate.entry.cents };
+      || !a.paymentMethod || b.paymentMethod !== a.paymentMethod || first.row.cc_tipo_docto !== second.row.cc_tipo_docto) return undefined;
+    settlement = { ...a, paymentMethod: a.paymentMethod, paidOn, cents: candidate.entry.cents };
   } else if (a || b) {
     return undefined;
   }
@@ -1724,5 +1730,7 @@ export function prepareM04Money(
   const author = values.ct_baixado_por?.trim() ? values.ct_baixado_por : undefined;
   if (!proofOfPayment && !author) return { kind: "hold", motive: "forma_pagamento_a_confirmar" };
   if (!proofOfPayment || proofOfPayment.author?.sourceKey !== author) return { kind: "hold", motive: "autor_baixa_ausente" };
-  return { kind: "ready", projection, settlement: { paidOn, cents: paid, ...proofOfPayment } };
+  const { paymentMethod } = proofOfPayment;
+  if (!paymentMethod) return { kind: "hold", motive: "forma_pagamento_a_confirmar" };
+  return { kind: "ready", projection, settlement: { paidOn, cents: paid, ...proofOfPayment, paymentMethod } };
 }

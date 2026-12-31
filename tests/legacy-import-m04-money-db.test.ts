@@ -31,6 +31,8 @@ import { LegacyImportInProgressError } from "../src/modules/legacy-import/legacy
 import { LegacyImportService } from "../src/modules/legacy-import/legacy-import.service.js";
 import { PrismaLegacyReconciliationRepository } from "../src/modules/legacy-import/reconciliation-prisma.repository.js";
 import { LegacyReconciliationService } from "../src/modules/legacy-import/reconciliation.service.js";
+import { createLegacyM04SourceProver } from "../src/modules/legacy-import/importers/m04-source-proof.js";
+import { createPrismaLegacyImportRepositoryWithYards } from "../src/modules/legacy-import/importers/yard-persistence.js";
 import { sumLegacyM04ByTable } from "../src/modules/legacy-import/importers/m04.js";
 import { M04_FINANCIAL_REPORT_CONTRACT, m04ReportDecimalToCents } from "../src/modules/legacy-import/m04-financial-report.contract.js";
 import { PrismaReportRepository } from "../src/modules/reports/report.repository.js";
@@ -1035,7 +1037,7 @@ test("D-DONO-3012: cada conta tem um destino, a paga sem autor entra sem autor e
   const paid = { ct_quitado: "S" };
   const contas = [
     row("open", "R", false), changeRow("sem-autor", { ...paid, ct_baixado_por: null }, true),
-    changeRow("apagada", { ct_apagado: "S", ct_valor: "7,01" }), changeRow("cancelada", { ...paid, ct_canc: "S", ct_banco: null }, true),
+    changeRow("apagada", { ct_apagado: "S", ct_valor: "7,01" }), changeRow("apagada-sem-valor", { ct_apagado: "S", ct_valor: null }), changeRow("cancelada", { ...paid, ct_canc: "S", ct_banco: null }, true),
     changeRow("sem-banco-paga", { ...paid, ct_banco: null }, true),
     changeRow("sem-banco-teste", { ct_banco: null, ct_status_nome: "Pagamento Pendente de teste" }),
     changeRow("sem-banco-aberta", { ct_banco: null, ct_valor: "3,33" }),
@@ -1059,18 +1061,84 @@ test("D-DONO-3012: cada conta tem um destino, a paga sem autor entra sem autor e
   assert.deepEqual(accounts, {
     balanced: true,
     totals: {
-      source: { count: 9, cents: "88618", withoutValue: 0 }, obligation: { count: 2, cents: "25024", withoutValue: 0 },
-      history: { count: 4, cents: "38237", withoutValue: 0 }, review: { count: 3, cents: "25357", withoutValue: 0 },
+      source: { count: 10, cents: "88618", withoutValue: 1 }, obligation: { count: 2, cents: "25024", withoutValue: 0 },
+      history: { count: 5, cents: "38237", withoutValue: 1 }, review: { count: 3, cents: "25357", withoutValue: 0 },
     },
     review: [
       { sourceKey: "overpay", cents: "12512", motives: ["sobrepagamento"] },
       { sourceKey: "pessoa-ausente", cents: "12512", motives: ["par_incompleto"] },
       { sourceKey: "sem-banco-aberta", cents: "333", motives: ["par_incompleto"] },
     ],
+    historyWithoutValue: ["apagada-sem-valor"],
   });
   assert.equal(await admin.legacyImportIssue.count({ where: { ...where, state: "open" } }), 3, "o histórico não deixa pendência");
   const before = await snapshot();
   const second = await load(replayOperator.id, "destinos-de-novo");
   assert.deepEqual(await snapshot(), before, "carregar de novo não duplica nem altera dinheiro");
   assert.deepEqual((await report(second.id)).accounts, accounts);
+});
+
+test("B-LEG-M04-08: com a prova do extrator a carga grava o que se comprova, e o lote fecha depois da lista decidida", async (t) => {
+  const { admin, role, tenantId, where, operator, input, rows, changeRow, actor, snapshot } = await createMoneyFixture(t);
+  const viva = { ct_canc: "N", ct_apagado: "N", ct_quitado: "N", ct_tipdoc: "0" };
+  const paga = { ...viva, ct_quitado: "S" };
+  const contas = [
+    changeRow("aberta", viva), changeRow("paga-pix", { ...paga, ct_tipdoc: "55" }, true),
+    changeRow("paga-sem-autor", { ...paga, ct_tipdoc: "51", ct_baixado_por: null }, true),
+    changeRow("paga-fatura", { ...paga, ct_tipdoc: "58" }, true), changeRow("paga-sem-forma", paga, true),
+    changeRow("banco-zero", { ...viva, ct_banco: "0" }),
+  ];
+  const bancos = [{ sourceKey: "001", row: { bc_id: "001", bc_apagado: "N" } }];
+  const documentTypes = [["51", "Dinheiro"], ["55", "PIX"], ["58", "Fatura"]].map(([dc_id, dc_descricao]) => ({ dc_id, dc_descricao, dc_apagado: "N" }));
+  const prover = createLegacyM04SourceProver({ accounts: bancos.map(({ row }) => row), documentTypes });
+  const service = new LegacyImportService(new LegacyImportBatchRunner(createPrismaLegacyImportRepositoryWithYards(role.client, undefined, undefined, prover)));
+  const load = (sourceSnapshot: string, given = contas, existingBatchId?: string) => service.run(actor(operator.id), {
+    ...input, sourceSnapshot, ...(existingBatchId && { existingBatchId }), m04Projection: {
+      ...input.m04Projection, reconciliation: true, rows: { ...rows, bancos, contas: given, patio_split: [] },
+      manifest: { ...input.m04Projection.manifest, bancos: 1, contas: given.length, patio_split: 0 },
+    },
+  });
+  const batchOf = (source_snapshot: string) => admin.legacyImportBatch.findFirstOrThrow({ where: { ...where, source_snapshot } });
+  const accountsOf = async (batchId: string) => {
+    const saved = await new PrismaLegacyReconciliationRepository(role.client).list(tenantId, batchId);
+    const money = saved.find(({ dimension }) => dimension === "money")?.result as { data: { accounts: {
+      balanced: boolean; totals: Record<string, { count: number }>; review: { sourceKey: string; motives: string[] }[];
+    } } };
+    const { balanced, totals, review } = money.data.accounts;
+    return { balanced, obrigacao: totals.obligation!.count, lista: review.map(({ sourceKey, motives }) => [sourceKey, ...motives]) };
+  };
+  const decideList = async () => {
+    const issues = new PrismaLegacyImportIssueRepository(role.client);
+    for (const { id } of await admin.legacyImportIssue.findMany({ where: { ...where, state: "open" } })) {
+      await issues.resolveIssue(tenantId, id, {
+        actorUserId: operator.id, state: "resolved", resolutionNote: "Conferida à mão (sintético).", canReconcilePayouts: false,
+      });
+    }
+  };
+
+  await assert.rejects(load("prova-real"), /legacy_import_blocking_issues_open/);
+  const first = await batchOf("prova-real");
+  assert.equal(first.state, "failed");
+  const lista = [
+    ["banco-zero", "conta_bancaria_a_confirmar"], ["paga-fatura", "forma_pagamento_a_confirmar"], ["paga-sem-forma", "forma_pagamento_a_confirmar"],
+  ];
+  assert.deepEqual(await accountsOf(first.id), { balanced: true, obrigacao: 3, lista });
+  const before = await snapshot();
+  const [, titles, entries] = before;
+  assert.deepEqual(titles.map(({ status }) => status).sort(), ["open", "paid", "paid"]);
+  assert.deepEqual(entries.map(({ payment_method, created_by }) => [payment_method, created_by === null]).sort(), [["cash", true], ["pix", false]]);
+
+  await t.test("a lista decidida fecha o mesmo lote, sem criar dinheiro", async () => {
+    await decideList();
+    const closed = await load("prova-real", contas, first.id);
+    assert.deepEqual([closed.id, closed.state], [first.id, "done"]);
+    assert.deepEqual(await snapshot(), before);
+    assert.deepEqual(await accountsOf(first.id), { balanced: true, obrigacao: 3, lista });
+  });
+  await t.test("retrato novo com a mesma conta sem conserto abre a espera de novo; a consertada entra uma vez", async () => {
+    const consertada = contas.map((conta) => conta.sourceKey === "paga-fatura" ? changeRow("paga-fatura", { ...paga, ct_tipdoc: "55" }, true) : conta);
+    await assert.rejects(load("prova-real-2", consertada), /legacy_import_blocking_issues_open/);
+    assert.deepEqual(await accountsOf((await batchOf("prova-real-2")).id), { balanced: true, obrigacao: 4, lista: [lista[0], lista[2]] });
+    assert.equal((await snapshot())[1].length, 4);
+  });
 });

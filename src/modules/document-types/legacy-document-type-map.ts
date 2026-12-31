@@ -59,6 +59,24 @@ export function mapLegacyDocumentTypeShortName(shortName: string): DocumentTypeP
   return DOCUMENT_TYPE_SIGLA_TO_PAYMENT_METHOD[normalized] ?? null;
 }
 
+// Baixa das contas antigas: a tradução certa é a do NOME gravado no cadastro do próprio retrato, nas formas que a
+// decisão 3 do M12 nomeia (dinheiro, PIX, boleto, cartão, transferência e cheque). A sigla sozinha não basta aqui: no
+// cadastro medido em 30/12, BN é "Bonificação". Nome fora da lista volta null e a conta vai para a lista.
+const DOCUMENT_TYPE_NAME_TO_PAYMENT_METHOD: Readonly<Record<string, DocumentTypePaymentMethod>> = {
+  DINHEIRO: "cash",
+  PIX: "pix",
+  BOLETO: "boleto",
+  "CARTAO DE CREDITO": "card",
+  "CARTAO DE DEBITO": "card",
+  TRANSFERENCIA: "transfer",
+  CHEQUE: "check",
+};
+
+export function legacyPaymentMethodByName(name: string): DocumentTypePaymentMethod | null {
+  const normalized = normalizeLegacyShortName(name);
+  return Object.hasOwn(DOCUMENT_TYPE_NAME_TO_PAYMENT_METHOD, normalized) ? DOCUMENT_TYPE_NAME_TO_PAYMENT_METHOD[normalized]! : null;
+}
+
 export function mapLegacyDocumentType(input: LegacyDocumentTypeInput): LegacyDocumentTypeMapping {
   const paymentMethod = mapLegacyDocumentTypeShortName(input.shortName);
   if (paymentMethod === null) {
