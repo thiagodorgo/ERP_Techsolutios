@@ -212,6 +212,22 @@ export class AuctionService {
     return event;
   }
 
+  // Atos por lote (retirada, confirmação de pagamento): quem só tem pátio alcança o leilão da filial do pátio dele e o
+  // leilão sem filial. O veículo é conferido à parte, pelo pátio, em cada linha.
+  private async requireLotEventInScope(actor: AuctionActorContext, eventId: string) {
+    if (!this.accessScopes) {
+      throw new AuctionError(503, "AUCTION_SCOPE_UNAVAILABLE", "scope_reader_unavailable", "Access scope is unavailable.");
+    }
+    const event = await this.repository.getEvent(actor.tenantId, eventId);
+    if (!event) throw auctionEventNotFound();
+    const scope = await resolveEffectiveActorAccessScope(this.accessScopes, actor);
+    if (!scope.organizationWide && !canAccessScopedResource(scope, { branchId: event.branchId })) {
+      if (!this.lotYardBranches) throw auctionEventNotFound();
+      await assertLotEventReach(scope, event.branchId, actor.tenantId, this.lotYardBranches);
+    }
+    return { event, scope };
+  }
+
   // GET /impound-processes/:id/auction — tentativas + strikeCount derivado + editais designados (impound:read).
   // B-LEG-M06-05a (G-01) — o GET passa a aplicar o alcance do ator (pátio/autoridade do processo) ANTES de projetar;
   // fora do alcance = o mesmo 404 de inexistente. Só aqui a retirada (versão vigente + saída) entra na visão.
@@ -720,7 +736,7 @@ export class AuctionService {
 
   // POST .../auction/close (impound:transition). AUCTIONED→AUCTION_CLOSED (consumação: pagamento ≤3d + nota, art. 34).
   // A confirmação de pagamento é uma asserção do operador (payment_confirmed) — o pagamento é manual/externo (PD-SIGN).
-  async closeAuction(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord, viaJwt = false): Promise<AuctionView> {
+  async closeAuction(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord, viaJwt = false, enforceActorYard = false): Promise<AuctionView> {
     const normalizedId = parseRequiredUuid(processId, "processId");
     const process = await this.assertAuctionProcessScope(actor, normalizedId);
     const roundNumber = parseRoundNumber(body.round_number ?? body.roundNumber);
@@ -760,6 +776,7 @@ export class AuctionService {
       actorId: actor.userId,
       occurredAt: closeOccurredAt,
       samePerson,
+      enforceActorYard,
     });
     return this.toView(snapshot);
   }
@@ -1021,7 +1038,7 @@ export class AuctionService {
   async confirmPayments(actor: AuctionActorContext, eventId: string, body: RawRecord) {
     assertPickupPermissions(actor, ["impound:read", "auction:record_result", "impound:transition"]);
     const id = parseRequiredUuid(eventId, "eventId").toLowerCase();
-    const event = await this.requireEventInScope(actor, id);
+    const { event } = await this.requireLotEventInScope(actor, id);
     if (event.status === "CANCELLED") throw new AuctionError(409, "AUCTION_CONFLICT", "event_cancelled", "O leilão foi cancelado.");
     if (body.payment_confirmed !== true || Object.keys(body).some(key => !["process_ids", "payment_confirmed"].includes(key)) || !Array.isArray(body.process_ids) || body.process_ids.length === 0 || body.process_ids.length > 100) {
       throw new AuctionError(422, "AUCTION_INVALID", "payment_batch_invalid", "Confirme o recebimento e selecione de 1 a 100 veículos.");
@@ -1043,10 +1060,13 @@ export class AuctionService {
         if (["AUCTION_CLOSED", "TRANSFERRED_OUT"].includes(state.status)) {
           rows.push({ processId, status: "REPLAYED" }); continue;
         }
-        await this.closeAuction(actor, processId, { round_number: sale.roundNumber, payment_confirmed: true });
+        await this.closeAuction(actor, processId, { round_number: sale.roundNumber, payment_confirmed: true }, false, true);
         rows.push({ processId, status: "APPLIED" });
       } catch (error) {
-        if (error instanceof AuctionError || error instanceof ImpoundError || error instanceof ChargeError) rows.push({ processId, status: "WAITING", reason: error.reason });
+        if (error instanceof AuctionError || error instanceof ImpoundError || error instanceof ChargeError) {
+          // Veículo de outro pátio responde como o que não está no leilão: o motivo não diz que ele existe.
+          rows.push({ processId, status: "WAITING", reason: error.reason === "process_not_found" ? "LOT_NOT_IN_EVENT" : error.reason });
+        }
         else { interrupted = true; rows.push({ processId, status: "WAITING", reason: "payment_confirmation_interrupted" }); }
       }
     }
@@ -1549,16 +1569,7 @@ export class AuctionService {
   async withdrawLot(actor: AuctionActorContext, eventId: string, lotId: string, body: RawRecord): Promise<unknown> {
     const normalizedEventId = parseRequiredUuid(eventId, "eventId");
     const normalizedLotId = parseRequiredUuid(lotId, "lotId");
-    if (!this.accessScopes) {
-      throw new AuctionError(503, "AUCTION_SCOPE_UNAVAILABLE", "scope_reader_unavailable", "Access scope is unavailable.");
-    }
-    const event = await this.repository.getEvent(actor.tenantId, normalizedEventId);
-    if (!event) throw auctionEventNotFound();
-    const scope = await resolveEffectiveActorAccessScope(this.accessScopes, actor);
-    if (!scope.organizationWide && !canAccessScopedResource(scope, { branchId: event.branchId })) {
-      if (!this.lotYardBranches) throw auctionEventNotFound();
-      await assertLotEventReach(scope, event.branchId, actor.tenantId, this.lotYardBranches);
-    }
+    const { scope } = await this.requireLotEventInScope(actor, normalizedEventId);
     const reason = typeof body.reason === "string" ? body.reason.trim() : "";
     if (!reason) {
       throw new AuctionError(422, "AUCTION_INVALID", "withdraw_reason_missing", "O motivo da retirada é obrigatório.");
@@ -2667,7 +2678,7 @@ const memoryEventScopes: UserAccessScopeReader = {
   listByUserForTenant: memoryAuctionScopes.listByUserForTenant,
 };
 
-const memoryEventYardBranches: YardBranchReader = {
+export const memoryEventYardBranches: YardBranchReader = {
   async listYardBranches(yardIds, tenantId) {
     const repository = getMemoryYardRepositoryForTests();
     const yards = await Promise.all(yardIds.map((id) => repository.findYardById(tenantId, id)));

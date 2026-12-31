@@ -1016,6 +1016,11 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     if (!locked) {
       throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+    if (input.enforceActorYard) {
+      if (!input.actorId) throw auctionLotProcessNotFound();
+      const scope = await auctionTransactionScope(this.client as Prisma.TransactionClient, input.tenantId, input.actorId);
+      if (!canAccessRequiredYard(scope, locked.yard_id)) throw auctionLotProcessNotFound();
+    }
     if (locked.status !== input.expectedFrom) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }

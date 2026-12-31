@@ -21,7 +21,13 @@ function storeOf(unit: SettlementUnitContext): AuctionAccountingStore {
 }
 async function requireAccountingScope(unit: SettlementUnitContext, actor: ChargeActorContext, process: import("../charging/charge.types.js").SettlementProcessRef) {
   if (!unit.assertAuctionAccountingScope) refuse(503, "accounting_unavailable", "O recorte da prestacao esta indisponivel.");
-  return unit.assertAuctionAccountingScope(actor, process);
+  try {
+    return await unit.assertAuctionAccountingScope(actor, process);
+  } catch (error) {
+    // Fora do alcance responde igual ao que não existe: outro código ou outra mensagem diria que o processo existe.
+    if ((error as { reason?: string }).reason === "process_not_found") refuse(404, "process_not_found", "Processo não encontrado.");
+    throw error;
+  }
 }
 export function publicAccountingReceipt(receipt: AuctionAccountingReceipt) {
   const { tenantId: _tenant, fingerprint: _fingerprint, clientActionId: _action, allocations: _allocations, ...result } = receipt;

@@ -1203,49 +1203,49 @@ export const YARD_AREAS: readonly YardArea[] = [
     "PATCH /auction-events/:eventId",
     "POST /auction-events/:eventId/cancel",
   ]),
-  // Rotas do pós-venda do leilão. O serviço já recorta pelo alcance, mas falta o teste com sessão restrita e recurso de
-  // outro pátio que a classe SEPARA exige; até lá, só a empresa inteira entra.
+  // Rotas do pós-venda do leilão. Recortam pelo pátio de quem pede, na leitura e na escrita: o que é de outro pátio
+  // recebe a resposta do que não existe. Evento e arquivo com veículos de vários pátios mostram só a parte de quem pede.
   ...area({
-    area: "leilao-por-processo", class: "FECHADA", owner: "B-SEG-RECORTE-PATIO F04a",
-    reach: ["charging:read", "charging:settle", "impound:read"], evidence: null,
+    area: "pos-venda-por-alcance", class: "SEPARA", owner: null,
+    reach: ["charging:read", "charging:settle", "impound:read"], evidence: "tests/ag-leilao-pos-venda-patio-db.test.ts",
   }, [
     "GET /impound-processes/:processId/auction/accounting",
   ]),
   ...area({
-    area: "leilao-por-processo", class: "FECHADA", owner: "B-SEG-RECORTE-PATIO F04a",
-    reach: ["charging:read", "charging:settle", "impound:read", "impound:transition"], evidence: null,
+    area: "pos-venda-por-alcance", class: "SEPARA", owner: null,
+    reach: ["charging:read", "charging:settle", "impound:read", "impound:transition"], evidence: "tests/ag-leilao-pos-venda-patio-db.test.ts",
   }, [
     "POST /impound-processes/:processId/auction/accounting",
   ]),
   ...area({
-    area: "leilao-por-processo", class: "FECHADA", owner: "B-SEG-RECORTE-PATIO F04a",
-    reach: ["auction:record_result", "impound:transition"], evidence: null,
+    area: "pos-venda-por-alcance", class: "SEPARA", owner: null,
+    reach: ["auction:record_result", "impound:transition"], evidence: "tests/ag-leilao-pos-venda-patio-db.test.ts",
   }, [
     "POST /impound-processes/:processId/auction/winner",
   ]),
   ...area({
-    area: "leilao-por-processo", class: "FECHADA", owner: "B-SEG-RECORTE-PATIO F04a",
-    reach: ["impound:notify", "impound:read"], evidence: null,
+    area: "pos-venda-por-alcance", class: "SEPARA", owner: null,
+    reach: ["impound:notify", "impound:read"], evidence: "tests/ag-leilao-pos-venda-patio-db.test.ts",
   }, [
     "POST /auction-receipt-imports",
     "GET /auction-receipt-imports",
     "GET /auction-receipt-imports/:importId",
   ]),
   ...area({
-    area: "evento-de-leilao", class: "FECHADA", owner: "B-SEG-RECORTE-PATIO F05",
-    reach: ["auction:record_result", "impound:read", "impound:transition"], evidence: null,
+    area: "pos-venda-por-alcance", class: "SEPARA", owner: null,
+    reach: ["auction:record_result", "impound:read", "impound:transition"], evidence: "tests/ag-leilao-pos-venda-patio-db.test.ts",
   }, [
     "POST /auction-events/:eventId/payments/confirm",
   ]),
   ...area({
-    area: "evento-de-leilao", class: "FECHADA", owner: "B-SEG-RECORTE-PATIO F05",
-    reach: ["impound:read"], evidence: null,
+    area: "pos-venda-por-alcance", class: "SEPARA", owner: null,
+    reach: ["impound:read"], evidence: "tests/ag-leilao-pos-venda-patio-db.test.ts",
   }, [
     "GET /auction-events/:eventId/lot-notices",
   ]),
   ...area({
-    area: "evento-de-leilao", class: "FECHADA", owner: "B-SEG-RECORTE-PATIO F05",
-    reach: ["auction:send_lot", "impound:read"], evidence: null,
+    area: "pos-venda-por-alcance", class: "SEPARA", owner: null,
+    reach: ["auction:send_lot", "impound:read"], evidence: "tests/ag-leilao-pos-venda-patio-db.test.ts",
   }, [
     "POST /auction-events/:eventId/lot-notices/:noticeId/retry",
   ]),
