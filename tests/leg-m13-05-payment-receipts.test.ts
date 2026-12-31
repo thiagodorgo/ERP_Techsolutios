@@ -320,3 +320,50 @@ test("T-BAL-04 limite de consulta recusa conjunto incompleto em vez de publicar 
   const client = { $transaction: async (work: (tx: unknown) => unknown) => work(tx) };
   await assert.rejects(new PrismaPaymentReceiptSource(client as never).read({ ...PERIOD, tenantId }), { statusCode: 422, reason: "payment_receipts_too_large" });
 });
+
+test("T-EST-01 estorno de balcão reduz recebido e total em centavos, inclusive nos dois arquivos", async () => {
+  const { buildPaymentReceiptsExport } = await import("../src/modules/reports/payment-receipts.export.js");
+  const receipt = fact({ id: "receipt", paymentId: "receipt", origin: "counter", partKind: "COUNTER", amount: "42.17", creditedAmount: "42.17", refundedAmount: "0.00", grossAmount: "42.17" });
+  const reversal = fact({ ...receipt, id: "reversal", paymentId: "reversal", partKind: "COUNTER_REVERSAL", amount: "-42.17", creditedAmount: "-42.17", grossAmount: "-42.17", paidOn: "2026-07-01", confirmedOn: "2026-07-01" });
+  for (const [facts, expected] of [[[receipt], "42.17"], [[reversal], "-42.17"], [[receipt, reversal], "0.00"]] as [PaymentReceiptFact[], string][]) {
+    const report = build(facts);
+    assert.equal(report.totals.amount, expected);
+    assert.equal(report.totals.received, expected);
+    assert.equal(report.totals.gross, expected);
+    assert.equal(report.totals.toPay, "0.00");
+    for (const format of ["csv", "xlsx"] as const) {
+      const file = buildPaymentReceiptsExport(format, report, PERIOD);
+      const rows = format === "csv" ? file.body.toString("utf8").replace(/^\uFEFF/, "").split("\r\n").map((line) => line.split(";")) : readXlsx(file.body).rows.map((row) => row.cells.map((cell) => cell.text));
+      const value = rows[0]!.indexOf("Valor");
+      assert.equal(rows.find((row) => row[0] === "TOTAL")?.[value], expected);
+      assert.equal(rows.find((row) => row[0] === "Recebido")?.[value], expected);
+      if (facts.includes(reversal)) assert.ok(rows.some((row) => row.includes("Estorno de balcão")));
+    }
+  }
+});
+
+test("T-EST-02 limite conta estorno como linha e vale na lista, CSV e XLSX", async () => {
+  const { PrismaPaymentReceiptSource } = await import("../src/modules/reports/payment-receipts.repository.js");
+  const receipt = fact({ origin: "counter", partKind: "COUNTER", creditedAmount: "42.17", amount: "42.17" });
+  const reversal = fact({ origin: "counter", partKind: "COUNTER_REVERSAL", creditedAmount: "-42.17", amount: "-42.17" });
+  const rows = [...Array.from({ length: 10_000 }, () => receipt), reversal];
+  const tx = { $executeRaw: async () => 1, $queryRaw: async (sql: { text: string }) => sql.text.includes('FROM "impound_manual_settlements"') ? rows : [] };
+  const client = { $transaction: async (work: (tx: unknown) => unknown) => work(tx) };
+  const service = new PaymentReceiptReportService(new PrismaPaymentReceiptSource(client as never), { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] });
+  const actor: ReportActor = { tenantId, userId, roles: ["manager"], permissions: ["reports:read", "reports:money:read", "reports:export"], explicitPermissions: false };
+  await assert.rejects(service.list(actor, PERIOD, PAGE), { reason: "payment_receipts_too_large" });
+  for (const format of ["csv", "xlsx"] as const) await assert.rejects(service.requestExport(actor, PERIOD, format), { reason: "payment_receipts_too_large" });
+});
+
+test("T-EST-03 adaptador da tela conserva centavos negativos e identifica Estorno de balcão", async () => {
+  const { adaptReceiptReport } = await import("../frontend/src/modules/payment-receipts/payment-receipts.adapter.js");
+  const { PART_LABEL, recipientLabel } = await import("../frontend/src/modules/payment-receipts/payment-receipts.labels.js");
+  const report = build([fact({ origin: "counter", partKind: "COUNTER_REVERSAL", amount: "-42.17", creditedAmount: "-42.17", grossAmount: "-42.17", recipientName: null, recipientId: null })]);
+  const screen = adaptReceiptReport({ data: { ...report, total: 1, limit: 50, offset: 0 } });
+  assert.equal(screen.totals.amount, "-42.17");
+  assert.equal(screen.totals.received, "-42.17");
+  assert.equal(screen.items[0]!.amount, "-42.17");
+  assert.equal(screen.items[0]!.receivedAmount, "-42.17");
+  assert.equal(PART_LABEL[screen.items[0]!.part], "Estorno de balcão");
+  assert.equal(recipientLabel(screen.items[0]!), "Estorno de balcão");
+});

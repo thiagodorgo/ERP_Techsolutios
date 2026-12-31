@@ -419,7 +419,7 @@ test("T-BAL-DB-01 balcão e on-line com espelho de caixa: uma contribuição por
   }
 });
 
-test("T-BAL-DB-02 título cancelado, ingresso excluído e contra-lançamento não somam; data é a do pagamento", async () => {
+test("T-BAL-DB-02 cancelamento avulso e exclusão não somam; estorno canônico compensa sem duplicar o caixa", async () => {
   const org = await seedOrganization(), yard = await org.yard("Pátio do balcão");
   const cancelled = await seedCounterReceipt(org, yard.id, "11.00", "CAN1A11");
   await admin.financialTitle.update({ where: { id: cancelled.title.id }, data: { status: "cancelled", paid_amount: 0 } });
@@ -430,7 +430,7 @@ test("T-BAL-DB-02 título cancelado, ingresso excluído e contra-lançamento nã
     tenant_id: org.tenantId, yard_id: yard.id, title_id: reversed.title.id, account_id: reversed.entry.account_id, direction: "out", amount: "13.00", payment_method: "pix",
     occurred_at: new Date(paidAt), competencia: "2026-06", reversal_of: reversed.entry.id,
   } });
-  await admin.impoundSettlementReversal.create({ data: {
+  const reversal = await admin.impoundSettlementReversal.create({ data: {
     tenant_id: org.tenantId, process_id: reversed.process.processId, settlement_id: reversed.receipt.id, title_id: reversed.title.id,
     original_entry_id: reversed.entry.id, counter_entry_id: contra.id, actor_user_id: org.actorId, client_action_id: randomUUID(), request_fingerprint: "b".repeat(64),
     reason: "Estorno sintético", reopened_charge_count: 0, occurred_at: new Date(paidAt),
@@ -438,11 +438,69 @@ test("T-BAL-DB-02 título cancelado, ingresso excluído e contra-lançamento nã
   const boundary = await seedCounterReceipt(org, yard.id, "0.31", "DAT1A11", "2026-07-01T01:00:00Z");
   await seedCounterReceipt(org, yard.id, "99.00", "DAT2A22", "2026-07-01T04:00:00Z");
   const report = await read(org);
-  assert.deepEqual(report.items.map((item) => [item.id, item.paidOn]), [[boundary.receipt.id, "2026-06-30"]]);
+  assert.deepEqual(report.items.map((item) => [item.id, item.paidOn]).sort(), [
+    [boundary.receipt.id, "2026-06-30"], [reversed.receipt.id, "2026-06-11"], [reversal.id, "2026-06-11"],
+  ].sort());
   assert.equal(report.totals.amount, "0.31");
   assert.equal(report.totals.received, "0.31");
   assert.equal((await read(org, { method: "cash" })).total, 0);
   assert.equal((await read(org, { search: "DAT1" })).total, 1);
   assert.equal((await read(org, { branchId: randomUUID() })).total, 0);
   assert.equal((await read(org, { recipientId: org.organizationId })).total, 0, "balcão não inventa destinatário do livro de repasse");
+});
+
+test("T-EST-DB-01 junho permanece cheio e julho recebe um único estorno no fuso do pátio, com filtros e arquivos", async () => {
+  const org = await seedOrganization(), north = await org.yard("Norte"), south = await org.yard("Sul");
+  const other = await seedOrganization(), external = await other.yard("Externo");
+  async function reversedReceipt(owner: Organization, yardId: string, amount: string, plate: string, occurredAt: string) {
+    const seeded = await seedCounterReceipt(owner, yardId, amount, plate);
+    const contra = await admin.financialEntry.create({ data: {
+      tenant_id: owner.tenantId, yard_id: yardId, title_id: seeded.title.id, account_id: seeded.entry.account_id,
+      direction: "out", amount, payment_method: "pix", occurred_at: new Date(occurredAt), competencia: occurredAt.slice(0, 7), reversal_of: seeded.entry.id,
+    } });
+    const reversal = await admin.impoundSettlementReversal.create({ data: {
+      tenant_id: owner.tenantId, process_id: seeded.process.processId, settlement_id: seeded.receipt.id, title_id: seeded.title.id,
+      original_entry_id: seeded.entry.id, counter_entry_id: contra.id, actor_user_id: owner.actorId, client_action_id: randomUUID(),
+      request_fingerprint: "d".repeat(64), reason: "Estorno sintético", reopened_charge_count: 0, occurred_at: new Date(occurredAt),
+    } });
+    await admin.financialTitle.update({ where: { id: seeded.title.id }, data: { status: "cancelled", paid_amount: 0 } });
+    return { ...seeded, reversal };
+  }
+  const main = await reversedReceipt(org, north.id, "42.17", "EST1A11", "2026-07-01T03:30:00Z");
+  await reversedReceipt(org, south.id, "99.00", "EST2A22", "2026-07-01T03:30:00Z");
+  await reversedReceipt(other, external.id, "888.00", "EST3A33", "2026-07-01T03:30:00Z");
+  const boundary = await reversedReceipt(org, north.id, "0.31", "EST4A44", "2026-07-01T02:30:00Z");
+  const june = await read(org, { search: "EST1" }, [north.id]);
+  assert.deepEqual(june.items.map((item) => [item.id, item.amount, item.paidOn]), [[main.receipt.id, "42.17", "2026-06-11"]]);
+  assert.equal(june.totals.received, "42.17");
+  const julyFilters = { from: "2026-07-01", to: "2026-07-31", method: "pix" as const };
+  const july = await read(org, julyFilters, [north.id]);
+  assert.deepEqual(july.items.map((item) => [item.id, item.partKind, item.amount, item.paidOn]), [[main.reversal.id, "COUNTER_REVERSAL", "-42.17", "2026-07-01"]]);
+  assert.equal(july.totals.received, "-42.17");
+  assert.equal(july.totals.gross, "-42.17");
+  const together = await read(org, { from: JUNE.from, to: julyFilters.to }, [north.id]);
+  assert.equal(together.total, 4);
+  assert.equal(together.totals.amount, "0.00");
+  assert.equal(together.totals.received, "0.00");
+  const localJune = await read(org, { search: "EST4" }, [north.id]);
+  assert.equal(localJune.total, 2);
+  assert.equal(localJune.totals.received, "0.00");
+  assert.equal(localJune.items.find((item) => item.id === boundary.reversal.id)?.paidOn, "2026-06-30");
+  assert.equal((await read(org, { ...julyFilters, method: "cash" }, [north.id])).total, 0);
+  assert.equal((await read(org, { ...julyFilters, yardId: south.id }, [north.id])).total, 0);
+  assert.equal((await read(org, { ...julyFilters, branchId: south.branchId }, [north.id])).total, 0);
+  assert.equal((await read(org, { ...julyFilters, recipientId: org.organizationId }, [north.id])).total, 0);
+  assert.equal((await read(org, { ...julyFilters, search: "EST2" }, [north.id])).total, 0);
+  assert.equal((await read(other, { ...julyFilters, search: "EST1" })).total, 0);
+  for (const format of ["csv", "xlsx"] as const) {
+    const file = await serviceOf([north.id]).requestExport(actorOf(org), julyFilters, format);
+    assert.equal(file.status, 200);
+    assert.equal(file.file!.rowCount, 1);
+    const { readXlsx } = await import("../src/modules/auction/auction-result-xlsx.js");
+    const rows = format === "csv" ? file.file!.body.toString("utf8").replace(/^\uFEFF/, "").split("\r\n").map((line) => line.split(";")) : readXlsx(file.file!.body).rows.map((row) => row.cells.map((cell) => cell.text));
+    const value = rows[0]!.indexOf("Valor");
+    assert.equal(rows.find((row) => row[0] === "TOTAL")?.[value], july.totals.amount);
+    assert.equal(rows.find((row) => row[0] === "Recebido")?.[value], july.totals.received);
+    assert.ok(rows.some((row) => row.includes("Estorno de balcão")));
+  }
 });

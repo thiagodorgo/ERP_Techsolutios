@@ -12,7 +12,7 @@ export type PaymentReceiptMethod = (typeof PAYMENT_RECEIPT_METHODS)[number];
 export const PAYMENT_RECEIPT_STATUSES = ["TO_PAY", "SENT", "RECEIVED", "RETAINED", "RELEASED", "REFUNDED", "PLATFORM_MARGIN"] as const;
 export type PaymentReceiptStatus = (typeof PAYMENT_RECEIPT_STATUSES)[number];
 
-export type PaymentReceiptPartKind = "RULE" | "RESIDUAL" | "PLATFORM_MARGIN" | "HOLD" | "COUNTER";
+export type PaymentReceiptPartKind = "RULE" | "RESIDUAL" | "PLATFORM_MARGIN" | "HOLD" | "COUNTER" | "COUNTER_REVERSAL";
 export type PaymentReceiptHoldReason = "NO_RULE" | "PENDING_ACCOUNT" | "YARD_INACTIVE";
 
 /** Datas civis no fuso do pátio: emissão da cobrança on-line ou data do recebimento de balcão, inclusivas. */

@@ -8,6 +8,8 @@ import { ReportError } from "./report.types.js";
 
 /** Só o crédito confirmado deste destinatário vira "recebido"; valor retido é devido, nunca recebido. */
 function statusOf(fact: PaymentReceiptFact): PaymentReceiptStatus {
+  // Evento assinado: o dinheiro sai no dia do estorno, sem reclassificar a entrada anterior.
+  if (fact.partKind === "COUNTER_REVERSAL") return "RECEIVED";
   if (parseCents(fact.refundedAmount) >= parseCents(fact.amount)) return "REFUNDED";
   if (fact.partKind === "PLATFORM_MARGIN") return "PLATFORM_MARGIN";
   if (fact.partKind === "HOLD") {

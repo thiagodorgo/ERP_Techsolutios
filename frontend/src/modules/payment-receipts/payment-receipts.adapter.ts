@@ -2,7 +2,7 @@ import { RECEIPT_STATUSES, type ReceiptGroup, type ReceiptHoldReason, type Recei
 
 type Raw = Record<string, unknown>;
 
-const PARTS: readonly ReceiptPart[] = ["RULE", "RESIDUAL", "PLATFORM_MARGIN", "HOLD", "COUNTER"];
+const PARTS: readonly ReceiptPart[] = ["RULE", "RESIDUAL", "PLATFORM_MARGIN", "HOLD", "COUNTER", "COUNTER_REVERSAL"];
 const HOLDS: readonly ReceiptHoldReason[] = ["NO_RULE", "PENDING_ACCOUNT", "YARD_INACTIVE"];
 
 /** Resposta fora do contrato é erro, inclusive uma linha só: a tela nunca mostra lista que não fecha com o total. */

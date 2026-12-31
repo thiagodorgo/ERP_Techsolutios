@@ -3,7 +3,7 @@ export const RECEIPT_STATUSES = ["TO_PAY", "SENT", "RECEIVED", "RETAINED", "RELE
 export type ReceiptStatus = (typeof RECEIPT_STATUSES)[number];
 export const RECEIPT_METHODS = ["pix", "credit_card", "debit_card", "boleto", "cash", "card", "transfer", "check", "unknown"] as const;
 export type ReceiptMethod = (typeof RECEIPT_METHODS)[number];
-export type ReceiptPart = "RULE" | "RESIDUAL" | "PLATFORM_MARGIN" | "HOLD" | "COUNTER";
+export type ReceiptPart = "RULE" | "RESIDUAL" | "PLATFORM_MARGIN" | "HOLD" | "COUNTER" | "COUNTER_REVERSAL";
 export type ReceiptHoldReason = "NO_RULE" | "PENDING_ACCOUNT" | "YARD_INACTIVE";
 
 export type ReceiptFilters = {

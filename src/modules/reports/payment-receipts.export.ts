@@ -12,6 +12,7 @@ const STATUS_LABELS: Readonly<Record<PaymentReceiptStatus, string>> = {
   PLATFORM_MARGIN: "Margem da plataforma",
 };
 const PART_LABELS: Readonly<Record<PaymentReceiptItem["partKind"], string>> = {
+  COUNTER_REVERSAL: "Estorno de balcão",
   RULE: "Parte do pátio", RESIDUAL: "Parte da organização", PLATFORM_MARGIN: "Margem da plataforma", HOLD: "Valor retido", COUNTER: "Recebimento de balcão",
 };
 const HOLD_LABELS = { NO_RULE: "Sem regra de repasse", PENDING_ACCOUNT: "Conta pendente", YARD_INACTIVE: "Pátio inativo" } as const;
@@ -36,6 +37,7 @@ const COLUMNS: readonly (readonly [string, (item: PaymentReceiptItem) => string]
   ["Motivo da retenção", (item) => (item.holdReason ? HOLD_LABELS[item.holdReason] : "")],
   ["Confirmado em", (item) => item.confirmedOn ?? ""],
 ];
+const MONEY_COLUMNS = new Set(["Valor", "Recebido", "Pendente", "Devolvido"]);
 
 function methodLabel(method: string | null): string {
   return method === null ? "Não identificada" : METHOD_LABELS[method] ?? "Não identificada";
@@ -61,8 +63,18 @@ export function buildPaymentReceiptsExport(format: ReportExportFormat, report: P
   ];
   const fileName = `recebimentos-${filters.from}-a-${filters.to}.${format}`;
   if (format === "xlsx") {
-    return { body: buildXlsx(headers, rows), contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName, rowCount: report.items.length };
+    const cells = rows.map((row) => row.map((value, index) =>
+      moneyCell(value, headers[index]!) ? { decimal: value } : value,
+    ));
+    return { body: buildXlsx(headers, cells, { merges: [] }), contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName, rowCount: report.items.length };
   }
-  const csv = [headers, ...rows].map((row) => row.map(csvCell).join(";")).join("\r\n");
+  // Só decimais canônicos nas colunas monetárias são números; texto continua escapado por csvCell.
+  const csv = [headers, ...rows].map((row) => row.map((value, index) =>
+    moneyCell(value, headers[index]!) ? value : csvCell(value),
+  ).join(";")).join("\r\n");
   return { body: Buffer.from(`\ufeff${csv}`, "utf8"), contentType: "text/csv; charset=utf-8", fileName, rowCount: report.items.length };
+}
+
+function moneyCell(value: string, header: string): boolean {
+  return MONEY_COLUMNS.has(header) && /^-?\d+\.\d{2}$/.test(value);
 }
