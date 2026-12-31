@@ -1228,8 +1228,8 @@ test("ficha de complemento: a conta bancária e a pessoa nascem antes do dinheir
   const pessoas = ["81", "82"].map((pe_id) => ({ sourceKey: pe_id, row: {
     pe_id, pe_empresa: "1", pe_razao: `Pessoa sintética ${pe_id}`, pe_ativo: "", pe_apagado: "N", pe_email: `p${pe_id}@example.invalid`,
   } }));
-  const load = (sourceSnapshot: string, sheet?: unknown) => loadLegacyFinance(role.client, actor(operator.id), {
-    ...input, sourceSnapshot, m04Projection: {
+  const load = (sourceSnapshot: string, sheet?: unknown, change: object = {}) => loadLegacyFinance(role.client, actor(operator.id), {
+    ...input, sourceSnapshot, ...change, m04Projection: {
       ...input.m04Projection, rows: { ...rows, bancos, pessoas, contas, patio_split: [] },
       manifest: { ...input.m04Projection.manifest, bancos: 2, pessoas: 2, contas: 3, patio_split: 0 },
     },
@@ -1281,4 +1281,47 @@ test("ficha de complemento: a conta bancária e a pessoa nascem antes do dinheir
   assert.deepEqual((await snapshot()).slice(0, 3), before.slice(0, 3), "a recarga não cria dinheiro");
   assert.deepEqual(await registries(), [accounts, customers, suppliers], "nem cadastro");
   assert.deepEqual(await links(), linked, "nem vínculo");
+});
+
+test("fornecedor sem pátio provado nasce na filial do de-para aprovado; sem de-para espera, e repetir não duplica", async (t) => {
+  const { admin, role, where, operator, input, rows, actor, snapshot } = await createMoneyFixture(t);
+  const centro = await insertFilialSql(admin, input.tenantId);
+  const norte = await insertFilialSql(admin, input.tenantId);
+  const parada = await insertFilialSql(admin, input.tenantId, { status: "inactive" });
+  const outra = await admin.tenant.create({ data: { name: "Outra organização sintética", slug: "m04-f-" + randomUUID() } });
+  const alheia = await insertFilialSql(admin, outra.id);
+  const conta = (ct_id: string, ct_empresa: string) => ({ sourceKey: ct_id, row: {
+    ct_id, ct_empresa, ct_banco: "7", ct_cliente_forn: "82", ct_receber_pagar: "P", ct_valor: "125,12", ct_emissao: "2020-01-01", ct_vencto: "2020-02-01",
+    ct_quitado: "N", ct_canc: "N", ct_apagado: "N", ct_tipdoc: "55",
+  } });
+  const bancos = [{ sourceKey: "7", row: { bc_id: "7", bc_empresa: "1", bc_apagado: "N", bc_descricao: "Caixa sintético" } }];
+  const pessoas = [{ sourceKey: "82", row: { pe_id: "82", pe_empresa: "1", pe_razao: "Fornecedor da filial", pe_ativo: "", pe_apagado: "N",
+    pe_cpfcnpj: "11.222.333/0001-81", pe_email: "p82@example.invalid" } }];
+  const load = (sourceSnapshot: string, change: object = {}) => loadLegacyFinance(role.client, actor(operator.id), {
+    ...input, sourceSnapshot, ...change, m04Projection: {
+      ...input.m04Projection, rows: { ...rows, bancos, pessoas, contas: [conta("1", "1"), conta("2", "2")], patio_split: [] },
+      manifest: { ...input.m04Projection.manifest, bancos: 1, pessoas: 1, contas: 2, patio_split: 0 },
+    },
+  }, { sourceSnapshot, rows: [{ dc_id: "55", dc_descricao: "PIX", dc_apagado: "N" }] }, {
+    partyRoles: { sourceSnapshot, rows: [{ pe_id: "82", pe_cliente: "N", pe_fornecedor: "S" }] }, yards: { sourceSnapshot, rows: [] },
+    sheet: { version: 1, sourceSnapshot, people: [], accounts: [{ legacyKey: "7", fill: { kind: "cash" } }] },
+  });
+  const mapa = (um: string, dois: string) => ({ sourceOrganizationMapVersion: "v1", sourceOrganizationMap: { 1: um, 2: dois } });
+  const state = async () => [await admin.supplier.count({ where: { ...where, name: "Fornecedor da filial" } }), await admin.supplierAccessScope.count({ where }), (await snapshot())[1].length];
+  const vazio = await state();
+  await assert.rejects(load("sem-mapa"), /legacy_import_blocking_issues_open/);
+  for (const [destino, motivo] of [[alheia, /branch_outside_tenant/], [parada, /branch_inactive/]] as const) await assert.rejects(load("filial-ruim", mapa(destino, destino)), motivo);
+  await assert.rejects(load("duas-filiais", mapa(centro, norte)), /branch_map_multiple_targets/, "a organização carrega o sistema antigo numa filial só");
+  assert.deepEqual(await state(), vazio, "sem de-para bom nada nasce");
+
+  // A pendência da carga sem de-para segue aberta até ser decidida na lista: o lote não fecha, mas o que se comprova entra.
+  await assert.rejects(load("com-mapa", mapa(centro, centro)), /legacy_import_blocking_issues_open/);
+  assert.deepEqual(await state(), [vazio[0]! + 1, vazio[1]! + 1, vazio[2]! + 2], "duas empresas da mesma filial dão um vínculo, e as duas contas entram");
+  const links = await admin.supplierAccessScope.findMany({ where });
+  assert.deepEqual(links.map(({ scope_type, branch_id, yard_id, is_active, created_by }) => [scope_type, branch_id, yard_id, is_active, created_by]), [["BRANCH", centro, null, true, operator.id]]);
+  assert.equal(await admin.auditLog.count({ where: { ...where, action: "supplier.access_scopes_reconciled", entity_id: links[0]!.supplier_id } }), 1);
+  await assert.rejects(load("com-mapa-2", mapa(centro, centro)), /legacy_import_blocking_issues_open/);
+  assert.deepEqual(await admin.supplierAccessScope.findMany({ where }), links, "a recarga não cria vínculo");
+  assert.equal((await state())[2], vazio[2]! + 2, "nem dinheiro");
+  await assert.rejects(load("outra-filial", mapa(norte, norte)), /branch_binding_mismatch/, "a primeira carga fixou a filial da organização");
 });

@@ -26,7 +26,8 @@ import { parseServiceCatalogCreation } from "../service-catalog/service-catalog-
 import { ServiceCatalogError } from "../service-catalog/service-catalog.types.js";
 import { archiveLegacyM06, type M06ArchiveInput, type M06ArchiveCounters, type M06ArchiveTarget } from "./importers/m06.import.js";
 import { Prisma, type HistoricalLink, type HistoricalRecord, type LegacyImportBatch, type LegacyRecordMap, type PrismaClient } from "@prisma/client";
-import { linkNewSupplierYards } from "../suppliers/supplier-access-scope.repository.js";
+import { linkNewSupplierScopes } from "../suppliers/supplier-access-scope.repository.js";
+import type { SupplierAccessScopeItem } from "../suppliers/supplier-access-scope.js";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
@@ -446,7 +447,7 @@ async function commitM04AccountParty(
       });
       if (map) return supplier ? "reused" : "conflito_de_cadastro";
       if (supplier || await tx.customer.findFirst({ where: identity, select })) return "conflito_de_cadastro";
-      // Como no cadastro normal, o fornecedor nasce vinculado a pátio, com autor e auditoria do vínculo.
+      // Como no cadastro normal, o fornecedor nasce vinculado a pátio ou filial, com autor e auditoria do vínculo.
       if (!actor) throw new Error("legacy_m04_financial_operator_required");
       const yardIds = new Set<string>();
       for (const yard of decision.yards) {
@@ -454,9 +455,15 @@ async function commitM04AccountParty(
         if (!yardId) return "par_incompleto";
         yardIds.add(yardId);
       }
-      if (!yardIds.size) return "par_incompleto";
+      const scopes: SupplierAccessScopeItem[] = [
+        ...[...yardIds].map((resourceId) => ({ type: "YARD" as const, resourceId })),
+        ...decision.branches.map((resourceId) => ({ type: "BRANCH" as const, resourceId })),
+      ];
+      if (!scopes.length) return "par_incompleto";
+      // A organização carrega o sistema antigo numa filial só: a gravação com filial reclama essa vinculação, como nas outras cargas.
+      for (const branchId of decision.branches) await claimLegacyImportBranchForWrite(tx, tenantId, branchId);
       targetId = (await tx.supplier.create({ data, select })).id;
-      await linkNewSupplierYards(tx, { tenantId, userId: actor }, targetId, [...yardIds]);
+      await linkNewSupplierScopes(tx, { tenantId, userId: actor }, targetId, scopes);
     }
   }
   await tx.legacyRecordMap.create({

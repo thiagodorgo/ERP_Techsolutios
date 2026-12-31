@@ -33,6 +33,8 @@ export type M04SheetSource = {
   /** `pa_id`, `pa_descricao`, `pa_empresa` e `pa_apagado`: o cadastro de pátios também fica fora do recorte da carga. */
   readonly yards: readonly LegacyRow[];
   readonly bills: readonly LegacyRow[];
+  /** De-para aprovado da empresa antiga para a filial (D-M02-7). Ausente enquanto não houver versão aprovada. */
+  readonly branches?: Readonly<Record<string, string>>;
 };
 export type M04SheetRefusal = { readonly table: "bancos" | "pessoas"; readonly legacyKey: string; readonly field: string; readonly reason: "invalid" | "differs_from_snapshot" };
 
@@ -72,10 +74,27 @@ function provenYards(source: M04SheetSource): ReadonlyMap<string, readonly strin
   return new Map([...proven].filter(([person]) => !unproven.has(person)).map(([person, yards]) => [person, [...yards].sort()]));
 }
 
+/** Filiais das empresas antigas que a pessoa tem nas contas. Basta uma conta fora do de-para aprovado para nada ficar resolvido. */
+function resolvedBranches(source: M04SheetSource): ReadonlyMap<string, readonly string[]> {
+  const { branches } = source;
+  if (!branches) return new Map();
+  const resolved = new Map<string, Set<string>>();
+  const unresolved = new Set<string>();
+  for (const bill of source.bills) {
+    const person = text(bill.ct_cliente_forn);
+    const company = text(bill.ct_empresa);
+    const branch = Object.hasOwn(branches, company) ? text(branches[company]).toLowerCase() : "";
+    if (!branch) unresolved.add(person);
+    else resolved.set(person, (resolved.get(person) ?? new Set()).add(branch));
+  }
+  return new Map([...resolved].filter(([person]) => !unresolved.has(person)).map(([person, ids]) => [person, [...ids].sort()]));
+}
+
 /** O que falta em cada cadastro usado. Quem o retrato já completa não aparece; quem está apagado ou inativo não se completa por ficha. */
 export function buildM04RegistrySheet(source: M04SheetSource, used: { readonly accounts: ReadonlySet<string>; readonly people: ReadonlySet<string> }): M04RegistrySheet {
   const roles = new Map(source.partyRoles.map((row) => [text(row.pe_id), row]));
   const yardsOf = provenYards(source);
+  const branchesOf = resolvedBranches(source);
   const byKey = (a: { readonly legacyKey: string }, b: { readonly legacyKey: string }) => a.legacyKey.localeCompare(b.legacyKey, "pt-BR", { numeric: true });
   const accounts = source.accounts
     .filter((row) => used.accounts.has(text(row.bc_id)) && mark(row.bc_apagado) === "N")
@@ -87,7 +106,7 @@ export function buildM04RegistrySheet(source: M04SheetSource, used: { readonly a
       const role = legacyPartyRole(roles.get(text(row.pe_id)));
       const missing = [
         ...(facts.document ? [] : ["document"]), ...(facts.phone || facts.email ? [] : ["contact"]),
-        ...(role ? [] : ["role"]), ...(role === "Customer" || yardsOf.has(text(row.pe_id)) ? [] : ["yards"]),
+        ...(role ? [] : ["role"]), ...(role === "Customer" || yardsOf.has(text(row.pe_id)) || branchesOf.has(text(row.pe_id)) ? [] : ["yards"]),
       ];
       return missing.length ? [{ legacyKey: text(row.pe_id), name: text(row.pe_razao), missing, fill: empty(PERSON_FIELDS) }] : [];
     });
@@ -130,7 +149,7 @@ function accept<T>(parse: (value: string) => T | undefined, value: string | null
  */
 export function readM04RegistrySheet(source: M04SheetSource, sheet?: unknown) {
   const refusals: M04SheetRefusal[] = [];
-  const proofs = new Map<string, Pick<M04SourceProof, "bankAccount" | "partyCompletion" | "financialPartyRole" | "supplierYards">>();
+  const proofs = new Map<string, Pick<M04SourceProof, "bankAccount" | "partyCompletion" | "financialPartyRole" | "supplierYards" | "supplierBranches">>();
   const peopleById = new Map(source.people.map((row) => [text(row.pe_id), row]));
   const given = sheet as Partial<M04RegistrySheet> | undefined;
   if (given !== undefined) {
@@ -158,6 +177,7 @@ export function readM04RegistrySheet(source: M04SheetSource, sheet?: unknown) {
 
   const roles = new Map(source.partyRoles.map((row) => [text(row.pe_id), row]));
   const yardsOf = provenYards(source);
+  const branchesOf = resolvedBranches(source);
   const knownYards = new Set(liveYards(source).map((row) => text(row.pa_id)));
   for (const [legacyKey, row] of peopleById) {
     const fill = people.get(legacyKey) ?? {};
@@ -184,11 +204,14 @@ export function readM04RegistrySheet(source: M04SheetSource, sheet?: unknown) {
     const dropped = chosen.length > 0 && proven.some((yard) => !chosen.includes(yard));
     if (dropped) refuse("yards", "differs_from_snapshot")();
     const supplierYards = dropped ? [] : chosen.length ? chosen : proven;
+    // Pátio provado ou escolhido vale antes da filial da empresa antiga.
+    const supplierBranches = dropped || supplierYards.length ? [] : branchesOf.get(legacyKey) ?? [];
     // Papel divergente ou campo recusado tira a prova do papel, e a pessoa inteira espera: nada entra pela metade.
     const financialPartyRole = invalid || (role && marked && role !== marked) ? undefined : marked ?? role;
     proofs.set(JSON.stringify(["pessoas", legacyKey]), {
       ...(financialPartyRole && { financialPartyRole }),
       ...(financialPartyRole === "Supplier" && supplierYards.length > 0 && { supplierYards }),
+      ...(financialPartyRole === "Supplier" && supplierBranches.length > 0 && { supplierBranches }),
       ...((document || phone || email) && { partyCompletion: { ...(document && { document }), ...(phone && { phone }), ...(email && { email }) } }),
     });
   }
@@ -283,6 +306,7 @@ export function composeLegacyM04Finance(
   const source: M04SheetSource = {
     sourceSnapshot: input.sourceSnapshot, accounts, people: (rows.pessoas ?? []).map(({ row }) => row), partyRoles: partyRoles.rows,
     yards: yards.rows, bills: (rows.contas ?? []).map(({ row }) => row),
+    ...(text(input.sourceOrganizationMapVersion) && input.sourceOrganizationMap && { branches: input.sourceOrganizationMap }),
   };
   const registry = readM04RegistrySheet(source, sheet);
   return {

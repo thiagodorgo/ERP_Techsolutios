@@ -161,6 +161,44 @@ test("fornecedor só nasce com pátio: das contas dele quando o retrato prova, s
   assert.deepEqual(falta(pede([paga("1")], cinco, [papel("81", "S", "S")])), [["role", "yards"]]);
 });
 
+test("sem pátio provado, o fornecedor nasce na filial da empresa antiga: só com o de-para aprovado e todas as contas resolvidas", () => {
+  const cheia = { pe_cpfcnpj: CPF, pe_email: "a@example.invalid" };
+  const [centro, norte] = ["00000000-0000-4000-8000-0000000000c1", "00000000-0000-4000-8000-0000000000c2"];
+  const paga = (id: string, change: Row = {}) => conta(id, { ct_receber_pagar: "P", ...change });
+  const dois = [patio("5"), patio("6")];
+  const pede = (contas: Row[], change: object, patios = dois, papeis = [papel("81", "N", "S")]) => {
+    const request = pedido({ contas, patios, papeis, pessoas: [pessoa("81", cheia)] });
+    return { ...request, input: { ...request.input, ...change } };
+  };
+  const aprovado = (sourceOrganizationMap: Record<string, string>) => ({ sourceOrganizationMapVersion: "v1", sourceOrganizationMap });
+  const falta = (request: Pedido) => measureM04Registry(request).sheet.people.map(({ missing }) => missing);
+  const vinculos = (request: Pedido, fill: Row = {}) => measureM04Registry(request, ficha({}, { 81: fill })).prepared.units.flat()
+    .map(({ accountParty }) => accountParty as { yards?: readonly string[]; branches?: readonly string[] } | undefined)
+    .filter((party) => party && "document" in party).map((party) => [party!.yards, party!.branches]);
+
+  const resolvido = pede([paga("1")], aprovado({ 1: centro }));
+  assert.deepEqual([falta(resolvido), entra(resolvido, CONTA_CHEIA, {}), vinculos(resolvido)], [[], ENTRA, [[[], [centro]]]]);
+  const duas = [paga("1"), paga("2", { ct_empresa: "2", ct_canc: "S" })];
+  assert.deepEqual(vinculos(pede(duas, aprovado({ 1: norte, 2: centro }))), [[[], [centro, norte]]], "um vínculo para cada filial");
+  assert.deepEqual(vinculos(pede(duas, aprovado({ 1: centro, 2: centro }))), [[[], [centro]]], "duas empresas na mesma filial dão um vínculo");
+  for (const [motivo, request] of Object.entries({
+    "sem de-para": pede([paga("1")], {}),
+    "de-para sem versão aprovada": pede([paga("1")], { sourceOrganizationMap: { 1: centro } }),
+    "versão em branco": pede([paga("1")], { ...aprovado({ 1: centro }), sourceOrganizationMapVersion: " " }),
+    "uma conta de empresa fora do de-para": pede(duas, aprovado({ 1: centro })),
+    "uma conta sem empresa": pede([paga("1"), paga("2", { ct_empresa: null, ct_canc: "S" })], aprovado({ 1: centro })),
+    "nome herdado do objeto não é empresa": pede([paga("1", { ct_empresa: "constructor" })], aprovado({ 1: centro })),
+  })) {
+    assert.deepEqual(falta(request), [["yards"]], motivo);
+    assert.deepEqual(entra(request, CONTA_CHEIA, {}), { pessoa_incompleta: "1/10000" }, motivo);
+  }
+  const provado = pede([paga("1")], aprovado({ 1: centro }), [patio("5")]);
+  assert.deepEqual(vinculos(provado), [[["5"], []]], "o pátio provado vale antes da filial");
+  assert.deepEqual(entra(provado, CONTA_CHEIA, { yards: "6" }), { pessoa_incompleta: "1/10000" }, "resposta recusada não cai na filial");
+  assert.deepEqual(vinculos(resolvido, { yards: "6" }), [[["6"], []]], "e o pátio escolhido na ficha também");
+  assert.deepEqual(vinculos(pede([conta("1")], aprovado({ 1: centro }), dois, [papel("81", "S", "N")])), [[[], []]], "cliente não tem vínculo");
+});
+
 test("papel: só a marca clara vale; com as duas ou nenhuma a ficha decide, e o papel tem de servir à conta", () => {
   assert.equal(legacyPartyRole(papel("1", "S", "N")), "Customer");
   assert.equal(legacyPartyRole(papel("1", " n ", "s")), "Supplier");
