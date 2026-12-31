@@ -931,7 +931,7 @@ export class PrismaChargeRepository implements ChargeRepository {
     return { created: true, charge };
   }
 
-  // Só para a unidade de quitação. As leituras, os lançamentos e a cadeia ficam na transação do ato.
+  // As leituras, os lançamentos e a cadeia ficam na transação do ato que fecha as diárias.
   async accrueDailyChargesInTransaction(days: readonly DueDailyChargeInput[]): Promise<number> {
     const first = days[0];
     if (!first) return 0;

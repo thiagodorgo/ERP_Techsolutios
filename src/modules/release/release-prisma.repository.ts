@@ -198,7 +198,7 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     await this.assertNoActiveAuctionLot(input.tenantId, input.processId);
     const chargeBasis = input.prepareChargeBasis
       ? await input.prepareChargeBasis({
-        closeDailies: () => closeDailiesInReleaseTransaction(input, this.client),
+        closeDailies: () => closeDailiesInReleaseTransaction(input, this.client, undefined, true),
         readState: () => createLockedChargeReader(this.client).getReleaseChargeState(input.tenantId, input.processId, input.occurredAt),
       })
       : input.chargeBasis;
@@ -1485,7 +1485,11 @@ export class RlsPrismaReleaseRepository implements ReleaseRepository {
   }
 
   startReleaseAtomic(input: StartReleaseInput): Promise<ReleaseView> {
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaReleaseRepository(tx).startReleaseAtomic(input));
+    return withTenantRls(
+      this.prismaClient, input.tenantId,
+      (tx) => new PrismaReleaseRepository(tx).startReleaseAtomic(input),
+      { maxWait: 5_000, timeout: 60_000 },
+    );
   }
 
   setRecipient(input: SetRecipientInput): Promise<ImpoundRelease> {

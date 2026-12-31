@@ -3175,7 +3175,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     const { closeDailiesInReleaseTransaction, reconcileRemovalToExitInReleaseTransaction } = await import("../charging/charge.accrual.service.js");
     const act = { tenantId: input.tenantId, processId: input.processId, actorId: input.actorId };
     const exitDebtAt = input.recordedAt; // EXIT_DEBT_UNTIL_NOW
-    const closing = await closeDailiesInReleaseTransaction({ ...act, occurredAt: exitDebtAt }, this.client); // EXIT_POSTS_DUE_DAILIES
+    const closing = await closeDailiesInReleaseTransaction({ ...act, occurredAt: exitDebtAt }, this.client, undefined, true); // EXIT_POSTS_DUE_DAILIES
     if (closing.errors > 0) throw exitChargesMissing();
     const mayOwe = leavesOwing(input);
     const tow = await reconcileRemovalToExitInReleaseTransaction({ ...act, releaseId: exitId, occurredAt: exitDebtAt }, this.client, { readOnly: !mayOwe }); // TOW_INCREASE_IS_POSTED
@@ -3663,7 +3663,11 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
   }
 
   performOtherDestinationExit(input: OtherDestinationExitInput): Promise<ImpoundProcessExitResult> {
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).performOtherDestinationExit(input));
+    return withTenantRls(
+      this.prismaClient, input.tenantId,
+      (tx) => new PrismaImpoundRepository(tx).performOtherDestinationExit(input),
+      { maxWait: 5_000, timeout: 60_000 },
+    );
   }
 
   holdProcessAtomic(input: HoldProcessInput): Promise<ImpoundHoldResult> {
