@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
+import { usePermissions } from "../../../../providers/PermissionProvider";
 
 import { Modal } from "../../../../components/ui";
 import type { AuctionEventListItem } from "../auction.types";
@@ -47,6 +49,7 @@ export function MontarLoteModal({ event, vehicleCount, auctioneers, busy, error,
   readonly onSubmit: (auctioneerId: string) => void;
 }) {
   const [chosen, setChosen] = useState("");
+  const { can } = usePermissions();
   const active = (auctioneers ?? []).filter((item) => item.active);
   const available = active.filter((item) => item.email !== null);
   // Só um leiloeiro possível já vem escolhido; a escolha some se ele deixar de estar disponível.
@@ -69,7 +72,7 @@ export function MontarLoteModal({ event, vehicleCount, auctioneers, busy, error,
                 <button type="button" className="pat-btn" onClick={onReload}>Tentar de novo</button>
               </div>
             ) : active.length === 0 ? (
-              <p className="leiloes-form__aviso">Nenhum leiloeiro ativo no seu alcance. Peça a quem cuida dos cadastros.</p>
+              <p className="leiloes-form__aviso">Nenhum leiloeiro ativo no seu alcance. {can("impound:read") ? <Link to="/patios/leiloes?cadastro=leiloeiros">{can("impound:update") ? "Cadastrar leiloeiro" : "Consultar leiloeiros"}</Link> : "Peça a quem cuida dos cadastros."}</p>
             ) : (
               <label className="leiloes-field" htmlFor="envio-leiloeiro">
                 <span className="leiloes-field__label">Leiloeiro</span>

@@ -1,5 +1,6 @@
 import { env } from "../../config/env.js";
 import { assertRecyclingTerm, readRecyclingFactsTx } from "./auction.recycling-term.js";
+import { checkAuctionDateTx, refuseAuctionDate } from "./auction-date-eligibility.js";
 import { currentWinnerTx, writeWinnerVersionTx } from "./auction-winner-version-prisma.js";
 import { assertWinnerMatchesAuthorization, assertWinnerRecorderIsDifferent, type AuctionWinnerVersion, type RecordAuctionWinnerInput, type RecordAuctionWinnerResult } from "./auction-winner-version.js";
 import { custodyDocumentationGap } from "./auction.custody-documentation.js";
@@ -903,12 +904,17 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     input: AuctionSaleWriteInput, _accrue?: AuctionSaleAccrual, checkAccrual = assertSaleDailiesAccrued,
   ): Promise<RecordSaleResult> {
     if (input.winner && !input.actorId) throw new Error("auction_winner_author_required");
+    // Mesma ordem da inclusão e da correção da data: evento antes dos processos.
+    const seenEdict = await this.readEdictForRound(input.tenantId, input.processId, input.roundNumber);
+    const calendarEventId = input.eventId ?? seenEdict?.eventId;
+    if (calendarEventId) await this.client.$queryRaw`SELECT id FROM auction_events WHERE tenant_id = ${input.tenantId}::uuid AND id = ${calendarEventId}::uuid FOR UPDATE`;
     const locked = await this.lockProcess(input.tenantId, input.processId);
     if (!locked) {
       throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
     if (input.eventId) await this.assertActiveEventLotTx(input.tenantId, input.eventId, input.processId);
     const edict = await this.readEdictForRound(input.tenantId, input.processId, input.roundNumber);
+    if ((input.eventId ?? edict?.eventId) !== calendarEventId) throw new AuctionError(409, "AUCTION_CONFLICT", "concurrent_custody_append", "O edital mudou. Recarregue o leilão e tente novamente.");
     const auctioneerSale = allowsAuctioneerSale(edict, input.allowExternalSale, input.eventId);
     const existingRows = await this.readAttemptForRound(input.tenantId, input.processId, input.roundNumber);
     if (existingRows.length > 0) {
@@ -937,6 +943,8 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     await this.lockYardTimezoneTx(input.tenantId, input.processId);
     const calendar = await this.getSaleCalendar(input.tenantId, input.processId, input.eventId ?? edict?.eventId, true);
     const auctionedOn = requireAuctionOn(calendar, input.auctionOn, input.acceptAuctionDate, input.occurredAt);
+    const dateCheck = await checkAuctionDateTx(this.client, input.tenantId, input.processId, auctionedOn);
+    refuseAuctionDate(dateCheck.reasons.length ? [dateCheck] : []);
     const saleStopAt = checkedSaleStop(input, auctionedOn, calendar.timezone);
     await this.thawLegacyFreezeAtomic(input.tenantId, input.processId, "LOTTED");
 
@@ -2343,7 +2351,8 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
           include: { branch: { select: { name: true } }, _count: { select: { lots: { where: lotScope } } } } }),
         tx.auctionEvent.count({ where }),
       ]);
-      return { items: rows.map((row) => ({ event: eventFromDb(row), lotCount: row._count.lots })), total };
+      const outside = await tx.auctionLot.findMany({ where: { tenant_id: tenantId, event_id: { in: rows.map((row) => row.id) }, sent_outside_on: { not: null }, ...auctionLotScopeWhere(tenantId, scope?.processes) }, select: { event_id: true }, distinct: ["event_id"] });
+      return { items: rows.map((row) => ({ event: { ...eventFromDb(row), hasSentOutside: outside.some((lot) => lot.event_id === row.id) }, lotCount: row._count.lots })), total };
     });
   }
 
@@ -2365,6 +2374,7 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
 
   update(tenantId: string, eventId: string, actorId: string, expectedVersion: number, fields: AuctionEventFields, reason: string | null, checkBranchScope = false) {
     return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      await tx.$queryRaw`SELECT id FROM auction_events WHERE tenant_id = ${tenantId}::uuid AND id = ${eventId}::uuid FOR UPDATE`;
       if (checkBranchScope) await assertAuctionEventWriteScope(tx, { tenantId, userId: actorId }, eventId, fields.branchId);
       const current = await tx.auctionEvent.findFirst({ where: { tenant_id: tenantId, id: eventId } });
       if (!current) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
@@ -2373,6 +2383,16 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
       if (fields.branchId && fields.branchId !== current.branch_id) {
         assertBranchFound(await tx.$queryRaw<Array<{ id: string }>>`
           SELECT id FROM branches WHERE tenant_id = ${tenantId}::uuid AND id = ${fields.branchId}::uuid`);
+      }
+      if (fields.auctionOn.getTime() !== current.auction_on.getTime()) {
+        const lots = await tx.auctionLot.findMany({ where: { tenant_id: tenantId, event_id: eventId, status: "PLANNED", withdrawn_at: null, closed_at: null }, orderBy: { process_id: "asc" } });
+        const rejected = [];
+        for (const lot of lots) {
+          await tx.$queryRaw`SELECT id FROM impound_processes WHERE tenant_id = ${tenantId}::uuid AND id = ${lot.process_id}::uuid FOR UPDATE`;
+          const checked = await checkAuctionDateTx(tx, tenantId, lot.process_id, fields.auctionOn.toISOString().slice(0, 10), false);
+          if (checked.reasons.length) rejected.push(checked);
+        }
+        refuseAuctionDate(rejected);
       }
       const result = await tx.auctionEvent.updateMany({ where: { tenant_id: tenantId, id: eventId, version: expectedVersion, status: { not: "CANCELLED" } },
         data: { branch_id: fields.branchId, name: fields.name, auction_on: fields.auctionOn, edict_on: fields.edictOn,
@@ -2461,8 +2481,10 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
         tx.auctionLot.count({ where }),
       ]);
       const snapshots = await buildAuctionLotProcessSnapshots(tx, tenantId, rows.map((row) => row.process_id), lotScope.process);
+      const edicts = await tx.auctionEdict.findMany({ where: { tenant_id: tenantId, event_id: eventId, process_id: { in: rows.map((row) => row.process_id) } }, orderBy: { round_number: "desc" }, select: { process_id: true, conduct: true } });
       const items = rows.flatMap((row) => {
-        const process = snapshots.get(row.process_id) ?? null;
+        const snapshot = snapshots.get(row.process_id);
+        const process = snapshot ? { ...snapshot, conduct: edicts.find((edict) => edict.process_id === row.process_id)?.conduct ?? null } : null;
         if (lotScope.process && !process) return [];
         return [{ lot: lotFromDb(row), process, process_restricted: false }];
       });

@@ -1,5 +1,6 @@
 import { localDateStr } from "../src/modules/charging/charge.accrual.js";
 import assert from "node:assert/strict";
+import { seedEligibleProcess, seedAuctionOwnerAr } from "./helpers/auction-eligible-memory.js";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
@@ -28,53 +29,11 @@ async function seedEligibleRepository() {
   resetImpoundRuntimeForTests();
   resetAuctionRuntimeForTests();
   const tenantId = randomUUID();
-  const enteredAt = new Date();
+  const processId = await seedEligibleProcess(tenantId);
   const impound = getMemoryImpoundRepositoryForTests();
   const auction = getMemoryAuctionRepositoryForTests();
-  const opened = await impound.openFromRemovalAtomic({
-    tenantId,
-    serviceOrderId: randomUUID(),
-    profileId: randomUUID(),
-    originAuthority: "Autoridade solicitante",
-    unidentifiedReason: "Identificação em apuração",
-    completedAt: enteredAt,
-    actorId: undefined,
-  });
-  await impound.applyTransition({
-    tenantId: tenantId,
-    processId: opened.id,
-    expectedFrom: "IN_REMOVAL",
-    to: "RECEPTION",
-    setEnteredAt: true,
-    setFrozenAt: false,
-    event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: enteredAt, actorId: undefined },
-  });
-  for (const [from, to] of [
-    ["RECEPTION", "ACTIVE_CUSTODY"],
-    ["ACTIVE_CUSTODY", "AUCTION_ELIGIBLE"],
-  ] as const) {
-    await impound.applyTransition({
-      tenantId,
-      processId: opened.id,
-      expectedFrom: from,
-      to,
-      setEnteredAt: false,
-      setFrozenAt: false,
-      event: {
-        type: "STATUS_CHANGE",
-        payload: { from, to, reason: null },
-        occurredAt: new Date(),
-        actorId: undefined,
-      },
-    });
-  }
-  return {
-    tenantId,
-    processId: opened.id,
-    impound,
-    auction,
-    base: { tenantId, processId: opened.id, actorId: undefined },
-  };
+  await impound.applyTransition({ tenantId, processId, expectedFrom: "ACTIVE_CUSTODY", to: "AUCTION_ELIGIBLE", setEnteredAt: false, setFrozenAt: false, event: { type: "STATUS_CHANGE", payload: { from: "ACTIVE_CUSTODY", to: "AUCTION_ELIGIBLE", reason: null }, occurredAt: new Date(), actorId: undefined } });
+  return { tenantId, processId, impound, auction, base: { tenantId, processId, actorId: undefined } };
 }
 
 const completeEdict = (roundNumber: number) => ({
@@ -101,26 +60,8 @@ async function appraisalValues(auction: ReturnType<typeof getMemoryAuctionReposi
 }
 
 async function seedResaleRepository() {
-  resetImpoundRuntimeForTests();
-  resetAuctionRuntimeForTests();
-  const tenantId = randomUUID();
-  const enteredAt = new Date();
-  const impound = getMemoryImpoundRepositoryForTests();
-  const auction = getMemoryAuctionRepositoryForTests();
-  const opened = await impound.openFromRemovalAtomic({ tenantId, serviceOrderId: randomUUID(), profileId: randomUUID(), originAuthority: "Autoridade solicitante", unidentifiedReason: "Identificação em apuração", completedAt: enteredAt, actorId: undefined });
-  await impound.applyTransition({
-    tenantId: tenantId,
-    processId: opened.id,
-    expectedFrom: "IN_REMOVAL",
-    to: "RECEPTION",
-    setEnteredAt: true,
-    setFrozenAt: false,
-    event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: enteredAt, actorId: undefined },
-  });
-  for (const [from, to] of [["RECEPTION", "ACTIVE_CUSTODY"], ["ACTIVE_CUSTODY", "AUCTION_ELIGIBLE"]] as const) {
-    await impound.applyTransition({ tenantId, processId: opened.id, expectedFrom: from, to, setEnteredAt: false, setFrozenAt: false, event: { type: "STATUS_CHANGE", payload: { from, to, reason: null }, occurredAt: new Date(), actorId: undefined } });
-  }
-  const base = { tenantId, processId: opened.id, actorId: undefined };
+  const { tenantId, processId, impound, auction, base } = await seedEligibleRepository();
+  const opened = { id: processId };
   await auction.registerEdictAtomic({ ...base, roundNumber: 1, classification: "CONSERVED", edictReference: "EDITAL-1", publishedAt: new Date("2026-01-02T12:00:00.000Z"), businessDays: 15, occurredAt: new Date() });
   await auction.setAppraisalAtomic({ ...base, roundNumber: 1, appraisalAmount: "10000.00", minBidAmount: "5000.00" });
   await auction.prepareAuctionAtomic({ ...base, expectedFrom: "AUCTION_ELIGIBLE", roundNumber: 1, occurredAt: new Date() });

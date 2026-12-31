@@ -404,7 +404,7 @@ test("T-11 evento: DTO de evento, lista, trilha, lote e erro só expõem campos 
       assert.equal(json.includes(hidden), false, hidden);
     const detail = replies[3].body;
     assert.deepEqual(Object.keys(detail).sort(), ["auction_on", "branch_id", "branch_name", "cancelled_at", "cancelled_reason", "changes", "classification",
-      "classification_pending", "created_at", "edict_on", "id", "legacy_classification_label", "name", "published_at", "status", "updated_at", "version"]);
+      "classification_pending", "created_at", "edict_on", "has_sent_outside", "id", "legacy_classification_label", "name", "published_at", "status", "updated_at", "version"]);
     const changes = detail.changes as Array<Record<string, unknown>>;
     assert.deepEqual(changes.map((row) => row.actor_id), [actorId, actorId], "autor só como UUID");
     for (const change of changes) {

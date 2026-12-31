@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { checkAuctionDateTx, refuseAuctionDate } from "./auction-date-eligibility.js";
 
 import { withTenantRls } from "../../database/rls.js";
 import { canAccessRequiredYard, scopeFromPersistedRows } from "../core-saas/access-scope/user-access-scope.js";
@@ -232,12 +233,16 @@ export class PrismaAuctionReturnRepository implements AuctionReturnRepository {
       if (saved) return saved;
       const [seen] = await readItems(tx, tenantId, eventId, itemId);
       if (!seen) throw returnItemNotFound();
+      await tx.$queryRaw`SELECT id FROM auction_events WHERE tenant_id=${tenantId}::uuid AND id=${eventId}::uuid FOR UPDATE`;
       await lockProcess(tx, tenantId, seen.processId);
       // A chamada idêntica que segurava a trava pode ter acabado de gravar: repete a resposta em vez de acusar pendência.
       const repeated = await this.savedLaunch(tx, input);
       if (repeated) return repeated;
       const [item] = await readItems(tx, tenantId, eventId, itemId);
       assertCanLaunch(item, input.scope);
+      const event = await tx.auctionEvent.findFirstOrThrow({ where: { tenant_id: tenantId, id: eventId } });
+      const dateCheck = await checkAuctionDateTx(tx, tenantId, item.processId, event.auction_on.toISOString().slice(0, 10));
+      refuseAuctionDate(dateCheck.reasons.length ? [dateCheck] : []);
       const [row] = await tx.$queryRaw<Array<{ id: string }>>`
         INSERT INTO auction_return_entries
           (tenant_id, event_id, dispatch_item_id, lot_id, process_id, round_number, client_action_id, sale_amount,

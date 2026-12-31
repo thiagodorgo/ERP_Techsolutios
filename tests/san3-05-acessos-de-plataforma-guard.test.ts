@@ -1731,6 +1731,8 @@ const NOVAS_B_FROTA_TRACCAR_KM: ReadonlyMap<string, string> = new Map([
 ]);
 
 const NOVAS_APOS_CONVERSAO: ReadonlyMap<string, string> = new Map([
+  [k("L1", "src/modules/auction/auction-date-eligibility.ts", "-.checkAuctionDateTx", "tx", "RAW-SQL($queryRaw)", "impound_processes", "PARAMETRO(tx)", "×1"), "CONS-LEILAO D8: lê o prazo capturado e a placa no cliente da transação de withTenantRls, após a trava do processo. A consulta filtra tenant_id e id por binds; update e venda recusam antes da gravação. Testes: cons-leilao-date.test.ts e auction-return-db.test.ts (GitHub)."],
+  [k("L1", "src/modules/auction/auction-date-eligibility.ts", "-.checkAuctionDateTx", "tx", "RAW-SQL($queryRaw)", "yards", "PARAMETRO(tx)", "×1"), "CONS-LEILAO D8: lê o fuso do pátio do processo no mesmo tx, com vínculo por tenant_id e yard_id. Não abre cliente nem transação adicional. Testes: cons-leilao-date.test.ts e auction-return-db.test.ts (GitHub)."],
   [k("L2", "src/modules/subscription-billing/outbox/channel.runtime.ts", "new PrismaPatioChargeRepository(prisma)", "PARAMETRO(prisma)", "×1"), "STRIBASE: composição autorizada do job, cujo repositório abre withTenantRls para a organização."],
   [k("L1", "src/modules/impound-payments/patio-charge.prisma.ts", "PrismaPatioChargeRepository.#claim", "tx", "RAW-SQL($executeRaw)", "patio_charge_outbox", "PARAMETRO(tx)", "×1"), "STRIBASE: expiração e despacho do pátio com filtro por organização no contexto da transação."],
   [k("L1", "src/modules/impound-payments/patio-charge.prisma.ts", "PrismaPatioChargeRepository.#claim", "tx", "RAW-SQL($queryRaw)", "patio_charge_outbox", "PARAMETRO(tx)", "×1"), "STRIBASE: expiração e despacho do pátio com filtro por organização no contexto da transação."],

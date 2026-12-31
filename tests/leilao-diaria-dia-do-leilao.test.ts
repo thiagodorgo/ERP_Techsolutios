@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { seedAuctionOwnerAr } from "./helpers/auction-eligible-memory.js";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
 
@@ -72,6 +73,7 @@ async function scenario(enteredAt = entry, setupDay = 100) {
     tenantId, serviceOrderId: randomUUID(), profileId, originAuthority: "Autoridade", unidentifiedReason: "Sem placa", completedAt: enteredAt,
   });
   const ids = { tenantId, processId: process.id };
+  repository.setAuctionProfileForTests(tenantId, profileId, { scope: "PUBLIC_AGREEMENT", ownerNotifDays: 10, noticeEdictDay: 30, auctionEligibleDay: 60 });
   const yards = getMemoryYardRepositoryForTests();
   const yard = await yards.createYard({ tenantId, name: "Pátio", address: "Rua Sintética, 1", timezone });
   const area = await yards.createArea({ tenantId, yardId: yard.id, kind: "BLOCK", name: "Área" });
@@ -81,6 +83,7 @@ async function scenario(enteredAt = entry, setupDay = 100) {
     ...ids, expectedFrom: "IN_REMOVAL", to: "AUCTION_ELIGIBLE", setEnteredAt: true, setFrozenAt: false,
     event: { type: "STATUS_CHANGE", payload: { to: "AUCTION_ELIGIBLE" }, occurredAt: enteredAt },
   });
+  await seedAuctionOwnerAr(tenantId, process.id, enteredAt);
   await repository.registerEdictAtomic({
     ...ids, roundNumber: 1, classification: "CONSERVED", edictReference: "EDITAL-1",
     publishedAt: atDay(Math.max(0, setupDay - 20)), businessDays: 15, occurredAt: atDay(Math.max(0, setupDay - 20)),
@@ -202,6 +205,7 @@ test("T-E01 venda no repositório Prisma chama o estorno antes de fotografar a d
     impoundOutboxEvent: { create: async () => undefined },
   };
   const auction = new PrismaAuctionRepository(tx as never);
+  Object.assign(tx, { $queryRaw: async () => [{ entered_at: entry, owner_ar_at: entry, owner_notified: true, registered_notice: true, eligible_days: 60, timezone }] });
   Object.assign(auction, {
     lockProcess: async () => ({ status: "LOTTED", frozen_at: null, custody_seq_head: 1 }),
     readAttemptForRound: async () => [],
@@ -265,6 +269,12 @@ test("G3 São Paulo: venda com diária posterior paga em dia de 25 ou 23 horas n
     assert.deepEqual(daily.map((line) => line.refDate), refs);
     const paid = daily[2]!;
     charges[charges.indexOf(paid)] = { ...paid, settledAt: new Date("2019-02-19T03:00:00Z") };
+    // A cobrança recente continua tendo três linhas; a custódia e o AR já cumpriram o prazo legal.
+    const { resetNotificationRuntimeForTests } = await import("../src/modules/impound/impound.notifications.service.js");
+    const enteredAt = new Date(Date.parse(entry) - 90 * DAY);
+    ctx.impound.seedProcessForTests({ ...(await ctx.impound.findProcessById(ctx.ids.tenantId, ctx.ids.processId))!, enteredAt });
+    resetNotificationRuntimeForTests();
+    await seedAuctionOwnerAr(ctx.ids.tenantId, ctx.ids.processId, enteredAt);
     const book = await ctx.book();
     const state = await ctx.state();
     const process = await ctx.impound.findProcessById(ctx.ids.tenantId, ctx.ids.processId);

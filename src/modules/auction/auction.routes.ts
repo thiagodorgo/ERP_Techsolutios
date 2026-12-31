@@ -123,6 +123,9 @@ export function createAuctionRouter(
   const eventRead = requirePermission(AUCTION_PERMISSIONS.read);
   const eventManage = requirePermission(AUCTION_PERMISSIONS.manage);
   const sendLot = requirePermission(AUCTION_PERMISSIONS.sendLot);
+  router.get("/auction-events/writable-branches", eventScreen, eventRead, eventManage, handleAsyncRoute(async (request, response) => {
+    sendResult(response, { body: { items: await (await resolveEventService()).writableBranches(accountingActor(request)) } });
+  }));
   const internalConduct = (_request: Request, response: Response, next: NextFunction) => {
     if (env.AUCTION_INTERNAL_CONDUCT_ENABLED) return next();
     sendResult(response, {

@@ -309,6 +309,17 @@ export function auctionActionErrorMessage(reason: string | null | undefined, sta
     // Defensivos da FSM/gate.
     case "auction_gate_unresolved":
       return "Não foi possível validar as pré-condições do leilão. Recarregue o dossiê e tente novamente.";
+    case "auction_date_not_eligible":
+      return "A data do leilão não atende ao prazo legal de um ou mais veículos. Confira os avisos de recebimento e corrija a data.";
+    case "auction_conduct_external":
+    case "auction_external_sale_disabled":
+      return "Este leilão é conduzido por leiloeiro. Registre a venda em Retorno do leilão.";
+    case "term_snapshot_incomplete":
+      return "Complete razão social e documento da matriz em cadastro da organização, nome em Leiloeiros e UF em Pátios. Peça ao responsável para conferir o vínculo do leiloeiro ao edital e tente novamente.";
+    case "branch_id_required":
+      return "Escolha a filial do leilão.";
+    case "edict_on_invalid":
+      return "Informe a data de publicação do edital.";
     case "invalid_transition":
       return "Ação inválida a partir do estado atual do processo.";
     case "transition_not_enabled_yet":
@@ -470,6 +481,7 @@ export function adaptAuctionView(response: unknown): AuctionView | null {
     custodySeq: readNumber(dataRecord, ["custodySeq", "custody_seq"]) ?? 0,
     closeBlockedReason: readString(dataRecord, ["closeBlockedReason", "close_blocked_reason"]) ?? null,
     directRecyclingEnabled: dataRecord.directRecyclingEnabled === true,
+    internalConductEnabled: dataRecord.internalConductEnabled === true,
     samePersonExceptionAvailable: dataRecord.samePersonExceptionAvailable === true,
     pickupAuthorization: adaptPickupAuthorization(payload.pickupAuthorization),
     pickup: adaptPickup(payload.pickup),
@@ -525,6 +537,7 @@ function adaptEdict(input: unknown): AuctionEdictDto | null {
   return {
     id,
     processId: readString(item, ["processId", "process_id"]) ?? "",
+      conduct: readString(item, ["conduct"]) ?? null,
     roundNumber: readNumber(item, ["roundNumber", "round_number"]) ?? 0,
     classification,
     classificationLabel: readString(item, ["classificationLabel"]) ?? (classification ? getClassificationLabel(classification) : null),
@@ -692,6 +705,7 @@ export function adaptAuctionEventListItem(input: unknown): AuctionEventListItem 
   const classification = (readString(item, ["classification"]) ?? null) as AuctionClassification | null;
   const status = (readString(item, ["status"]) ?? "DRAFT") as AuctionEventStatus;
   return {
+    hasSentOutside: item.has_sent_outside === true,
     id,
     branchId: null, // §allowlist: o id da filial não é renderizado; a tela usa só o nome.
     branchName: readString(item, ["branch_name", "branchName"]) ?? null,
@@ -760,6 +774,7 @@ export function adaptAuctionLotRow(input: unknown): AuctionLotRow | null {
   return {
     id,
     processId,
+    conduct: readString(process, ["conduct"]) ?? null,
     classification,
     classificationLabel: classification ? getClassificationLabel(classification) : null,
     status,
@@ -952,6 +967,13 @@ export function adaptAuctionReleasedList(response: unknown, nowMs: number): { it
 
 // Motivos da lista de aptos, em linguagem de operação. Motivo novo do servidor manda abrir o dossiê, nunca "pode".
 const REASON_LABELS: Readonly<Record<string, string>> = {
+  auction_custody_removal_charge_missing: "Falta lançar o encargo de remoção no dossiê",
+  auction_custody_inspection_incomplete: "Conclua a vistoria de entrada no dossiê",
+  auction_custody_yard_missing: "Vincule o veículo a um pátio no dossiê",
+  auction_scope_not_public: "O perfil de custódia não permite leilão público",
+  auction_owner_initial_missing: "Registre a notificação inicial ao proprietário no dossiê",
+  debts_settled: "Os débitos do veículo já estão quitados",
+  legacy_billed_period_unconfirmed: "Confira o período já cobrado no sistema anterior no dossiê",
   owner_notice_missing: "Falta o aviso ao proprietário",
   deadline_not_reached: "O prazo ainda não venceu",
   classification_required: "Informe a classificação do lote",

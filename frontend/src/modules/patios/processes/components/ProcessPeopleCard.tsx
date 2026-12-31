@@ -217,6 +217,7 @@ export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, ap
           {role === "ATTORNEY" ? <label className="ui-field">Referência da procuração<input className="ui-input" value={procuracao} onChange={(event) => setProcuracao(event.target.value)} /></label> : null}
         </div>
         {!selectedParty && needsAddress ? <CepAddressFields context={context} value={newAddress} onChange={setNewAddress} disabled={people.saving} /> : null}
+        {!selectedParty && !phone.trim() && !email.trim() ? <p role="status">Informe um telefone ou um e-mail para salvar a pessoa.</p> : null}
         <p>Para corrigir um retrato, encerre o papel e registre um novo. O histórico permanece.</p>
         <div style={{ display: "flex", gap: "var(--space-8)", justifyContent: "flex-end" }}>
           <Button type="button" variant="secondary" onClick={() => setFormOpen(false)}>Cancelar</Button>

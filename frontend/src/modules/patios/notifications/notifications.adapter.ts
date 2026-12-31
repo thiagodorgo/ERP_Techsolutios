@@ -523,11 +523,13 @@ export function queueSituationLabel(item: Pick<ToNotifyItem, "notificationStatus
   return item.notificationStatusLabel ?? (item.overdue ? "Prazo vencido · entra para registro em até 1 hora" : "Prazo ainda não venceu");
 }
 
-export function queueAvailabilityMessage(item: Pick<ToNotifyItem, "notificationId" | "overdue">): string | null {
+export function queueAvailabilityMessage(item: Pick<ToNotifyItem, "notificationId" | "overdue"> & Partial<Pick<ToNotifyItem, "kind">>): string | null {
   if (item.notificationId) return null;
   return item.overdue
     ? "O prazo venceu. A notificação entra para registro na próxima atualização automática da fila, em até 1 hora."
-    : "A notificação fica disponível automaticamente quando o prazo vencer. Se o envio já aconteceu, registre agora.";
+    : item.kind === "OWNER_INITIAL"
+      ? "A notificação fica disponível automaticamente quando o prazo vencer. Se o envio já aconteceu, registre agora."
+      : "A notificação fica disponível automaticamente quando o prazo vencer. Acompanhe a data acima.";
 }
 
 export function vehicleLabel(vehicle: QueueVehicle): string {

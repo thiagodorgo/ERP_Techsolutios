@@ -1,5 +1,6 @@
 import { localDateStr } from "../src/modules/charging/charge.accrual.js";
 import assert from "node:assert/strict";
+import { seedAuctionOwnerAr } from "./helpers/auction-eligible-memory.js";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
@@ -170,6 +171,7 @@ async function makeEligibleProcess(tenantId: string): Promise<Ctx> {
   await assignYard(tenantId, process.id);
   await completeInspection(tenantId, process.id, new Date(enteredAt.getTime() + HOUR));
   await addRemoval(tenantId, process.id);
+  await seedAuctionOwnerAr(tenantId, process.id, enteredAt);
   return { tenantId, processId: process.id, profileId };
 }
 

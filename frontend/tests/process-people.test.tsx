@@ -11,6 +11,34 @@ const { createRoot } = await import("react-dom/client");
 const { ProcessPeopleCard } = await import("../src/modules/patios/processes/components/ProcessPeopleCard");
 const settle = async () => { for (let i = 0; i < 5; i++) await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); }); };
 
+test("D11: comprador sem contato recebe orientação; ao informar telefone o aviso some e pode salvar", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => Response.json({ data: [] });
+  const host = doc.body.appendChild(doc.createElement("div"));
+  const root = createRoot(host as unknown as Element);
+  try {
+    await React.act(async () => root.render(<ProcessPeopleCard processId="process-1" context={{ tenantId: "org-1" }} canUpdate onChanged={() => {}} />));
+    await React.act(async () => elements(host, (el) => el.localName === "button" && text(el).includes("Registrar pessoa"))[0]!.click());
+    const change = async (tag: string, label: string, value: string) => {
+      const field = elements(host, (el) => el.localName === tag && el.parentNode?.textContent.startsWith(label) === true)[0]!;
+      assert.ok(field, label);
+      await React.act(async () => (propsOf(field).onChange as (event: unknown) => void)({ target: { value } }));
+    };
+    await change("select", "Papel", "BUYER");
+    await change("input", "Nome", "Comprador Sintético");
+    await change("input", "Documento", "12345678911");
+    const save = () => elements(host, (el) => el.localName === "button" && text(el) === "Salvar pessoa")[0]!;
+    assert.equal(propsOf(save()).disabled, true);
+    assert.match(text(host), /Informe um telefone ou um e-mail para salvar a pessoa/);
+    await change("input", "Telefone", "11987654321");
+    assert.doesNotMatch(text(host), /Informe um telefone ou um e-mail para salvar a pessoa/);
+    assert.equal(propsOf(save()).disabled, false);
+  } finally {
+    await React.act(async () => root.unmount());
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("T-06: o cartão real mostra o papel e o retrato mascarado recebido do servidor", async () => {
   const calls: string[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL) => {

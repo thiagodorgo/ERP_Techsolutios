@@ -14,6 +14,7 @@ import { randomUUID } from "node:crypto";
 import { canReadBranchResource, resolveReadableBranchResourceScope, type ReadableBranchResourceScope, type YardBranchReader } from "../core-saas/access-scope/branch-resource-scope.js";
 import { canAccessRequiredYard, canAccessScopedResource, resolveActorAccessScope, resolveEffectiveActorAccessScope, type EffectiveUserAccessScope, type ScopedResource, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import { AUCTION_ELIGIBILITY_REASONS, auctionRestrictionReasons, hasRegisteredOwnerNotice } from "./auction.eligibility.js";
+import { auctionDateReasons, refuseAuctionDate } from "./auction-date-eligibility.js";
 import { MemoryAuctionWinnerRepository } from "./auction-winner.repository.js";
 import { requireNewAuctionLotClassification } from "./auction-readiness-error.js";
 import type { AuctionClassification, AuctionLotCreationFields, AuctionEventChangeRecord, AuctionEventFields, AuctionEventListQuery, AuctionEventRecord, AuctionEventSummary, AuctionLotListResult, AuctionLotProcessSnapshot, AuctionLotRecord, AuctionResultDifferenceDecision, AuctionResultDifferenceProposal, AuctionResultDifferenceRecord, AuctionResultDifferenceRepository, AuctionResultImportRecord, AuctionResultImportRowRecord } from "./auction.types.js";
@@ -329,6 +330,15 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
     if (before.version !== expectedVersion || before.status === "CANCELLED") throw new AuctionError(409, "AUCTION_CONFLICT", "version_conflict", "Auction event version changed.");
     if (before.status === "PUBLISHED" && !reason) throw new AuctionError(422, "AUCTION_INVALID", "reason_required", "A reason is required after publication.");
     if (fields.branchId !== before.branchId) await this.assertBranch(tenantId, fields.branchId);
+    if (fields.auctionOn.getTime() !== before.auctionOn.getTime()) {
+      const { getMemoryAuctionRepositoryForTests } = await import("./auction.service.js");
+      const rejected = [];
+      for (const lot of this.lots.filter((row) => row.tenantId === tenantId && row.eventId === eventId && row.status === "PLANNED" && !row.withdrawnAt && !row.closedAt)) {
+        const checked = await getMemoryAuctionRepositoryForTests().checkAuctionDate(tenantId, lot.processId, fields.auctionOn.toISOString().slice(0, 10), false);
+        if (checked.reasons.length) rejected.push(checked);
+      }
+      refuseAuctionDate(rejected);
+    }
     const branchName = fields.branchId !== before.branchId ? await this.branchNameFor(tenantId, fields.branchId) : before.branchName ?? null;
     const event = { ...before, ...fields, branchName, version: before.version + 1, updatedBy: actorId, updatedAt: new Date() };
     this.events[index] = event;
@@ -1411,6 +1421,20 @@ export class InMemoryAuctionRepository implements AuctionRepository, AuctionResu
     return profile;
   }
 
+  async checkAuctionDate(tenantId: string, processId: string, auctionOn: string, allowPast = true) {
+    const { createMemoryNotificationService, getMemoryNotificationRepositoryForTests } = await import("../impound/impound.notifications.service.js");
+    const { getMemoryYardRepositoryForTests } = await import("../yard/yard.service.js");
+    const process = await this.impound.findProcessById(tenantId, processId);
+    const profile = await this.getAuctionProfile(tenantId, processId);
+    const notices = await getMemoryNotificationRepositoryForTests().listNotifications({ tenantId, processId });
+    const ar = await createMemoryNotificationService().dispatchService!.getOwnerArSummary(tenantId, processId);
+    const yard = process?.yardId ? await getMemoryYardRepositoryForTests().findYardById(tenantId, process.yardId) : undefined;
+    return { process_id: processId, plate: process?.vehiclePlate ?? null, reasons: auctionDateReasons({
+      enteredAt: process?.enteredAt, ownerArAt: ar.deliveryOrAttemptAt,
+      registeredNotice: hasRegisteredOwnerNotice(notices), auctionEligibleDay: profile?.auctionEligibleDay ?? Number.NaN,
+    }, auctionOn, yard?.timezone ?? "America/Sao_Paulo", new Date(), allowPast) };
+  }
+
   setAuctionProfileForTests(tenantId: string, profileId: string, profile: AuctionProfile): void {
     this.profiles.set(`${tenantId}:${profileId}`, profile);
   }
@@ -1890,6 +1914,8 @@ export class InMemoryAuctionRepository implements AuctionRepository, AuctionResu
     if (input.checkLegalRestrictions) await this.assertProcessAuctionRestrictions(input);
     const calendar = await this.getSaleCalendar(input.tenantId, input.processId, input.eventId ?? edict?.eventId);
     const auctionedOn = requireAuctionOn(calendar, input.auctionOn, input.acceptAuctionDate, input.occurredAt);
+    const dateCheck = await this.checkAuctionDate(input.tenantId, input.processId, auctionedOn);
+    refuseAuctionDate(dateCheck.reasons.length ? [dateCheck] : []);
     const saleStopAt = checkedSaleStop(input, auctionedOn, calendar.timezone);
     if (this.readChargeState && !await this.readChargeState(input.tenantId, input.processId, saleStopAt)) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "auction_gate_unresolved", "Charge state could not be resolved for this process; retry.");
