@@ -69,7 +69,7 @@ async function withPanel(auction: ServerAuctionView, permissions: readonly strin
     if ((init?.method ?? "GET") !== "GET") {
       return new Response(JSON.stringify({ error: { code: "AUCTION_GUARD_FAILED", reason: "direct_recycling_disabled", message: "recusado" } }), { status: 409, headers });
     }
-    const body = toAuctionViewDto(auction, false, recycling === true);
+    const body = toAuctionViewDto(auction, false, recycling === true, true);
     if (recycling === "ausente") delete (body.data as { directRecyclingEnabled?: boolean }).directRecyclingEnabled; // servidor anterior à troca
     return new Response(JSON.stringify(body), { status: 200, headers });
   }) as typeof fetch;
