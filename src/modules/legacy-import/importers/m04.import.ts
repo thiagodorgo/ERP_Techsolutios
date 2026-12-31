@@ -294,12 +294,14 @@ export function isM04PartyActive(table: "pessoas" | "auto_socorro", row: M04Sour
   return table === "pessoas" ? active !== "N" : active === "S";
 }
 
-/** Documento e contato que o retrato traz: o texto como está e o valor que passa na validação do cadastro normal. */
+/**
+ * Documento e contato que o retrato traz: o texto como está e o valor que passa na validação do cadastro normal. O texto que não
+ * cabe no cadastro não tem valor, mas continua informado: a ficha que diz outra coisa é conflito, nunca troca calada.
+ */
 export function m04PartyFacts(table: "pessoas" | "auto_socorro", row: M04SourceRow["row"]) {
   const prefix = table === "pessoas" ? "pe" : "as";
-  const documentText = m04Text(row[`${prefix}_cpfcnpj`], 18);
-  const phoneText = m04Text(row[`${prefix}_fone`], 20);
-  const emailText = m04Text(row[`${prefix}_email`], 160);
+  const told = (column: string) => String(row[`${prefix}_${column}`] ?? "").trim() || undefined;
+  const [documentText, phoneText, emailText] = [told("cpfcnpj"), told("fone"), told("email")];
   const valid = (parse: (value: unknown) => string | undefined, value: string | undefined) => {
     try {
       return parse(value);
@@ -310,7 +312,8 @@ export function m04PartyFacts(table: "pessoas" | "auto_socorro", row: M04SourceR
   };
   return {
     documentText, phoneText, emailText,
-    document: m04PartyDocument(documentText), phone: valid(parseOptionalPhone, phoneText), email: valid(parseOptionalEmail, emailText),
+    document: m04PartyDocument(m04Text(documentText, 18)), phone: valid(parseOptionalPhone, m04Text(phoneText, 20)),
+    email: valid(parseOptionalEmail, m04Text(emailText, 160)),
   };
 }
 

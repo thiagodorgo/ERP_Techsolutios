@@ -108,6 +108,20 @@ test("o retrato nunca é trocado pela ficha: valor diferente vai à lista como c
   assert.deepEqual(entra(pedido({ pessoas: [pessoa("81", { pe_cpfcnpj: "123" })] })), { pessoa_em_conflito: "1/10000" }, "o ilegível do retrato pede decisão");
 });
 
+test("texto do retrato que não cabe no cadastro continua informado: a ficha não passa por cima", () => {
+  const cheia = { document: CPF, phone: "(11) 98765-4321", email: "a@example.invalid" };
+  const longos: Row = { pe_cpfcnpj: `${CNPJ} e outro`, pe_fone: "(11) 3333-4444 ramal 555", pe_email: `${"b".repeat(150)}@example.invalid` };
+  for (const [coluna, valor] of [...Object.entries(longos), ["pe_cpfcnpj", "1\0"], ["pe_fone", "\0"], ["pe_email", "x\0"]] as const) {
+    const request = pedido({ pessoas: [pessoa("81", { [coluna]: valor })] });
+    assert.deepEqual(entra(request, CONTA_CHEIA, cheia), { pessoa_em_conflito: "1/10000" }, JSON.stringify([coluna, valor]));
+    assert.equal(measureM04Registry(request, ficha({}, { 81: cheia })).refusals.filter(({ reason }) => reason === "differs_from_snapshot").length, 1, coluna);
+  }
+  for (const vazio of [null, "", "   "]) {
+    assert.deepEqual(entra(pedido({ pessoas: [pessoa("81", { pe_cpfcnpj: vazio, pe_fone: vazio, pe_email: vazio })] }), CONTA_CHEIA, cheia), ENTRA, "em branco é ausente");
+  }
+  assert.deepEqual(entra(pedido({ pessoas: [pessoa("81", { pe_fone: "(11)   98765   -   4321" })] })), ENTRA, "o mesmo número, só espaçado, não é conflito");
+});
+
 test("papel: só a marca clara vale; com as duas ou nenhuma a ficha decide, e o papel tem de servir à conta", () => {
   assert.equal(legacyPartyRole(papel("1", "S", "N")), "Customer");
   assert.equal(legacyPartyRole(papel("1", " n ", "s")), "Supplier");
