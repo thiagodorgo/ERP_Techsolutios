@@ -2,6 +2,7 @@ import { env } from "../../config/env.js";
 import { haversineMeters } from "../telemetry/haversine.js";
 import { resolveAuthoritySession } from "./authority-portal.session.js";
 import {
+  REMOVAL_AWAITING_TOW,
   REMOVAL_UNDER_REVIEW,
   createPrismaAuthorityRemovalTrackingRepository,
   type AuthorityRemovalTrackingRepository,
@@ -48,6 +49,7 @@ export type RemovalTrackingResult =
   | { readonly kind: "ok"; readonly value: RemovalTrackingView }
   | { readonly kind: "status_only"; readonly status: string; readonly terminal: boolean }
   | { readonly kind: "under_review" }
+  | { readonly kind: "awaiting_tow" }
   | { readonly kind: "session_invalid" }
   | { readonly kind: "not_found" };
 
@@ -72,6 +74,7 @@ export class AuthorityRemovalTrackingService {
       requestId: input.requestId,
     });
     if (record === REMOVAL_UNDER_REVIEW) return { kind: "under_review" };
+    if (record === REMOVAL_AWAITING_TOW) return { kind: "awaiting_tow" };
     if (!record) return { kind: "not_found" };
     const nowMs = this.deps.now?.() ?? Date.now();
     const dispatchEnded = TERMINAL_DISPATCH_STATUSES.has(record.status);

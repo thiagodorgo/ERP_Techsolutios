@@ -229,7 +229,9 @@ export class AuthorityPortalController {
     if (result.kind === "status_only") {
       return { status: 200, body: { data: { status: result.status, terminal: result.terminal } } };
     }
-    if (result.kind === "under_review") return { status: 200, body: { data: toAuthorityRemovalUnderReviewDto() } };
+    if (result.kind === "under_review" || result.kind === "awaiting_tow") {
+      return { status: 200, body: { data: toAuthorityRemovalUnderReviewDto(result.kind === "awaiting_tow") } };
+    }
     if (result.kind === "session_invalid") return { status: 401, body: SESSION_INVALID_BODY };
     return { status: 404, body: { error: { code: "NOT_FOUND", message: "Recurso não encontrado." } } };
   }

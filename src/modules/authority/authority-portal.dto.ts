@@ -35,11 +35,11 @@ export function toAuthorityRemovalTrackingDto(view: RemovalTrackingView) {
   };
 }
 
-// Pedido gravado e ainda sem guincho despachado: o órgão vê que ele está em análise, e nada mais.
-export function toAuthorityRemovalUnderReviewDto() {
+// Pedido gravado e ainda sem guincho despachado: o órgão vê se ele está em análise ou já aceito, e nada mais.
+export function toAuthorityRemovalUnderReviewDto(accepted = false) {
   return {
-    status: "under_review",
-    statusLabel: "Pedido recebido, em análise",
+    status: accepted ? "awaiting_tow" : "under_review",
+    statusLabel: accepted ? "Pedido aceito, aguardando o guincho" : "Pedido recebido, em análise",
     terminal: false,
     driverLabel: null,
     towVehicleLabel: null,
