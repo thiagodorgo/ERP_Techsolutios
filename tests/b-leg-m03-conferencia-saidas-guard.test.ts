@@ -98,7 +98,10 @@ test("saidas: todo ato que encerra custodia passa pela conferencia", () => {
   for (const act of acts) {
     if (act.fn in AFTER_GATED) continue;
     if (act.file.startsWith("src/modules/auction/")) {
-      const ungated = auctionServiceCallersWithoutGate(act.fn);
+      // O ato pode fechar as diárias na própria transação, sob a trava, e barrar antes de gravar o estado final.
+      const update = act.body.indexOf("this.client.impoundProcess.update(");
+      const closing = act.body.search(/const closing = await closeDailiesInReleaseTransaction\([^;]*;\s*if \(closing\.errors > 0\) throw /);
+      const ungated = closing >= 0 && closing < update ? [] : auctionServiceCallersWithoutGate(act.fn);
       if (ungated === undefined || ungated.length > 0) open.push(`${act.file} ${act.fn} (${ungated?.join(", ") ?? "sem chamador no serviço"})`);
       const reread = act.body.indexOf("await this.assertDailiesClosedTx(");
       if (reread < 0 || reread > act.body.indexOf("this.client.impoundProcess.update(")) open.push(`${act.file} ${act.fn} (não relê o livro sob a trava)`);
