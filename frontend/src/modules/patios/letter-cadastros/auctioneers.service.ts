@@ -9,7 +9,8 @@ export const listAuctioneers = async (context: AuctionApiContext, signal: AbortS
 export const auctioneerBranches = async (context: AuctionApiContext, signal: AbortSignal) =>
   (await apiRequest<{ data: { id: string; name: string }[] }>(`${path}/branches`, { ...context, signal })).data;
 export async function saveAuctioneer(context: AuctionApiContext, fields: AuctioneerFields, id?: string) {
-  await apiRequest(id ? `${path}/${encodeURIComponent(id)}` : path, { ...context, method: id ? "PATCH" : "POST", body: fields });
+  if (id) await apiRequest(`${path}/${encodeURIComponent(id)}`, { ...context, method: "PATCH", body: fields });
+  else await apiRequest(path, { ...context, method: "POST", body: fields });
 }
 export async function deactivateAuctioneer(context: AuctionApiContext, id: string) {
   await apiRequest(`${path}/${encodeURIComponent(id)}`, { ...context, method: "DELETE" });

@@ -6,14 +6,18 @@ import { readRecyclingFactsTx } from "./auction.recycling-term.js";
 
 // Reusa a régua legal, inclusive o maior prazo do perfil e o piso contado da entrada.
 // Vendas passadas continuam possíveis; o prazo é medido no dia do leilão.
-export function auctionDateReasons(candidate: AuctionNoticeTermCandidate, auctionOn: string, timezone: string, now = new Date(), allowPast = true): string[] {
+// recordingSale: o arremate já aconteceu. Só recusa com AR registrado que PROVE o prazo descumprido; a falta de AR no
+// cadastro (veículo vindo do sistema antigo, no meio do leilão) não impede registrar o fato. A entrada no lote e a
+// mudança de data seguem recusando também por falta de aviso.
+export function auctionDateReasons(candidate: AuctionNoticeTermCandidate, auctionOn: string, timezone: string, now = new Date(), recordingSale = true): string[] {
+  if (recordingSale && !candidate.ownerArAt) return [];
   if (!/^\d{4}-\d{2}-\d{2}$/.test(auctionOn) || !Number.isFinite(Date.parse(auctionOn))) return ["deadline_not_reached"];
   if (!Number.isFinite(candidate.auctionEligibleDay)) return ["deadline_not_reached"];
   const reasons = auctionReadiness({ ...candidate, restrictionAlerts: [] }, {
     now: auctionReferenceInstant(auctionOn, now, timezone),
     auctionOn, timezone, fromEntryEnabled: env.AUCTION_TERM_FROM_ENTRY_ENABLED,
   }).reasons;
-  if (!allowPast && auctionDateIsPast(auctionOn, now, timezone)) reasons.unshift("event_date_in_past");
+  if (!recordingSale && auctionDateIsPast(auctionOn, now, timezone)) reasons.unshift("event_date_in_past");
   return reasons;
 }
 
@@ -23,7 +27,7 @@ export function refuseAuctionDate(items: readonly { process_id: string; plate?: 
 }
 
 // O chamador já detém a trava do processo. Nenhuma leitura sai da transação.
-export async function checkAuctionDateTx(tx: Prisma.TransactionClient, tenantId: string, processId: string, auctionOn: string, allowPast = true) {
+export async function checkAuctionDateTx(tx: Prisma.TransactionClient, tenantId: string, processId: string, auctionOn: string, recordingSale = true) {
   const [rows, facts] = await Promise.all([
     tx.$queryRaw<Array<{ plate: string | null; eligible_days: number | null; timezone: string | null }>>`
       SELECT p.vehicle_plate AS plate, p.regime_auction_eligible_day AS eligible_days, y.timezone
@@ -35,5 +39,5 @@ export async function checkAuctionDateTx(tx: Prisma.TransactionClient, tenantId:
     enteredAt: facts.enteredAt, ownerArAt: facts.ownerArAt ?? undefined,
     registeredNotice: facts.registeredNotice,
     auctionEligibleDay: rows[0]?.eligible_days ?? Number.NaN,
-  }, auctionOn, rows[0]?.timezone ?? "America/Sao_Paulo", new Date(), allowPast) };
+  }, auctionOn, rows[0]?.timezone ?? "America/Sao_Paulo", new Date(), recordingSale) };
 }
