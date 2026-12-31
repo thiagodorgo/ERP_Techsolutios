@@ -11863,6 +11863,8 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr));
   gap: var(--space-12);
 }
+/* Rótulo em cima do valor: lado a lado, o rótulo longo espreme o nome da conta letra a letra. */
+.patio-dados-grid .pat-ab-detail-field { flex-direction: column; gap: 2px; }
 .patio-dados-grid .pat-ab-detail-val {
   overflow-wrap: anywhere;
 }

@@ -961,7 +961,7 @@ test("T-F3-05 item vigente abre seu próprio exemplo Pix sem repetir a regra ger
     assert.doesNotMatch(text(view.container), /Parte do pátio \(40%\)/);
     responseRuleId = RULE;
     await click(rows(view.container)[0]);
-    assert.match(text(view.container), /Exemplo em Pix indisponível/);
+    assert.match(text(view.container), /O exemplo em Pix só aparece quando este pátio tem conexão de pagamento, tarifa do Pix e percentual da plataforma configurados/);
     assert.doesNotMatch(text(view.container), /Parte do pátio \(40%\)/);
     assert.deepEqual(writes(), []);
   } finally {

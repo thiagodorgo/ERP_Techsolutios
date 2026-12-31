@@ -52,6 +52,7 @@ export type SuppliersFilters = {
   readonly isActive: SupplierActiveFilter;
   // Janela de busca (parâmetro `limit` do backend); ordenação/paginação são client-side.
   readonly limit?: number;
+  readonly offset?: number;
 };
 
 export type SuppliersApiContext = {

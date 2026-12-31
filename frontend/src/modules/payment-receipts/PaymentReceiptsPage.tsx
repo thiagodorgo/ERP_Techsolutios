@@ -261,14 +261,14 @@ const COMPACT: ReadonlySet<string> = new Set(["plate", "origin", "recipient", "a
 function columns(currency: string | null): DenseColumn<ReceiptItem>[] {
   const cell = (key: string) => (row: ReceiptItem) => cellText(row, key, currency);
   return [
-    { key: "paid", header: "Pagamento", width: "98px", tabular: true, render: cell("paid") },
-    { key: "origin", header: "Origem", width: "78px", render: cell("origin") },
-    { key: "plate", header: "Placa", width: "88px", render: (row) => <span className="pat-mono">{cellText(row, "plate", currency)}</span> },
+    { key: "paid", header: "Pagamento", width: "92px", tabular: true, render: cell("paid") },
+    { key: "origin", header: "Origem", width: "72px", render: cell("origin") },
+    { key: "plate", header: "Placa", width: "84px", render: (row) => <span className="pat-mono">{cellText(row, "plate", currency)}</span> },
     { key: "recipient", header: "Destinatário", render: cell("recipient") },
-    { key: "yard", header: "Pátio", width: "17%", render: cell("yard") },
-    { key: "method", header: "Forma", width: "13%", render: cell("method") },
-    { key: "amount", header: "Valor", width: "118px", align: "right", tabular: true, render: (row) => <b>{cellText(row, "amount", currency)}</b> },
-    { key: "received", header: "Recebido", width: "118px", align: "right", tabular: true, render: cell("received") },
+    { key: "yard", header: "Pátio", width: "15%", render: cell("yard") },
+    { key: "method", header: "Forma", width: "11%", render: cell("method") },
+    { key: "amount", header: "Valor", width: "106px", align: "right", tabular: true, render: (row) => <b>{cellText(row, "amount", currency)}</b> },
+    { key: "received", header: "Recebido", width: "106px", align: "right", tabular: true, render: cell("received") },
     { key: "status", header: "Situação", width: "112px", render: (row) => <Chip tone={STATUS_TONE[row.status]}>{STATUS_SHORT[row.status]}</Chip> },
   ];
 }

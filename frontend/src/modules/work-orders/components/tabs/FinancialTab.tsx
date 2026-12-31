@@ -4,6 +4,8 @@ import { Pencil, Plus, Receipt, Trash2 } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import { Alert } from "../../../../components/ui";
+import { formatMoneyInput, parseMoneyInput } from "../../../finance/entries/useFinanceActions";
+import { parsePtBrNumber } from "../../../fleet/damages/damages.adapter";
 import { formatDueDate, getTitleStatusLabel, getTitleStatusTone } from "../../../finance/titles/financial-titles.adapter";
 import {
   createManualFinancialItem,
@@ -60,6 +62,20 @@ type ManualState = { readonly description: string; readonly unitAmount: string; 
 type TariffState = { readonly serviceCatalogId: string; readonly quantity: string; readonly notes: string };
 const EMPTY_MANUAL: ManualState = { description: "", unitAmount: "", quantity: "1", notes: "" };
 const EMPTY_TARIFF: TariffState = { serviceCatalogId: "", quantity: "1", notes: "" };
+
+const UNIT_AMOUNT_INVALID = "Confira o valor unitário: use números, com vírgula nos centavos, como 250,00.";
+const QUANTITY_INVALID = "Confira a quantidade: use um número maior que zero, como 1 ou 1,5.";
+
+/** Quantidade digitada em português ("1,5"). Texto ilegível é recusado: nunca vira 1 em silêncio. */
+export function parseQuantityInput(raw: string): number | null {
+  const quantity = parsePtBrNumber(raw);
+  return quantity !== undefined && quantity > 0 ? quantity : null;
+}
+
+/** Quantidade para o campo de edição, com vírgula, para ser relida com o mesmo valor. */
+export function formatQuantityInput(quantity: number): string {
+  return quantity.toLocaleString("pt-BR", { useGrouping: false, maximumFractionDigits: 6 });
+}
 
 export function FinancialTab({
   workOrderId,
@@ -129,17 +145,23 @@ export function FinancialTab({
 
   const startEdit = (item: WorkOrderFinancialItem) => {
     setEditingId(item.id);
-    setEdit({ quantity: String(item.quantity), unitAmount: String(item.unitAmount), notes: item.notes ?? "" });
+    setEdit({ quantity: formatQuantityInput(item.quantity), unitAmount: formatMoneyInput(item.unitAmount), notes: item.notes ?? "" });
   };
 
   const saveEdit = async (item: WorkOrderFinancialItem) => {
+    const quantity = parseQuantityInput(edit.quantity);
+    const unitAmount = item.source === "manual" ? parseMoneyInput(edit.unitAmount) : undefined;
+    if (quantity === null || Number.isNaN(unitAmount)) {
+      setError(quantity === null ? QUANTITY_INVALID : UNIT_AMOUNT_INVALID);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
       await patchFinancialItem(context, workOrderId, item.id, {
-        quantity: Number(edit.quantity),
+        quantity,
         // Valor unitário só é editável em item MANUAL (tarifa é congelada — backend rejeita).
-        unitAmount: item.source === "manual" ? Number(edit.unitAmount) : undefined,
+        unitAmount,
         notes: edit.notes,
       });
       setEditingId(null);
@@ -165,8 +187,14 @@ export function FinancialTab({
   };
 
   const addManual = async () => {
-    if (!manual.description.trim() || !Number.isFinite(Number(manual.unitAmount))) {
+    if (!manual.description.trim() || !manual.unitAmount.trim()) {
       setError("Informe a descrição e o valor unitário do item avulso.");
+      return;
+    }
+    const unitAmount = parseMoneyInput(manual.unitAmount);
+    const quantity = parseQuantityInput(manual.quantity);
+    if (Number.isNaN(unitAmount) || quantity === null) {
+      setError(quantity === null ? QUANTITY_INVALID : UNIT_AMOUNT_INVALID);
       return;
     }
     setBusy(true);
@@ -174,8 +202,8 @@ export function FinancialTab({
     try {
       await createManualFinancialItem(context, workOrderId, {
         description: manual.description,
-        unitAmount: Number(manual.unitAmount),
-        quantity: Number(manual.quantity) || 1,
+        unitAmount,
+        quantity,
         notes: manual.notes,
       });
       setManual(EMPTY_MANUAL);
@@ -210,12 +238,17 @@ export function FinancialTab({
       setError("Selecione um serviço da tabela de valores.");
       return;
     }
+    const quantity = parseQuantityInput(tariff.quantity);
+    if (quantity === null) {
+      setError(QUANTITY_INVALID);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
       await createTariffFinancialItem(context, workOrderId, {
         serviceCatalogId: tariff.serviceCatalogId,
-        quantity: Number(tariff.quantity) || 1,
+        quantity,
         notes: tariff.notes,
       });
       setTariff(EMPTY_TARIFF);
