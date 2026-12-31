@@ -268,9 +268,9 @@ jobs:
 
       - name: Route suites against PostgreSQL (fatia)
         # Teto explícito: o padrão do Node acompanha a memória da máquina e cai para 2 GB nas menores,
-        # o que derruba as suítes de carga (ordem do M14, com pico medido de 2,5 GB, e dinheiro do M04).
+        # o que derruba as suítes de carga (ordem do M14, com pico medido de 2,5 GB, e dinheiro do M04, que passou de 4 GB).
         env:
-          NODE_OPTIONS: --max-old-space-size=4096
+          NODE_OPTIONS: --max-old-space-size=6144
         run: |
           set -o pipefail
           timeout 2700 node scripts/run-postgres-tests.mjs --destination postgres --part ${{ matrix.part }}/5 2>&1 | tee postgres-part-${{ matrix.part }}.tap
