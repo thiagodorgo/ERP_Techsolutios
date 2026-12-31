@@ -1,4 +1,5 @@
 import { seedMemoryConfirmedWinner } from "./helpers/auction-confirmed-winner.js";
+import { seedAuctionOwnerAr } from "./helpers/auction-eligible-memory.js";
 // B-GRV-LEILAO-SEGREGACAO (F1) — quem registra o arremate não confirma o pagamento, e o resultado pelo evento só vale
 // para processo em lote ativo daquele evento. Suíte em memória: serviço e rotas HTTP. A corrida, o RLS e a atomicidade
 // real estão em b-grv-leilao-segregacao-db.test.ts.
@@ -89,6 +90,7 @@ async function eligibleProcess(tenantId: string): Promise<Ctx> {
   await impound.addInspectionPhoto({ tenantId, processId: opened.id, inspectionId: inspection.id, stage: "ENTRY", position: "FRONT", fileUrl: "https://arquivos.invalid/frente.jpg", occurredAt: new Date() });
   await impound.completeInspection({ tenantId, processId: opened.id, occurredAt: new Date() });
   await charges.createManualCharge({ tenantId, processId: opened.id, kind: "REMOVAL", quantity: "1.00", unitAmount: "150.00", totalAmount: "150.00", currency: "BRL", occurredAt: new Date() });
+  await seedAuctionOwnerAr(tenantId, opened.id, enteredAt);
   return { tenantId, processId: opened.id };
 }
 

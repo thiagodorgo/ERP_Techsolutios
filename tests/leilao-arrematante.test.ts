@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { seedAuctionOwnerAr } from "./helpers/auction-eligible-memory.js";
 import test from "node:test";
 import { MemoryAuctionWinnerRepository } from "../src/modules/auction/auction-winner.repository.js";
 
@@ -61,7 +62,12 @@ const identityFields = {
 async function memorySale() {
   const { AuctionService } = await import("../src/modules/auction/auction.service.js");
   const { InMemoryAuctionRepository } = await import("../src/modules/auction/auction.repository.js");
-  const process = { id: processId, tenantId: actor.tenantId, status: "LOTTED" };
+  const { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } = await import("../src/modules/impound/impound.service.js");
+  const { resetNotificationRuntimeForTests } = await import("../src/modules/impound/impound.notifications.service.js");
+  resetImpoundRuntimeForTests(); resetNotificationRuntimeForTests();
+  const process = { id: processId, tenantId: actor.tenantId, status: "LOTTED", profileId: "55555555-5555-4555-8555-555555555555", enteredAt: new Date("2025-01-01T12:00:00Z") };
+  getMemoryImpoundRepositoryForTests().seedProcessForTests({ ...process, originAuthority: "Autoridade sintética", vehicleUnidentified: true, custodySeqHead: 0, createdAt: process.enteredAt, updatedAt: process.enteredAt } as never);
+  await seedAuctionOwnerAr(actor.tenantId, processId, process.enteredAt);
   const events: unknown[] = [];
   const impound = {
     findProcessById: async () => process,
@@ -74,6 +80,7 @@ async function memorySale() {
     },
   };
   const repository = new InMemoryAuctionRepository(impound as never, async () => false);
+  repository.setAuctionProfileForTests(actor.tenantId, process.profileId, { scope: "PUBLIC_AGREEMENT", ownerNotifDays: 10, noticeEdictDay: 30, auctionEligibleDay: 60 });
   const edict = { tenantId: actor.tenantId, processId, roundNumber: 1, status: "LOTTED", classification: "CONSERVED", edictReference: "EDITAL", publishedAt: new Date(), businessDays: 15, minBidAmount: "50.00" };
   Object.assign(repository, {
     edicts: [edict],

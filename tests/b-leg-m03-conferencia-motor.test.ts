@@ -1,5 +1,6 @@
 import { recipientForStart } from "./helpers/release-recipient-start.js";
 import assert from "node:assert/strict";
+import { seedAuctionOwnerAr } from "./helpers/auction-eligible-memory.js";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { setProcessYardAccount } from "./helpers/grv-patio-conta-fixture.js";
@@ -373,6 +374,9 @@ test("conferencia: venda recusada quando a conferencia vira divergente antes de 
   resetAuctionRuntimeForTests();
   conference(ctx, { status: "confirmed", through: null });
   const auction = getMemoryAuctionRepositoryForTests();
+  const auctionProcess = (await getMemoryImpoundRepositoryForTests().findProcessById(ctx.tenantId, ctx.processId))!;
+  auction.setAuctionProfileForTests(ctx.tenantId, auctionProcess.profileId, { scope: "PUBLIC_AGREEMENT", ownerNotifDays: 10, noticeEdictDay: 30, auctionEligibleDay: 60 });
+  await seedAuctionOwnerAr(ctx.tenantId, ctx.processId, auctionProcess.enteredAt!);
   const base = { tenantId: ctx.tenantId, processId: ctx.processId, actorId: undefined, roundNumber: 1, occurredAt: new Date() };
   await getMemoryImpoundRepositoryForTests().applyTransition({
     tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "ACTIVE_CUSTODY", to: "AUCTION_ELIGIBLE", setEnteredAt: false, setFrozenAt: false,

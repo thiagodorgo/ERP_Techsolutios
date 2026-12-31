@@ -78,6 +78,18 @@ export class LetterCadastrosService {
     const { auctioneers } = await this.scopedAuctioneerList(actor);
     return auctioneers;
   }
+  async writableBranches(actor: LetterActor) {
+    const scope = await this.scope(actor);
+    const { createDefaultBranchService } = await import("../branches/branch.service.js");
+    const branches = await createDefaultBranchService();
+    const items: { id: string; name: string }[] = [];
+    for (let offset = 0; ; offset += 100) {
+      const page = await branches.list({ tenantId: actor.tenantId, userId: actor.userId, roles: actor.roles?.includes("tenant_admin") ? ["tenant_admin"] : [], permissions: [] }, { kind: "FILIAL", status: "active", limit: 100, offset });
+      items.push(...page.items.filter((branch) => canWriteBranchResource(scope, branch.id)).map(({ id, name }) => ({ id, name })));
+      if (offset + page.items.length >= page.total || !page.items.length) break;
+    }
+    return items;
+  }
 
   async listAuctioneersWithEditAccess(actor: LetterActor) {
     const { auctioneers, scope } = await this.scopedAuctioneerList(actor);

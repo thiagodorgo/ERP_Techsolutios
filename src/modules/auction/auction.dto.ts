@@ -2,6 +2,7 @@ import {
   maskEdictReference,
 } from "./auction.validators.js";
 import { centsToMoney, moneyToCents } from "../charging/charge.validators.js";
+import { env } from "../../config/env.js";
 import type {
   AuctionAttempt,
   AuctionClassification,
@@ -17,6 +18,7 @@ import type { AuctionEventChangeRecord, AuctionEventRecord, AuctionLotProcessSna
 
 export function toAuctionEventDto(event: AuctionEventRecord) {
   return { id: event.id, branch_id: event.branchId,
+    has_sent_outside: event.hasSentOutside === true,
     ...(event.branchName === null ? {} : { branch_name: event.branchName }),
     name: event.name,
     auction_on: event.auctionOn.toISOString().slice(0, 10), edict_on: event.edictOn?.toISOString().slice(0, 10) ?? null,
@@ -61,6 +63,8 @@ export function toAuctionLotWithProcessDto(
     close_reason: lot.closeReason ?? null,
     closed_at: lot.closedAt?.toISOString() ?? null,
     process: process ? {
+        conduct: process.conduct === "AUCTIONEER" ? "AUCTIONEER"
+          : env.AUCTION_INTERNAL_CONDUCT_ENABLED && (process.conduct == null || process.conduct === "INTERNAL") ? "INTERNAL" : null,
       plate: process.plate,
       vehicle_label: process.vehicleLabel,
       vehicle_type_name: process.vehicleTypeName,
@@ -102,6 +106,7 @@ export function toAuctionEdictDto(edict: AuctionEdict, canAppraise = false) {
     processId: edict.processId,
     roundNumber: edict.roundNumber,
     classification: edict.classification ?? null,
+    conduct: edict.conduct ?? null,
     classificationLabel: edict.classification ? CLASSIFICATION_LABELS[edict.classification] : null,
     edictReference: edict.edictReference ?? null,
     edictPlatform: edict.edictPlatform ?? null,
@@ -174,6 +179,7 @@ export function toAuctionViewDto(view: AuctionView, canAppraise = false, directR
       strikesRemaining: Math.max(view.maxAttempts - view.strikeCount, 0),
       // B-RECICLAGEM-DIRETA-DESLIGA — a tela só oferece reciclar com `true`; quem decide é o serviço.
       directRecyclingEnabled,
+      internalConductEnabled: env.AUCTION_INTERNAL_CONDUCT_ENABLED,
     },
     attempts: view.attempts.map(toAuctionAttemptDto),
     edicts: view.edicts.map((edict) => toAuctionEdictDto(edict, canAppraise)),

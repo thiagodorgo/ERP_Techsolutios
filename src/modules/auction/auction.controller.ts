@@ -43,7 +43,9 @@ export class AuctionEventController {
     return { body: { ...toAuctionEventDto(result.event), changes: result.changes.map(toAuctionEventChangeDto) } };
   }
   async update(request: Request) {
-    const event = await (await this.resolveService()).update(requireTenantContext(request), readRouteParam(request.params.eventId), request.body ?? {});
+    let event;
+    try { event = await (await this.resolveService()).update(requireTenantContext(request), readRouteParam(request.params.eventId), request.body ?? {}); }
+    catch (error) { return auctionReadinessResponse(error); }
     await recordRequestAuditBestEffort(request, { action: "auction.event.updated", resourceType: "auction_event",
       resourceId: event.id, outcome: "success", severity: "info", metadata: { version: event.version } });
     return { body: toAuctionEventDto(event) };

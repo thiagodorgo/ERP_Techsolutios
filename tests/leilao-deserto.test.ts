@@ -1,5 +1,6 @@
 import { localDateStr } from "../src/modules/charging/charge.accrual.js";
 import assert from "node:assert/strict";
+import { seedAuctionOwnerAr } from "./helpers/auction-eligible-memory.js";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -96,6 +97,8 @@ async function seedEligible() {
   const priceTable = await getMemoryPriceTableRepositoryForTests().create({ tenantId, name: "Tabela teste", currency: "BRL", version: 1, status: "published" });
   await getMemoryTariffRepositoryForTests().create({ tenantId, priceTableId: priceTable.id, serviceCatalogId: dailyServiceCatalogId, name: "Diária", billingMode: "DAILY", unitPrice: 40, currency: "BRL", origin: "test", status: "active" });
   const base = { tenantId, processId: opened.id, actorId: undefined };
+  auction.setAuctionProfileForTests(tenantId, opened.profileId, { scope: "PUBLIC_AGREEMENT", ownerNotifDays: 10, noticeEdictDay: 30, auctionEligibleDay: 60 });
+  await seedAuctionOwnerAr(tenantId, opened.id, new Date("2026-01-01T12:00:00Z"));
   return { tenantId, processId: opened.id, impound, auction, base };
 }
 

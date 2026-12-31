@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { refuseAuctionDate } from "./auction-date-eligibility.js";
 import type { Prisma } from "@prisma/client";
 
 import {
@@ -26,6 +27,10 @@ export interface AuctionReturnRepository {
 type SeedItem = Omit<ReturnItem, "situation" | "entry" | "soldAmount"> & { readonly tenantId: string; readonly eventId: string };
 
 export class InMemoryAuctionReturnRepository implements AuctionReturnRepository {
+  constructor(private readonly checkDate = async (tenantId: string, processId: string, auctionOn: string) => {
+    const { getMemoryAuctionRepositoryForTests } = await import("./auction.service.js");
+    return getMemoryAuctionRepositoryForTests().checkAuctionDate(tenantId, processId, auctionOn);
+  }) {}
   readonly events = new Map<string, ReturnEvent & { readonly tenantId: string }>();
   readonly items: (SeedItem & { withdrawn?: boolean })[] = [];
   private readonly entries: (ReturnEntry & { readonly tenantId: string; readonly saleId?: string; readonly soleReason?: string })[] = [];
@@ -94,6 +99,12 @@ export class InMemoryAuctionReturnRepository implements AuctionReturnRepository 
     }
     const item = this.readItems(input.tenantId, input.eventId).find((row) => row.itemId === input.itemId);
     assertCanLaunch(item, input.scope);
+    const event = await this.findEvent(input.tenantId, input.eventId);
+    const checked = await this.checkDate(input.tenantId, item.processId, event?.auctionOn ?? "");
+    refuseAuctionDate(checked.reasons.length ? [checked] : []);
+    const repeated = this.entries.find((row) => row.tenantId === input.tenantId && row.clientActionId === input.clientActionId);
+    if (repeated) { assertSameLaunch(repeated, input); return { entryId: repeated.id, created: false }; }
+    assertCanLaunch(this.readItems(input.tenantId, input.eventId).find((row) => row.itemId === input.itemId), input.scope);
     const entry = {
       id: randomUUID(), tenantId: input.tenantId, eventId: input.eventId, itemId: input.itemId, processId: item.processId,
       roundNumber: item.roundNumber, clientActionId: input.clientActionId, saleAmount: input.saleAmount, winner: input.winner,
