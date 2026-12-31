@@ -1,3 +1,4 @@
+import { readAllPages } from "../../../../services/api/read-all-pages";
 import { StatePanel } from "../../../../components/patterns";
 import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -83,7 +84,7 @@ function WorkOrderMap({
     try {
       const [points, poiData] = await Promise.all([
         fetchMapStartPoints(context, workOrder.id),
-        listPoisFromApi(context, { limit: 100 }).catch(() => ({ items: [] as PoiItem[] })),
+        readAllPages((page) => listPoisFromApi(context, page)).catch(() => ({ items: [] as PoiItem[] })),
       ]);
       setPois(poiData.items ?? []);
       setState({ status: "ready", data: points });

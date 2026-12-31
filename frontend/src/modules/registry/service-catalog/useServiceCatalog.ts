@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { readAllPages } from "../../../services/api/read-all-pages";
 import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { listServiceCatalogFromApi } from "./service-catalog.service";
@@ -40,7 +41,7 @@ export function useServiceCatalog(filters: ServiceCatalogFilters) {
     if (background) setIsRefreshing(true);
     else setLoading(true);
     setError(null);
-    const nextData = await listServiceCatalogFromApi(context, filters);
+    const nextData = await readAllPages((page) => listServiceCatalogFromApi(context, { ...filters, ...page }));
     if (turn < settled.current) return;
     settled.current = turn;
     // A recusa vale até uma leitura boa: a queda que vier depois dela não devolve a lista antiga à tela.

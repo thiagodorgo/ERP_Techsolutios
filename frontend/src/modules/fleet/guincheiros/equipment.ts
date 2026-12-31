@@ -1,4 +1,4 @@
-import { DENSE_LIST_FETCH_LIMIT } from "../../../components/dense-list";
+import { readAllPages } from "../../../services/api/read-all-pages";
 import type { ApiReadOptions } from "../../../services/api/client";
 import type { useTowDriverRead } from "../../users/user-as-tow-driver-access";
 import { readReboquesCatalog } from "../reboques/reboques.service";
@@ -10,7 +10,7 @@ import type { GuincheirosApiContext } from "./guincheiros.types";
 export type TowDriverEquipment = ReturnType<typeof useTowDriverRead<ReboquesData>>;
 
 export const readTowDriverEquipment = (context: GuincheirosApiContext, options: ApiReadOptions): Promise<ReboquesData> =>
-  readReboquesCatalog(context, { limit: DENSE_LIST_FETCH_LIMIT }, options);
+  readAllPages((page) => readReboquesCatalog(context, page, options));
 
 export function equipmentLabel(vehicle: Pick<ReboqueItem, "plate" | "kind" | "isActive">): string {
   return `${vehicle.plate} · ${getProviderVehicleKindLabel(vehicle.kind)}${vehicle.isActive ? "" : " (inativo)"}`;

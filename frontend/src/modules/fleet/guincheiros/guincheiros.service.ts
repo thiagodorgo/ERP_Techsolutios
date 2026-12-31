@@ -87,6 +87,7 @@ function buildQuery(params: Partial<GuincheirosFilters>): string {
   const search = params.search?.trim();
   if (search) searchParams.set("search", search);
   if (params.limit && Number.isFinite(params.limit)) searchParams.set("limit", String(params.limit));
+  if (params.offset && Number.isFinite(params.offset)) searchParams.set("offset", String(params.offset));
   if (params.isActive !== undefined) searchParams.set("is_active", String(params.isActive));
   return searchParams.size ? `?${searchParams.toString()}` : "";
 }

@@ -311,7 +311,7 @@ export function ProcessosPage() {
     void readAllPages((page) => listYardsFromApi(context, page)).then((data) => {
       if (active) setYards(data.items);
     });
-    void listVehicleTypesFromApi(context, { limit: 100, isActive: "active" }).then((data) => {
+    void readAllPages((page) => listVehicleTypesFromApi(context, { isActive: "active", ...page })).then((data) => {
       if (active) setVehicleTypes(data.items);
     });
     // B-LEG-M12-12b — setores do recorte para o filtro. Sem resposta, o filtro fica só com "Todos os setores".

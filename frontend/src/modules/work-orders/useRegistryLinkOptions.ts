@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { readAllPages } from "../../services/api/read-all-pages";
 import { createLatestRequestGate } from "../../hooks/latestRequestGate";
 import { useAuth } from "../../providers/AuthProvider";
 import { useTenantContext } from "../../providers/TenantProvider";
@@ -108,9 +109,9 @@ export function useRegistryLinkOptions(): RegistryLinkOptions {
 
     void (async () => {
       const [customersData, teamsData, servicesData, usersData] = await Promise.all([
-        listCustomersFromApi(context, { search: "", isActive: "active" }),
-        listTeamsFromApi(context),
-        listServiceCatalogFromApi(context),
+        readAllPages((page) => listCustomersFromApi(context, { search: "", isActive: "active", ...page })),
+        readAllPages((page) => listTeamsFromApi(context, page)),
+        readAllPages((page) => listServiceCatalogFromApi(context, page)),
         // Usuários alimentam o seletor de líder no cadastro rápido de Equipe; degrada para [].
         listTenantUsers(context),
       ]);

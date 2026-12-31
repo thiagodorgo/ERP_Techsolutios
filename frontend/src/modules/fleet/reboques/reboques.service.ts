@@ -124,6 +124,7 @@ function buildQuery(params: Partial<ReboquesFilters>): string {
   const search = params.search?.trim();
   if (search) searchParams.set("search", search);
   if (params.limit && Number.isFinite(params.limit)) searchParams.set("limit", String(params.limit));
+  if (params.offset && Number.isFinite(params.offset)) searchParams.set("offset", String(params.offset));
   const filter = params.authorization;
   if (filter) searchParams.set("authorization", filter);
   if (params.isActive !== undefined) searchParams.set("is_active", String(params.isActive));

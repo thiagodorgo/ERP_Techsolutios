@@ -35,6 +35,7 @@ export type TagsFilters = {
   readonly isActive: TagActiveFilter;
   // Janela de busca (parâmetro `limit` do backend); ordenação/paginação são client-side.
   readonly limit?: number;
+  readonly offset?: number;
 };
 
 export type TagsApiContext = {

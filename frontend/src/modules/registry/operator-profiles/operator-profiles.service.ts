@@ -73,5 +73,6 @@ function buildQuery(params: Partial<OperatorProfilesFilters>): string {
   if (params.hasConsent === "with") query.set("has_consent", "true");
   if (params.hasConsent === "without") query.set("has_consent", "false");
   if (params.limit && Number.isFinite(params.limit)) query.set("limit", String(params.limit));
+  if (params.offset && Number.isFinite(params.offset)) query.set("offset", String(params.offset));
   return query.size ? `?${query.toString()}` : "";
 }

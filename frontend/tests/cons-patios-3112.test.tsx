@@ -38,7 +38,7 @@ const act = (React as unknown as { act: (run: () => Promise<void> | void) => Pro
 const settle = () => act(async () => { for (let i = 0; i < 12; i++) await new Promise((resolve) => setTimeout(resolve, 0)); });
 
 const CONTEXT = { tenantId: "org-teste", token: "tok" };
-const PERMISSIONS = ["yard:read", "yard:create", "yard:update", "suppliers:read", "inventory_items:read", "guincheiros:read", "vehicles:read", "financial_titles:create", "tenant_checklists:read", "provider_vehicles:read", "tow_drivers:read"];
+const PERMISSIONS = ["yard:read", "yard:create", "yard:update", "suppliers:read", "inventory_items:read", "guincheiros:read", "vehicles:read", "financial_titles:create", "tenant_checklists:read", "provider_vehicles:read", "tow_drivers:read", "branches:read"];
 const TOTAL = 130;
 
 /** 130 pátios no servidor, de 100 em 100; `broken` derruba só a segunda página. */
@@ -196,4 +196,121 @@ test("conta a pagar: a busca do fornecedor no servidor alcança o 130º", async 
     await settle();
     assert.match(view.shown(), /Prestador nº 130/);
   } finally { await view.unmount(); }
+});
+
+const { FuelLogFormModal } = await import("../src/modules/fleet/fuel/components/FuelLogFormModal");
+const { FornecedoresPage } = await import("../src/modules/registry/suppliers/pages/FornecedoresPage");
+const { FiliaisPage } = await import("../src/modules/registry/branches/pages/FiliaisPage");
+const { readAllPages } = await import("../src/services/api/read-all-pages");
+
+test("abastecimento: o 130º fornecedor aparece, e a falha na segunda página é dita", async () => {
+  const node = () => h(FuelLogFormModal, { log: null, vehicles: [], context: CONTEXT, onClose: noop, onSaved: noop });
+  serveCatalog("suppliers", "Prestador", false);
+  const whole = await mount(node());
+  try {
+    assert.match(whole.shown(), /Prestador nº 130/);
+    assert.doesNotMatch(whole.shown(), /A lista de fornecedores não carregou/);
+  } finally { await whole.unmount(); }
+  serveCatalog("suppliers", "Prestador", true);
+  const partial = await mount(node());
+  try {
+    assert.match(partial.shown(), /A lista de fornecedores não carregou/);
+    assert.doesNotMatch(partial.shown(), /Prestador nº/);
+  } finally { await partial.unmount(); }
+});
+
+test("lista de fornecedores: a última página da tela chega ao 130º, e a falha é dita", async () => {
+  serveCatalog("suppliers", "Prestador", false);
+  const whole = await mount(h(FornecedoresPage));
+  try { assert.match(whole.shown(), /de 130/); assert.doesNotMatch(whole.shown(), /100 de 130|100 primeiros/); } finally { await whole.unmount(); }
+  serveCatalog("suppliers", "Prestador", true);
+  const partial = await mount(h(FornecedoresPage));
+  try {
+    assert.match(partial.shown(), /Não foi possível/);
+    assert.doesNotMatch(partial.shown(), /Prestador nº/);
+  } finally { await partial.unmount(); }
+});
+
+test("setores: a filial-mãe além da centésima tem nome, e a falha é dita", async () => {
+  for (const broken of [false, true]) {
+    serveCatalog("branches", "Filial", broken);
+    const filiais = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://local");
+      if (!url.pathname.endsWith("/branches") || url.searchParams.get("kind") !== "SETOR") return filiais(input, init);
+      const setor = { id: "setor-1", name: "Setor Sintético", kind: "SETOR", parent_branch_id: "filial-130", parentBranchId: "filial-130", status: "active", isActive: true };
+      return new Response(JSON.stringify({ items: [setor], pagination: { total: 1, limit: 100, offset: 0 } }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }) as typeof fetch;
+    const view = await mount(h(FiliaisPage));
+    try {
+      const block = elements(dom.doc.body, (el) => el.localName === "button" && /Setores/.test(text(el)))[0];
+      assert.ok(block, "bloco Setores");
+      await act(() => (propsOf(block).onClick as (event: unknown) => void)({ preventDefault: noop, stopPropagation: noop }));
+      await settle();
+      assert.match(view.shown(), /Setor Sintético/);
+      assert.match(view.shown(), broken ? /Não foi possível ler agora/ : /Filial nº 130/);
+    } finally { await view.unmount(); }
+  }
+});
+
+// Cadastros cuja tela pagina, escolhe ou dá nome no navegador: o serviço precisa pedir a segunda página de verdade.
+const SERVICES: readonly [string, string][] = [
+  ["fleet/guincheiros/guincheiros.service", "listGuincheirosFromApi"], ["fleet/insurance/insurance.service", "listInsurancePoliciesFromApi"],
+  ["fleet/reboques/reboques.service", "listReboquesFromApi"], ["inventory/inventory.service", "listInventoryItemsFromApi"],
+  ["patios/profiles/profiles.service", "listProfilesFromApi"], ["registry/operator-profiles/operator-profiles.service", "listOperatorProfilesFromApi"],
+  ["registry/pois/pois.service", "listPoisFromApi"], ["registry/price-tables/price-tables.service", "listPriceTablesFromApi"],
+  ["registry/service-catalog/service-catalog.service", "listServiceCatalogFromApi"], ["registry/tags/tags.service", "listTagsFromApi"],
+  ["registry/tariffs/tariffs.service", "listTariffsFromApi"], ["registry/teams/teams.service", "listTeamsFromApi"],
+  ["registry/vehicle-types/vehicle-types.service", "listVehicleTypesFromApi"], ["registry/vehicles/vehicles.service", "listVehiclesFromApi"],
+  ["registry/customers/customers.service", "listCustomersFromApi"], ["users/users.service", "listUsersFromApi"],
+];
+
+test("cadastros: cada serviço pede a segunda página ao servidor", async (t) => {
+  for (const [path, name] of SERVICES) {
+    await t.test(name, async () => {
+      const offsets: (string | null)[] = [];
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        offsets.push(new URL(String(input), "http://local").searchParams.get("offset"));
+        return new Response(JSON.stringify({ items: [{ id: `x-${offsets.length}`, name: "X", plate: "TST0A01", vehicleId: "v", numeroApolice: "1", sku: "S", userId: "u", latitude: -23, longitude: -46, priceTableId: "p", model: "M", category: "CAR" }], data: [], pagination: { total: TOTAL, limit: 100, offset: 0 } }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }) as typeof fetch;
+      const read = (await import(`../src/modules/${path}`))[name] as (context: unknown, params: unknown) => Promise<never>;
+      await readAllPages((page) => read(CONTEXT, page));
+      assert.deepEqual(offsets, [null, "100"]);
+    });
+  }
+});
+
+test("cadastros: contas, financeiras e planilhas do pátio são lidas até o fim", async () => {
+  const { listFinancialAccounts } = await import("../src/modules/finance/accounts/financial-accounts.service");
+  const { listFinancialInstitutions } = await import("../src/modules/registry/financial-institutions/financial-institutions.service");
+  const { listYardPriceSheets } = await import("../src/modules/patios/yards/yards.service");
+  for (const read of [listFinancialAccounts, listFinancialInstitutions, (context: typeof CONTEXT) => listYardPriceSheets(context, "yard-1")]) {
+    const offsets: (string | null)[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      offsets.push(new URL(String(input), "http://local").searchParams.get("offset"));
+      return new Response(JSON.stringify({ items: [{ id: `x-${offsets.length}`, name: "X", kind: "cash" }], pagination: { total: TOTAL, limit: 100, offset: 0 } }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }) as typeof fetch;
+    await read(CONTEXT);
+    assert.deepEqual(offsets, [null, "100"]);
+  }
+});
+
+test("cadastros: nenhuma tela lê uma página só", () => {
+  const root = fileURLToPath(new URL("../src/modules/", import.meta.url));
+  const names = [...SERVICES.map(([, name]) => name), "listSuppliersFromApi", "listBranchesFromApi"].filter((name) => name !== "listCustomersFromApi");
+  const files = (readdirSync(root, { recursive: true }) as string[]).map((file) => file.replaceAll("\\", "/")).filter((file) => /\.tsx?$/.test(file));
+  const single = files.flatMap((file) => {
+    const source = readFileSync(join(root, file), "utf8");
+    return names.filter((name) => new RegExp(`(?<!readAllPages\\(\\(page\\) => )(?<!function )\\b${name}\\(`).test(source)).map((name) => `${file} ${name}`);
+  });
+  // Busca no servidor, leitura que já percorre as páginas ou hook com a opção `allPages`; a configuração fiscal é do pacote fiscal.
+  assert.deepEqual(single.filter((entry) => !entry.startsWith("finance/fiscal-configuration/")).sort(), [
+    "finance/yard-stamps/yard-stamps.service.ts listSuppliersFromApi",
+    "fleet/fuel/fuel-logs.service.ts listInventoryItemsFromApi",
+    "operations/dispatches/pages/OperationsDispatchesPage.tsx listUsersFromApi",
+    "patios/release/components/TransporteLiberacao.tsx listReboquesFromApi",
+    "registry/branches/pages/FiliaisPage.tsx listBranchesFromApi",
+    "registry/branches/useBranches.ts listBranchesFromApi",
+    "registry/suppliers/useSuppliers.ts listSuppliersFromApi",
+  ]);
 });

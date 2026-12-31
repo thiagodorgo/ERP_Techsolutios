@@ -115,5 +115,6 @@ function buildQuery(params: Partial<ProfilesFilters>): string {
   if (params.isActive === "active") query.set("active", "true");
   if (params.isActive === "inactive") query.set("active", "false");
   if (params.limit && Number.isFinite(params.limit)) query.set("limit", String(params.limit));
+  if (params.offset && Number.isFinite(params.offset)) query.set("offset", String(params.offset));
   return query.size ? `?${query.toString()}` : "";
 }

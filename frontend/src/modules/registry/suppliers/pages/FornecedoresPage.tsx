@@ -55,7 +55,7 @@ function FornecedoresScreen() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { permissions } = usePermissions();
-  const { items: fetched, pagination, loading, error, source, refresh } = useSuppliers(STABLE_FILTERS);
+  const { items: fetched, pagination, loading, error, source, refresh } = useSuppliers(STABLE_FILTERS, { allPages: true });
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
 

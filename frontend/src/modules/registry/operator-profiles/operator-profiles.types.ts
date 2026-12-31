@@ -54,6 +54,7 @@ export type OperatorProfilesFilters = {
   readonly hasConsent: OperatorProfileConsentFilter;
   // Janela de busca (parâmetro `limit` do backend); ordenação/paginação são client-side.
   readonly limit?: number;
+  readonly offset?: number;
 };
 
 export type OperatorProfilesApiContext = {

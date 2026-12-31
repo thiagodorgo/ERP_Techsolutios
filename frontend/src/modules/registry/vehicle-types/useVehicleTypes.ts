@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { readAllPages } from "../../../services/api/read-all-pages";
 import { createLatestRequestGate } from "../../../hooks/latestRequestGate";
 import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
@@ -37,7 +38,7 @@ export function useVehicleTypes(filters: VehicleTypesFilters) {
     if (background) setIsRefreshing(true);
     else setLoading(true);
     setError(null);
-    const nextData = await listVehicleTypesFromApi(context, filters);
+    const nextData = await readAllPages((page) => listVehicleTypesFromApi(context, { ...filters, ...page }));
     if (!gate.isLatest(ticket)) return;
     // A recusa vale até uma leitura boa: a queda que vier depois dela não devolve a lista à tela.
     setData((previous) => (nextData.source === "fallback" && previous.refused ? { ...nextData, refused: true } : nextData));
