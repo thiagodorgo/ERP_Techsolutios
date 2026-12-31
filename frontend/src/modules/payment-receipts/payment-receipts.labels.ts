@@ -15,14 +15,16 @@ export const STATUS_COLOR: Readonly<Record<ReceiptStatus, string>> = {
   RELEASED: "var(--color-status-warning)", REFUNDED: "var(--text-secondary)", PLATFORM_MARGIN: "var(--text-secondary)",
 };
 export const PART_LABEL: Readonly<Record<ReceiptPart, string>> = {
-  RULE: "Parte do pátio", RESIDUAL: "Parte da organização", PLATFORM_MARGIN: "Margem da plataforma", HOLD: "Valor retido",
+  COUNTER_REVERSAL: "Estorno de balcão",
+  RULE: "Parte do pátio", RESIDUAL: "Parte da organização", PLATFORM_MARGIN: "Margem da plataforma", HOLD: "Valor retido", COUNTER: "Recebimento de balcão",
 };
 export const HOLD_LABEL: Readonly<Record<ReceiptHoldReason, string>> = {
   NO_RULE: "Pátio sem regra de repasse", PENDING_ACCOUNT: "Conta do destinatário sem confirmação", YARD_INACTIVE: "Pátio desativado",
 };
-const METHOD_LABEL: Readonly<Record<string, string>> = { pix: "PIX", credit_card: "Cartão de crédito", debit_card: "Cartão de débito", boleto: "Boleto", unknown: "Sem forma identificada" };
+const METHOD_LABEL: Readonly<Record<string, string>> = { pix: "PIX", credit_card: "Cartão de crédito", debit_card: "Cartão de débito", boleto: "Boleto", cash: "Dinheiro", card: "Cartão", transfer: "Transferência", check: "Cheque", unknown: "Sem forma identificada" };
 
 export function methodLabel(method: string | null): string { return method === null ? "Não identificada" : METHOD_LABEL[method] ?? "Não identificada"; }
 export function recipientLabel(row: Pick<ReceiptItem, "recipientName" | "part">): string {
-  return row.recipientName ?? (row.part === "PLATFORM_MARGIN" ? "Plataforma" : "Sem destinatário");
+  if (row.part === "COUNTER_REVERSAL") return PART_LABEL.COUNTER_REVERSAL;
+  return row.recipientName ?? (row.part === "COUNTER" ? "Recebimento de balcão" : row.part === "PLATFORM_MARGIN" ? "Plataforma" : "Sem destinatário");
 }

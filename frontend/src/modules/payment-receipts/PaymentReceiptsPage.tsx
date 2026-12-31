@@ -179,7 +179,7 @@ function ReceiptFilterCard({ filters, scopes, today, onFilters }: ViewProps) {
     <div className="pat-filter-card" id="rel-filtros" role="group" aria-label="Filtros dos recebimentos">
       <div className="pat-filter-grid">
         <div className="pat-filter-field"><label htmlFor="rec-placa">Placa</label><input id="rec-placa" type="search" value={filters.search ?? ""} maxLength={10} onChange={(event) => onFilters({ search: normalizeReceiptPlate(event.target.value) || undefined })} /></div>
-        <div className="pat-filter-field"><label htmlFor="rec-de">Emissão da cobrança, de</label><input id="rec-de" type="date" value={filters.from} max={filters.to} aria-describedby={refused ? "rec-periodo" : undefined} onChange={(event) => range(event.target.value, filters.to)} /></div>
+        <div className="pat-filter-field"><label htmlFor="rec-de">Emissão on-line / recebimento no balcão, de</label><input id="rec-de" type="date" value={filters.from} max={filters.to} aria-describedby={refused ? "rec-periodo" : undefined} onChange={(event) => range(event.target.value, filters.to)} /></div>
         <div className="pat-filter-field"><label htmlFor="rec-ate">Até</label><input id="rec-ate" type="date" value={filters.to} min={filters.from} aria-describedby={refused ? "rec-periodo" : undefined} onChange={(event) => range(filters.from, event.target.value)} /></div>
         <FilterSelect id="rec-situacao" label="Situação" all="Todas as situações" value={filters.status} options={STATUS_OPTIONS} onChange={(status) => onFilters({ status: status as ReceiptStatus | undefined })} />
         <FilterSelect id="rec-forma" label="Forma de pagamento" all="Todas as formas" value={filters.method} options={METHOD_OPTIONS} onChange={(method) => onFilters({ method: method as ReceiptMethod | undefined })} />
@@ -256,12 +256,13 @@ function ListTotals({ list }: { readonly list: ReceiptReport }) {
   );
 }
 
-const COMPACT: ReadonlySet<string> = new Set(["plate", "recipient", "amount", "status"]);
+const COMPACT: ReadonlySet<string> = new Set(["plate", "origin", "recipient", "amount", "status"]);
 
 function columns(currency: string | null): DenseColumn<ReceiptItem>[] {
   const cell = (key: string) => (row: ReceiptItem) => cellText(row, key, currency);
   return [
     { key: "paid", header: "Pagamento", width: "98px", tabular: true, render: cell("paid") },
+    { key: "origin", header: "Origem", width: "78px", render: cell("origin") },
     { key: "plate", header: "Placa", width: "88px", render: (row) => <span className="pat-mono">{cellText(row, "plate", currency)}</span> },
     { key: "recipient", header: "Destinatário", render: cell("recipient") },
     { key: "yard", header: "Pátio", width: "17%", render: cell("yard") },
@@ -274,6 +275,7 @@ function columns(currency: string | null): DenseColumn<ReceiptItem>[] {
 
 function cellText(row: ReceiptItem, key: string, currency: string | null): string {
   switch (key) {
+    case "origin": return row.origin === "counter" ? "Balcão" : "On-line";
     case "paid": return formatDay(row.paidOn);
     case "plate": return row.plate ?? "—";
     case "recipient": return recipientLabel(row);
@@ -296,6 +298,7 @@ function ReceiptDetail({ row, currency, filters, onFilters }: { readonly row: Re
         <div className="pat-ab-detail-col">
           <DetailProp label="Destinatário">{recipientLabel(row)}</DetailProp>
           <DetailProp label="Parte">{PART_LABEL[row.part]}</DetailProp>
+          <DetailProp label="Origem">{row.origin === "counter" ? "Balcão" : "On-line"}</DetailProp>
           <DetailProp label="Situação">{STATUS_LABEL[row.status]}</DetailProp>
           {row.holdReason ? <DetailProp label="Motivo">{HOLD_LABEL[row.holdReason]}</DetailProp> : null}
           <DetailProp label="Confirmado em">{row.confirmedOn ? formatDay(row.confirmedOn) : "—"}</DetailProp>

@@ -1,7 +1,7 @@
-// B-LEG-M13-05c — recebimentos e repasses por destinatário. O relatório só LÊ o livro de repasses: cada linha é uma parte
-// congelada quando a cobrança nasceu (ou o valor retido dela). Nada aqui recalcula percentual, imposto ou tarifa.
+// B-LEG-M13-05c — partes congeladas de repasse on-line e atos de recebimento no balcão.
+// Nada aqui recalcula percentual, imposto ou tarifa; o lançamento espelho não é uma segunda fonte.
 
-export const PAYMENT_RECEIPT_METHODS = ["pix", "credit_card", "debit_card", "boleto", "unknown"] as const;
+export const PAYMENT_RECEIPT_METHODS = ["pix", "credit_card", "debit_card", "boleto", "cash", "card", "transfer", "check", "unknown"] as const;
 export type PaymentReceiptMethod = (typeof PAYMENT_RECEIPT_METHODS)[number];
 
 /**
@@ -12,10 +12,10 @@ export type PaymentReceiptMethod = (typeof PAYMENT_RECEIPT_METHODS)[number];
 export const PAYMENT_RECEIPT_STATUSES = ["TO_PAY", "SENT", "RECEIVED", "RETAINED", "RELEASED", "REFUNDED", "PLATFORM_MARGIN"] as const;
 export type PaymentReceiptStatus = (typeof PAYMENT_RECEIPT_STATUSES)[number];
 
-export type PaymentReceiptPartKind = "RULE" | "RESIDUAL" | "PLATFORM_MARGIN" | "HOLD";
+export type PaymentReceiptPartKind = "RULE" | "RESIDUAL" | "PLATFORM_MARGIN" | "HOLD" | "COUNTER" | "COUNTER_REVERSAL";
 export type PaymentReceiptHoldReason = "NO_RULE" | "PENDING_ACCOUNT" | "YARD_INACTIVE";
 
-/** Datas civis `AAAA-MM-DD` no fuso do pátio; `from` e `to` são inclusivas e valem para a emissão da cobrança. */
+/** Datas civis no fuso do pátio: emissão da cobrança on-line ou data do recebimento de balcão, inclusivas. */
 export type PaymentReceiptFilters = {
   readonly from: string;
   readonly to: string;
@@ -35,6 +35,7 @@ export type PaymentReceiptQuery = PaymentReceiptFilters & { readonly tenantId: s
 export type PaymentReceiptFact = {
   readonly id: string;
   readonly paymentId: string;
+  readonly origin?: "counter" | "online";
   readonly partKind: PaymentReceiptPartKind;
   readonly partStatus: string;
   readonly holdReason: PaymentReceiptHoldReason | null;
@@ -69,6 +70,7 @@ export type PaymentReceiptItem = Pick<PaymentReceiptFact,
   "id" | "paymentId" | "partKind" | "holdReason" | "amount" | "refundedAmount" | "confirmedOn" | "recipientId" | "recipientName" | "recipientKind"
   | "issuedOn" | "paidOn" | "vehiclePlate" | "removalDocumentNumber" | "branchId" | "branchName" | "yardId" | "yardName" | "paymentMethod" | "currency"> & {
   readonly receivedAmount: string;
+  readonly origin: "counter" | "online";
   readonly pendingAmount: string;
   readonly status: PaymentReceiptStatus;
 };
