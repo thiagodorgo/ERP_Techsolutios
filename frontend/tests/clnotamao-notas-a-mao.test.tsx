@@ -542,3 +542,17 @@ test("as duas fichas do veículo têm o painel, e a janela aberta segura a ficha
     await modal.unmount();
   }
 });
+
+test("veículo ainda em remoção: estado vazio, sem erro e sem botão de lançar", async () => {
+  reset();
+  override = () => new Response(JSON.stringify({ error: { code: "CONFLICT", reason: "process_not_eligible" } }), { status: 409, headers: { "content-type": "application/json" } });
+  const { container, unmount } = await mount();
+  try {
+    assert.match(text(container), /depois que o veículo der entrada no pátio/);
+    assert.doesNotMatch(text(container), /Não foi possível carregar/);
+    assert.equal(buttons(container, /^Lançar nota à mão$/).length, 0);
+  } finally {
+    override = undefined;
+    await unmount();
+  }
+});

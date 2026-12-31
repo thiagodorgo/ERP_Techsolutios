@@ -85,6 +85,13 @@ export function ManualNotesPanel({ processId, onWindowChange }: {
         </span>
       </div>
     );
+  } else if (list.failure === "not_eligible") {
+    body = (
+      <div className="pat-banner pat-banner--info" data-state="empty">
+        <Info size={15} aria-hidden="true" />
+        <span>As notas lançadas à mão ficam disponíveis depois que o veículo der entrada no pátio.</span>
+      </div>
+    );
   } else if (list.failure === "error") {
     body = (
       <div className="pat-banner pat-banner--error" role="alert">
@@ -157,7 +164,7 @@ export function ManualNotesPanel({ processId, onWindowChange }: {
         <span className="pat-cell-muted" style={{ fontSize: 12 }}>
           emitidas fora do sistema
         </span>
-        {canWrite ? (
+        {canWrite && list.failure !== "not_eligible" ? (
           <button type="button" className="pat-btn" style={{ marginLeft: "auto" }} onClick={() => open({ kind: "register" })}>
             <FilePlus2 size={14} aria-hidden="true" />
             Lançar nota à mão

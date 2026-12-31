@@ -155,7 +155,16 @@ const day = (value: string) => (/^\d{4}-\d{2}-\d{2}/.test(value) ? value.slice(0
 export function ManualNotesDetail({ context, processId }: { readonly context: ProcessesApiContext; readonly processId: string }) {
   const { load, retry } = useKeyedLoad<readonly ManualNote[]>(
     `${identity(context)}|${processId}`,
-    async () => isMockMode() ? [] : adaptManualNotes(await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/manual-fiscal-documents`, context)),
+    async () => {
+      if (isMockMode()) return [];
+      try {
+        return adaptManualNotes(await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/manual-fiscal-documents`, context));
+      } catch (error) {
+        // Veículo ainda em remoção: lista vazia, não é falha.
+        if ((error as { reason?: unknown } | null)?.reason === "process_not_eligible") return [];
+        throw error;
+      }
+    },
     0,
   );
   return (
