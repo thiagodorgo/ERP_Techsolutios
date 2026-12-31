@@ -11,7 +11,7 @@ import type { NfseKpiYard } from "./nfse-read-kpis.js";
 import { FiscalError, type FiscalActor } from "./fiscal.types.js";
 
 type NfseCurrentDocument = Pick<FiscalDocument,
-  "id" | "chargeId" | "status" | "dispatchState" | "issuedAt" | "archivedAt" | "createdAt" | "confirmedAt"
+  "id" | "chargeId" | "status" | "dispatchState" | "issuedAt" | "archivedAt" | "createdAt" | "confirmedAt" | "totalAmount"
 >;
 
 export type NfseReadDocument = NfseCurrentDocument & Pick<FiscalDocument,
@@ -135,6 +135,10 @@ export async function resolveNfseReadContext(input: NfseReadInput, source: NfseR
   return { ...source, classifications, emission: { enabled: reason === null, reason }, recipients };
 }
 
+function isLiveNote({ status }: Pick<NfseCurrentDocument, "status">): boolean {
+  return (FISCAL_DOCUMENT_LIVE_STATUSES as readonly string[]).includes(status);
+}
+
 export function currentNfseDocuments<T extends NfseCurrentDocument>(documents: readonly T[]) {
   const ordered = [...documents].sort((left, right) =>
     right.createdAt.getTime() - left.createdAt.getTime() || right.id.localeCompare(left.id),
@@ -143,7 +147,7 @@ export function currentNfseDocuments<T extends NfseCurrentDocument>(documents: r
   const live = new Map<string, T>();
   for (const document of ordered) {
     if (!latest.has(document.chargeId)) latest.set(document.chargeId, document);
-    if ((FISCAL_DOCUMENT_LIVE_STATUSES as readonly string[]).includes(document.status) && !live.has(document.chargeId)) {
+    if (isLiveNote(document) && !live.has(document.chargeId)) {
       live.set(document.chargeId, document);
     }
   }
@@ -170,7 +174,8 @@ export function toNfseLineInput(charge: NfseSummaryCharge, isCte: boolean, row: 
   }
   return {
     kind: charge.kind as ChargeKind,
-    amountCents: parseCanonicalAmountCents(charge.totalAmount),
+    // Nota que está valendo mostra o valor com que foi emitida; sem ela, vale o que a próxima nota vai cobrar.
+    amountCents: parseCanonicalAmountCents(row && isLiveNote(row) ? row.totalAmount : charge.totalAmount),
     ...(charge.absorbed ? { absorbed: charge.absorbed } : {}),
     settled: !!charge.settledAt,
     isCte,

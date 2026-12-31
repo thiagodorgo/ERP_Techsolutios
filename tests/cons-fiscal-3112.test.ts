@@ -118,6 +118,7 @@ test("D1 e D5 pela porta: guia, ficha, fila e emissão concordam; quitação e r
   const { getMemoryFiscalLinkStore, getMemoryFiscalRepositoryForTests } = await import("../src/modules/fiscal/fiscal.service.js");
   const { getMemoryFiscalDocumentRepositoryForTests, setMemoryNfseIssuerForTests } = await import("../src/modules/fiscal/fiscal-document.service.js");
   const { getMemoryProcessPartyRoleRepositoryForTests } = await import("../src/modules/parties/process-party.service.js");
+  const { currentNfseProcessLines } = await import("../src/modules/fiscal/nfse-read.repository.js");
 
   const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
   const { id: tenantId } = core.createTenant({ name: "Fiscal", modules: ["patios"] });
@@ -261,6 +262,22 @@ test("D1 e D5 pela porta: guia, ficha, fila e emissão concordam; quitação e r
     assert.equal(refusedWaived.status, 422, JSON.stringify(refusedWaived.body));
     const full = await sheet();
     assert.deepEqual([full.data.withNoteCount, full.data.withNoteTotal, full.data.withoutNoteTotal, full.data.settledTotal, full.data.reconciled], [3, "220.00", "0.00", "220.00", true], "a soma das notas é o recebido");
+
+    // F-02: a nota emitida antes deste conserto, por 50, continua valendo 50 em toda leitura; cancelada, a próxima sai por 40.
+    const notes = getMemoryFiscalDocumentRepositoryForTests();
+    const confirmedCents = async () => {
+      const source = await notes.readNfseSummary({ actor, scope: { organizationWide: true } as never, yardId: undefined, now: new Date() });
+      return source.processes.flatMap((process) => currentNfseProcessLines(process, new Date()))
+        .find(({ charge }) => charge.id === other.id)?.input.amountCents;
+    };
+    notes.applyActionAtomically(tenantId, note.id, () => true, (current) => ({ ...current, status: "CONFIRMED", totalAmount: "50.00" }));
+    const old = await sheet();
+    assert.deepEqual([old.line(other.id).amount, old.data.withNoteTotal, old.data.reconciled], ["50.00", "230.00", false], "F-02: a nota emitida não muda de valor");
+    assert.equal(await confirmedCents(), 5000n);
+    notes.applyActionAtomically(tenantId, note.id, () => true, (current) => ({ ...current, status: "CANCELLED" }));
+    const cancelled = await sheet();
+    assert.deepEqual([cancelled.line(other.id).amount, cancelled.data.withNoteTotal, cancelled.data.withoutNoteTotal], ["40.00", "180.00", "40.00"]);
+    assert.equal(await confirmedCents(), 4000n);
   } finally {
     server.close();
   }

@@ -1129,7 +1129,7 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
           documents: (documentsByProcess.get(id) ?? []).map((document) => ({
             id: document.id, chargeId: document.chargeId, status: document.status, dispatchState: document.dispatchState,
             createdAt: document.createdAt, issuedAt: document.issuedAt ?? null, archivedAt: document.archivedAt ?? null,
-            confirmedAt: document.confirmedAt ?? null, events: eventsByDocument.get(document.id) ?? null,
+            confirmedAt: document.confirmedAt ?? null, totalAmount: document.totalAmount, events: eventsByDocument.get(document.id) ?? null,
             ...(list ? { number: document.number, rejectionMessage: document.rejectionMessage } : {}),
           })),
         };

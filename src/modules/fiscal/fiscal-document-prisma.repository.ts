@@ -1108,7 +1108,7 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
           select: {
             id: true, charge_id: true, status: true, dispatch_state: true, issued_at: true, archived_at: true,
             created_at: true, recipient_role: true, number: true, confirmed_at: true, rejection_message: true,
-            cancel_requested_at: true, service_snapshot: true,
+            cancel_requested_at: true, service_snapshot: true, total_amount: true,
             events: {
               where: { tenant_id: tenantId, to_status: "UNKNOWN", from_status: { not: "UNKNOWN" } },
               orderBy: { occurred_at: "desc" },
@@ -1137,7 +1137,7 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
         dispatchState: row.dispatch_state as FiscalDocumentDispatchState, issuedAt: row.issued_at,
         archivedAt: row.archived_at, createdAt: row.created_at, recipientRole: row.recipient_role as FiscalDocument["recipientRole"],
         number: row.number, confirmedAt: row.confirmed_at, rejectionMessage: row.rejection_message,
-        cancelRequestedAt: row.cancel_requested_at,
+        cancelRequestedAt: row.cancel_requested_at, totalAmount: canonicalLedgerAmount(row.total_amount),
         competence: (row.service_snapshot as Partial<FiscalDocumentServiceSnapshot> | null)?.competence ?? null,
         unknownAt: row.events[0]?.occurred_at ?? null,
       }));
@@ -1198,7 +1198,7 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
           where: { tenant_id: tenantId, document_type: FISCAL_DOCUMENT_TYPE, process: processScope },
           select: {
             id: true, process_id: true, charge_id: true, status: true, dispatch_state: true,
-            issued_at: true, archived_at: true, created_at: true, confirmed_at: true,
+            issued_at: true, archived_at: true, created_at: true, confirmed_at: true, total_amount: true,
             number: !!list, rejection_message: !!list,
           },
         }),
@@ -1218,7 +1218,7 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
           id: row.id, chargeId: row.charge_id, status: row.status as FiscalDocumentStatus,
           dispatchState: row.dispatch_state as FiscalDocumentDispatchState, issuedAt: row.issued_at,
           archivedAt: row.archived_at, createdAt: row.created_at, confirmedAt: row.confirmed_at,
-          events: events?.get(row.id) ?? null,
+          totalAmount: canonicalLedgerAmount(row.total_amount), events: events?.get(row.id) ?? null,
           ...(list ? { number: row.number, rejectionMessage: row.rejection_message } : {}),
         });
         documentsByProcess.set(row.process_id, documents);

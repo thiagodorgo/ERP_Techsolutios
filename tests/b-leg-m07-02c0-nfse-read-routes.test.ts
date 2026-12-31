@@ -268,7 +268,7 @@ test("T-21–26 · GET da ficha fiscal concilia a guia e usa a fonte fiscal", as
       documents.reset();
       documents.seedDocumentForTests({ ...document, status: "CONFIRMED", createdAt: boundary, confirmedAt: boundary });
       documents.seedDocumentForTests({
-        ...document, id: randomUUID(), processId: exact.processId, chargeId: exact.service.id,
+        ...document, id: randomUUID(), processId: exact.processId, chargeId: exact.service.id, totalAmount: "50.10",
         status: "CONFIRMED", createdAt: now, issuedAt: now, confirmedAt: now,
       });
       summaryTest.mock.timers.enable({ apis: ["Date"], now });
@@ -329,7 +329,7 @@ test("T-21–26 · GET da ficha fiscal concilia a guia e usa a fonte fiscal", as
         [exact, "CONFIRMED", now], [rejected, "REJECTED", now], [unknown, "UNKNOWN", now],
       ] as const) {
         documents.seedDocumentForTests({
-          ...document, id: randomUUID(), processId: fixture.processId, chargeId: fixture.service.id,
+          ...document, id: randomUUID(), processId: fixture.processId, chargeId: fixture.service.id, totalAmount: fixture.service.totalAmount,
           status, createdAt: at, issuedAt: at, confirmedAt: status === "CONFIRMED" ? at : null,
           ...(status === "REJECTED" ? { rejectionMessage: "Falha para teste@example.invalid" } : {}),
         });
