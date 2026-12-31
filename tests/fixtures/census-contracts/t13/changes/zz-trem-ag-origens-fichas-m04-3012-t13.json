@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "zz-trem-ag-origens-fichas-m04-3012-t13",
+  "reason": "Fichas da carga M04: leitura do banco da conta movida para função própria, sem acesso novo.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.commitM04AccountParty\ttx.financialInstitution\tfinancialInstitution.findFirst\tfinancial_institutions\tPARAMETRO(tx)\t×1",
+      "reason": "A leitura do banco da conta passou para m04BankIdentity, chamada na mesma transação e com a mesma organização; a quantidade total não mudou."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.commitM04AccountParty\ttx.legacyRecordMap\tlegacyRecordMap.findMany\tlegacy_record_maps\tPARAMETRO(tx)\t×2",
+      "reason": "A leitura do banco da conta passou para m04BankIdentity, chamada na mesma transação e com a mesma organização; a quantidade total não mudou."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.commitM04AccountParty\ttx.legacyRecordMap\tlegacyRecordMap.findMany\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "A leitura do banco da conta passou para m04BankIdentity, chamada na mesma transação e com a mesma organização; a quantidade total não mudou."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.m04BankIdentity\ttx.financialInstitution\tfinancialInstitution.findFirst\tfinancial_institutions\tPARAMETRO(tx)\t×1",
+      "reason": "A leitura do banco da conta passou para m04BankIdentity, chamada na mesma transação e com a mesma organização; a quantidade total não mudou."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.m04BankIdentity\ttx.legacyRecordMap\tlegacyRecordMap.findMany\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "A leitura do banco da conta passou para m04BankIdentity, chamada na mesma transação e com a mesma organização; a quantidade total não mudou."
+    }
+  ]
+}
