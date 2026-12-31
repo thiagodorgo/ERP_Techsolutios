@@ -80,7 +80,7 @@ function ResultPill({ tone, label, title }: { readonly tone: ResultTone; readonl
 
 // ── células da lista (T1 e T2) ──────────────────────────────────────────────────────────────────────────────
 /** "Aguardando · N dias" (âmbar a partir de 15, vermelho acima de 20) ou o resultado do último retorno. */
-export function DeliveryCell({ delivery, issued, channel, now }: { readonly delivery: DeliverySummary; readonly issued: boolean; readonly channel: NotificationChannel | null; readonly now?: Date }) {
+export function DeliveryCell({ delivery, issued, channel, now, waitingLabel = "Aguardando" }: { readonly delivery: DeliverySummary; readonly issued: boolean; readonly channel: NotificationChannel | null; readonly now?: Date; readonly waitingLabel?: string }) {
   if (!issued) return <span className="pat-cell-muted">—</span>;
   if (delivery.dispatchCount === 0) {
     if (!delivery.detailed && channel === "POSTAL")
@@ -91,7 +91,7 @@ export function DeliveryCell({ delivery, issued, channel, now }: { readonly deli
     const days = daysSince(delivery.lastSentAt, now);
     return (
       <span className="nt-ret">
-        <ResultPill tone="aguardando" label="Aguardando" />
+        <ResultPill tone="aguardando" label={waitingLabel} />
         <strong className={`nt-dias nt-dias--${waitingTone(days)}`}>{days === null ? "—" : `${days} ${days === 1 ? "dia" : "dias"}`}</strong>
       </span>
     );

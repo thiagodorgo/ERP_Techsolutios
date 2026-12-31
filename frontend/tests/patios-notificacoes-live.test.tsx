@@ -252,7 +252,7 @@ test("T-17 · OWNER_INITIAL sem notificationId oferece Registrar notificação r
 });
 
 test("T-17 · ação e modal do registro realizado funcionam nas três aparências aprovadas", async () => {
-  for (const appearance of ["A"] as const) {
+  for (const appearance of ["C"] as const) {
     dom.storage.clear();
     dom.win.localStorage.setItem(
       `techsol.aparencia.${CONTEXT.tenantId}.${mockSession.user.id}`,
@@ -429,7 +429,7 @@ test("t2-10 · filtros e aba sobrevivem à remontagem (bloco da trilha + placa)"
       await new Promise((resolve) => setTimeout(resolve, 400));
     });
     await settle();
-    assert.equal(tabByText(second.container, "Notificações registradas").getAttribute("aria-selected"), "true", "a aba da trilha volta ativa");
+    assert.equal(tabByText(second.container, "Todas as notificações").getAttribute("aria-selected"), "true", "a aba da trilha volta ativa");
     assert.match(serialize(second.container), /Filtro: Emitidas/);
     assert.match(serialize(second.container), /Filtro: Placa TST9Z99/, "a placa volta como filtro visível");
     const trailCall = [...calls].reverse().find((call) => call.url.includes("/impound-notifications?"));
@@ -444,7 +444,7 @@ test("t2-10 · filtros e aba sobrevivem à remontagem (bloco da trilha + placa)"
 test("t2-10 · bloco da fila também persiste e restaura", async () => {
   const first = await mountPage(["impound:read", "impound:notify"]);
   try {
-    await click(kpiButton(first.container, "Prazo vencido"));
+    await click(kpiButton(first.container, "Notificar agora"));
     await settle();
     const saved = JSON.parse(dom.win.localStorage.getItem("patios:notificacoes:view") ?? "null") as { bloco?: string };
     assert.equal(saved.bloco, "vencidas");
@@ -453,7 +453,7 @@ test("t2-10 · bloco da fila também persiste e restaura", async () => {
   }
   const second = await mountPage(["impound:read", "impound:notify"], "/patios/notificacoes", false);
   try {
-    assert.equal(tabByText(second.container, "Veículos a notificar").getAttribute("aria-selected"), "true", "a aba da fila volta ativa");
+    assert.equal(tabByText(second.container, "Fila de trabalho").getAttribute("aria-selected"), "true", "a aba da fila volta ativa");
     assert.match(serialize(second.container), /Filtro: Prazo vencido/);
     const queueCall = [...calls].reverse().find((call) => call.url.includes("/impound-notifications/to-notify"));
     assert.match(queueCall!.url, /window=overdue/);
@@ -481,7 +481,7 @@ test("t2-10 · preferência inválida não bloqueia a tela", async () => {
   const page = await mountPage(["impound:read"], "/patios/notificacoes", false);
   try {
     assert.match(serialize(page.container), /Notificações ao proprietário/);
-    assert.equal(tabByText(page.container, "Veículos a notificar").getAttribute("aria-selected"), "true");
+    assert.equal(tabByText(page.container, "Fila de trabalho").getAttribute("aria-selected"), "true");
   } finally {
     await page.unmount();
   }
@@ -711,7 +711,7 @@ test("T-F2 · detalhe lista envios e executa retorno, novo envio e anulação no
     assert.match(html, /Aguardando/);
     assert.equal(isDisabled(buttonByText(page.container, /Novo envio/)), true, "com envio aguardando, novo envio fica bloqueado com o motivo");
     // retorno
-    await click(buttonByText(page.container, /Registrar retorno/));
+    await click(exactButton(page.container, "Registrar retorno"));
     await change(inputByLabel(page.container, "Resultado")!, "ABSENT");
     await click(buttonByText(page.container, /Confirmar retorno/));
     await settle();
@@ -836,23 +836,82 @@ test("T-F4 · Aguardando retorno e Cartas devolvidas filtram e o filtro sai com 
   const page = await mountPage(["impound:read"]);
   try {
     assert.match(serialize(page.container), /Aguardando retorno/);
-    await click(kpiButton(page.container, "Aguardando retorno"));
+    await click(kpiButton(page.container, "Registrar retorno"));
     await settle();
     let trailCall = [...calls].reverse().find((call) => call.url.includes("/impound-notifications?"));
     assert.match(trailCall!.url, /delivery=awaiting_return/, "o bloco vira o filtro do servidor");
-    assert.equal(kpiButton(page.container, "Aguardando retorno").getAttribute("aria-pressed"), "true");
+    assert.equal(kpiButton(page.container, "Registrar retorno").getAttribute("aria-pressed"), "true");
     assert.match(serialize(page.container), /Filtro: Aguardando retorno/);
-    assert.equal(tabByText(page.container, "Notificações registradas").getAttribute("aria-selected"), "true", "a lista mostrada é a das cartas");
+    assert.equal(tabByText(page.container, "Fila de trabalho").getAttribute("aria-selected"), "true", "o bloco filtra dentro da fila de trabalho");
+    assert.ok(rowByKey(page.container, "n-iss"), "a carta aparece na fila");
     await click(elements(page.container, (el) => el.localName === "button" && el.getAttribute("aria-label") === "Remover o filtro Aguardando retorno")[0]!);
     await settle();
     assert.doesNotMatch(serialize(page.container), /Filtro: Aguardando retorno/, "o filtro saiu com um clique");
-    trailCall = [...calls].reverse().find((call) => call.url.includes("/impound-notifications?"));
-    assert.doesNotMatch(trailCall!.url, /delivery=/);
-    await click(kpiButton(page.container, "Cartas devolvidas"));
+    const unfiltered = calls.slice(-3).map((call) => call.url);
+    assert.ok(unfiltered.some((url) => /to-notify\?page=1&pageSize=25$/.test(url)), "sem filtro, a fila volta a ler os prazos");
+    assert.ok(unfiltered.some((url) => /delivery=awaiting_return/.test(url)) && unfiltered.some((url) => /delivery=returned_undelivered/.test(url)), "e as cartas em espera e devolvidas");
+    await click(kpiButton(page.container, "Reenviar ou publicar edital"));
     await settle();
     trailCall = [...calls].reverse().find((call) => call.url.includes("/impound-notifications?"));
     assert.match(trailCall!.url, /delivery=returned_undelivered/);
     assert.match(serialize(page.container), /Filtro: Cartas devolvidas/);
+  } finally {
+    await page.unmount();
+  }
+});
+
+test("B-NOTIF-OPCAO-C · a fila de trabalho junta prazo e carta; Enter, Espaço e Escape abrem um detalhe por vez", async () => {
+  queueResponse = queueOf([dueItem()]);
+  trailResponse = trailOf([issuedItem()]);
+  extraRoute = (method, url) => (method === "GET" && url.endsWith("/notifications/n-iss/dispatches") ? json(200, { items: TWO_DISPATCHES }) : null);
+  const page = await mountPage(["impound:read", "impound:notify"]);
+  const press = async (key: string, name: string) => {
+    await act(async () => { (propsOf(rowByKey(page.container, key)).onKeyDown as (event: unknown) => void)({ key: name, preventDefault: () => undefined }); });
+    await settle();
+  };
+  const opened = () => elements(page.container, (el) => el.localName === "tr" && el.getAttribute("aria-expanded") === "true").map((el) => el.getAttribute("data-row-key"));
+  try {
+    await press("p-due:OWNER_INITIAL", "Enter");
+    assert.deepEqual(opened(), ["p-due:OWNER_INITIAL"]);
+    assert.ok(buttonByText(page.container, /Registrar envio/), "a ação do prazo está no detalhe");
+    await press("n-iss", " ");
+    assert.deepEqual(opened(), ["n-iss"], "um detalhe por vez");
+    for (const action of [/Registrar retorno$/, /Novo envio/, /Imprimir carta/]) assert.ok(elements(page.container, (el) => el.localName === "button" && action.test(text(el)) && !(el.getAttribute("class") ?? "").includes("nt-bloco")).length > 0, `ação ${action}`);
+    assert.match(serialize(page.container), /\/patios\/processos\/p-iss/, "o dossiê, com os documentos recebidos, a um clique");
+    await press("n-iss", "Escape");
+    assert.deepEqual(opened(), []);
+    assert.ok(buttonByText(page.container, /Selos de autoridade/), "selos de autoridade continuam no cabeçalho");
+    assert.equal(isDisabled(buttonByText(page.container, /Exportar/)), false, "exportar disponível");
+  } finally {
+    extraRoute = null;
+    await page.unmount();
+  }
+});
+
+test("B-NOTIF-OPCAO-C · Filtrar por tipo, situação e entrega usa os filtros do servidor, guarda e limpa", async () => {
+  queueResponse = queueOf([dueItem()]);
+  trailResponse = trailOf([issuedItem()]);
+  const page = await mountPage(["impound:read"]);
+  const last = (part: string) => [...calls].reverse().find((call) => call.url.includes(part))!.url;
+  try {
+    assert.equal(byId(page.container, "nt-filtro-tipo"), undefined, "o cartão começa fechado");
+    await click(buttonByText(page.container, /^Filtrar/));
+    await change(byId(page.container, "nt-filtro-tipo")!, "COMPLEMENTARY_EDICT");
+    await settle();
+    assert.match(last("to-notify?"), /kind=COMPLEMENTARY_EDICT/);
+    assert.match(last("/impound-notifications?"), /kind=COMPLEMENTARY_EDICT/);
+    assert.match(serialize(page.container), /Filtro: Edital complementar/);
+    await change(byId(page.container, "nt-filtro-situacao")!, "emitidas");
+    await settle();
+    assert.match(last("/impound-notifications?"), /status=ISSUED&kind=COMPLEMENTARY_EDICT/);
+    await change(byId(page.container, "nt-filtro-entrega")!, "cartas-devolvidas");
+    await settle();
+    assert.match(last("/impound-notifications?"), /delivery=returned_undelivered/);
+    assert.deepEqual(JSON.parse(dom.win.localStorage.getItem("patios:notificacoes:view") ?? "null"), { bloco: "cartas-devolvidas", placa: "", tipo: "COMPLEMENTARY_EDICT" });
+    await click(exactButton(page.container, "Limpar"));
+    await settle();
+    assert.doesNotMatch(serialize(page.container), /Filtro: /);
+    assert.doesNotMatch(last("to-notify?"), /kind=/);
   } finally {
     await page.unmount();
   }
