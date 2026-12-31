@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
+import { readAllPages } from "../../../../services/api/read-all-pages";
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import { usePaletteSource } from "../../../../components/command-palette/sources";
 import type { DenseColumn } from "../../../../components/dense-list";
@@ -139,7 +140,7 @@ function RemuneracoesPageContent() {
   useEffect(() => {
     if (!activeContext || scope !== "all") return;
     let active = true;
-    void listOperatorProfilesFromApi(context, { isActive: "active", limit: DENSE_LIST_FETCH_LIMIT }).then((loaded) => {
+    void readAllPages((page) => listOperatorProfilesFromApi(context, { isActive: "active", ...page })).then((loaded) => {
       if (active) setOperatorProfiles(loaded.items);
     });
     return () => {

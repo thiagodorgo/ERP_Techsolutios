@@ -90,7 +90,7 @@ export function ReboquesPage() {
   // Com um bloco de validade selecionado a lista vem JÁ filtrada do servidor (a janela de 100 não esconde ninguém).
   const filtered = useReboques(serverFilters, { enabled: authorizationFilter !== null });
   const authorizationBlocks = useReboqueAuthorizationBlocks();
-  const suppliers = useSuppliers(STABLE_SUPPLIER_FILTERS);
+  const suppliers = useSuppliers(STABLE_SUPPLIER_FILTERS, { allPages: true });
   const yards = useYards(STABLE_YARD_FILTERS);
 
   const [foundId, setFoundId] = useState<string | null>(null);
@@ -130,6 +130,7 @@ export function ReboquesPage() {
   }, [tenantId, editRequest]);
 
   const supplierById = useMemo(() => new Map(suppliers.items.map((supplier) => [supplier.id, supplier.name])), [suppliers.items]);
+  const supplierLabel = (item: ReboqueItem) => supplierById.get(item.supplierId ?? "") ?? (suppliers.error && item.supplierId ? "Não foi possível ler agora" : "—");
   const yardById = useMemo(() => new Map(yards.items.map((yard) => [yard.id, yard.name])), [yards.items]);
   const counts = useMemo(() => ({
     all: items.length,
@@ -214,7 +215,7 @@ export function ReboquesPage() {
     { key: "kind", header: "Tipo", width: "64px", sortable: true, sortValue: (item) => getProviderVehicleKindLabel(item.kind), render: (item) => <span title={getProviderVehicleKindLabel(item.kind)}>{getProviderVehicleKindLabel(item.kind)}</span> },
     { key: "isActive", header: "Situação", width: "104px", sortable: true, sortValue: (item) => (item.isActive ? 1 : 0), render: (item) => <Chip tone={getReboqueStatusTone(item.isActive)}>{getReboqueStatusLabel(item.isActive)}</Chip> },
     ...(!compactTable ? [
-      { key: "supplier", header: "Fornecedor", width: "140px", sortable: true, sortValue: (item: ReboqueItem) => supplierById.get(item.supplierId ?? "") ?? "", render: (item: ReboqueItem) => <span title={supplierById.get(item.supplierId ?? "")}>{supplierById.get(item.supplierId ?? "") ?? "—"}</span> },
+      { key: "supplier", header: "Fornecedor", width: "140px", sortable: true, sortValue: (item: ReboqueItem) => supplierById.get(item.supplierId ?? "") ?? "", render: (item: ReboqueItem) => <span title={supplierById.get(item.supplierId ?? "")}>{supplierLabel(item)}</span> },
     ] : []),
     { key: "authorizedUntil", header: "Autorizado até", width: "100px", sortable: true, sortValue: (item) => authorizationDay(item.authorizedUntil) ?? "", render: (item) => <span>{formatAuthorizationDay(item.authorizedUntil)}</span> },
     { key: "authorization", header: "Autorização", width: "142px", sortable: true, sortValue: (item) => getAuthorizationLabel(item.authorizationStatus), render: (item) => (item.isActive ? <Chip tone={getAuthorizationTone(item.authorizationStatus)}>{getAuthorizationLabel(item.authorizationStatus)}</Chip> : <Chip>Inativo</Chip>) },
@@ -442,7 +443,7 @@ export function ReboquesPage() {
               onRowClick={(item) => void toggleDetail(item)}
               expandedKey={expandedId}
               detailColumnWidth={27}
-              renderDetail={(item) => <ReboqueDetail item={details[item.id] ?? item} supplierName={supplierById.get(item.supplierId ?? "") ?? "—"} yardName={yardById.get(item.yardId ?? "") ?? "—"} owner={<ReboqueOwner partyId={(details[item.id] ?? item).transporterPartyId ?? null} canRead={can("parties:read")} context={context} />} canUpdate={canUpdate} renewing={renewState?.id === item.id && renewState.pending} renewError={renewState?.id === item.id ? renewState.error : null} onRenew={() => void renew(details[item.id] ?? item)} onEdit={() => void openEdit(item)} />}
+              renderDetail={(item) => <ReboqueDetail item={details[item.id] ?? item} supplierName={supplierLabel(item)} yardName={yardById.get(item.yardId ?? "") ?? (yards.error && item.yardId ? "Não foi possível ler agora" : "—")} owner={<ReboqueOwner partyId={(details[item.id] ?? item).transporterPartyId ?? null} canRead={can("parties:read")} context={context} />} canUpdate={canUpdate} renewing={renewState?.id === item.id && renewState.pending} renewError={renewState?.id === item.id ? renewState.error : null} onRenew={() => void renew(details[item.id] ?? item)} onEdit={() => void openEdit(item)} />}
             />
             </div>
             <DenseListPagination page={dense.page} pageSize={dense.pageSize} pageSizeOptions={dense.pageSizeOptions} total={dense.total} totalPages={dense.totalPages} pageStart={dense.pageStart} pageEnd={dense.pageEnd} onPageChange={dense.setPage} onPageSizeChange={dense.setPageSize} />

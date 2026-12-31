@@ -83,6 +83,7 @@ export type ReboquesFilters = {
   readonly search: string;
   // Janela de busca (parâmetro `limit` do backend); ordenação/paginação são client-side.
   readonly limit?: number;
+  readonly offset?: number;
   // Situação da autorização e só ativos: filtros do servidor (o bloco clicado busca a lista já filtrada).
   readonly authorization?: ReboqueAuthorizationFilter;
   readonly isActive?: boolean;

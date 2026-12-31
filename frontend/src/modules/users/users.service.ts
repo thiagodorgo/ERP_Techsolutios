@@ -355,6 +355,7 @@ function buildQuery(params: Partial<UsersFilters>): string {
   const search = params.search?.trim();
   if (search) query.set("search", search);
   if (params.limit && Number.isFinite(params.limit)) query.set("limit", String(params.limit));
+  if (params.offset && Number.isFinite(params.offset)) query.set("offset", String(params.offset));
   return query.size ? `?${query.toString()}` : "";
 }
 

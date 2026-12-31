@@ -554,6 +554,7 @@ function YardField({ value, disabled, onChange }: { readonly value: string; read
           </option>
         ))}
       </select>
+      {yards.error ? <small className="form-error" role="alert">A lista de pátios não carregou. Feche e abra de novo para tentar.</small> : null}
     </label>
   );
 }

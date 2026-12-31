@@ -2,6 +2,7 @@ import type { CSSProperties } from "react";
 import { useCallback, useEffect, useState } from "react";
 import { MessageSquarePlus, Pencil, Trash2 } from "lucide-react";
 
+import { readAllPages } from "../../../../services/api/read-all-pages";
 import {
   addComment,
   deleteComment,
@@ -120,7 +121,7 @@ export function CommentsTab({
     if (next && tagOptions.length === 0) {
       setTagsLoading(true);
       try {
-        const data = await listTagsFromApi(context, { isActive: "active" });
+        const data = await readAllPages((page) => listTagsFromApi(context, { isActive: "active", ...page }));
         setTagOptions(data.items);
       } finally {
         setTagsLoading(false);

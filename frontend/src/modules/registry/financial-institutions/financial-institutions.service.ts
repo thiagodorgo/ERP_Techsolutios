@@ -1,9 +1,15 @@
+import { readAllPages } from "../../../services/api/read-all-pages";
 import { apiRequest } from "../../../services/api/client";
 import { adaptFinancialInstitution, adaptFinancialInstitutionList } from "./financial-institutions.adapter";
 import type { FinancialInstitutionApiContext, FinancialInstitutionItem, FinancialInstitutionPayload } from "./financial-institutions.types";
 
 export async function listFinancialInstitutions(context: FinancialInstitutionApiContext): Promise<FinancialInstitutionItem[]> {
-  return adaptFinancialInstitutionList(await apiRequest<unknown>("/financial-institutions?limit=100", context));
+  const { items } = await readAllPages(async ({ limit, offset }) => {
+    const response = await apiRequest<{ pagination?: { total?: number } }>(`/financial-institutions?limit=${limit}${offset ? `&offset=${offset}` : ""}`, context);
+    const page = adaptFinancialInstitutionList(response);
+    return { items: page, pagination: { total: response?.pagination?.total ?? page.length }, source: "api" };
+  });
+  return items;
 }
 
 export async function getFinancialInstitution(context: FinancialInstitutionApiContext, id: string, signal?: AbortSignal): Promise<FinancialInstitutionItem> {

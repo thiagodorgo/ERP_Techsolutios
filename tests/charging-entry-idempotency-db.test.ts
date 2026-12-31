@@ -111,7 +111,12 @@ if (!adminUrl) {
     const actor = await insertUser(fixture.tenantId);
     await assert.rejects(
       repository.registerEntryComposition({ ...input, actorUserId: actor }),
-      (error: any) => error.reason === "entry_composition_already_registered",
+      (error: any) => error.statusCode === 409 && error.reason === "removal_already_charged",
+    );
+    // Sem remoção no pedido, a entrada já registrada recusa pela composição.
+    await assert.rejects(
+      repository.registerEntryComposition({ ...input, actorUserId: actor, charges: [{ ...input.charges[0]!, kind: "ADDITIONAL" }] }),
+      (error: any) => error.statusCode === 409 && error.reason === "entry_composition_already_registered",
     );
     assert.deepEqual(await counts(fixture.processId), {
       charges: 1,
@@ -173,7 +178,8 @@ if (!adminUrl) {
     ]);
     assert.deepEqual(pair.map((result) => result.status).sort(), ["fulfilled", "rejected"]);
     const loser = pair.find((result) => result.status === "rejected") as PromiseRejectedResult;
-    assert.equal(loser.reason?.reason, "entry_composition_already_registered");
+    assert.equal(loser.reason?.statusCode, 409);
+    assert.equal(loser.reason?.reason, "removal_already_charged");
     assert.deepEqual(await counts(third), { charges: 1, receipts: 1, events: 1 });
   });
 

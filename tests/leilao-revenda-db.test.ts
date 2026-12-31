@@ -581,7 +581,7 @@ if (!connectionString) {
 
   test("CL-06 DB: a condução da rodada delimita a dispensa e preserva a venda atômica", async () => {
     async function seedRound(conduct: "AUCTIONEER" | "INTERNAL", tariff = true) {
-      const ctx = await seed(`l5-${conduct}`, { status: "LOTTED", enteredAt: ago(5), tariff });
+      const ctx = await seed(`l5-${conduct}`, { status: "LOTTED", enteredAt: ago(95), tariff });
       await withTenantRls(client, ctx.tenantId, (tx) => tx.auctionEdict.create({
         data: { tenant_id: ctx.tenantId, process_id: ctx.processId, round_number: 1, status: "LOTTED", conduct },
       }));
@@ -636,7 +636,7 @@ if (!connectionString) {
   });
   test("CL-06 DB G1: venda interna valida piso e reserva na rota e no Prisma", async () => {
     for (const [label, reserve, rejectedAmount] of [["piso", "90.00", "99.99"], ["reserva", "150.00", "149.99"]] as const) {
-      const ctx = await seed(`l5-min-${label}`, { status: "LOTTED", enteredAt: ago(5) });
+      const ctx = await seed(`l5-min-${label}`, { status: "LOTTED", enteredAt: ago(95) });
       await withTenantRls(client, ctx.tenantId, (tx) => tx.auctionEdict.create({
         data: {
           tenant_id: ctx.tenantId, process_id: ctx.processId, round_number: 1, status: "LOTTED", conduct: "INTERNAL",

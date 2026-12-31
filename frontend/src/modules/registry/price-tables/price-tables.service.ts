@@ -66,5 +66,6 @@ function buildQuery(params: Partial<PriceTablesFilters>): string {
   if (params.isActive === "inactive") query.set("is_active", "false");
   if (params.status && params.status !== "all") query.set("status", params.status);
   if (params.limit && Number.isFinite(params.limit)) query.set("limit", String(params.limit));
+  if (params.offset && Number.isFinite(params.offset)) query.set("offset", String(params.offset));
   return query.size ? `?${query.toString()}` : "";
 }

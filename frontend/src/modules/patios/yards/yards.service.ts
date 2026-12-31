@@ -1,3 +1,4 @@
+import { readAllPages } from "../../../services/api/read-all-pages";
 import { isMockMode } from "../../../config/env";
 import { ApiError, apiRequest, type ApiReadOptions } from "../../../services/api/client";
 import {
@@ -179,8 +180,12 @@ function buildQuery(params: Partial<YardsFilters>): string {
 // B-LEG-M01-10 — planilha de custos do pátio (associação pátio × tipo de veículo; itens Valor/Percentual).
 export async function listYardPriceSheets(context: YardsApiContext, yardId: string): Promise<YardPriceSheet[]> {
   if (isMockMode()) return [];
-  const response = await apiRequest<unknown>(`/price-tables/yard-sheets?yard_id=${encodeURIComponent(yardId)}`, context);
-  return adaptYardPriceSheets(response);
+  const { items } = await readAllPages(async ({ limit, offset }) => {
+    const response = await apiRequest<{ pagination?: { total?: number } }>(`/price-tables/yard-sheets?yard_id=${encodeURIComponent(yardId)}&limit=${limit}${offset ? `&offset=${offset}` : ""}`, context);
+    const page = adaptYardPriceSheets(response);
+    return { items: page, pagination: { total: response?.pagination?.total ?? page.length }, source: "api" };
+  });
+  return items;
 }
 
 export async function createYardPriceSheet(context: YardsApiContext, payload: YardPriceSheetCreatePayload): Promise<YardPriceSheet | null> {

@@ -103,6 +103,7 @@ export type ProfilesFilters = {
   readonly search: string;
   readonly isActive: ProfileActiveFilter;
   readonly limit?: number;
+  readonly offset?: number;
 };
 
 export type ProfilesApiContext = {

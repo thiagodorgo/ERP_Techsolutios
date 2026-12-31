@@ -1,4 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { listBranchesFromApi } from "../../../registry/branches/branches.service";
+import { readAllPages } from "../../../../services/api/read-all-pages";
 import { Alert, Button, Modal } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { ApiError, apiRequest } from "../../../../services/api/client";
@@ -28,6 +30,7 @@ export function SealFormModal({ context, onClose }: {
   const canReadUnits = can("authority_units:read");
   const [seals, setSeals] = useState<Seal[] | null>(null);
   const [branches, setBranches] = useState<Option[]>([]);
+  const [branchesFailed, setBranchesFailed] = useState(false);
   const [units, setUnits] = useState<Option[]>([]);
   const [onlyMissing, setOnlyMissing] = useState(false);
   const [mode, setMode] = useState<"list" | "edit" | "signatories">("list");
@@ -54,7 +57,13 @@ export function SealFormModal({ context, onClose }: {
       if (current) setOptions(result.data ?? result.items ?? []);
     }
     const requests = [
-      canReadBranches ? load("/branches?limit=100", setBranches) : undefined,
+      canReadBranches
+        ? readAllPages((page) => listBranchesFromApi(context, page)).then((data) => {
+            if (!current) return;
+            setBranches(data.items.map(({ id, name }) => ({ id, name })));
+            setBranchesFailed(data.source === "fallback");
+          })
+        : undefined,
       canReadUnits ? load("/authority-units?limit=100", setUnits) : undefined,
     ];
     void Promise.allSettled(requests);
@@ -161,6 +170,7 @@ export function SealFormModal({ context, onClose }: {
           ) : (
             <>
               <EntityField label="Filial" name="branch_id" options={branches} defaultId={context.branchId} />
+              {branchesFailed ? <small className="form-error" role="alert">A lista de filiais não carregou. Feche e abra de novo para tentar.</small> : null}
               <EntityField label="Unidade da autoridade" name="authority_unit_id" options={units} />
               <label className="ui-field"><span>Autorizado a partir de</span><input className="ui-input" name="authorized_from" required type="date" /></label>
               <label className="ui-field"><span>Fim da autorização</span><input className="ui-input" name="authorized_until" type="date" /></label>

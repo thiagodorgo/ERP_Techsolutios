@@ -92,11 +92,11 @@ function FiliaisContent() {
   const rawStatus = params.get(DENSE_LIST_PARAM.status);
   const status = rawStatus === "active" || rawStatus === "inactive" ? rawStatus : "all";
   const filters = useMemo(() => ({ ...FILTERS_BY_KIND[kindView], search, isActive: status } as const), [kindView, search, status]);
-  const view = useBranches(filters, { enabled: mayRead });
+  const view = useBranches(filters, { enabled: mayRead, allPages: true });
   const { loading } = view;
   // As filiais ativas alimentam a coluna "Filial" dos setores e o campo "Filial" do cadastro de setor; na visão de
   // Filiais a própria lista já as traz, então o segundo pedido só existe fora dela.
-  const parents = useBranches(FILIAL_FILTERS, { enabled: mayRead && kindView !== "FILIAL" });
+  const parents = useBranches(FILIAL_FILTERS, { enabled: mayRead && kindView !== "FILIAL", allPages: true });
   const kindTotals = useBranchKindTotals({ enabled: mayRead });
   // Se uma atualização falha, a tela mantém a última leitura boa deste tipo (a falha devolve lista vazia).
   const scope = `${activeContext?.tenantId ?? ""}|${activeContext?.branchId ?? ""}`;
@@ -323,7 +323,7 @@ function FiliaisContent() {
             width: "32%",
             sortable: true,
             sortValue: (branch: BranchItem) => parentName(branch) ?? "",
-            render: (branch: BranchItem) => parentName(branch) ?? <span className="pat-cell-muted">—</span>,
+            render: (branch: BranchItem) => parentName(branch) ?? <span className="pat-cell-muted">{parents.error && branch.parentBranchId ? "Não foi possível ler agora" : "—"}</span>,
           } satisfies DenseColumn<BranchItem>,
         ]
       : []),

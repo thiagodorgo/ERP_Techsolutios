@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 
+import { readAllPages } from "../../../services/api/read-all-pages";
 import { listVehicleTypesFromApi } from "../../registry/vehicle-types/vehicle-types.service";
 import type { VehicleTypeItem } from "../../registry/vehicle-types/vehicle-types.types";
 import type { ProcessesApiContext } from "./processes.types";
@@ -10,7 +11,7 @@ export function useVehicleType(context: ProcessesApiContext, vehicleTypeId: stri
   useEffect(() => {
     if (!vehicleTypeId) return;
     let active = true;
-    void listVehicleTypesFromApi(context, { limit: 100 }).then((data) => {
+    void readAllPages((page) => listVehicleTypesFromApi(context, page)).then((data) => {
       if (active) setFound({ id: vehicleTypeId, type: data.items.find((item) => item.id === vehicleTypeId) ?? null });
     });
     return () => { active = false; };

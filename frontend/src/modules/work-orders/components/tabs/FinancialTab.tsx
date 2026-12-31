@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Pencil, Plus, Receipt, Trash2 } from "lucide-react";
 import { Link } from "react-router-dom";
 
+import { readAllPages } from "../../../../services/api/read-all-pages";
 import { Alert } from "../../../../components/ui";
 import { formatMoneyInput, parseMoneyInput } from "../../../finance/entries/useFinanceActions";
 import { parsePtBrNumber } from "../../../fleet/damages/damages.adapter";
@@ -223,7 +224,7 @@ export function FinancialTab({
     if (next && services.length === 0) {
       setServicesLoading(true);
       try {
-        const catalog = await listServiceCatalogFromApi(context, { isActive: "active" });
+        const catalog = await readAllPages((page) => listServiceCatalogFromApi(context, { isActive: "active", ...page }));
         setServices(catalog.items);
       } catch {
         setError("Não foi possível carregar o catálogo de serviços.");

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { readAllPages } from "../../../services/api/read-all-pages";
 import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { listTeamsFromApi } from "./teams.service";
@@ -34,7 +35,7 @@ export function useTeams(filters: TeamsFilters) {
     if (background) setIsRefreshing(true);
     else setLoading(true);
     setError(null);
-    const nextData = await listTeamsFromApi(context, filters);
+    const nextData = await readAllPages((page) => listTeamsFromApi(context, { ...filters, ...page }));
     if (request !== sequence.current) return;
     // A recusa vale até uma leitura boa: a queda que vier depois dela não devolve a lista à tela.
     setData((previous) => (nextData.source === "fallback" && previous.refused ? { ...nextData, refused: true } : nextData));

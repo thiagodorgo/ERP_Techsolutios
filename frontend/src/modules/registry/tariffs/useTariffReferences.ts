@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 
+import { readAllPages } from "../../../services/api/read-all-pages";
 import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
-import { DENSE_LIST_FETCH_LIMIT } from "../../../components/dense-list";
 import { listCustomersFromApi } from "../customers/customers.service";
 import { listPriceTablesFromApi } from "../price-tables/price-tables.service";
 import { listServiceCatalogFromApi } from "../service-catalog/service-catalog.service";
@@ -21,7 +21,7 @@ export type TariffReferences = {
   readonly loading: boolean;
 };
 
-const REF_FILTERS = { search: "", isActive: "active" as const, limit: DENSE_LIST_FETCH_LIMIT };
+const REF_FILTERS = { search: "", isActive: "active" as const };
 
 export function useTariffReferences(): TariffReferences {
   const { session } = useAuth();
@@ -49,9 +49,9 @@ export function useTariffReferences(): TariffReferences {
 
     void (async () => {
       const [tables, catalog, clients] = await Promise.all([
-        listPriceTablesFromApi(context, REF_FILTERS),
-        listServiceCatalogFromApi(context, REF_FILTERS),
-        listCustomersFromApi(context, REF_FILTERS),
+        readAllPages((page) => listPriceTablesFromApi(context, { ...REF_FILTERS, ...page })),
+        readAllPages((page) => listServiceCatalogFromApi(context, { ...REF_FILTERS, ...page })),
+        readAllPages((page) => listCustomersFromApi(context, { ...REF_FILTERS, ...page })),
       ]);
       if (cancelled) return;
       setPriceTables(tables.items.map((table) => ({ id: table.id, label: table.name })));
