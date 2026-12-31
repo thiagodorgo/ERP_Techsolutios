@@ -1769,5 +1769,8 @@ export function prepareM04Money(
   if (!proofOfPayment || proofOfPayment.author?.sourceKey !== author) return { kind: "hold", motive: "autor_baixa_ausente" };
   const { paymentMethod } = proofOfPayment;
   if (!paymentMethod) return { kind: "hold", motive: "forma_pagamento_a_confirmar" };
+  // D-DONO-3012: a quitada paga a menor entra quitada, com a diferença registrada. Enquanto não há onde registrá-la, ela espera:
+  // entrar "em parte" abriria uma cobrança que o dono mandou não abrir.
+  if (values.ct_quitado?.trim().toUpperCase() === "S" && paid < projection.cents) return { kind: "hold", motive: "quitada_a_menor" };
   return { kind: "ready", projection, settlement: { paidOn, cents: paid, ...proofOfPayment, paymentMethod } };
 }

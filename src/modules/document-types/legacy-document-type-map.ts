@@ -68,6 +68,8 @@ const DOCUMENT_TYPE_NAME_TO_PAYMENT_METHOD: Readonly<Record<string, DocumentType
   "CARTAO DE CREDITO": "card",
   "CARTAO DE DEBITO": "card",
   TRANSFERENCIA: "transfer",
+  // D-DONO-3012-CARGA-QUITADA-A-MENOR-E-DEBITO: a conta paga por débito em conta entra como transferência.
+  "DEBITO EM CONTA": "transfer",
   CHEQUE: "check",
 };
 

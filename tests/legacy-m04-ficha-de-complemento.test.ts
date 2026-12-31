@@ -77,6 +77,8 @@ test("ficha vazia deixa tudo na lista; a completa faz a conta entrar", () => {
   assert.deepEqual(destinos(pedido()), { "conta_bancaria_incompleta+pessoa_incompleta": "1/10000" });
   assert.deepEqual(destinos(pedido(), ficha({}, {})), { "conta_bancaria_incompleta+pessoa_incompleta": "1/10000" });
   assert.deepEqual(entra(pedido()), ENTRA);
+  const ordem = measureM04Registry(pedido(), ficha({ 7: CONTA_CHEIA }, { 81: PESSOA_CHEIA })).prepared.units.flat().map(({ origin }) => origin.table);
+  assert.deepEqual(ordem, ["bancos", "pessoas", "contas"], "quem é citado nasce antes do dinheiro");
   assert.deepEqual(entra(pedido(), { ...CONTA_CHEIA }, {}), { pessoa_incompleta: "1/10000" });
   assert.deepEqual(entra(pedido(), {}), { conta_bancaria_incompleta: "1/10000" });
 });
@@ -86,6 +88,7 @@ test("o campo que o cadastro normal recusa deixa a conta na lista, com o motivo 
     assert.deepEqual(entra(pedido(), { ...CONTA_CHEIA, ...change }), { conta_bancaria_incompleta: "1/10000" }, JSON.stringify(change));
   }
   assert.deepEqual(entra(pedido(), { kind: "cash" }), ENTRA, "caixa não tem agência nem número");
+  assert.deepEqual(entra(pedido(), { kind: "cash", agency: "x".repeat(41) }), { conta_bancaria_incompleta: "1/10000" }, "o que foi recusado não some calado");
   for (const change of [{ document: "111.111.111-11" }, { document: null }, { phone: "12" }, { phone: null }, { phone: null, email: "sem-arroba" }, { role: "sócio" }] as Row[]) {
     assert.deepEqual(entra(pedido(), CONTA_CHEIA, { ...PESSOA_CHEIA, ...change }), { pessoa_incompleta: "1/10000" }, JSON.stringify(change));
   }
