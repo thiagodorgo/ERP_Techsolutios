@@ -380,6 +380,30 @@ if (!connectionString) {
   });
 
   // O pedido pela tela usa a mesma tabela, o mesmo piso e a mesma segunda pessoa da planilha.
+  test("correcao: sem lance para vendido confere o prazo legal e nada muda na recusa", async () => {
+    const { admin } = await mounted();
+    const org = await sharedOrg();
+    const processId = await lottedProcess(org);
+    const eventId = await eventWith(org, [processId]);
+    await importFile(org.a, eventId, csv([{ process_id: processId, outcome: "DESERTED" }]));
+    const deserted = await attemptOf(org, processId);
+    assert.equal(deserted.outcome, "DESERTED");
+    const sold = await importFile(org.a, eventId, csv([{ process_id: processId, outcome: "SOLD", sold_amount: "8000.00", winner_ref: "Arrematante Um", sale_note_reference: "NF-1" }]));
+    assert.equal(sold.data.rows[0]?.code, "RESULT_DIFFERS", JSON.stringify(sold.data));
+    const [difference] = await listDifferences(org.a, eventId);
+    // Aviso entregue há 10 dias: o leilão de hoje não cumpre o prazo contado dele.
+    await admin.$executeRaw`
+      INSERT INTO process_notification_dispatches
+        (tenant_id, process_id, notification_id, sequence, channel, ar_number, sent_at, returned_at, result, returned_by, created_by)
+      SELECT tenant_id, process_id, id, 1, 'POSTAL', 'AR-SINTETICO', now() - interval '15 days', now() - interval '10 days', 'DELIVERED', ${org.a.userId}::uuid, ${org.a.userId}::uuid
+      FROM process_notifications WHERE tenant_id = ${org.tenantId}::uuid AND process_id = ${processId}::uuid AND kind = 'OWNER_INITIAL'`;
+    const refused = await decide(org.b, eventId, [String(difference!.id)], "confirm", "o leiloeiro corrigiu o resultado");
+    assert.equal(refused.status, 409, JSON.stringify(refused.body));
+    assert.equal((refused.body as { error: { reason: string } }).error.reason, "auction_date_not_eligible");
+    assert.deepEqual(await attemptOf(org, processId), deserted);
+    assert.equal((await listDifferences(org.a, eventId)).length, 1);
+  });
+
   test("correcao: pedido pela tela grava uma pendente so e muda a venda depois da decisao", async () => {
     const { admin } = await mounted();
     const org = await sharedOrg();
