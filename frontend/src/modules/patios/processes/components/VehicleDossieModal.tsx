@@ -884,7 +884,7 @@ function VehicleDossieContent({ processId, onClose, onHoldChange, otherRequested
         ) : null}
         missingRemovalSection={missingRemoval ? <EntryCompositionPanel entry={entryComposition} required={false} removalOnly /> : null}
         legacyPayoutSection={process && canReadLegacyPayout ? <LegacyPayoutHistoryPanel key={process.id} processId={process.id} embedded /> : null}
-        manualNotesSection={process ? <ManualNotesPanel key={process.id} processId={process.id} onWindowChange={setManualNoteWindowOpen} /> : null}
+        manualNotesSection={process ? <ManualNotesPanel key={process.id} processId={process.id} inRemoval={process.status === "IN_REMOVAL"} onWindowChange={setManualNoteWindowOpen} /> : null}
         canInspect={canCorrectInspection}
         inspectionReading={inspectionReading}
         onOpenReception={(target) => {

@@ -579,7 +579,7 @@ function ProcessoDossiePageContent({ processId }: { readonly processId: string |
       fiscal: (
         <>
           <NfseProcessPanel processId={process.id} yardId={process.yardId} released={process.status === "RELEASED"} lines={statement?.lines ?? null} appearance="C" />
-          <ManualNotesPanel key={process.id} processId={process.id} />
+          <ManualNotesPanel key={process.id} processId={process.id} inRemoval={process.status === "IN_REMOVAL"} />
         </>
       ),
       // Ω5P PR-15a/15b — Leilão administrativo (FSM de leilão, gate I8, sigilo art. 28) e a liquidação em cascata §6º
