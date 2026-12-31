@@ -81,7 +81,7 @@ async function montar(cenario: { page?: "despachos" | "console"; permissions?: r
       const enriched = server.items.map((item) => {
         const order = WORK_ORDERS.find((entry) => entry.id === item.workOrderId);
         return {
-          ...item, workOrderCode: order?.code, workOrderTitle: order?.title,
+          ...item, workOrderCode: order?.code, workOrderTitle: order?.title, workOrderStatus: order?.status,
           priority: (order?.priority ?? "medium") as DispatchListItem["priority"],
           status: item.status as DispatchListItem["status"],
         };
@@ -665,4 +665,42 @@ test("concluir ordem: só em atendimento, com o motivo quando o servidor recusa"
   assert.equal(canConcludeWorkOrder(["work_orders:status"], "assigned"), false);
   assert.equal(canConcludeWorkOrder([], "in_progress"), false);
   assert.match(concludeRefusalMessage(new ApiError(422, "x", "WORK_ORDER_UNPROCESSABLE", "delivery_checklist_pending")), /vistoria de entrega/);
+});
+
+test("despachos: despacho concluído com a ordem aberta avisa e leva à ordem", async () => {
+  const tela = await montar();
+  try {
+    await tela.clicar(tela.abrir("d-7"));
+    assert.match(tela.texto(), /a ordem de serviço ainda não foi concluída/);
+    assert.match(tela.texto(), /Abrir a ordem para concluir/);
+  } finally {
+    await tela.fechar();
+  }
+});
+
+test("concluir ordem: a barra de ações oferece o botão só em atendimento", async () => {
+  const React = (await import("react")).default;
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { MemoryRouter } = await import("react-router-dom");
+  const { WorkOrderActionBar } = await import("../src/modules/work-orders/components/WorkOrderActionBar");
+  const { mockSessionForEmail } = await import("../src/mocks/auth/context");
+  const { setStoredSessionPermissions } = await import("./helpers/session-permissions");
+  const { AuthProvider } = await import("../src/providers/AuthProvider");
+  const { TenantProvider } = await import("../src/providers/TenantProvider");
+  const { PermissionProvider } = await import("../src/providers/PermissionProvider");
+  window.localStorage.clear();
+  setStoredSessionPermissions(mockSessionForEmail("gestor.web@techsolutions.example"), ["work_orders:status"]);
+  const barra = (status: string) => {
+    const props = {
+      workOrder: { id: "wo-1", code: "OS-100", title: "Remoção", status, priority: "medium" },
+      permissions: ["work_orders:status"],
+      context: {},
+      onRefresh() {},
+    } as unknown as React.ComponentProps<typeof WorkOrderActionBar>;
+    return renderToStaticMarkup(
+      <MemoryRouter><AuthProvider><TenantProvider><PermissionProvider><WorkOrderActionBar {...props} /></PermissionProvider></TenantProvider></AuthProvider></MemoryRouter>,
+    );
+  };
+  assert.match(barra("in_progress"), /Concluir ordem/);
+  assert.doesNotMatch(barra("assigned"), /Concluir ordem/);
 });

@@ -184,6 +184,7 @@ function adaptDispatchItem(input: unknown): DispatchListItem | null {
     id,
     workOrderId,
     workOrderCode: readString(item, ["workOrderCode", "work_order_code"]),
+    workOrderStatus: readString(item, ["workOrderStatus", "work_order_status"]),
     workOrderTitle: readString(item, ["workOrderTitle", "work_order_title"]),
     operatorUserId,
     operatorName: readString(item, ["operatorName", "operator_name"]),

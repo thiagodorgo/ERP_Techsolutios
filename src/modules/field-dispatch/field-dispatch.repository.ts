@@ -222,7 +222,7 @@ export class InMemoryFieldDispatchRepository implements FieldDispatchRepository 
       const order = orders ? await orders.findById(input.tenantId, dispatch.workOrderId) : undefined;
       if (assignedOperators && (!order?.assignedOperatorId || !assignedOperators.has(order.assignedOperatorId))) continue;
       const workOrder = input.readWorkOrderFields && order
-        ? { code: order.code, title: order.title, priority: order.priority }
+        ? { code: order.code, title: order.title, priority: order.priority, status: order.status }
         : undefined;
       const knownPriority = WORK_ORDER_PRIORITIES.find((priority) => priority === workOrder?.priority);
       if (input.priority && input.priority !== (knownPriority ?? "unknown")) continue;

@@ -37,6 +37,7 @@ export function toFieldDispatchListDto(result: ListFieldDispatchesResult, names?
         workOrderCode: dispatch.workOrder.code,
         workOrderTitle: dispatch.workOrder.title,
         priority: dispatch.workOrder.priority,
+        workOrderStatus: dispatch.workOrder.status,
       } : {}),
       operatorUserId: dispatch.operatorUserId,
       operatorName: names?.get(dispatch.operatorUserId) ?? null,
