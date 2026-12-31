@@ -1,9 +1,9 @@
 import { apiBlobRequest } from "../../../services/api/client";
-import { downloadReportResponses, type ReportFile } from "../../process-reports/process-reports.service";
+import { downloadReportResponses, PROCESS_REPORT_API, type ReportFile } from "../../process-reports/process-reports.service";
 import { buildQuery } from "./processes.service";
 import type { ProcessesFilters } from "./processes.types";
 
-const PATH = "/reports/process-movements";
+const PATH = PROCESS_REPORT_API.movements;
 
 /** Mesmo construtor da lista. Paginação é só da tela; a planilha contém a seleção inteira. */
 export function processSheetQuery(filters: Partial<ProcessesFilters>): URLSearchParams {
