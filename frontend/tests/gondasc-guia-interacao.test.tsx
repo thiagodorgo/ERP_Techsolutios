@@ -1,0 +1,52 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { installMiniDom, elements, propsOf, text } from "./helpers/mini-dom";
+const { doc } = installMiniDom();
+const React = await import("react");
+const { GuiaDebitos } = await import("../src/modules/patios/charges/components/GuiaDebitos");
+const { STATEMENT } = await import("./helpers/guia-debitos.fixture");
+test("T-44 interação: projeção abre, envia data, limpa e desaparece ao revogar", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const host = doc.createElement("div"); doc.body.appendChild(host);
+  const root = createRoot(host as unknown as HTMLElement);
+  const changes: (string | undefined)[] = [];
+  const statement = { ...STATEMENT, paidTotal: "12.34", balance: "187.66" };
+  const mount = async (canProject: boolean, asOfDate?: string) => {
+    await React.act(async () => root.render(<GuiaDebitos statement={statement} loading={false} error={null} denied={false} canCreate={false} onRetry={() => {}} onLaunch={() => {}} canProject={canProject} asOfDate={asOfDate} onAsOfDateChange={(value) => changes.push(value)} />));
+  };
+  const buttons = () => elements(host, (el) => el.localName === "button");
+  const filterButton = () => buttons().find((el) => /^Filtrar/.test(text(el)));
+  const dateInput = () => elements(host, (el) => el.localName === "input" && propsOf(el).type === "date")[0];
+  const click = async (button: NonNullable<ReturnType<typeof filterButton>>) => { await React.act(async () => button.click()); };
+  try {
+    await mount(false);
+    assert.equal(filterButton(), undefined);
+    assert.equal(dateInput(), undefined);
+    await mount(true);
+    const filter = filterButton(); assert.ok(filter);
+    assert.equal(filter.getAttribute("aria-expanded"), "false");
+    assert.equal(dateInput(), undefined, "o filtro começa recolhido");
+    await click(filter);
+    assert.equal(filter.getAttribute("aria-expanded"), "true");
+    assert.match(text(host), /Retirar em/);
+    const input = dateInput(); assert.ok(input);
+    await React.act(async () => { (propsOf(input).onChange as (event: { currentTarget: { value: string } }) => void)({ currentTarget: { value: "2026-08-01" } }); });
+    assert.deepEqual(changes, ["2026-08-01"]);
+    await mount(true, "2026-08-01");
+    assert.equal(propsOf(dateInput()!).value, "2026-08-01");
+    assert.match(text(filterButton()!), /Filtrar · 1/);
+    assert.match(text(host), /12,34/); assert.match(text(host), /187,66/);
+    const clear = buttons().find((el) => text(el) === "Voltar ao valor de hoje"); assert.ok(clear);
+    await click(clear);
+    assert.deepEqual(changes, ["2026-08-01", undefined]);
+    await mount(true);
+    await click(filterButton()!);
+    assert.equal(dateInput(), undefined);
+    await click(filterButton()!);
+    assert.ok(dateInput());
+    await mount(false);
+    assert.equal(filterButton(), undefined);
+    assert.equal(dateInput(), undefined, "nem aberto o filtro permanece sem permissão");
+    assert.deepEqual(changes, ["2026-08-01", undefined], "abrir, fechar e revogar não enviam projeção");
+  } finally { await React.act(async () => root.unmount()); doc.body.removeChild(host); }
+});
