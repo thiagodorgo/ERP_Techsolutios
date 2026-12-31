@@ -36,6 +36,8 @@ export function createVehicleMarginReportRepository(client: PrismaClient): Vehic
               tenant_id: tenantId,
               origin: "counter",
               payment_intent_id: null,
+              // Recebimento estornado não é dinheiro recebido: sai da contagem, do total e da margem estimada.
+              reversal: { is: null },
               ...(opts.yardId ? { process: { yard_id: opts.yardId } } : {}),
             },
             select: {

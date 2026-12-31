@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 
 import { Alert, Button, Modal, Select } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
+import { readAllPages } from "../../../../services/api/read-all-pages";
 import { getVehicleLabel } from "../processes.adapter";
 import { allocateSpot, listProcessesFromApi } from "../processes.service";
 import type { ProcessesApiContext, ProcessListItem } from "../processes.types";
@@ -35,9 +36,10 @@ export function ProcessPickerModal({
   useEffect(() => {
     let active = true;
     setLoading(true);
-    void listProcessesFromApi(context, { limit: 200 })
+    void readAllPages((page) => listProcessesFromApi(context, page))
       .then((data) => {
         if (!active) return;
+        if (data.source === "fallback") setError("Não foi possível carregar os processos. Feche e abra esta janela para tentar de novo.");
         const exclude = excludeProcessIds ?? new Set<string>();
         setProcesses(data.items.filter((process) => !exclude.has(process.id)));
       })

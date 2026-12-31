@@ -9,6 +9,7 @@ import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { listYardsFromApi } from "../../patios/yards/yards.service";
+import { readAllPages } from "../../../services/api/read-all-pages";
 import { FiscalActionDialog, type FiscalActionDialogState, type FiscalNotice, type FiscalReread } from "../fiscal-documents/components/FiscalDocumentActions";
 import type { FiscalDetailState, FiscalDocumentsViewModel } from "../fiscal-documents/components/fiscal-documents.shared";
 import { FiscalDocumentsViewA } from "../fiscal-documents/components/FiscalDocumentsViewA";
@@ -92,7 +93,7 @@ function FiscalDocumentsContext({ processId, invalid, search }: { readonly proce
   useEffect(() => {
     if (invalid || !canReadYards || !context.tenantId) return;
     let alive = true;
-    void listYardsFromApi(context, { search: "", isActive: "all", limit: 100 }).then((data) => {
+    void readAllPages((page) => listYardsFromApi(context, { search: "", isActive: "all", ...page })).then((data) => {
       if (alive) setYards(data.items.map((yard) => ({ id: yard.id, name: yard.name })));
     });
     return () => {

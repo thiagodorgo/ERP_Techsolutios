@@ -13,6 +13,7 @@ import { AccountCard } from "../../accounts/components/AccountCard";
 import type { FinancialAccount, FinancialAccountBalance } from "../../accounts/financial-accounts.types";
 import { cashScope } from "../../dashboard/cash-scope";
 import type { FinancialSummary } from "../../dashboard/financial-summary.types";
+import { categoryLabel, entryText } from "../../accounts/account-statement.text";
 import { EntryDetail, reconciliationPill } from "../../entries/components/EntryDetail";
 import type { ReportLink } from "../financeiro.report-link";
 import { FinanceiroReportButton } from "./FinanceiroReportButton";
@@ -147,7 +148,7 @@ function normalizeSearch(value: string): string {
 export function entryMatchesSearch(entry: FinancialEntry, search: string): boolean {
   const term = normalizeSearch(search);
   if (!term) return true;
-  return [entry.description, entry.category].some((value) => normalizeSearch(value ?? "").includes(term));
+  return [entryText(entry), entry.category ? categoryLabel(entry.category) : null].some((value) => normalizeSearch(value ?? "").includes(term));
 }
 
 // A baixa agrupada usa seu próprio filtro dentro da seleção.
@@ -1108,7 +1109,7 @@ export function EntriesTable({
           {e.id === focusedEntryId ? (
             <><StatusPill sm label="Lançamento da quitação" bg="var(--color-neutral-50)" fg="var(--color-core-primary)" />{" "}</>
           ) : null}
-          {e.description ?? <span className="pat-cell-muted">sem descrição</span>}
+          {entryText(e)}
         </>
       ),
     },
@@ -1135,7 +1136,7 @@ export function EntriesTable({
         onRowClick={(e) => onToggle(e.id)}
         expandedKey={openKey}
         renderDetail={renderDetail}
-        cellTitle={(e, key) => (key === "desc" ? (e.description ?? undefined) : key === "account" ? (accountName(e.accountId) ?? undefined) : undefined)}
+        cellTitle={(e, key) => (key === "desc" ? entryText(e) : key === "account" ? (accountName(e.accountId) ?? undefined) : undefined)}
       />
     </div>
   );

@@ -72,6 +72,7 @@ function adaptEntry(input: unknown): FinancialEntry | null {
     competencia: str(item, ["competencia"]) ?? "",
     description: str(item, ["description"]) ?? null,
     reversalOf: str(item, ["reversalOf", "reversal_of"]) ?? null,
+    ...(typeof item?.reversed === "boolean" ? { reversed: item.reversed } : {}),
     reconciled: item?.reconciled === true,
     divergenceType: divergence === "value" || divergence === "date" ? (divergence as DivergenceType) : null,
     reconciliationRef: str(item, ["reconciliationRef", "reconciliation_ref"]) ?? null,

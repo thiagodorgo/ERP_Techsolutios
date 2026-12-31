@@ -1,5 +1,17 @@
 import type { FinancialAccountBalance, FinancialEntry, FinancialStatementResult, ListFinancialEntryResult } from "./financial-entry.types.js";
 
+/** O texto do contra-lançamento. O original é achado por `reversalOf`; o código dele nunca vai para o texto. */
+export function reversalDescription(reason?: string): string {
+  return reason === undefined ? "Estorno de lançamento" : `Estorno de lançamento. Motivo: ${reason}`;
+}
+
+const LEGACY_REVERSAL_CODE = /^Estorno de [0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?=$|\.)/i;
+
+/** Estornos já gravados trazem o código interno do original na descrição: na saída ele vira texto legível. */
+export function publicEntryDescription(description: string | undefined): string | null {
+  return description?.replace(LEGACY_REVERSAL_CODE, "Estorno de lançamento") ?? null;
+}
+
 // §2.8 — a resposta OMITE tenant_id (resolvido pelo ator), deleted_at (só expõe `active`) e o
 // client_action_id (token opaco de idempotência). amount sai como number. direction/payment_method/
 // category/competencia são valores de NEGÓCIO (não segredo/UUID) → OK expor. Expõe reconciled (bool) e os
@@ -21,7 +33,7 @@ export function toFinancialEntryDto(entry: FinancialEntry) {
     financialCategoryId: entry.financialCategoryId ?? null,
     occurredAt: entry.occurredAt.toISOString(),
     competencia: entry.competencia,
-    description: entry.description ?? null,
+    description: publicEntryDescription(entry.description),
     reversalOf: entry.reversalOf ?? null,
     reconciled: entry.reconciled,
     divergenceType: entry.divergenceType ?? null,
@@ -55,8 +67,9 @@ export function toFinancialEntryListDto(result: ListFinancialEntryResult) {
       competencia: entry.competencia,
       // B-SAN3-12a (§4.7) — a lista passa a trazer a descrição e os metadados de conciliação: `reconciled` +
       // `reconciledAt` são o estado que o CAS da conciliação espera (§4.6); `updatedAt` para a tela.
-      description: entry.description ?? null,
+      description: publicEntryDescription(entry.description),
       reversalOf: entry.reversalOf ?? null,
+      reversed: entry.reversed ?? false,
       reconciled: entry.reconciled,
       divergenceType: entry.divergenceType ?? null,
       reconciliationRef: entry.reconciliationRef ?? null,

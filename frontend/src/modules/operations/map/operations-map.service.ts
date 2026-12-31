@@ -1,5 +1,6 @@
 import { isMockMode, readFrontendEnv } from "../../../config/env";
 import { apiRequest } from "../../../services/api/client";
+import { readAllPages } from "../../../services/api/read-all-pages";
 import {
   adaptFieldLocationsResponse,
   attachDispatchesToFieldLocations,
@@ -27,9 +28,6 @@ type OperationsMapEventHandlers = {
   readonly onOpen?: () => void;
   readonly onError?: (error: unknown) => void;
 };
-
-// Janela única por refresh das fontes de Frota (R6.4); client-side sobre ela.
-const FLEET_BADGE_FETCH_LIMIT = 200;
 
 // D-007 (decisão registrada): NUNCA fabricar pin. Modo mock → dataset VAZIO
 // (source "mock"); erro real de API → dataset VAZIO + razão (source "fallback").
@@ -185,22 +183,14 @@ async function enrichOperationsMapWithFleetBadges(
   let enrichedData = data;
 
   if (hasMaintenanceRead(context)) {
-    const maintenance = await listMaintenanceOrdersFromApi(context, {
-      status: "em_execucao",
-      isActive: "active",
-      limit: FLEET_BADGE_FETCH_LIMIT,
-    });
+    const maintenance = await readAllPages((page) => listMaintenanceOrdersFromApi(context, { status: "em_execucao", isActive: "active", ...page }));
     if (maintenance.source === "api") {
       enrichedData = { ...enrichedData, maintenanceVehicleIds: deriveMaintenanceVehicleIds(maintenance.items) };
     }
   }
 
   if (hasInsuranceRead(context)) {
-    const insurance = await listInsurancePoliciesFromApi(context, {
-      status: "vigente",
-      isActive: "active",
-      limit: FLEET_BADGE_FETCH_LIMIT,
-    });
+    const insurance = await readAllPages((page) => listInsurancePoliciesFromApi(context, { status: "vigente", isActive: "active", ...page }));
     if (insurance.source === "api") {
       enrichedData = { ...enrichedData, insuredVehicleIds: deriveInsuredVehicleIds(insurance.items) };
     }

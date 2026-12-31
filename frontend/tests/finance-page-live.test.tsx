@@ -1824,6 +1824,14 @@ test("F10: desfazer (com o privilégio) manda reconciled=false e o carimbo lido,
   try {
     await press(rowFor(admin.container, "Recebimento NF 0901"));
     await press(buttonByText(detailRows(admin.container)[0]!, "Desfazer conciliação"));
+    // Book 08 D2: o primeiro clique só pergunta, com o valor e o efeito; desistir não envia nada.
+    const enviados = () => calls.filter((c) => c.method === "PATCH").length;
+    assert.equal(enviados(), 0);
+    assert.match(text(detailRows(admin.container)[0]!), /A entrada de R\$\s*350,00 volta para “A conciliar”/);
+    await press(buttonByText(detailRows(admin.container)[0]!, "Manter conciliado"));
+    assert.equal(enviados(), 0);
+    await press(buttonByText(detailRows(admin.container)[0]!, "Desfazer conciliação"));
+    await press(buttonByText(detailRows(admin.container)[0]!, "Confirmar e desfazer"));
     const patch = calls.filter((c) => c.method === "PATCH" && c.url === "/financial-entries/e-conciliado/reconcile");
     assert.equal(patch.length, 1);
     assert.deepEqual(patch[0].body, { reconciled: false, expected_reconciled: true, expected_reconciled_at: STAMP });
@@ -1862,6 +1870,9 @@ test("conta desativada: estornar e excluir pedem o motivo, enviam-no uma vez e m
       await press(rowFor(container, "Recebimento NF 0900"));
       assert.equal(buttonByText(detalhe(), confirmar), undefined, "sem recusa, a tela não pede motivo");
       await press(buttonByText(detalhe(), botao));
+      assert.equal(pedidos().length, 0, "o primeiro clique só pergunta");
+      assert.match(text(detalhe()), /R\$\s*200,00/);
+      await press(buttonByText(detalhe(), confirmar));
       assert.match(text(detalhe()), frase);
       assert.ok(buttonByText(detalhe(), confirmar)!.hasAttribute("disabled"), "sem motivo não confirma");
       const campo = elements(detalhe(), (el) => el.localName === "textarea")[0];
@@ -1875,6 +1886,26 @@ test("conta desativada: estornar e excluir pedem o motivo, enviam-no uma vez e m
     } finally {
       await unmount();
     }
+  }
+});
+
+test("Book 08 D3: lançamento já estornado e o próprio estorno não oferecem estornar nem excluir, e a tela diz por quê", async () => {
+  const { container, unmount } = await mount({
+    permissions: [...ADMIN, "financial_entries:reverse"],
+    role: "Administrador",
+    url: "/finance?aba=conc",
+    override: (call) => call.method === "GET" && /^\/financial-entries\?/.test(call.url)
+      ? json(200, { items: [{ ...ENTRIES[0], reversed: true }], pagination: { total: 1, limit: 100, offset: 0 } })
+      : undefined,
+  });
+  try {
+    await press(rowFor(container, "Recebimento NF 0900"));
+    const detalhe = detailRows(container)[0]!;
+    assert.match(text(detalhe), /já foi estornado/);
+    assert.equal(buttonByText(detalhe, "Estornar"), undefined);
+    assert.equal(buttonByText(detalhe, "Excluir"), undefined);
+  } finally {
+    await unmount();
   }
 });
 
@@ -1892,6 +1923,7 @@ test("desfazer recusado pelo servidor (403 unreconcile_forbidden, tela defasada)
   try {
     await press(rowFor(container, "Recebimento NF 0901"));
     await press(buttonByText(detailRows(container)[0]!, "Desfazer conciliação"));
+    await press(buttonByText(detailRows(container)[0]!, "Confirmar e desfazer"));
     assert.match(text(detailRows(container)[0]!), /Seu perfil não pode desfazer; peça ao administrador/);
   } finally {
     await unmount();

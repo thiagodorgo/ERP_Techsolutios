@@ -8,6 +8,7 @@ import { Modal } from "../../../components/ui";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { listYardsFromApi } from "../../patios/yards/yards.service";
+import { readAllPages } from "../../../services/api/read-all-pages";
 import type { FinancialAccount } from "../accounts/financial-accounts.types";
 import { CHEQUE_STATUS_LABELS } from "../cheques/cheque-actions";
 import type { Cheque } from "../cheques/cheques.types";
@@ -130,7 +131,7 @@ export function BaixaAgrupadaModal({
   useEffect(() => {
     if (!canReadYards) return;
     let current = true;
-    void listYardsFromApi(context, { limit: 100 }).then((data) => {
+    void readAllPages((page) => listYardsFromApi(context, page)).then((data) => {
       if (current) setYardNames(Object.fromEntries(data.items.map((yard) => [yard.id, yard.name])));
     });
     return () => {

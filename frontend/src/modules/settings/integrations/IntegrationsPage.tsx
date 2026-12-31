@@ -10,6 +10,7 @@ import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { ApiError } from "../../../services/api/client";
+import { readAllPages } from "../../../services/api/read-all-pages";
 import { listYardsFromApi } from "../../patios/yards/yards.service";
 import {
   activateProviderConnection,
@@ -150,7 +151,7 @@ export function IntegrationsPage() {
       return;
     }
     let live = true;
-    void listYardsFromApi({ tenantId: context.tenantId, token: context.token, role: activeContext?.role, permissions: activeContext?.permissions }, { isActive: "active", limit: 200 }).then((result) => {
+    void readAllPages((page) => listYardsFromApi({ tenantId: context.tenantId, token: context.token, role: activeContext?.role, permissions: activeContext?.permissions }, { isActive: "active", ...page })).then((result) => {
       if (!live) return;
       setYards(result.items.map((yard) => ({ id: yard.id, name: yard.name })));
       setYardsProblem(result.source === "fallback" ? (result.fallbackReason ?? "Não foi possível consultar os pátios.") : null);

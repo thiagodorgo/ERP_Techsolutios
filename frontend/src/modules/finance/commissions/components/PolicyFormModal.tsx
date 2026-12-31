@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { Alert, Button, Input, Modal, Select, Skeleton } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import { listYardsFromApi } from "../../../patios/yards/yards.service";
+import { readAllPages } from "../../../../services/api/read-all-pages";
 import { createCommissionPolicy } from "../commissions.service";
 import type { CommissionsApiContext } from "../commissions.types";
 
@@ -45,7 +46,7 @@ export function PolicyFormModal({
 
   const loadYards = useCallback(async () => {
     setYards("loading");
-    const data = await listYardsFromApi(context, { limit: 100 });
+    const data = await readAllPages((page) => listYardsFromApi(context, page));
     setYards(data.source === "fallback" ? "error" : data.items.map(({ id, name: yardName }) => ({ id, name: yardName })));
   }, [context]);
 

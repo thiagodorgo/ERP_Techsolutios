@@ -159,6 +159,7 @@ async function withCharges(
     legacyBilledPeriodCheck: {
       findFirst: async () => latest ? { ...latest, checked_at: enteredAt, created_at: enteredAt } : null,
     },
+    chargeEntryReceipt: { findUnique: async () => null }, // sem composição registrada: nada de isenção
     processCharge: {
       create,
       findMany: async () => rows.slice(),

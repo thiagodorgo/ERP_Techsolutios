@@ -34,7 +34,7 @@ import { PrismaAttachmentRepository } from "../attachments/attachment-prisma.rep
 import { PrismaBranchRepository } from "../branches/branch-prisma.repository.js";
 import { PrismaProcessPartyRoleRepository } from "../parties/process-party-prisma.repository.js";
 import { readLegacyAuctionFacts, readLegacyChargeBasisTx, readLegacyRemovalStateTx } from "../release/release-legacy-billed-period.js";
-import { validateEntryComposition } from "./charge.entry.js";
+import { assertEntryNotExempt, assertEntryStillInCustody, assertSameMissingRemoval, entryKeyReusedError, isMissingRemovalOnly, validateEntryComposition } from "./charge.entry.js";
 import {
   assertManualAdjustment,
   assertSystemDailyReversalText,
@@ -318,8 +318,22 @@ export class PrismaChargeRepository implements ChargeRepository {
       });
       return { receipt: existing, charges: charges.map(mapCharge), idempotentReplay: true };
     }
-    if (await this.getEntryComposition(input.tenantId, input.processId)) {
-      throw new ChargeError(409, "CHARGE_CONFLICT", "entry_composition_already_registered", "Entry composition was already registered.");
+    // A remoção que faltou entra depois do recibo, sob a mesma trava: a chave fica na cobrança e o recibo não muda.
+    const registered = await this.getEntryComposition(input.tenantId, input.processId);
+    if (registered) {
+      if (!isMissingRemovalOnly(input)) {
+        throw new ChargeError(409, "CHARGE_CONFLICT", "entry_composition_already_registered", "Entry composition was already registered.");
+      }
+      const stored = await this.findManualChargeByAction(input.tenantId, clientActionId);
+      if (stored) {
+        assertSameMissingRemoval(stored, input);
+        return { receipt: registered, charges: [stored.charge], idempotentReplay: true };
+      }
+    }
+    assertEntryStillInCustody(locked.status);
+    assertEntryNotExempt(registered);
+    if (input.charges.some((charge) => charge.kind === "REMOVAL")) {
+      await assertLegacyRemovalAllowedTx(this.client as Prisma.TransactionClient, input.tenantId, input.processId);
     }
     const revalidated: CreateChargeWithItemInput[] = [];
     const tariffDate = locked.entered_at ?? new Date();
@@ -369,6 +383,15 @@ export class PrismaChargeRepository implements ChargeRepository {
       })),
       exemptionReason: input.exemptionReason,
     });
+    if (registered) {
+      const removal = await this.insertEntryChargeItemLocked({ ...revalidated[0]!, actorId: input.actorUserId, manualActionId: clientActionId, manualRequestHash: requestHash })
+        .catch((error: unknown) => {
+          // Mesma chave em OUTRO processo ao mesmo tempo: só o índice único decide, e a transação inteira volta.
+          if (typeof error === "object" && error !== null && (error as { code?: unknown }).code === "P2002") throw entryKeyReusedError();
+          throw error;
+        });
+      return { receipt: registered, charges: [removal], idempotentReplay: false };
+    }
     const charges: ProcessCharge[] = [];
     for (const draft of revalidated) charges.push(await this.insertEntryChargeItemLocked(draft));
     // M03-03c receipt last in same transaction
@@ -477,6 +500,8 @@ export class PrismaChargeRepository implements ChargeRepository {
     if (existingRemoval) {
       throw new ChargeError(409, "CHARGE_CONFLICT", "removal_already_charged", "A removal charge already exists for this process.");
     }
+    assertEntryStillInCustody(locked.status);
+    assertEntryNotExempt(await this.getEntryComposition(input.tenantId, input.processId));
     try {
       const row = await this.client.processCharge.create({
         data: {
@@ -610,7 +635,11 @@ export class PrismaChargeRepository implements ChargeRepository {
     }
     const tx = this.client as Prisma.TransactionClient;
     if (input.scopeActor) await assertChargeProcessInScopeInTx(tx, input.scopeActor, locked); // recorte-patio-03r tx-item
-    if (input.checkLegacyRemoval && input.kind === "REMOVAL") await assertLegacyRemovalAllowedTx(tx, input.tenantId, input.processId);
+    if (input.checkLegacyRemoval && input.kind === "REMOVAL") {
+      assertEntryStillInCustody(locked.status);
+      assertEntryNotExempt(await this.getEntryComposition(input.tenantId, input.processId));
+      await assertLegacyRemovalAllowedTx(tx, input.tenantId, input.processId);
+    }
     return this.insertChargeWithItemUnderLock(input, locked);
   }
 

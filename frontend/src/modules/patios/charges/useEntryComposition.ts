@@ -4,6 +4,7 @@ import { usePermissions } from "../../../providers/PermissionProvider";
 import { ApiError } from "../../../services/api/client";
 import { getEntryChargeOptions, getEntryComposition, registerEntryComposition } from "./charges.service";
 import type {
+  ChargeStatementView,
   ChargesApiContext,
   EntryChargeOption,
   EntryCompositionBody,
@@ -25,8 +26,25 @@ function entryErrorMessage(reason: string | undefined): string {
     case "entry_amount_forbidden": return "O seu perfil usa o preço da tarifa neste serviço.";
     case "no_charge_items": return "Inclua pelo menos um item ou registre uma isenção.";
     case "entry_composition_already_registered": return "A composição da entrada já foi registrada.";
+    case "removal_already_charged": return "A remoção deste veículo já foi lançada. Atualize a página para ver a guia.";
+    case "process_left_custody": return "O veículo já saiu do pátio. Não é possível lançar itens da entrada.";
+    case "entry_exempted": return "A entrada foi registrada com isenção. A remoção não é cobrada.";
+    case "legacy_billed_period_unconfirmed": return "Confira o período cobrado no sistema antigo antes de lançar a remoção.";
+    case "legacy_removal_needs_check_correction": return "Corrija a conferência do sistema antigo antes de lançar a remoção.";
+    case "legacy_removal_settled_in_legacy": return "O reboque deste veículo já foi recebido no sistema antigo.";
     default: return "Não foi possível registrar a composição da entrada.";
   }
+}
+
+const REMOVAL_LAUNCH_STATUSES: ReadonlySet<string> = new Set([
+  "ACTIVE_CUSTODY", "RELEASE_IN_PROGRESS", "JUDICIAL_HOLD", "AUCTION_ELIGIBLE",
+]);
+
+/** Recebido sem a remoção: a ficha ainda oferece o lançamento enquanto o veículo está no pátio. O servidor decide. */
+export function canLaunchMissingRemoval(status: string | undefined, statement: ChargeStatementView | null): boolean {
+  if (!status || !REMOVAL_LAUNCH_STATUSES.has(status) || !statement) return false;
+  if (statement.lines.some((line) => line.kind === "REMOVAL")) return false;
+  return statement.legacyRemovalState === undefined || statement.legacyRemovalState === "not_applicable";
 }
 
 export function newEntryClientActionId(): string | null {

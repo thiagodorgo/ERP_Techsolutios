@@ -22,6 +22,7 @@ import { useTenantContext } from "../../../../providers/TenantProvider";
 import { useDefaultYardFilter } from "../../../account/default-yard";
 import { useAccountColumns } from "../../../account/useAccountColumns";
 import { listYardsFromApi } from "../../yards/yards.service";
+import { readAllPages } from "../../../../services/api/read-all-pages";
 import type { YardItem } from "../../yards/yards.types";
 import { OtherQueueLink } from "../components/aparencias/exitQueue.shared";
 import type { ExitQueueViewProps } from "../components/aparencias/exitQueue.shared";
@@ -146,7 +147,7 @@ export function ExitQueueScreen({ queue }: { readonly queue: ExitQueue }) {
   useEffect(() => {
     if (!activeContext) return undefined;
     let active = true;
-    void listYardsFromApi(context, { limit: 100 }).then((data) => {
+    void readAllPages((page) => listYardsFromApi(context, page)).then((data) => {
       if (active) setYards(data.items);
     });
     return () => {

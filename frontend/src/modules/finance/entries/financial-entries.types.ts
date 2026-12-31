@@ -27,6 +27,8 @@ export type FinancialEntry = {
   readonly competencia: string;
   readonly description: string | null;
   readonly reversalOf: string | null;
+  /** Só na lista: o servidor diz que há estorno ativo deste lançamento. */
+  readonly reversed?: boolean;
   readonly reconciled: boolean;
   readonly divergenceType: DivergenceType | null;
   readonly reconciliationRef: string | null;
