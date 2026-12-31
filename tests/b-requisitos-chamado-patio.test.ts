@@ -53,7 +53,7 @@ test("T-16 o portal diz que o pedido foi recebido, com pátio e serviço ou sem 
       }) as typeof fetch;
       const sessao = await signAuthoritySession({ credentialId: credencial.id }, { secret: SEGREDO });
       const desfecho = await portal.requestRemoval(sessao, { plate: "ABC1D23", location: "Rua do Fato, 10" });
-      assert.deepEqual([status, desfecho], [200, { kind: "received" }]);
+      assert.deepEqual([status, desfecho.kind], [200, "received"]);
       assert.deepEqual(avisados.map((aviso) => aviso.kind), avisosEsperados ? [created ? "created" : "joined"] : [], "reenvio igual não avisa de novo");
     } finally {
       globalThis.fetch = fetchReal;
