@@ -106,7 +106,6 @@ function model(overrides: Partial<NotificacoesViewModel> = {}): NotificacoesView
     onRetry: () => undefined,
     renderQueueDetail: () => <div>detalhe da fila</div>,
     renderTrailDetail: () => <div>detalhe da trilha</div>,
-    onOpenNextStep: () => undefined,
     ...overrides,
   };
 }
@@ -159,23 +158,26 @@ test("ofícios: leitura defensiva do retorno do servidor", () => {
   assert.equal(items[0]!.responseState, "OVERDUE");
 });
 
-test("tela: título, os 6 blocos clicáveis, a fila numa linha por item e nenhum termo técnico", () => {
+test("tela (opção C): os 4 blocos do que fazer, a fila agrupada, os dois gráficos que filtram e nenhum termo técnico", () => {
   const html = render(model());
   assert.match(html, /Notificações ao proprietário/);
-  // B-LEG-M08-05b (aparência A): "Dispensadas" e "Falharam" viram filtro da aba "Notificações registradas" e os dois
-  // blocos novos de entrega entram no topo (referência aprovada, opção A).
-  for (const label of ["Prazo vencido", "Vencem em 7 dias", "A notificar", "Emitidas", "Aguardando retorno", "Cartas devolvidas"]) {
-    assert.ok(html.includes(label), `bloco ${label}`);
+  for (const label of ["Notificar agora: 1", "Registrar retorno: 0", "Reenviar ou publicar edital: 0", "Vencem em 7 dias: 0"]) {
+    assert.ok(html.includes(`aria-label="${label} — filtrar a lista"`), `bloco ${label}`);
   }
-  assert.equal((html.match(/pat-kpi pat-kpi--clickable/g) ?? []).length, 6, "os 6 blocos são botões que filtram");
+  assert.equal((html.match(/class="nt-bloco"/g) ?? []).length, 4, "os 4 blocos são botões que filtram");
+  for (const header of ["PLACA", "VEÍCULO", "NOTIFICAÇÃO", "PRAZO OU ENVIO", "ÚLTIMO RETORNO"]) assert.ok(html.includes(header), `coluna ${header}`);
+  assert.match(html, /Notificar agora · prazo vencido/, "o grupo diz o próximo passo");
   assert.match(html, /TST1A23/);
-  assert.match(html, /Vencida há 2 dias/);
-  assert.match(html, /Prazos nas próximas semanas/);
-  assert.match(html, /8 a 14 dias/);
-  assert.match(html, /Fila atualizada sozinha/);
-  assert.match(html, /Próximo passo:/);
-  assert.match(html, /Seus filtros e a aba ficam guardados/);
+  assert.match(html, /há 2 dias/);
+  assert.match(html, /ainda não enviada/);
+  assert.match(html, /aria-label="Atenção: Vencida há 2 dias"/, "o prazo vencido leva o alerta com o motivo");
   assert.match(html, /title="28\/11\/2026 · Vencida há 2 dias"/);
+  assert.match(html, /Situação das notificações/);
+  for (const label of ["Emitidas: 1", "Devidas: 0", "Dispensadas: 0", "Falharam: 0", "Vencidos: 1", "Até 7 dias: 0", "8 a 14 dias: 0", "15 a 21 dias: 1", "Mais de 21 dias: 0"]) {
+    assert.ok(html.includes(`aria-label="${label} — filtrar a lista"`), `gráfico ${label}`);
+  }
+  assert.match(html, /Fila atualizada sozinha às (?:<!-- -->)?10:00/);
+  assert.doesNotMatch(html, /90 dias|por semana/, "o que o servidor não conta não aparece");
   assert.equal(/tenant|OWNER_INITIAL|ISSUED|impound/i.test(html.replace(/data-[a-z-]+="[^"]*"/g, "")), false, "sem termo técnico na tela");
 });
 
@@ -186,11 +188,13 @@ test("tela: bloco pressionado mostra o filtro removível e a trilha; estados §7
   assert.match(filtered, /aria-pressed="true"/);
 
   assert.match(render(model({ status: "forbidden" })), /Acesso não permitido/);
-  assert.match(render(model({ status: "error" })), /Não foi possível carregar as notificações/);
+  const failed = render(model({ status: "error" }));
+  assert.match(failed, /Não foi possível carregar as notificações/);
+  assert.match(failed, /Notificar agora: sem dado agora/, "sem leitura boa não se mostra número");
   assert.match(render(model({ status: "loading" })), /aria-busy="true"/);
   assert.match(render(model({ stale: true })), /Dados desatualizados/);
   const empty = render(model({ queue: { ...QUEUE, items: [], total: 0 } }));
-  assert.match(empty, /Nenhum prazo de notificação em aberto/);
+  assert.match(empty, /Nada na fila de trabalho/);
 });
 
 test("tela: a linha aberta mostra o detalhe logo abaixo (um por vez)", () => {
@@ -199,7 +203,7 @@ test("tela: a linha aberta mostra o detalhe logo abaixo (um por vez)", () => {
   assert.match(html, /aria-expanded="true"/);
 });
 
-test("T12-1 · carta devolvida identifica veículo e orienta edital no destaque", () => {
+test("T12-1 · carta devolvida cai no grupo próprio, com o veículo e o edital no alerta", () => {
   const returnedQueue = adaptToNotifyResponse({
     items: [
       {
@@ -226,11 +230,10 @@ test("T12-1 · carta devolvida identifica veículo e orienta edital no destaque"
     counts: { overdue: 1, dueSoon: 0, due8To14: 0, due15To21: 0, dueAfter21: 0, all: 1 },
   });
   const html = render(model({ queue: returnedQueue }));
-  const outliers = html.match(/<div class="nt-outliers"[\s\S]*?<\/div>/)?.[0] ?? "";
-  assert.match(outliers, /Carta devolvida/);
-  assert.match(outliers, /TST7A15/);
-  assert.match(outliers, /edital complementar/i);
-  assert.match(outliers, /vencida há 5 dias/i);
+  assert.match(html, /Carta devolvida · corrigir endereço, reenviar ou edital/);
+  assert.doesNotMatch(html, /Notificar agora · prazo vencido/, "não se mistura com o prazo que ainda não foi enviado");
+  assert.match(html, /TST7A15/);
+  assert.match(html, /aria-label="Atenção: Carta devolvida: preparar edital complementar\. Vencida há 5 dias"/);
 });
 
 test("T12-2 · fila e trilha mostram fundamento e próximo passo no detalhe compartilhado", () => {
@@ -261,20 +264,29 @@ test("T12-3 · falha genérica, canal eletrônico, razão ausente e negação n�
   }
 });
 
-test("T12-4 · somente atraso estritamente maior que três dias entra no destaque", () => {
-  const queue = adaptToNotifyResponse({
-    items: [
-      { processId: "p-3", plate: "TST3A03", processStatus: "ACTIVE_CUSTODY", kind: "OWNER_INITIAL", dueAt: "2026-11-27T13:00:00.000Z", overdue: true, daysToDue: -3, notificationStatus: "DUE" },
-      { processId: "p-4", plate: "TST4A04", processStatus: "ACTIVE_CUSTODY", kind: "OWNER_INITIAL", dueAt: "2026-11-26T13:00:00.000Z", overdue: true, daysToDue: -4, notificationStatus: "DUE" },
-    ],
-    total: 2,
-    counts: { overdue: 2, all: 2 },
-  });
-  const html = render(model({ queue }));
-  const outliers = html.match(/<div class="nt-outliers"[\s\S]*?<\/div>/)?.[0] ?? "";
-  assert.doesNotMatch(outliers, /TST3A03/);
-  assert.match(outliers, /TST4A04/);
-  assert.match(outliers, /vencida há 4 dias/i);
+test("T12-4 · a fila junta prazos e cartas e separa pelo próximo passo, na ordem da opção C", () => {
+  const now = new Date("2026-12-11T13:00:00.000Z");
+  const due = (processId: string, plate: string, daysToDue: number) => ({ processId, plate, processStatus: "ACTIVE_CUSTODY", kind: "OWNER_INITIAL", dueAt: "2026-12-11T13:00:00.000Z", overdue: daysToDue < 0, daysToDue });
+  const letter = (id: string, plate: string, delivery: Record<string, unknown>) => ({ id, processId: `p-${id}`, kind: "OWNER_INITIAL", status: "ISSUED", dueAt: "2026-10-01T13:00:00.000Z", channel: "POSTAL", vehicle: { processId: `p-${id}`, plate, processStatus: "ACTIVE_CUSTODY" }, delivery: { dispatchCount: 1, detailed: true, ...delivery } });
+  const queue = adaptToNotifyResponse({ items: [due("p-1", "TST0V00", -4), due("p-2", "TST0S00", 7), due("p-3", "TST0D00", 8)], total: 3, counts: { overdue: 1, dueSoon: 1, due8To14: 1, all: 3 } });
+  const letters = (items: unknown[]) => adaptTrailResponse({ items }).items;
+  const late = letter("a", "TST0L00", { openDispatches: 1, lastSentAt: "2026-11-20T13:00:00.000Z" });
+  const open = letter("b", "TST0A00", { openDispatches: 1, lastSentAt: "2026-11-21T13:00:00.000Z" });
+  const back = letter("c", "TST0R00", { openDispatches: 0, lastSentAt: "2026-11-01T13:00:00.000Z", lastReturnedAt: "2026-11-09T13:00:00.000Z", lastResult: "ABSENT", returnedUndelivered: true });
+  const both = { ...open, delivery: { ...open.delivery, returnedUndelivered: true, lastResult: "ABSENT" } };
+  const html = render(model({ now, queue, trail: { ...TRAIL, deliveryCounts: { awaitingReturn: 2, returnedUndelivered: 2 } }, work: { awaiting: letters([late, both]), returned: letters([both, back]) } }));
+  const order = ["Notificar agora · prazo vencido", "TST0V00", "AR sem retorno há mais de 20 dias", "TST0L00", "Carta devolvida · corrigir endereço", "TST0R00", "</i>Vencem em 7 dias", "TST0S00", "</i>Aguardando retorno", "TST0A00", "Mais adiante", "TST0D00"];
+  const body = html.slice(html.indexOf("<tbody>")).replace(/<!-- -->/g, "");
+  const positions = order.map((text) => body.indexOf(text));
+  assert.ok(positions.every((position) => position >= 0), `todos os grupos e linhas: ${positions.join(",")}`);
+  assert.deepEqual([...positions].sort((a, b) => a - b), positions, "na ordem do que exige ação primeiro");
+  assert.equal((body.match(/data-row-key="b"/g) ?? []).length, 1, "a carta que está nas duas leituras entra uma vez");
+});
+
+test("rodapé: uma página mostra o intervalo; com mais páginas, a fila junta diz a página e o limite por lista", () => {
+  assert.match(render(model()), /1–(?:<!-- -->)?1 de 1/);
+  const many = render(model({ queue: { ...QUEUE, total: 60 }, page: 2 }));
+  assert.match(many, /Página 2 de 3 · até 25 de cada lista/);
 });
 
 test("emissão: issuedAt usa a hora real do ato (nunca um instante futuro)", () => {
@@ -319,8 +331,8 @@ const DELIVERY_TRAIL: TrailResult = adaptTrailResponse({
   counts: { DUE: 0, ISSUED: 1, WAIVED: 0, FAILED: 0 },
   deliveryCounts: { awaitingReturn: 4, returnedUndelivered: 5 },
 });
-// B-CONFIGURACOES-USUARIO (F7): a tela tem um desenho só (o A).
-const APPEARANCES = ["A"] as const;
+// B-NOTIF-OPCAO-C: a tela tem um desenho só, o C (decisão do dono, 31/12).
+const APPEARANCES = ["C"] as const;
 const visible = (html: string) => html.replace(/data-[a-z-]+="[^"]*"/g, "").replace(/class="[^"]*"/g, "");
 
 test("T-F9 · o desenho único cobre carregando, vazio, erro, acesso e desatualizado", () => {
@@ -332,16 +344,16 @@ test("T-F9 · o desenho único cobre carregando, vazio, erro, acesso e desatuali
     assert.match(trail, /EXM2B45/, `${appearance}: a mesma trilha`);
     assert.match(trail, /Endereço errado/, `${appearance}: o último retorno registrado`);
     // os números dos blocos novos vêm do servidor, iguais nas três
-    assert.match(visible(trail), /Aguardando retorno: 4|Registrar retorno: 4/, `${appearance}: aguardando retorno = 4`);
-    assert.match(visible(trail), /Cartas devolvidas: 5|Reenviar ou publicar edital: 5/, `${appearance}: cartas devolvidas = 5`);
+    assert.match(visible(trail), /Registrar retorno: 4/, `${appearance}: aguardando retorno = 4`);
+    assert.match(visible(trail), /Reenviar ou publicar edital: 5/, `${appearance}: cartas devolvidas = 5`);
     assert.match(render(model({ status: "loading" })), /aria-busy="true"/, `${appearance}: carregando`);
-    assert.match(render(model({ queue: { ...QUEUE, items: [], total: 0 } })), /Nenhum prazo de notificação em aberto/, `${appearance}: vazio`);
+    assert.match(render(model({ queue: { ...QUEUE, items: [], total: 0 } })), /Nada na fila de trabalho/, `${appearance}: vazio`);
     const error = render(model({ status: "error" }));
     assert.match(error, /Não foi possível carregar as notificações/, `${appearance}: erro`);
     assert.match(error, /role="alert"/, `${appearance}: erro anunciado`);
     const forbidden = render(model({ status: "forbidden" }));
     assert.match(forbidden, /Acesso não permitido/, `${appearance}: acesso não permitido`);
-    assert.doesNotMatch(forbidden, /TST1A23|Aguardando retorno:/, `${appearance}: sem dado para quem não tem acesso`);
+    assert.doesNotMatch(forbidden, /TST1A23|Registrar retorno:/, `${appearance}: sem dado para quem não tem acesso`);
     assert.match(render(model({ stale: true, lastUpdatedAt: new Date("2026-12-11T13:42:00.000Z") })), /Dados desatualizados/, `${appearance}: desatualizado`);
   }
   const page = readFileSync(new URL("../src/modules/patios/notifications/pages/NotificacoesPage.tsx", import.meta.url), "utf8");

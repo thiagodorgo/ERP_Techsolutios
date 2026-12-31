@@ -105,7 +105,7 @@ const devida = (over: object = {}) => ({
 const fila = (items: readonly unknown[]) => ({ body: { items, total: items.length, page: 1, pageSize: 25, counts: { overdue: 5, dueSoon: 4, due8To14: 3, due15To21: 2, dueAfter21: 1, all: 15 } } });
 const trilha = { body: { items: [], total: 0, page: 1, pageSize: 25, counts: { DUE: 0, ISSUED: 0, WAIVED: 0, FAILED: 0 } } };
 const NOTIFICACOES = { page: NotificacoesPage, route: "/patios/notificacoes", permissions: ["impound:read", "impound:notify"] };
-const cartoes = (tela: Awaited<ReturnType<typeof montar>>) => all(tela.main(), (el) => el.localName === "button" && (el.getAttribute("class") ?? "").includes("pat-kpi"));
+const cartoes = (tela: Awaited<ReturnType<typeof montar>>) => all(tela.main(), (el) => el.localName === "button" && (el.getAttribute("class") ?? "").split(" ").includes("nt-bloco"));
 
 test("T-05C-02 Notificações: o cartão filtra no servidor, e a resposta atrasada do cartão anterior não entra", async () => {
   let soltar: (() => void) | null = null;
@@ -124,10 +124,10 @@ test("T-05C-02 Notificações: o cartão filtra no servidor, e a resposta atrasa
   assert.equal(tela.rows().length, 1);
   const antes = calls.length;
   segurar = true;
-  await tela.press(cartoes(tela)[1], "segundo cartão");
+  await tela.press(cartoes(tela)[0], "bloco Notificar agora");
   assert.ok(calls.length > antes, "o cartão pede de novo ao servidor");
   assert.ok(soltar, "a primeira resposta está presa");
-  await tela.press(cartoes(tela)[2], "terceiro cartão");
+  await tela.press(cartoes(tela)[3], "bloco Vencem em 7 dias");
   assert.match(tela.text(), /TST0D00/);
   (soltar as () => void)();
   await settle();

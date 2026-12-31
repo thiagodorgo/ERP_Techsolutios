@@ -43,7 +43,7 @@ export function appearanceScreensFor(scope: AppearanceScope): readonly Appearanc
  */
 export const READY_SCREENS: Readonly<Record<string, Appearance>> = Object.freeze({
   "estoque": "A",
-  "notificacoes-ar": "A",
+  "notificacoes-ar": "C",
   "patios": "B",
   "processos": "B",
   "outros-destinos": "B",
