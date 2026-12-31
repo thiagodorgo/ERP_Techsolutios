@@ -2,6 +2,7 @@
 // A leitura sai dos DTOs reais do servidor. Arnês: tests/leilao-segregacao.test.tsx.
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
+import { readFileSync } from "node:fs";
 
 import { toAuctionPickupProjectionDto, toAuctionViewDto } from "../../src/modules/auction/auction.dto";
 import type { AuctionPickupState, AuctionView as ServerAuctionView } from "../../src/modules/auction/auction.types";
@@ -55,6 +56,10 @@ type Fake = {
   refuse?: Refusal;
   failRead?: number;
   onWrite?: (sent: Sent) => void;
+  documentsStatus?: number;
+  documentReads?: string[];
+  waitDocuments?: Promise<void>;
+  documentsEmpty?: boolean;
 };
 
 const person = (partyId: string, name: string, role: string, roleLabel: string) => ({
@@ -82,6 +87,15 @@ function installFetch(server: Fake) {
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(String(input), "http://localhost").pathname.replace(/^\/api\/v1/, "");
     const method = init?.method ?? "GET";
+    if (method === "GET" && path.includes("/documents")) {
+      server.documentReads?.push(path);
+      await server.waitDocuments;
+      if (server.documentsStatus) return json(server.documentsStatus, { error: { message: "recusado" } });
+      const document = { processId: "proc-1", documentId: "termo-1", documentType: "AUCTION_COMMITMENT_TERM", version: 3, issuedAt: at.toISOString() };
+      if (path.endsWith("/documents")) return json(200, { items: server.documentsEmpty ? [] : [document] });
+      const fixture = JSON.parse(readFileSync(new URL("./fixtures/impressos/auction-commitment.json", import.meta.url), "utf8"));
+      return json(200, { data: { ...document, payload: { snapshot: fixture.snapshot } } });
+    }
     if (path === "/parties/registry/search") return json(200, { data: { rows: server.registry, total: server.registry.length, page: 1, pageSize: 25 } });
     if (method === "GET" && path.endsWith("/auction/accounting")) return json(200, { data: server.accounting ?? { dueCents: 0, currency: "BRL", defaultReceivedOn: "2026-12-20", accountConfigured: false, canReceive: false, receipts: [] } });
     if (method !== "GET") {
@@ -516,4 +530,81 @@ test("sem arrematante confirmado as acoes de retirada ficam ocultas", async () =
     for (const name of ["Autorizar retirada", "Registrar retirada", "Corrigir autoriza\u00e7\u00e3o"]) assert.equal(button(screen.container, name), undefined);
     assert.ok(button(screen.container, "Corrigir arrematante"));
   } finally { await screen.unmount(); }
+});
+
+const TERM_READER = ["impound:read", "parties:read_personal", "reports:money:read"];
+
+test("gtermo T-1: retirada abre o compromisso emitido na versão exata, sem exigir permissão de operar", async () => {
+  const server = fake({ documentReads: [] });
+  const screen = await mount(server, TERM_READER);
+  try {
+    await press(screen.container, "Termo de compromisso");
+    assert.equal(dialogOf(screen.container)?.getAttribute("aria-label"), "Termo de compromisso");
+    assert.equal(elements(screen.container, (el) => el.getAttribute("data-auction-term-sheet") !== null).length, 1);
+    assert.deepEqual(server.documentReads, ["/impound-processes/proc-1/documents", "/impound-processes/proc-1/documents/termo-1/versions/3"]);
+    assert.equal(server.sent.length, 0, "abrir não emite nem grava termo");
+    await press(screen.container, "Fechar");
+    assert.equal(dialogOf(screen.container), undefined);
+  } finally { await screen.unmount(); }
+});
+
+test("gtermo T-2: cada permissão ausente oculta o botão e não consulta documentos", async () => {
+  for (const missing of TERM_READER) {
+    const server = fake({ documentReads: [] });
+    const screen = await mount(server, TERM_READER.filter((permission) => permission !== missing));
+    try {
+      assert.equal(button(screen.container, "Termo de compromisso"), undefined, missing);
+      assert.deepEqual(server.documentReads, [], missing);
+    } finally { await screen.unmount(); }
+  }
+});
+
+test("gtermo T-3: erro na lista permite tentar de novo e recusa do servidor mostra sem acesso", async () => {
+  const server = fake({ documentsStatus: 500, documentReads: [] });
+  const screen = await mount(server, TERM_READER);
+  try {
+    assert.match(text(screen.container), /Não foi possível carregar os termos/);
+    server.documentsStatus = undefined;
+    await press(screen.container, "Tentar de novo");
+    assert.ok(button(screen.container, "Termo de compromisso"));
+    server.documentsStatus = 403;
+    await press(screen.container, "Termo de compromisso");
+    assert.match(text(dialogOf(screen.container)), /Acesso não permitido/);
+    assert.equal(elements(screen.container, (el) => el.getAttribute("data-auction-term-sheet") !== null).length, 0);
+  } finally { await screen.unmount(); }
+});
+
+test("gtermo T-4: coleção mostra carregamento, vazio e acesso recusado sem criar documento", async () => {
+  let release = () => {};
+  const waiting = new Promise<void>((resolve) => { release = resolve; });
+  const server = fake({ waitDocuments: waiting, documentsEmpty: true });
+  const screen = await mount(server, TERM_READER);
+  try {
+    assert.equal(elements(screen.container, (el) => el.getAttribute("aria-label") === "Carregando os termos de compromisso").length, 1);
+    await act(async () => { release(); await waiting; });
+    assert.match(text(screen.container), /Nenhum termo de compromisso emitido/);
+    assert.equal(button(screen.container, "Termo de compromisso"), undefined);
+    assert.deepEqual(server.sent, []);
+  } finally { release(); await screen.unmount(); }
+  const denied = await mount(fake({ documentsStatus: 403 }), TERM_READER);
+  try {
+    assert.match(text(denied.container), /Acesso não permitido/);
+    assert.equal(button(denied.container, "Termo de compromisso"), undefined);
+    assert.equal(button(denied.container, "Tentar de novo"), undefined);
+  } finally { await denied.unmount(); }
+});
+
+test("gtermo T-5: termo fica na retirada após a venda consumada, inclusive após a saída", async () => {
+  const beforeSale = fake({ status: "AUCTIONED", documentReads: [] });
+  const before = await mount(beforeSale, TERM_READER);
+  try {
+    assert.equal(button(before.container, "Termo de compromisso"), undefined);
+    assert.deepEqual(beforeSale.documentReads, []);
+  } finally { await before.unmount(); }
+  const afterPickup = await mount(fake({ pickupState: authorizationState({}, true) }), TERM_READER);
+  try {
+    assert.ok(button(afterPickup.container, "Termo de compromisso"));
+    await press(afterPickup.container, "Termo de compromisso");
+    assert.equal(dialogOf(afterPickup.container)?.getAttribute("aria-label"), "Termo de compromisso");
+  } finally { await afterPickup.unmount(); }
 });

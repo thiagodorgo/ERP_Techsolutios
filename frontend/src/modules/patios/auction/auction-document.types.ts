@@ -3,6 +3,9 @@
 
 export type AuctionTermKind = "commitment" | "release";
 
+/** Mesmo piso do GET documental: leitura do processo, dados pessoais e valor da venda. */
+export const AUCTION_TERM_PERMISSIONS = ["impound:read", "parties:read_personal", "reports:money:read"] as const;
+
 /** O documento preso ao ato. A versão é obrigatória: sem ela não há o que reimprimir. */
 export type AuctionDocumentRef = {
   readonly kind: AuctionTermKind;
