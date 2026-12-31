@@ -20,8 +20,10 @@ import { isIssuingLogoSettled, useIssuingLogo, type IssuingLogoState } from "../
 import { ManualNotesPanel } from "../../../finance/fiscal-documents/components/ManualNotesPanel";
 import { AuctionPanel } from "../../auction/components/AuctionPanel";
 import { GuiaDebitos } from "../../charges/components/GuiaDebitos";
+import { EntryCompositionPanel } from "../../charges/components/EntryCompositionPanel";
 import { LancamentoChargeModal } from "../../charges/components/LancamentoChargeModal";
 import type { ChargeStatementView } from "../../charges/charges.types";
+import { canLaunchMissingRemoval, useEntryComposition } from "../../charges/useEntryComposition";
 import { useStatement } from "../../charges/useStatement";
 import { LegacyPayoutHistoryPanel } from "../../../legacy-archive/components/LegacyPayoutHistoryPanel";
 import { canReadLegacyPayouts, LEGACY_PAYOUT_PERMISSIONS } from "../../../legacy-archive/legacy-payout-history.service";
@@ -246,6 +248,7 @@ export type VehicleDossieViewProps = {
   readonly notificationsSection?: ReactNode;
   readonly peopleSection?: ReactNode;
   /** B-LEG-M05-04b — o repasse deste processo gravado pelo sistema antigo, na aba Débitos; só para quem pode ler. */
+  readonly missingRemovalSection?: ReactNode;
   readonly legacyPayoutSection?: ReactNode;
   /** B-LEG-M07-05 (05c) — as notas lançadas à mão, na aba Liberação (o mesmo lugar delas na página do processo). */
   readonly manualNotesSection?: ReactNode;
@@ -342,6 +345,7 @@ function DossieContent({
   printReading,
   notificationsSection,
   peopleSection,
+  missingRemovalSection,
   legacyPayoutSection,
   manualNotesSection,
   correction,
@@ -577,6 +581,7 @@ function DossieContent({
               onLaunch={onLaunchCharge}
             />
           ) : null}
+          {missingRemovalSection}
           {legacyPayoutSection}
           </>
         ) : null}
@@ -650,6 +655,10 @@ function VehicleDossieContent({ processId, onClose, onHoldChange, otherRequested
     read: statementRead,
     reload: reloadStatement,
   } = useStatement(canRead ? processId : undefined);
+
+  // Recebido sem a remoção: o mesmo painel da ficha do processo, na aba Débitos.
+  const missingRemoval = canReadCharging && canLaunchMissingRemoval(process?.status, statement);
+  const entryComposition = useEntryComposition(context, tab === "charges" && missingRemoval ? processId : undefined, reloadStatement);
 
   // Ω-VID PR-08 — checklists do guincho vinculados (aba sob gate duplo). Só busca quando o ator tem impound:read
   // (dossiê aberto) E checklist_runs:read (o hook checa a 2ª; o backend é a autoridade final do gate duplo).
@@ -873,6 +882,7 @@ function VehicleDossieContent({ processId, onClose, onHoldChange, otherRequested
             vehiclePlate={process.vehiclePlate}
           />
         ) : null}
+        missingRemovalSection={missingRemoval ? <EntryCompositionPanel entry={entryComposition} required={false} removalOnly /> : null}
         legacyPayoutSection={process && canReadLegacyPayout ? <LegacyPayoutHistoryPanel key={process.id} processId={process.id} embedded /> : null}
         manualNotesSection={process ? <ManualNotesPanel key={process.id} processId={process.id} onWindowChange={setManualNoteWindowOpen} /> : null}
         canInspect={canCorrectInspection}

@@ -57,6 +57,30 @@ export function assertEntryStillInCustody(status: string): void {
   throw new ChargeError(409, "CHARGE_CONFLICT", "process_left_custody", "O veículo já saiu do pátio. Não é possível lançar itens da entrada neste processo.");
 }
 
+/** A isenção registrada na entrada continua valendo: nenhuma via lança a remoção por cima dela. */
+export function assertEntryNotExempt(receipt: { readonly exempt: boolean } | undefined): void {
+  if (!receipt?.exempt) return;
+  throw new ChargeError(409, "CHARGE_CONFLICT", "entry_exempted", "A entrada foi registrada com isenção. A remoção não é cobrada neste processo.");
+}
+
+/** Só a remoção que faltou pode entrar depois de a composição estar registrada; o resto segue sendo um ato único. */
+export function isMissingRemovalOnly(input: { readonly charges: readonly { readonly kind: string }[]; readonly exemptionReason?: string }): boolean {
+  return input.exemptionReason === undefined && input.charges.length === 1 && input.charges[0]?.kind === "REMOVAL";
+}
+
+/** A remoção que faltou guarda a chave na própria cobrança: o reenvio devolve a mesma linha, outro pedido é recusado. */
+export function assertSameMissingRemoval(
+  stored: { readonly charge: { readonly processId: string }; readonly createdBy?: string; readonly manualRequestHash: string },
+  input: { readonly processId: string; readonly actorUserId: string; readonly requestHash: string },
+): void {
+  if (stored.charge.processId === input.processId && stored.createdBy === input.actorUserId && stored.manualRequestHash === input.requestHash) return;
+  throw entryKeyReusedError();
+}
+
+export function entryKeyReusedError(): ChargeError {
+  return new ChargeError(409, "CHARGE_CONFLICT", "idempotency_key_reused", "The idempotency key was already used with another request.");
+}
+
 class ExactDecimal {
   private constructor(private readonly units: bigint, private readonly scale: number) {}
 

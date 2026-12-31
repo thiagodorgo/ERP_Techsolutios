@@ -177,6 +177,48 @@ if (!adminUrl) {
     assert.deepEqual(await counts(third), { charges: 1, receipts: 1, events: 1 });
   });
 
+  test("charging-entry-idempotency-db — a remoção que faltou entra uma vez depois do recibo", async () => {
+    const fixture = await seed();
+    await repository.registerEntryComposition(draft(fixture));
+    const removal = (processId: string, clientActionId: string = randomUUID()): RegisterEntryCompositionInput => {
+      const base = draft({ ...fixture, processId });
+      return { ...base, clientActionId, charges: [{ ...base.charges[0]!, kind: "REMOVAL" }] };
+    };
+    // Reenvio simultâneo da mesma chave: uma grava, a outra devolve a mesma linha.
+    const input = removal(fixture.processId);
+    const same = await Promise.all([repository.registerEntryComposition(input), repository.registerEntryComposition(input)]);
+    assert.deepEqual(same.map((result) => result.idempotentReplay).sort(), [false, true]);
+    assert.equal(same[0]!.charges[0]!.id, same[1]!.charges[0]!.id);
+    await assert.rejects(repository.registerEntryComposition(removal(fixture.processId)), (error: any) => error.reason === "removal_already_charged");
+    assert.deepEqual(await counts(fixture.processId), { charges: 2, receipts: 1, events: 2 });
+
+    // Duas chaves ao mesmo tempo no mesmo processo; e a mesma chave ao mesmo tempo em dois processos.
+    const [a, b, c] = [await seedProcess(fixture), await seedProcess(fixture), await seedProcess(fixture)];
+    for (const processId of [a, b, c]) await repository.registerEntryComposition(draft({ ...fixture, processId }));
+    const key = randomUUID();
+    for (const [requests, reason] of [
+      [[removal(a), removal(a)], "removal_already_charged"],
+      [[removal(b, key), removal(c, key)], "idempotency_key_reused"],
+    ] as const) {
+      const settled = await Promise.allSettled(requests.map((request) => repository.registerEntryComposition(request)));
+      const lost = settled.filter((result) => result.status === "rejected") as PromiseRejectedResult[];
+      assert.deepEqual(lost.map((result) => [result.reason?.statusCode, result.reason?.reason]), [[409, reason]]);
+    }
+    assert.equal((await counts(a)).charges, 2);
+    assert.equal((await counts(b)).charges + (await counts(c)).charges, 3);
+
+    // Saiu do pátio, ou entrou com isenção: nada é lançado.
+    const gone = await seedProcess(fixture);
+    await repository.registerEntryComposition(draft({ ...fixture, processId: gone }));
+    await admin.impoundProcess.update({ where: { id: gone }, data: { status: "RELEASED" } });
+    await assert.rejects(repository.registerEntryComposition(removal(gone)), (error: any) => error.reason === "process_left_custody");
+    const exempt = await seedProcess(fixture);
+    await repository.registerEntryComposition({ ...draft({ ...fixture, processId: exempt }), charges: [], exemptionReason: "Isenção autorizada" });
+    await assert.rejects(repository.registerEntryComposition(removal(exempt)), (error: any) => error.reason === "entry_exempted");
+    assert.equal((await counts(gone)).charges, 1);
+    assert.equal((await counts(exempt)).charges, 0);
+  });
+
   test("charging-entry-idempotency-db — atomicidade do repositório", async () => {
     const fixture = await seed();
     const input = draft(fixture);

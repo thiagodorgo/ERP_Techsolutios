@@ -156,6 +156,61 @@ test("remoção que faltou na recepção: preço da tarifa, uma vez só, e nunca
   assert.equal((await api.counts(api.a, processId)).charges, 1);
 }));
 
+test("remoção depois de uma entrada só com adicionais: mesma rota e permissão, preço da tarifa, uma vez, com saída e isenção valendo", async () => withApi(async (api) => {
+  const extra = await api.item(api.a, "UNIT", 50);
+  const towing = await api.item(api.a, "AMOUNT", 180);
+  const perKm = await api.item(api.a, "DISTANCE", 3, 10);
+  const send = (processId: string, item: Record<string, unknown> = {}, clientActionId: string = randomUUID()) =>
+    api.post(api.a, processId, { clientActionId, items: [{ serviceCatalogId: towing, kind: "REMOVAL", ...item }] }, ["charging:entry_items", "screen:impound_charges"]);
+  const received = async () => {
+    const processId = await api.open(api.a);
+    assert.equal((await api.post(api.a, processId, { clientActionId: randomUUID(), items: [{ serviceCatalogId: extra }] })).status, 201);
+    await api.setStatus(api.a, processId, "ACTIVE_CUSTODY");
+    return processId;
+  };
+
+  const processId = await received();
+  // O valor diferente da tarifa e a quantidade abaixo da franquia não gastam a única remoção.
+  assert.equal((await send(processId, { unitAmount: "1.00" })).body.error.reason, "entry_amount_forbidden");
+  assert.equal((await send(processId, { serviceCatalogId: perKm, informedQuantity: "5.00" })).body.error.reason, "quantity_below_allowance");
+  // Outro adicional, ou a remoção junto de outro item, continua sendo uma segunda composição.
+  assert.equal((await send(processId, { serviceCatalogId: extra, kind: "ADDITIONAL" })).body.error.reason, "entry_composition_already_registered");
+  const mixed = await api.post(api.a, processId, { clientActionId: randomUUID(), items: [{ serviceCatalogId: towing, kind: "REMOVAL" }, { serviceCatalogId: extra }] });
+  assert.equal(mixed.body.error.reason, "entry_composition_already_registered");
+
+  const keys = [randomUUID(), randomUUID()];
+  const twice = await Promise.all(keys.map((key) => send(processId, {}, key)));
+  assert.deepEqual(twice.map((item) => item.status).sort(), [201, 409], JSON.stringify(twice.map((item) => item.body)));
+  const won = twice.findIndex((item) => item.status === 201);
+  const charges = twice[won]!.body.data.charges;
+  assert.deepEqual(charges.map((line: any) => [line.kind, line.totalAmount]), [["REMOVAL", "180.00"]]);
+  assert.equal((await send(processId)).body.error.reason, "removal_already_charged");
+  const other = await received();
+  assert.equal((await send(other, {}, keys[won])).body.error.reason, "idempotency_key_reused");
+  assert.equal((await send(processId, { unitAmount: "180.00" }, keys[won])).body.error.reason, "idempotency_key_reused");
+  await api.setStatus(api.a, processId, "RELEASED");
+  const replay = await send(processId, {}, keys[won]);
+  assert.deepEqual([replay.status, replay.body.data.idempotentReplay, replay.body.data.charges[0].id], [200, true, charges[0].id]);
+  assert.deepEqual(await api.counts(api.a, processId), { charges: 2, receipts: 1, events: 2 });
+
+  for (const status of ["RELEASED", "TRANSFERRED_OUT", "CLOSED"]) {
+    const gone = await received();
+    await api.setStatus(api.a, gone, status);
+    const refused = await send(gone);
+    assert.deepEqual([refused.status, refused.body.error?.reason], [409, "process_left_custody"], status);
+    assert.equal((await api.counts(api.a, gone)).charges, 1);
+  }
+
+  const exempt = await api.open(api.a);
+  assert.equal((await api.post(api.a, exempt, { clientActionId: randomUUID(), exemptionReason: "Ordem administrativa válida" })).status, 201);
+  await api.setStatus(api.a, exempt, "ACTIVE_CUSTODY");
+  const refused = await send(exempt);
+  assert.deepEqual([refused.status, refused.body.error?.reason], [409, "entry_exempted"]);
+  const viaCharges = await api.post(api.a, exempt, { kind: "REMOVAL", service_catalog_id: towing, unit_amount: "180.00" }, CREATE, "charges");
+  assert.deepEqual([viaCharges.status, viaCharges.body.error?.reason], [409, "entry_exempted"]);
+  assert.equal((await api.counts(api.a, exempt)).charges, 0);
+}));
+
 test("charging-entry-routes — replay usa o corpo canônico do cliente", async () => withApi(async (api) => {
   const processId = await api.open(api.a);
   const serviceCatalogId = await api.item(api.a, "UNIT", 10);
@@ -239,7 +294,7 @@ type Api = {
   reprice(tenant: Tenant, serviceCatalogId: string, price: number): Promise<void>;
   deactivateCatalog(tenant: Tenant, serviceCatalogId: string): Promise<void>;
   counts(tenant: Tenant, processId: string): Promise<{ charges: number; receipts: number; events: number }>;
-  post(tenant: Tenant, processId: string, body: unknown, permissions?: readonly string[]): Promise<{ status: number; body: any }>;
+  post(tenant: Tenant, processId: string, body: unknown, permissions?: readonly string[], path?: string): Promise<{ status: number; body: any }>;
   get(tenant: Tenant, processId: string, permissions?: readonly string[]): Promise<{ status: number; body: any }>;
 };
 
@@ -311,14 +366,14 @@ async function withApi(run: (api: Api) => Promise<void>): Promise<void> {
       ]);
       return { charges: charges.length, receipts: receipt ? 1 : 0, events: events.filter((event) => event.type === "CHARGE_ACCRUAL").length };
     },
-    post: (tenant, processId, body, permissions = CREATE) => request(base, tenant, actor, "POST", processId, body, permissions),
+    post: (tenant, processId, body, permissions = CREATE, path) => request(base, tenant, actor, "POST", processId, body, permissions, path),
     get: (tenant, processId, permissions = READ) => request(base, tenant, actor, "GET", processId, undefined, permissions),
   };
   try { await run(api); } finally { await new Promise<void>((resolve) => (server as Server).close(() => resolve())); reset(); }
 }
 
-async function request(base: string, tenant: Tenant, actor: string, method: string, processId: string, body: unknown, permissions: readonly string[]) {
-  const response = await fetch(`${base}/api/v1/impound-processes/${processId}/entry-charges`, {
+async function request(base: string, tenant: Tenant, actor: string, method: string, processId: string, body: unknown, permissions: readonly string[], path = "entry-charges") {
+  const response = await fetch(`${base}/api/v1/impound-processes/${processId}/${path}`, {
     method, headers: { "content-type": "application/json", "x-tenant-id": tenant.id, "x-user-id": actor, "x-role": "tenant_admin", "x-permissions": permissions.join(",") },
     body: body === undefined ? undefined : JSON.stringify(body),
   });

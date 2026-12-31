@@ -451,7 +451,7 @@ test("Book 06 D5: recebido sem a remoção, a ficha lança só a remoção, pelo
     assert.deepEqual(sent, [{ items: [{ serviceCatalogId: AMOUNT_OPTION.serviceCatalogId, kind: "REMOVAL" }] }]);
   } finally { await view.unmount(); }
 
-  for (const patch of [{ canCreate: false }, { receipt: { registered: true, exempt: false, exemptionReason: null } }]) {
+  for (const patch of [{ canCreate: false }, { receipt: { registered: true, exempt: false, exemptionReason: null }, result: { charges: [] } }]) {
     const hidden = await mount(h(EntryCompositionPanel, { entry: entryState(patch), required: false, removalOnly: true }));
     try { assert.equal(text(hidden.container), ""); } finally { await hidden.unmount(); }
   }

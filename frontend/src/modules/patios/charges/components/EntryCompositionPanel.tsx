@@ -47,13 +47,22 @@ export function EntryCompositionPanel({
   }, [entry.error?.itemIndex, rows.length]);
 
   if (!entry.canRead) return null;
-  // Sem o recibo lido, ou já registrada, ou sem a permissão: na ficha de quem já entrou não há o que oferecer.
-  if (removalOnly && (entry.receipt === null || entry.receipt.registered || !entry.canCreate) && !entry.error) return null;
+  if (removalOnly && entry.receipt?.exempt) {
+    return (
+      <Card title="Remoção do veículo">
+        <Alert title="Entrada registrada com isenção" tone="info">
+          A isenção continua valendo e a remoção não é cobrada.{entry.receipt.exemptionReason ? ` Motivo: ${entry.receipt.exemptionReason}` : ""}
+        </Alert>
+      </Card>
+    );
+  }
+  // Sem o recibo lido, ou recém-lançada, ou sem a permissão: na ficha de quem já entrou não há o que oferecer.
+  if (removalOnly && (entry.receipt === null || entry.result !== null || !entry.canCreate) && !entry.error) return null;
   if (entry.loading && entry.receipt === null) return <Skeleton lines={4} />;
   if (entry.error && entry.receipt === null) {
     return <StatePanel tone="error" title="Não foi possível carregar a composição" detail={entry.error.message} actions={<StatePanelAction label="Tentar novamente" onClick={() => void entry.retry()} />} embedded />;
   }
-  if (entry.receipt?.registered) {
+  if (entry.receipt?.registered && !removalOnly) {
     return (
       <Card title="Composição da entrada">
         <Alert title={entry.receipt.exempt ? "Isenção registrada" : "Composição registrada"} tone="info">
