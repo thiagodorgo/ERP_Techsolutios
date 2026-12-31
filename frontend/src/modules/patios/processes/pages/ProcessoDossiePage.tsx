@@ -572,7 +572,7 @@ function ProcessoDossiePageContent({ processId }: { readonly processId: string |
             returnProcessId={deriveReturnProcess(events, process.id)}
             fiscalTrigger={process.status === "RELEASED" ? <NfseReleaseTrigger processId={process.id} yardId={process.yardId} lines={statement?.lines ?? null} /> : null}
           />
-          <ExitDocumentsPanel processId={process.id} processStatus={process.status} context={context} />
+          <ExitDocumentsPanel processId={process.id} processStatus={process.status} enteredAt={process.enteredAt} context={context} />
         </>
       ),
       fiscal: (

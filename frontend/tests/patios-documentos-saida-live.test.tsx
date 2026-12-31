@@ -580,7 +580,7 @@ test("T-F8 painel no dossiê respeita permissão", async () => {
   assert.ok(release >= 0 && auction > release, "a seção de liberação existe");
   const section = page.slice(release, auction);
   const liberacao = section.indexOf("<LiberacaoPanel");
-  const saida = section.indexOf("<ExitDocumentsPanel processId={process.id} processStatus={process.status} context={context} />");
+  const saida = section.indexOf("<ExitDocumentsPanel processId={process.id} processStatus={process.status} enteredAt={process.enteredAt} context={context} />");
   assert.ok(liberacao >= 0 && saida > liberacao, "Documentos de saída vem depois da Liberação, na mesma seção");
 
   const emitir = ["Emitir autorização de transporte", "Emitir termo do condutor", "Emitir termo da oficina"];
@@ -1330,4 +1330,37 @@ test("termo judicial: valor oculto não vira zero, e retrato incompleto não é 
       await view.unmount();
     }
   }
+});
+
+test("B1 termo de vistoria de saída só é oferecido com a prova completa; sem ela, diz o que falta", async () => {
+  seed(["impound:read", "release:process", "screen:patios:termos:imprimir"]);
+  for (const proof of ["missing_exit", "satisfied"] as const) {
+    installFetch({ list: [200] });
+    const inner = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).includes("yard-checklist-comparison")
+        ? new Response(JSON.stringify({ data: { state: "comparable", differences: [], acknowledgementStatus: "pending", hasRelease: true, exitProofStatus: proof } }), { status: 200, headers: { "content-type": "application/json" } })
+        : inner(input, init)) as typeof fetch;
+    const view = await mount(panelView());
+    await openPanel(view);
+    await settle();
+    const button = buttonByText(view.container, "Termo de vistoria de saída");
+    if (proof === "satisfied") assert.ok(button, "com a prova completa o botão aparece");
+    else {
+      assert.equal(button, undefined);
+      assert.match(text(view.container), /Termo de vistoria de saída indisponível: vistoria de saída ainda não feita/);
+    }
+    await view.unmount();
+  }
+});
+
+test("B2 sem entrada confirmada não há oferta de documento de saída, e o painel diz por quê", async () => {
+  seed(["impound:read", "release:process", "screen:patios:termos:imprimir"]);
+  installFetch({ list: [200] });
+  const view = await mount(h(MemoryRouter, null, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(ExitDocumentsPanel, { processId: PID, processStatus: "ACTIVE_CUSTODY", enteredAt: null, context: {} }))))));
+  await openPanel(view);
+  await settle();
+  assert.equal(byAria(view.container, "Emitir autorização de transporte"), undefined);
+  assert.match(text(view.container), /entrada do veículo ainda não foi confirmada/);
+  await view.unmount();
 });
