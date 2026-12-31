@@ -10,6 +10,9 @@ import type { ActiveHold, PartyRegistrySearchItem, ProcessDetail, ProcessPartyDt
 import { useProcessPeople } from "../../processes/useProcessPeople";
 import { AuctionActionError, authorizeAuctionPickup, correctAuctionWinner, recordAuctionPickup, replaceAuctionPickupAuthorization } from "../auction.service";
 import type { AuctionApiContext, AuctionPickupAuthorization, AuctionPickupAuthorizationInput, AuctionPickupModality, AuctionView } from "../auction.types";
+import { AuctionDocumentError, listAuctionCommitmentTerms } from "../auction-document.service";
+import { AUCTION_TERM_PERMISSIONS, type AuctionDocumentRef } from "../auction-document.types";
+import { AuctionTermPreviewDialog } from "./AuctionTermPreviewDialog";
 
 // B-LEG-M06-05 (F2) — retirada do veículo pelo arrematante, na ficha: autorizar, corrigir, ordem judicial e registrar a
 // saída. A permissão só molda a tela; quem decide é o servidor, e a recusa dele aparece na janela sem apagar o que foi
@@ -448,6 +451,39 @@ function AuthorizationSummary({ authorization, people }: { readonly authorizatio
   );
 }
 
+function AuctionCommitmentTerms({ context, processId }: { readonly context: AuctionApiContext; readonly processId: string }) {
+  const [load, setLoad] = useState<
+    | { readonly status: "loading" | "error" | "forbidden" }
+    | { readonly status: "ready"; readonly documents: readonly AuctionDocumentRef[] }
+  >({ status: "loading" });
+  const [attempt, setAttempt] = useState(0);
+  const [selected, setSelected] = useState<AuctionDocumentRef | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    setLoad({ status: "loading" });
+    listAuctionCommitmentTerms(context, processId).then(
+      (documents) => { if (!cancelled) setLoad({ status: "ready", documents }); },
+      (error: unknown) => { if (!cancelled) setLoad({ status: error instanceof AuctionDocumentError && error.status === 403 ? "forbidden" : "error" }); },
+    );
+    return () => { cancelled = true; };
+  }, [context, processId, attempt]);
+
+  return (
+    <div>
+      {load.status === "loading" ? <div role="status" aria-label="Carregando os termos de compromisso"><Skeleton lines={1} /></div> : null}
+      {load.status === "forbidden" ? <Alert title="Acesso não permitido" tone="warning">O seu perfil não pode consultar os termos deste processo.</Alert> : null}
+      {load.status === "error" ? <Alert title="Não foi possível carregar os termos" tone="danger"><Button type="button" variant="secondary" onClick={() => setAttempt((value) => value + 1)}>Tentar de novo</Button></Alert> : null}
+      {load.status === "ready" && load.documents.length === 0 ? <p>Nenhum termo de compromisso emitido.</p> : null}
+      {load.status === "ready" ? load.documents.map((document, index) => (
+        <Button key={`${document.documentId}:${document.version}`} type="button" variant="secondary" onClick={() => setSelected(document)}>
+          Termo de compromisso{load.documents.length > 1 ? ` ${index + 1} · versão ${document.version}` : ""}
+        </Button>
+      )) : null}
+      {selected ? <AuctionTermPreviewDialog context={context} document={selected} onClose={() => setSelected(null)} /> : null}
+    </div>
+  );
+}
+
 export function AuctionPickupPanel({ process, auction, activeHold, context, onChanged }: {
   readonly process: ProcessDetail;
   readonly auction: AuctionView;
@@ -548,6 +584,9 @@ export function AuctionPickupPanel({ process, auction, activeHold, context, onCh
           ) : null}
 
           {summary}
+          {AUCTION_TERM_PERMISSIONS.every((permission) => can(permission)) ? (
+            <AuctionCommitmentTerms key={`${context.tenantId ?? ""}:${context.branchId ?? ""}:${process.id}`} context={context} processId={process.id} />
+          ) : null}
           {!pickup && !auction.saleWinner ? <Alert title="Confirme o arrematante" tone="warning">Informe ou confira a pessoa do arrematante antes de autorizar ou registrar a retirada.</Alert> : null}
           {!pickup && auction.saleWinner?.blockedForReader ? <Alert title="Outra pessoa deve autorizar a retirada" tone="info">Você registrou o arrematante vigente. Peça a outra pessoa para conferir a autorização e registrar a saída.</Alert> : null}
 
