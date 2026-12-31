@@ -39,6 +39,9 @@ export function useNotificationQueues(target: NotificationsTarget | null, plate:
   const [queue, setQueue] = useState<ToNotifyResult>(EMPTY_QUEUE);
   const [trail, setTrail] = useState<TrailResult>(EMPTY_TRAIL);
   const [work, setWork] = useState<WorkTrail>(EMPTY_WORK);
+  // De qual filtro é a leitura que está na tela: se a leitura nova falhar, as linhas continuam agrupadas por ele.
+  const [dataTarget, setDataTarget] = useState<NotificationsTarget | null | undefined>(undefined);
+  const [dueOutside, setDueOutside] = useState<number | undefined>(undefined);
   const [status, setStatus] = useState<LoadStatus>("loading");
   const [stale, setStale] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null);
@@ -57,16 +60,26 @@ export function useNotificationQueues(target: NotificationsTarget | null, plate:
     }
     const queueActive = isQueueTarget(target);
     const id = ++request.current;
+    const readRepairs = target === null && (kind === null || kind === "REPAIR_PRESENTATION_OVERDUE");
     try {
-      const [nextQueue, nextTrail, nextReturned] = await Promise.all([
+      const [nextQueue, nextTrail, nextReturned, nextRepairs] = await Promise.all([
         fetchToNotify(context, toNotifyQuery(queueActive ? target : null, plate, queueActive ? page : 1, queueActive ? pageSize : 1, kind)),
         target === null
           ? fetchTrail(context, trailQuery("aguardando-retorno", plate, page, pageSize, kind))
           : fetchTrail(context, trailQuery(queueActive ? null : target, plate, queueActive ? 1 : page, queueActive ? 1 : pageSize, kind)),
         target === null ? fetchTrail(context, trailQuery("cartas-devolvidas", plate, page, pageSize, kind)) : null,
+        readRepairs ? fetchTrail(context, trailQuery("devidas", plate, page, pageSize, "REPAIR_PRESENTATION_OVERDUE")) : null,
       ]);
+      // Com placa ou tipo, as contagens já vêm recortadas: para dizer quantos prazos ficaram de fora, lê sem filtro.
+      const outside = nextQueue.total === 0 && (plate.trim() || kind)
+        ? await fetchToNotify(context, toNotifyQuery(null, "", 1, 1)).then((all) => all.counts.all, () => undefined)
+        : undefined;
       if (id !== request.current) return;
-      setWork(nextReturned ? { awaiting: nextTrail.items, returned: nextReturned.items } : EMPTY_WORK);
+      const repairs = (nextRepairs?.items ?? []).filter((item) => item.kind === "REPAIR_PRESENTATION_OVERDUE" && item.status === "DUE");
+      const repairsTotal = nextRepairs && repairs.length === nextRepairs.items.length ? nextRepairs.total : repairs.length;
+      setWork(nextReturned ? { awaiting: nextTrail.items, returned: nextReturned.items, repairs, repairsTotal } : EMPTY_WORK);
+      setDataTarget(target);
+      setDueOutside(outside);
       setQueue(nextQueue);
       setTrail(nextTrail);
       setStatus("ready");
@@ -91,5 +104,5 @@ export function useNotificationQueues(target: NotificationsTarget | null, plate:
     void refresh();
   }, [refresh]);
 
-  return { queue, trail, work, status, stale, lastUpdatedAt, refresh, context };
+  return { queue, trail, work, dataTarget, dueOutside, status, stale, lastUpdatedAt, refresh, context };
 }

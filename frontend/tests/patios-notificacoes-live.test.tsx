@@ -847,7 +847,7 @@ test("T-F4 · Aguardando retorno e Cartas devolvidas filtram e o filtro sai com 
     await click(elements(page.container, (el) => el.localName === "button" && el.getAttribute("aria-label") === "Remover o filtro Aguardando retorno")[0]!);
     await settle();
     assert.doesNotMatch(serialize(page.container), /Filtro: Aguardando retorno/, "o filtro saiu com um clique");
-    const unfiltered = calls.slice(-3).map((call) => call.url);
+    const unfiltered = calls.slice(-4).map((call) => call.url);
     assert.ok(unfiltered.some((url) => /to-notify\?page=1&pageSize=25$/.test(url)), "sem filtro, a fila volta a ler os prazos");
     assert.ok(unfiltered.some((url) => /delivery=awaiting_return/.test(url)) && unfiltered.some((url) => /delivery=returned_undelivered/.test(url)), "e as cartas em espera e devolvidas");
     await click(kpiButton(page.container, "Reenviar ou publicar edital"));
@@ -1010,5 +1010,98 @@ test("T-F8 · Corrigir endereço exige parties:update_address, usa a rota estrei
     }
   } finally {
     extraRoute = null;
+  }
+});
+
+const emptyQueueWith = (all: number) => queueOf([], { counts: { overdue: all, dueSoon: 0, due8To14: 0, due15To21: 0, dueAfter21: 0, all } });
+const repairItem = () => issuedItem({ id: "n-rep", processId: "p-rep", kind: "REPAIR_PRESENTATION_OVERDUE", kindLabel: "Reapresentação após reparo vencida", status: "DUE", statusLabel: "Devida", issuedAt: null, delivery: { dispatchCount: 0, openDispatches: 0, detailed: true } });
+
+test("A1 · fila vazia por causa do filtro diz que nada bate e quantos prazos há fora dele", async () => {
+  queueResponse = emptyQueueWith(4);
+  trailResponse = trailOf([]);
+  const page = await mountPage(["impound:read"], "/patios/notificacoes?bloco=cartas-devolvidas");
+  try {
+    const html = serialize(page.container);
+    assert.match(html, /Nada bate com o filtro\. Há 4 prazos em aberto fora dele/);
+    assert.doesNotMatch(html, /Nenhum prazo em aberto/);
+  } finally {
+    await page.unmount();
+  }
+});
+
+test("A1 · com placa, a contagem de fora vem de uma leitura sem filtro", async () => {
+  queueResponse = emptyQueueWith(0);
+  trailResponse = trailOf([], { deliveryCounts: { awaitingReturn: 0, returnedUndelivered: 0 } });
+  extraRoute = (_method, url) => (url.endsWith("to-notify?page=1&pageSize=1") ? json(200, emptyQueueWith(3)) : null);
+  const page = await mountPage(["impound:read"], "/patios/notificacoes?placa=ZZZ");
+  try {
+    assert.match(serialize(page.container), /Há 3 prazos em aberto fora dele/);
+  } finally {
+    extraRoute = null;
+    await page.unmount();
+  }
+});
+
+test("A2 · leitura que falha não muda a carta de grupo na tela", async () => {
+  queueResponse = queueOf([]);
+  trailResponse = trailOf([issuedItem({ delivery: { dispatchCount: 1, openDispatches: 1, detailed: true, lastSentAt: new Date().toISOString() } })]);
+  const page = await mountPage(["impound:read"]);
+  extraRoute = (_method, url) => (url.includes("delivery=returned_undelivered") ? json(500, { error: { message: "falhou" } }) : null);
+  try {
+    await click(kpiButton(page.container, "Reenviar ou publicar edital"));
+    await settle();
+    const body = serialize(elements(page.container, (el) => el.localName === "tbody")[0]!);
+    assert.match(body, /Aguardando retorno/);
+    assert.doesNotMatch(body, /Carta devolvida/);
+  } finally {
+    extraRoute = null;
+    await page.unmount();
+  }
+});
+
+test("A3 · reapresentação após reparo devida entra na Fila de trabalho", async () => {
+  queueResponse = queueOf([]);
+  trailResponse = trailOf([]);
+  extraRoute = (_method, url) => (url.includes("status=DUE&kind=REPAIR_PRESENTATION_OVERDUE") ? json(200, trailOf([repairItem()])) : null);
+  const page = await mountPage(["impound:read"]);
+  try {
+    assert.ok(rowByKey(page.container, "n-rep"), "a reapresentação devida aparece na fila");
+    assert.match(serialize(page.container), /Notificar agora · prazo vencido/);
+  } finally {
+    extraRoute = null;
+    await page.unmount();
+  }
+});
+
+test("A4 · sem impound:notify a trilha não oferece ações de envio nem de emissão", async () => {
+  queueResponse = queueOf([]);
+  extraRoute = (method, url) => (method === "GET" && url.endsWith("/notifications/n-iss/dispatches") ? json(200, { items: TWO_DISPATCHES }) : null);
+  const actions = /Registrar retorno$|Novo envio|Registrar envio|Dispensar/;
+  try {
+    for (const [item, key] of [[issuedItem(), "n-iss"], [repairItem(), "n-rep"], [issuedItem({ id: "n-devida", status: "DUE", statusLabel: "Devida", issuedAt: null }), "n-devida"]] as const) {
+      trailResponse = trailOf([item]);
+      const page = await mountPage(["impound:read"], "/patios/notificacoes?bloco=registradas");
+      await click(rowByKey(page.container, key));
+      await settle();
+      assert.equal(elements(page.container, (el) => el.localName === "button" && actions.test(text(el)) && !(el.getAttribute("class") ?? "").includes("nt-bloco")).length, 0, key);
+      await page.unmount();
+    }
+  } finally {
+    extraRoute = null;
+  }
+});
+
+test("A6 · Situação oferece Devidas e 'Todas as situações' fica em Todas as notificações", async () => {
+  queueResponse = queueOf([]);
+  trailResponse = trailOf([issuedItem()]);
+  const page = await mountPage(["impound:read"], "/patios/notificacoes?bloco=devidas");
+  try {
+    await click(buttonByText(page.container, /^Filtrar/));
+    assert.match(serialize(byId(page.container, "nt-filtro-situacao")!), /Devidas/);
+    await change(byId(page.container, "nt-filtro-situacao")!, "");
+    await settle();
+    assert.equal(tabByText(page.container, "Todas as notificações").getAttribute("aria-selected"), "true");
+  } finally {
+    await page.unmount();
   }
 });

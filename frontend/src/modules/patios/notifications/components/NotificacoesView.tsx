@@ -42,6 +42,10 @@ export type NotificacoesViewModel = {
   readonly trail: TrailResult;
   /** As cartas da Fila de trabalho sem filtro: as que esperam retorno e as que voltaram, na página pedida. */
   readonly work?: WorkTrail;
+  /** O filtro da leitura que está na tela (difere de `target` enquanto a leitura nova não chega ou quando ela falha). */
+  readonly dataTarget?: NotificationsTarget | null;
+  /** Prazos em aberto sem filtro nenhum, quando a placa ou o tipo esvaziaram a lista. */
+  readonly dueOutside?: number;
   readonly target: NotificationsTarget | null;
   readonly kind?: NotificationKind | null;
   readonly plate: string;
@@ -143,6 +147,7 @@ function activeFilters(model: NotificacoesViewModel): number {
 
 const SITUATION_FILTER: readonly (readonly [NotificationsTarget, string])[] = [
   ["a-notificar", "A notificar"],
+  ["devidas", "Devidas"],
   ["emitidas", "Emitida"],
   ["dispensadas", "Dispensada"],
   ["falharam", "Falhou"],
@@ -156,6 +161,8 @@ const DELIVERY_FILTER: readonly (readonly [NotificationsTarget, string])[] = [
 function FilterCard({ shared }: { readonly shared: Shared }) {
   const { model, filtersOpen } = shared;
   if (!filtersOpen || model.status === "forbidden") return null;
+  // "Todas" limpa só a situação/entrega e continua na mesma aba.
+  const choose = (value: string) => model.onTarget(readTarget(value) ?? (isWorkTarget(model.target) ? null : "registradas"));
   const valueIn = (options: readonly (readonly [NotificationsTarget, string])[]) => options.find(([target]) => target === model.target)?.[0] ?? "";
   const select = (id: string, label: string, all: string, options: readonly (readonly [string, string])[], value: string, onChange: (value: string) => void) => (
     <div className="pat-filter-field">
@@ -170,8 +177,8 @@ function FilterCard({ shared }: { readonly shared: Shared }) {
     <div className="pat-filter-card" id={FILTERS_ID} role="group" aria-label="Filtros da lista de notificações">
       <div className="pat-filter-grid nt-filtros">
         {select("nt-filtro-tipo", "Notificação", "Todas as notificações", KIND_OPTIONS.map((option) => [option.value, option.label] as const), model.kind ?? "", (value) => model.onKind?.(readKind(value)))}
-        {select("nt-filtro-situacao", "Situação", "Todas as situações", SITUATION_FILTER, valueIn(SITUATION_FILTER), (value) => model.onTarget(readTarget(value)))}
-        {select("nt-filtro-entrega", "Entrega", "Todas", DELIVERY_FILTER, valueIn(DELIVERY_FILTER), (value) => model.onTarget(readTarget(value)))}
+        {select("nt-filtro-situacao", "Situação", "Todas as situações", SITUATION_FILTER, valueIn(SITUATION_FILTER), choose)}
+        {select("nt-filtro-entrega", "Entrega", "Todas", DELIVERY_FILTER, valueIn(DELIVERY_FILTER), choose)}
         <button type="button" className="pat-btn" disabled={activeFilters(model) === 0} title={activeFilters(model) === 0 ? "Nenhum filtro ativo." : undefined} onClick={() => model.onClearFilters?.()}>
           Limpar
         </button>
@@ -345,6 +352,11 @@ function DispatchDate({ item }: { readonly item: TrailItem }) {
   return <span className="nt-due">{dispatchCount} {dispatchCount === 1 ? "envio" : "envios"} · <span className="nt-data">{formatInstantDate(lastSentAt)}</span></span>;
 }
 
+/** Reapresentação devida: ainda não há envio; o que importa é o prazo que passou. */
+function RepairDue({ item }: { readonly item: TrailItem }) {
+  return <span className="nt-due"><span className="nt-data">{formatInstantDate(item.dueAt)}</span> · <strong className="nt-due--late">vencido</strong></span>;
+}
+
 const rowPlate = (row: WorkRow) => (row.source === "prazo" ? row.item.plate : row.item.vehicle.plate);
 
 function RowAlert({ row, now }: { readonly row: WorkRow; readonly now: Date }) {
@@ -357,7 +369,7 @@ function workColumns(now: Date, compact: boolean): readonly DenseColumn<WorkRow>
     { key: "placa", header: "PLACA", width: 84, render: (row) => <PlateCell plate={rowPlate(row)} /> },
     { key: "veiculo", header: "VEÍCULO", width: 146, render: (row) => <VehicleCell vehicle={row.source === "prazo" ? row.item : row.item.vehicle} /> },
     { key: "tipo", header: "NOTIFICAÇÃO", render: (row) => row.item.kindLabel },
-    { key: "prazo", header: "PRAZO OU ENVIO", width: 160, tabular: true, render: (row) => (row.source === "prazo" ? <ShortDue item={row.item} /> : <DispatchDate item={row.item} />) },
+    { key: "prazo", header: "PRAZO OU ENVIO", width: 160, tabular: true, render: (row) => (row.source === "prazo" ? <ShortDue item={row.item} /> : row.item.status === "DUE" ? <RepairDue item={row.item} /> : <DispatchDate item={row.item} />) },
     { key: "retorno", header: "ÚLTIMO RETORNO", width: 190, render: (row) => (row.source === "prazo" ? <QueueReturn item={row.item} /> : <DeliveryCell delivery={row.item.delivery} issued={row.item.status === "ISSUED"} channel={row.item.channel} now={now} waitingLabel="Aguardando retorno" />) },
   ];
   if (!compact) return columns;
@@ -398,7 +410,7 @@ function workTitle(row: WorkRow, key: string): string | undefined {
   if (key === "veiculo") return vehicleLabel(row.source === "prazo" ? row.item : row.item.vehicle);
   if (key === "tipo") return row.item.kindLabel;
   if (key !== "prazo") return undefined;
-  return row.source === "prazo" ? `${formatInstantDate(row.item.dueAt)} · ${dueLabel(row.item)}` : `Último envio em ${formatInstantDate(row.item.delivery.lastSentAt)}`;
+  return row.source === "prazo" ? `${formatInstantDate(row.item.dueAt)} · ${dueLabel(row.item)}` : row.item.status === "DUE" ? `Prazo vencido em ${formatInstantDate(row.item.dueAt)}` : `Último envio em ${formatInstantDate(row.item.delivery.lastSentAt)}`;
 }
 
 function trailTitle(item: TrailItem, key: string): string | undefined {
@@ -423,19 +435,27 @@ function ListState({ shared }: { readonly shared: Shared }): ReactNode | null {
         </span>
       </div>
     );
-  if (total === 0)
+  if (total === 0) {
+    const due = model.dueOutside ?? model.queue.counts.all;
+    const dueText = `Há ${due} ${due === 1 ? "prazo" : "prazos"} em aberto`;
+    const workDetail = activeFilters(model) > 0
+      ? `Nada bate com o filtro.${due > 0 ? ` ${dueText} fora dele.` : ""} Limpe o filtro para ver toda a fila.`
+      : due > 0
+        ? `${dueText}. Volte à primeira página para vê-los.`
+        : "Nenhum prazo em aberto e nenhuma carta esperando retorno ou devolvida. Os prazos aparecem aqui quando um veículo entra no pátio sob um perfil normativo que exige notificação.";
     return (
       <StatePanel tone="empty"
         title={model.plate.trim() ? "Nenhum veículo com essa placa" : activeFilters(model) > 0 ? "Nenhuma notificação com este filtro" : onWork ? "Nada na fila de trabalho" : "Nenhuma notificação registrada"}
-        detail={onWork ? "Nenhum prazo em aberto e nenhuma carta esperando retorno ou devolvida. Os prazos aparecem aqui quando um veículo entra no pátio sob um perfil normativo que exige notificação." : "Emissões, envios com AR, retornos e dispensas aparecem aqui."}
+        detail={onWork ? workDetail : "Emissões, envios com AR, retornos e dispensas aparecem aqui."}
       />
     );
+  }
   return null;
 }
 
 function Tabs({ shared }: { readonly shared: Shared }) {
   const { model, onWork, total, hasNumbers } = shared;
-  const workTotal = model.queue.counts.all + model.trail.deliveryCounts.awaitingReturn + model.trail.deliveryCounts.returnedUndelivered;
+  const workTotal = (model.work?.repairsTotal ?? 0) + model.queue.counts.all + model.trail.deliveryCounts.awaitingReturn + model.trail.deliveryCounts.returnedUndelivered;
   const tab = (active: boolean, label: string, count: number, onClick: () => void) => (
     <button type="button" role="tab" aria-selected={active} className={active ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"} onClick={onClick}>
       {label}
@@ -552,11 +572,12 @@ export function NotificacoesView(model: NotificacoesViewModel) {
   const onWork = isWorkTarget(model.target);
   const { awaitingReturn, returnedUndelivered } = model.trail.deliveryCounts;
   // As listas que compõem a visão ativa: sem filtro são três; com filtro ou em "Todas as notificações", uma.
-  const totals = model.target === null ? [model.queue.total, awaitingReturn, returnedUndelivered] : isQueueTarget(model.target) ? [model.queue.total] : [model.trail.total];
+  const shown = model.dataTarget === undefined ? model.target : model.dataTarget;
+  const totals = shown === null ? [model.queue.total, awaitingReturn, returnedUndelivered, model.work?.repairsTotal ?? 0] : isQueueTarget(shown) ? [model.queue.total] : [model.trail.total];
   const shared: Shared = {
     model,
     onWork,
-    rows: onWork ? workRowsFor(model.target, model.queue.items, model.trail.items, model.work ?? EMPTY_WORK, now) : [],
+    rows: onWork ? workRowsFor(shown, model.queue.items, model.trail.items, model.work ?? EMPTY_WORK, now) : [],
     total: totals.reduce((sum, value) => sum + value, 0),
     pages: Math.max(1, ...totals.map((value) => Math.ceil(value / model.pageSize))),
     now,
