@@ -47,6 +47,7 @@ import { ProcessPeopleCard } from "../components/ProcessPeopleCard";
 import { ProcessStatusChip } from "../components/ProcessStatusChip";
 import { ProcessTimeline } from "../components/ProcessTimeline";
 import { QrLabelPrintAction } from "../qr-label/QrLabelPrintAction";
+import { JudicialReleaseTermModal } from "../components/documents/JudicialReleaseTermModal";
 import { ProcessExitDetail } from "../components/ProcessExitDetail";
 import { InspectionReadingProvider, InspectionUnreadable, RecepcaoDialog, RecepcaoPanel, type ReceptionTarget } from "../components/RecepcaoPanel";
 import { SpotPickerModal } from "../components/SpotPickerModal";
@@ -190,6 +191,7 @@ function ProcessoDossiePageContent({ processId }: { readonly processId: string |
   useEffect(() => { if (!canLinkServiceOrder) setLinkingId(null); }, [canLinkServiceOrder]);
   const [linkedNote, setLinkedNote] = useState<{ readonly processId: string; readonly code: string } | null>(null);
   const [exitAct, setExitAct] = useState<ProcessExitAct | null>(null);
+  const [judicialTermFor, setJudicialTermFor] = useState<string | null>(null);
   const [exitDismissed, setExitDismissed] = useState<string | null>(null);
   const vehicleType = useVehicleType(context, process?.vehicleTypeId);
   const parties = useRemovalPartyOptions(context, permissions, { enabled: Boolean(process?.supplierId || process?.towDriverId) });
@@ -655,7 +657,10 @@ function ProcessoDossiePageContent({ processId }: { readonly processId: string |
         <StatePanel tone="empty" title="Processo não encontrado" detail="O processo pode ter sido removido ou o endereço está incorreto. Volte à lista de processos." />
       ) : null}
 
-      {shownExit ? <ProcessExitDetail act={shownExit} currency={statement?.currency ?? "BRL"} onClose={() => { setExitAct(null); setExitDismissed(shownExit.processId); }} /> : null}
+      {shownExit ? <ProcessExitDetail act={shownExit} currency={statement?.currency ?? "BRL"} onClose={() => { setExitAct(null); setExitDismissed(shownExit.processId); }} onOpenTerm={() => setJudicialTermFor(shownExit.processId)} /> : null}
+      {judicialTermFor === processId && context && !denied && !notFound ? (
+        <JudicialReleaseTermModal context={context} processId={processId} onClose={() => setJudicialTermFor(null)} />
+      ) : null}
 
       {view}
 

@@ -253,7 +253,7 @@ export function exitDocumentErrorMessage(reason: string | null, status: number):
 }
 
 export type TermHistoryItem = Pick<ExitDocumentIssue, "documentId" | "version" | "issuedAt"> & {
-  readonly documentType: VersionedExitDocumentType | "EXIT_INSPECTION_TERM";
+  readonly documentType: VersionedExitDocumentType | "EXIT_INSPECTION_TERM" | "JUDICIAL_RELEASE_TERM";
   readonly withPersonalData: boolean | null;
 };
 
@@ -263,7 +263,7 @@ export function adaptTermHistory(response: unknown): readonly TermHistoryItem[] 
   if (!Array.isArray(items)) return null;
   const terms: TermHistoryItem[] = [];
   for (const row of items.map(readRecord)) {
-    const documentType = row?.documentType === "EXIT_INSPECTION_TERM"
+    const documentType = row?.documentType === "EXIT_INSPECTION_TERM" || row?.documentType === "JUDICIAL_RELEASE_TERM"
       ? row.documentType : EXIT_DOCUMENT_TYPES.find((type) => type === row?.documentType);
     if (!row || !documentType) continue;
     const metadata = readIssueMetadata(row, documentType);

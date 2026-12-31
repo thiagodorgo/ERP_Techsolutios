@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+import { textWidth } from "../../../../lib/metrica-helvetica";
 import { BranchLetterhead, TERMO_PAGE_WIDTH_PT, TERMO_TEXT_FILL } from "../../../registry/branches/components/BranchLetterhead";
 import type { ReleaseTerm } from "../release.types";
 import {
@@ -36,6 +37,13 @@ const DECLARATION_LINES = [
   "compreende-se a fidelidade de condições, como no momento de seu recolhimento.",
 ] as const;
 const DECLARATION_FIRST_Y = 615;
+const DECLARATION_WIDTH = 535.28;
+/** Texto justificado: o ajuste entra só entre palavras, e a última linha de cada parágrafo não é esticada. */
+const DECLARATION_WORD_SPACING = DECLARATION_LINES.map((line, index) => {
+  if (line.endsWith(".") || index === DECLARATION_LINES.length - 1) return undefined;
+  const text = line.trimEnd();
+  return Number(((DECLARATION_WIDTH - textWidth(text, 10)) / (text.split(" ").length - 1)).toFixed(3));
+});
 const DECLARATION_STEP = 12;
 const SIGNATURE_LINE = "______________________________________";
 
@@ -43,7 +51,9 @@ export type TermoLiberacaoFolhaProps = {
   readonly term: ReleaseTerm;
   /** Object URL do logo já decodificado; ausente → a caixa do logo fica vazia. */
   readonly logoUrl?: string | null;
-  /** Saldo devedor da liberação judicial ("0.00"). Presente → variante judicial (sem chamador até a liberação judicial existir). */
+  /** Força a variante judicial mesmo sem saldo (perfil que não vê valores). */
+  readonly judicial?: boolean;
+  /** Saldo devedor da liberação judicial ("0.00"). Presente → variante judicial. */
   readonly judicialBalance?: string | null;
   /** Observação dos itens cobrados. Vazia → nem rótulo nem texto. */
   readonly observation?: string;
@@ -91,6 +101,7 @@ function Text({
   y,
   size,
   bold = false,
+  wordSpacing,
   children,
 }: {
   readonly k: string;
@@ -98,10 +109,11 @@ function Text({
   readonly y: number;
   readonly size: number;
   readonly bold?: boolean;
+  readonly wordSpacing?: number;
   readonly children: ReactNode;
 }) {
   return (
-    <text x={x} y={y} fontSize={size} fontWeight={bold ? "bold" : "normal"} fill={TERMO_TEXT_FILL} data-termo={k} xmlSpace="preserve">
+    <text x={x} y={y} fontSize={size} fontWeight={bold ? "bold" : "normal"} fill={TERMO_TEXT_FILL} wordSpacing={wordSpacing} data-termo={k} xmlSpace="preserve">
       {children}
     </text>
   );
@@ -200,8 +212,8 @@ function ChargesTable({ term, layout }: { readonly term: ReleaseTerm; readonly l
   );
 }
 
-export function TermoLiberacaoFolha({ term, logoUrl = null, judicialBalance = null, observation = "", today }: TermoLiberacaoFolhaProps) {
-  const isJudicial = judicialBalance != null;
+export function TermoLiberacaoFolha({ term, logoUrl = null, judicial = false, judicialBalance = null, observation = "", today }: TermoLiberacaoFolhaProps) {
+  const isJudicial = judicial || judicialBalance != null;
   const isPrfTitle = term.titleVariant === "PRF";
   const rawAmount = isJudicial ? judicialBalance : term.amount.receivedTotal;
   const amountCents = rawAmount === null ? null : toCents(rawAmount);
@@ -387,7 +399,7 @@ export function TermoLiberacaoFolha({ term, logoUrl = null, judicialBalance = nu
       ) : null}
       {!tailKeys.has("declaration") ? <g data-termo-grupo="declaration">
         {DECLARATION_LINES.map((line, index) => (
-          <Text key={line} k={`declaration${index + 1}`} x={30} y={declarationY + DECLARATION_STEP * index} size={10}>
+          <Text key={line} k={`declaration${index + 1}`} x={30} y={declarationY + DECLARATION_STEP * index} size={10} wordSpacing={DECLARATION_WORD_SPACING[index]}>
             {line}
           </Text>
         ))}
@@ -438,7 +450,7 @@ export function TermoLiberacaoFolha({ term, logoUrl = null, judicialBalance = nu
         </g> : null}
         {tailKeys.has("declaration") ? <g data-termo-grupo="declaration">
           {DECLARATION_LINES.map((line, index) => (
-            <Text key={line} k={`declaration${index + 1}`} x={30} y={secondPageY("declaration") + DECLARATION_STEP * index} size={10}>{line}</Text>
+            <Text key={line} k={`declaration${index + 1}`} x={30} y={secondPageY("declaration") + DECLARATION_STEP * index} size={10} wordSpacing={DECLARATION_WORD_SPACING[index]}>{line}</Text>
           ))}
         </g> : null}
         {tailKeys.has("placeDate") ? <g data-termo-grupo="placeDate">

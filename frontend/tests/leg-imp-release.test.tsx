@@ -553,6 +553,21 @@ test("T-imp-02 declaração: as 6 linhas, byte a byte, nas 6 coordenadas", async
   await view.unmount();
 });
 
+test("declaração justificada: as linhas chegam à margem direita, e a última de cada parágrafo não é esticada", async () => {
+  const { textWidth } = await import("../src/lib/metrica-helvetica");
+  const view = await renderFolha("regular");
+  FIX.declaration.forEach((raw, index) => {
+    const line = raw.trimEnd();
+    const spacing = Number(byTermo(view.container, `declaration${index + 1}`)[0].getAttribute("word-spacing") ?? 0);
+    if (index === 2 || index === 5) assert.equal(spacing, 0, `linha ${index + 1}: fim de parágrafo`);
+    else {
+      assert.ok(spacing > 0 && spacing < 9, `linha ${index + 1}: ajuste ${spacing}`);
+      assert.ok(Math.abs(textWidth(line, 10) + spacing * (line.split(" ").length - 1) - 535.28) < 0.1, `linha ${index + 1}: margem direita`);
+    }
+  });
+  await view.unmount();
+});
+
 // Emenda 6 (D-6): no velho, o tamanho 10 da declaração continua valendo até o rodapé do recibo.
 test("T-imp-02 rodapé do recibo: 10 pt, mesma fonte e cor da declaração (Emenda 6)", async () => {
   const view = await renderFolha("regular");

@@ -12,6 +12,7 @@ import { formatDateTime } from "../processes.adapter";
 import { useExitDocumentPrints, useTermHistory } from "../useExitDocuments";
 import { ExitDocumentPrint } from "./documents/ExitDocumentPrint";
 import { ExitInspectionTermModal } from "./documents/ExitInspectionTermModal";
+import { JudicialReleaseTermModal } from "./documents/JudicialReleaseTermModal";
 
 // B-LEG-M08-06b — painel "Documentos de saída" do dossiê, logo depois da Liberação. Emite a Autorização de Transporte,
 // o Termo do Condutor e o Termo da Oficina (molde do sistema velho, sem pessoa) e lista as impressões já registradas.
@@ -20,7 +21,8 @@ import { ExitInspectionTermModal } from "./documents/ExitInspectionTermModal";
 // altura, sem botão, clique/Enter/Espaço abrem o detalhe logo abaixo, um aberto por vez.
 
 const termLabel = ({ documentType }: TermHistoryItem) =>
-  documentType === "EXIT_INSPECTION_TERM" ? "Termo de vistoria de saída" : EXIT_DOCUMENT_LABELS[documentType];
+  documentType === "EXIT_INSPECTION_TERM" ? "Termo de vistoria de saída"
+    : documentType === "JUDICIAL_RELEASE_TERM" ? "Termo de liberação judicial" : EXIT_DOCUMENT_LABELS[documentType];
 
 type ExitDocumentsPanelProps = {
   readonly processId: string;
@@ -40,6 +42,8 @@ function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDo
     canIssue && permissions.includes("impound:read") && permissions.includes("screen:patios:termos:imprimir");
   const canIssueInspection = canVersionTransport;
   const [inspection, setInspection] = useState<{ documentId: string; version: number | null } | "new" | null>(null);
+  const canReadJudicial = permissions.includes("impound:read");
+  const [judicial, setJudicial] = useState<{ documentId?: string; version?: number } | null>(null);
   const canReadPersonal = permissions.includes("parties:read_personal");
   const [open, setOpen] = useState(false);
   const [printing, setPrinting] = useState<ExitDocumentType | null>(null);
@@ -69,9 +73,16 @@ function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDo
     <Card
       title="Documentos de saída"
       action={
-        <Button type="button" variant="secondary" size="sm" aria-expanded={open} onClick={() => setOpen((current) => !current)}>
-          <FileText size={14} aria-hidden /> {open ? "Ocultar" : "Abrir documentos"}
-        </Button>
+        <div className="work-orders-actions">
+          {processStatus === "RELEASED_BY_COURT" && canReadJudicial ? (
+            <Button type="button" size="sm" onClick={() => setJudicial({})}>
+              <Printer size={14} aria-hidden /> Termo de liberação judicial
+            </Button>
+          ) : null}
+          <Button type="button" variant="secondary" size="sm" aria-expanded={open} onClick={() => setOpen((current) => !current)}>
+            <FileText size={14} aria-hidden /> {open ? "Ocultar" : "Abrir documentos"}
+          </Button>
+        </div>
       }
     >
       {!open ? (
@@ -132,7 +143,13 @@ function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDo
                           <div><dt>Versão</dt><dd>{term.version ?? "—"}</dd></div>
                           <div><dt>Emitido em</dt><dd>{formatDateTime(term.issuedAt)}</dd></div>
                         </dl>
-                        {term.documentType === "EXIT_INSPECTION_TERM" ? (canIssueInspection ? (
+                        {term.documentType === "JUDICIAL_RELEASE_TERM" ? (canReadJudicial ? (
+                          <div style={{ justifySelf: "end" }}>
+                            <Button type="button" variant="secondary" size="sm" onClick={() => setJudicial({ documentId: term.documentId, version: term.version })}>
+                              <Printer size={14} aria-hidden /> Abrir e imprimir
+                            </Button>
+                          </div>
+                        ) : null) : term.documentType === "EXIT_INSPECTION_TERM" ? (canIssueInspection ? (
                           <div style={{ justifySelf: "end" }}>
                             <Button type="button" variant="secondary" size="sm" onClick={() => setInspection({ documentId: term.documentId, version: term.version ?? null })}>
                               <Printer size={14} aria-hidden /> Reimprimir
@@ -141,7 +158,7 @@ function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDo
                         ) : null) : canReprint(term.documentType, term.withPersonalData) ? (
                           <div style={{ justifySelf: "end" }}>
                             <Button type="button" variant="secondary" size="sm" onClick={() => {
-                              if (term.documentType !== "EXIT_INSPECTION_TERM") openPrint(term.documentType, term);
+                              if (term.documentType !== "EXIT_INSPECTION_TERM" && term.documentType !== "JUDICIAL_RELEASE_TERM") openPrint(term.documentType, term);
                             }}>
                               <Printer size={14} aria-hidden /> Reimprimir
                             </Button>
@@ -250,6 +267,9 @@ function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDo
           context={context} processId={processId} source={inspection === "new" ? undefined : inspection}
           onClose={() => setInspection(null)} onIssued={() => { reload(); if (showTerms) terms.reload(); }}
         />
+      ) : null}
+      {judicial && canReadJudicial && context ? (
+        <JudicialReleaseTermModal context={context} processId={processId} documentId={judicial.documentId} version={judicial.version} onClose={() => setJudicial(null)} />
       ) : null}
       {printing && canIssue ? (
         <ExitDocumentPrint
