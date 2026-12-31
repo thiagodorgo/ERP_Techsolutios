@@ -27,6 +27,9 @@
   "GET /api/v1/auction-events/:eventId/lot-dispatches": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/auction-events/:eventId/lot-notices": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/auction-events/:eventId/lots": {
     "classe": "SEM-DADO-DE-OS"
   },
@@ -52,6 +55,12 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/auction-pickups/exports/:exportJobId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/auction-receipt-imports": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/auction-receipt-imports/:importId": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/audit-events": {
@@ -470,6 +479,9 @@
   },
   "GET /api/v1/impound-processes/:processId/auction": {
     "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/:processId/auction/accounting": {
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/impound-processes/:processId/auction/settlement": {
     "classe": "SEM-DADO-DE-OS"
