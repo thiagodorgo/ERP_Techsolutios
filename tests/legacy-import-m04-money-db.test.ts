@@ -1365,7 +1365,8 @@ test("fornecedor sem pátio provado nasce na filial do de-para aprovado; sem de-
   assert.deepEqual(await state(), [vazio[0]! + 1, vazio[1]! + 1, vazio[2]! + 2], "duas empresas da mesma filial dão um vínculo, e as duas contas entram");
   const links = await admin.supplierAccessScope.findMany({ where });
   assert.deepEqual(links.map(({ scope_type, branch_id, yard_id, is_active, created_by }) => [scope_type, branch_id, yard_id, is_active, created_by]), [["BRANCH", centro, null, true, operator.id]]);
-  assert.equal(await admin.auditLog.count({ where: { ...where, action: "supplier.access_scopes_reconciled", entity_id: links[0]!.supplier_id } }), 1);
+  const audits = await admin.auditLog.findMany({ where: { ...where, action: "supplier.access_scopes_reconciled", entity_id: links[0]!.supplier_id } });
+  assert.deepEqual(audits.map(({ metadata }) => metadata), [{ activated: 1, deactivated: 0 }]);
   await assert.rejects(load("com-mapa-2", mapa(centro, centro)), /legacy_import_blocking_issues_open/);
   assert.deepEqual(await admin.supplierAccessScope.findMany({ where }), links, "a recarga não cria vínculo");
   assert.equal((await state())[2], vazio[2]! + 2, "nem dinheiro");
