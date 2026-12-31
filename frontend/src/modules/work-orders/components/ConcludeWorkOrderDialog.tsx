@@ -52,14 +52,17 @@ export function ConcludeWorkOrderDialog({
     <Modal
       title={`Concluir a ordem ${workOrderCode}`}
       open
+      size="lg"
+      footer={(
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={busy}>Voltar</Button>
+          <Button onClick={() => void confirm()} disabled={busy}>{busy ? "Concluindo…" : "Concluir ordem"}</Button>
+        </>
+      )}
       onClose={busy ? undefined : onClose}
     >
       <p>O serviço será dado como terminado e a ordem seguirá para validação.</p>
       {refusal ? <p role="alert">{refusal}</p> : null}
-      <div className="pat-ab-detail-actions">
-        <Button variant="secondary" onClick={onClose} disabled={busy}>Voltar</Button>
-        <Button onClick={() => void confirm()} disabled={busy}>{busy ? "Concluindo…" : "Concluir ordem"}</Button>
-      </div>
     </Modal>
   );
 }
