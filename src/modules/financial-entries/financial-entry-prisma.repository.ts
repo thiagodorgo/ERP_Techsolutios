@@ -211,7 +211,15 @@ export class PrismaFinancialEntryRepository implements FinancialEntryRepository,
       this.client.financialEntry.findMany({ where, orderBy: [{ occurred_at: "desc" }, { id: "desc" }], take: input.limit, skip: input.offset }),
       this.client.financialEntry.count({ where }),
     ]);
-    return { items: items.map(mapRecord), total, limit: input.limit, offset: input.offset };
+    const reversals = items.length === 0 ? [] : await this.client.financialEntry.findMany({
+      where: { tenant_id: input.tenantId, reversal_of: { in: items.map((item) => item.id) }, deleted_at: null },
+      select: { reversal_of: true },
+    });
+    const reversed = new Set(reversals.map((row) => row.reversal_of));
+    return {
+      items: items.map((item) => ({ ...mapRecord(item), reversed: reversed.has(item.id) })),
+      total, limit: input.limit, offset: input.offset,
+    };
   }
 
   async findById(tenantId: string, financialEntryId: string): Promise<FinancialEntry | undefined> {

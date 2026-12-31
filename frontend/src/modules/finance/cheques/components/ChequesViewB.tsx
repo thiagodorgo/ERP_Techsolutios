@@ -8,7 +8,7 @@ import { CHEQUE_STATUS_LABELS, CHEQUE_STATUS_TONES } from "../cheque-actions";
 import { formatMoney } from "../cheque-cash-impact";
 import { CHEQUE_STATUSES, type Cheque, type ChequeStatus } from "../cheques.types";
 import { EMPTY_FILTER, type ChequeListFilter } from "../useCheques";
-import { CountSkeleton, daysUntilDue, formatDay, type ChequesViewModel } from "./cheques.shared";
+import { chequeCount, CountSkeleton, daysUntilDue, formatDay, type ChequesViewModel } from "./cheques.shared";
 import { ChequeListPanel, ChequesBlocking, ChequesHeader, ChequesStates } from "./ChequeListPanel";
 
 // B-SAN3-24 (24a) — APARÊNCIA B "Visão analítica" (referência aprovada `screen-refs/cheques-3opcoes.reference.html`,
@@ -160,7 +160,7 @@ export function ChequesViewB(model: ChequesViewModel) {
                   onClick={() => go({ status: "pending", direction: "received" })}
                 >
                   <ArrowUpRight size={14} color="var(--tela-ok)" aria-hidden="true" />
-                  <span style={{ minWidth: 120 }}>{summary ? `A receber · ${summary.pendingReceivedCount} cheques` : "A receber"}</span>
+                  <span style={{ minWidth: 120 }}>{summary ? `A receber · ${chequeCount(summary.pendingReceivedCount)}` : "A receber"}</span>
                   <Bar value={summary?.pendingReceivedAmount ?? null} max={maxReceived} color="var(--color-chart-inflow)" />
                   <b style={{ color: "var(--tela-sucesso)" }}>{summary ? formatMoney(summary.pendingReceivedAmount) : "—"}</b>
                 </RowButton>
@@ -170,7 +170,7 @@ export function ChequesViewB(model: ChequesViewModel) {
                   onClick={() => go({ status: "pending", direction: "issued" })}
                 >
                   <ArrowDownRight size={14} color="var(--tela-perigo)" aria-hidden="true" />
-                  <span style={{ minWidth: 120 }}>{summary ? `A pagar · ${summary.pendingIssuedCount} cheques` : "A pagar"}</span>
+                  <span style={{ minWidth: 120 }}>{summary ? `A pagar · ${chequeCount(summary.pendingIssuedCount)}` : "A pagar"}</span>
                   <Bar value={summary?.pendingIssuedAmount ?? null} max={maxReceived} color="var(--color-chart-outflow)" />
                   <b style={{ color: "var(--tela-perigo)" }}>{summary ? formatMoney(summary.pendingIssuedAmount) : "—"}</b>
                 </RowButton>
@@ -245,7 +245,7 @@ export function ChequesViewB(model: ChequesViewModel) {
                       const count = agenda?.loading ? null : directory.filter((cheque) => cheque.dueDate === day).length;
                       const label = formatDay(day);
                       return (
-                        <RowButton key={day} pressed={activeDay === day} label={`${label}: ${count ?? "carregando"} cheques — filtrar a lista`} onClick={() => chooseDate(activeDay === day ? null : { day })}>
+                        <RowButton key={day} pressed={activeDay === day} label={`${label}: ${count === null ? "carregando" : chequeCount(count)} — filtrar a lista`} onClick={() => chooseDate(activeDay === day ? null : { day })}>
                           <span>{day === todayKey ? "Hoje" : label}</span>
                           {count === null ? <CountSkeleton width={20} /> : <b>{count}</b>}
                         </RowButton>
@@ -256,7 +256,7 @@ export function ChequesViewB(model: ChequesViewModel) {
                     {DEADLINES.map(({ id, label }) => {
                       const count = agenda?.loading ? null : directory.filter((cheque) => matchesDeadline(cheque, id, today)).length;
                       return (
-                        <RowButton key={id} pressed={activeDeadline === id} label={`${label}: ${count ?? "carregando"} cheques — filtrar a lista`} onClick={() => chooseDate(activeDeadline === id ? null : { deadline: id })}>
+                        <RowButton key={id} pressed={activeDeadline === id} label={`${label}: ${count === null ? "carregando" : chequeCount(count)} — filtrar a lista`} onClick={() => chooseDate(activeDeadline === id ? null : { deadline: id })}>
                           <span>{label}</span>
                           {count === null ? <CountSkeleton width={20} /> : <b>{count}</b>}
                         </RowButton>

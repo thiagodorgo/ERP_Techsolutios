@@ -5,6 +5,7 @@ import { acquireNamedLockExclusive, acquirePeriodLockShared } from "../../databa
 import { deriveCompetencia } from "../../config/business-time.js";
 import { accountInactiveError, currencyMismatchError, periodClosedError } from "../financial-entries/financial-entry.repository.js";
 import { reverseEntryInUnit } from "../financial-entries/financial-entry.service.js";
+import { reversalDescription } from "../financial-entries/financial-entry.dto.js";
 import { runLedgerWrite } from "../financial-entries/ledger-conflict-retry.js";
 import { FinancialCashSessionError } from "./financial-cash-session.service.js";
 import { createFinancialUowContextForTx } from "../financial-uow/financial-uow-prisma.js";
@@ -77,7 +78,7 @@ export class PrismaCashOutPaymentUow implements CashOutPaymentUow {
         await fin.reserveLedgerAccounts([session.accountId]);
         const { counter } = await reverseEntryInUnit(fin, {
           tenantId: tenant, userId: user, entryId, occurredAt: now, competencia: period,
-          description: `Estorno de ${entryId}. Motivo: ${reason}`,
+          description: reversalDescription(reason),
           undo: { reason }, reserved: { cashSessionId: session.id, accountsReserved: true },
         });
         return counter.id;
@@ -259,7 +260,7 @@ export class PrismaCashOutPaymentUow implements CashOutPaymentUow {
           if (session.status !== "closed") throw new FinancialCashSessionError(409, "cash_session_open", "O caixa original não está fechado."); // CASH_OUT_CORRECTION_CLOSED_SESSION
           const { counter } = await reverseEntryInUnit(fin, {
             tenantId: tenant, userId: user, entryId, occurredAt: now, competencia: period,
-            description: `Estorno de ${entryId}. Motivo: ${reason}`,
+            description: reversalDescription(reason),
             undo: { reason }, withoutCashSession: true,
           });
           return counter.id;

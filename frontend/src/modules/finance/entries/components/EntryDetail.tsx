@@ -1,7 +1,8 @@
 import { Check, Lock, Undo2 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { StatusPill } from "../../../../components/patterns";
+import { categoryLabel } from "../../accounts/account-statement.text";
 import { formatBRL, formatDueDate } from "../../titles/financial-titles.adapter";
 import type { FinancialEntry } from "../financial-entries.types";
 import { paymentMethodLabel } from "../useFinanceActions";
@@ -29,6 +30,27 @@ function Field({ label, children }: { readonly label: string; readonly children:
     </div>
   );
 }
+
+type UndoStep = "reverse" | "delete" | "unreconcile";
+
+/** O que o passo faz, com o valor, antes de fazer: nada de dinheiro muda no primeiro clique. */
+function undoStepText(step: UndoStep, entry: FinancialEntry): string {
+  const value = formatBRL(entry.amount);
+  const side = entry.direction === "in" ? "entrada" : "saída";
+  if (step === "unreconcile") {
+    return `A ${side} de ${value} volta para “A conciliar” e perde a referência e a ressalva do extrato. O saldo da conta não muda.`;
+  }
+  const title = entry.titleId ? " O título ligado a ele volta a ficar em aberto nesse valor." : "";
+  if (step === "delete") return `A ${side} de ${value} sai do extrato e do saldo da conta.${title}`;
+  const opposite = entry.direction === "in" ? "uma saída" : "uma entrada";
+  return `O estorno grava ${opposite} de ${value} na mesma conta, e os dois lançamentos continuam no extrato.${title} O estorno não pode ser desfeito.`;
+}
+
+const UNDO_STEP_LABELS: Readonly<Record<UndoStep, { readonly confirm: string; readonly keep: string }>> = {
+  reverse: { confirm: "Confirmar estorno", keep: "Não estornar" },
+  delete: { confirm: "Confirmar exclusão", keep: "Não excluir" },
+  unreconcile: { confirm: "Confirmar e desfazer", keep: "Manter conciliado" },
+};
 
 const heading = { fontSize: 11, fontWeight: 800, color: "var(--tela-texto-3)", letterSpacing: ".06em", textTransform: "uppercase" } as const;
 
@@ -64,6 +86,18 @@ export function EntryDetail({
 }) {
   const incoming = entry.direction === "in";
   const [undoReason, setUndoReason] = useState("");
+  const [step, setStep] = useState<UndoStep | null>(null);
+  // O lançamento relido em outra situação (conciliado, estornado) não herda a confirmação aberta.
+  useEffect(() => setStep(null), [entry.id, entry.reconciled, entry.reversed]);
+  const conferido = entry.reconciled;
+  const inReversal = entry.reversed === true || entry.reversalOf !== null;
+
+  function confirmStep() {
+    if (step === "reverse") onReverse();
+    if (step === "delete") onDelete();
+    if (step === "unreconcile") onUnreconcile();
+    setStep(null);
+  }
   return (
     <div className="pat-ab-detail-content">
       <div className="pat-ab-detail-grid">
@@ -71,7 +105,7 @@ export function EntryDetail({
           <h4 style={heading}>Lançamento</h4>
           <Field label="Data">{formatDueDate(entry.occurredAt)}</Field>
           {entry.description ? <Field label="Descrição">{entry.description}</Field> : null}
-          {entry.category ? <Field label="Categoria">{entry.category}</Field> : null}
+          {entry.category ? <Field label="Categoria">{categoryLabel(entry.category)}</Field> : null}
           <Field label="Origem">{entry.titleId ? "Baixa de título" : "Lançamento sem título vinculado"}</Field>
         </div>
         <div className="pat-ab-detail-col">
@@ -119,6 +153,20 @@ export function EntryDetail({
         </div>
       ) : null}
 
+      {step && !undoReasonFor ? (
+        <div role="group" aria-label={UNDO_STEP_LABELS[step].confirm} style={{ display: "grid", gap: 8 }}>
+          <p style={{ fontSize: 13, color: "var(--tela-texto)", margin: 0 }}>{undoStepText(step, entry)}</p>
+          <div className="pat-ab-detail-actions">
+            <button type="button" className="pat-btn pat-btn--primary" onClick={confirmStep} disabled={busy}>
+              {UNDO_STEP_LABELS[step].confirm}
+            </button>
+            <button type="button" className="pat-btn" onClick={() => setStep(null)} disabled={busy}>
+              {UNDO_STEP_LABELS[step].keep}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       <div className="pat-ab-detail-actions">
         {!entry.reconciled && canReconcile ? (
           <button type="button" className="pat-btn pat-btn--primary" onClick={onReconcile} disabled={busy}>
@@ -127,12 +175,12 @@ export function EntryDetail({
           </button>
         ) : null}
         {entry.reconciled && canReconcile && canUnreconcile ? (
-          <button type="button" className="pat-btn pat-btn--primary" onClick={onUnreconcile} disabled={busy}>
+          <button type="button" className="pat-btn pat-btn--primary" onClick={() => setStep("unreconcile")} disabled={busy || step !== null}>
             <Undo2 size={14} aria-hidden="true" />
             Desfazer conciliação
           </button>
         ) : null}
-        {entry.reconciled ? (
+        {inReversal ? null : entry.reconciled ? (
           <>
             <button type="button" className="pat-btn" disabled aria-describedby={`trava-${entry.id}`}>
               Estornar
@@ -144,13 +192,13 @@ export function EntryDetail({
         ) : (
           <>
             {!entry.reconciled && canReverse ? (
-              <button type="button" className="pat-btn" onClick={() => onReverse()} disabled={busy}>
+              <button type="button" className="pat-btn" onClick={() => setStep("reverse")} disabled={busy || step !== null}>
                 <Undo2 size={14} aria-hidden="true" />
                 Estornar
               </button>
             ) : null}
             {!entry.reconciled && canDelete ? (
-              <button type="button" className="pat-btn" onClick={() => onDelete()} disabled={busy}>
+              <button type="button" className="pat-btn" onClick={() => setStep("delete")} disabled={busy || step !== null}>
                 Excluir
               </button>
             ) : null}
@@ -162,7 +210,11 @@ export function EntryDetail({
           </span>
         ) : null}
       </div>
-      {entry.reconciled ? (
+      {inReversal ? (
+        <p style={{ fontSize: 12, color: "var(--tela-texto-3)", margin: 0 }}>
+          {entry.reversalOf !== null ? "Este lançamento é o estorno de outro e não se desfaz." : "Este lançamento já foi estornado."}
+        </p>
+      ) : conferido ? (
         <p id={`trava-${entry.id}`} style={{ fontSize: 12, color: "var(--tela-texto-3)", margin: 0 }}>
           {RECONCILED_LOCK_PHRASE}
         </p>

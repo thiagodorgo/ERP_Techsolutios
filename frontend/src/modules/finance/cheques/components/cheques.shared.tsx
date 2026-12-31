@@ -19,6 +19,11 @@ import type { AccountPendingCounts, ChequeCounts, ChequeList, ChequeListFilter }
 // consulta, nenhuma regra de permissão e nenhuma soma de dinheiro nascem aqui (as ações vêm de `chequeActionsFor`, o
 // sentido do caixa de `cashImpactFor`, os valores do servidor).
 
+/** Quantidade de cheques em texto: "1 cheque", "2 cheques". */
+export function chequeCount(count: number): string {
+  return count === 1 ? "1 cheque" : `${count} cheques`;
+}
+
 export type ChequeTitleInfo = { readonly document: string | null; readonly partyName: string; readonly amount: number; readonly paidAmount: number; readonly status: string; readonly openBalance?: number | null };
 
 export type ChequeDetailState = {
@@ -292,7 +297,7 @@ export function ServerPager({ model, shown }: { readonly model: ChequesViewModel
       pageSize={model.page.limit}
       onPageSize={() => model.onPage(0)}
       pageSizeOptions={[model.page.limit]}
-      rangeLabel={`${start}–${end} de ${total} cheques`}
+      rangeLabel={`${start}–${end} de ${chequeCount(total)}`}
       onPrev={() => model.onPage(Math.max(0, model.page.offset - model.page.limit))}
       onNext={() => model.onPage(model.page.offset + model.page.limit)}
       canPrev={model.page.offset > 0}

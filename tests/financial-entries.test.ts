@@ -28,6 +28,7 @@ import {
   type AccountReader,
   type FinancialEntryActorContext,
 } from "../src/modules/financial-entries/index.js";
+import { publicEntryDescription, toFinancialEntryListDto } from "../src/modules/financial-entries/financial-entry.dto.js";
 import {
   createMemoryFinancialUnitOfWork,
   type FinancialUnitOfWork,
@@ -434,6 +435,24 @@ test("ESTORNO idempotente: estornar o mesmo 2× → 409 already_reversed", async
     () => entries.reverse(ctx, entry.id),
     (e: unknown) => e instanceof FinancialEntryError && e.statusCode === 409 && e.reason === "already_reversed",
   );
+});
+
+test("ESTORNO: a lista diz o que já foi estornado e a descrição não mostra código interno", async () => {
+  const { entries, accounts } = setup();
+  const ctx = actor();
+  const account = await activeAccount(accounts, ctx);
+  const entry = await entries.create(ctx, { account_id: account.id, direction: "in", amount: 100, payment_method: "pix", description: "Recebimento" });
+  const other = await entries.create(ctx, { account_id: account.id, direction: "in", amount: 50, payment_method: "pix" });
+  const contra = await entries.reverse(ctx, entry.id);
+
+  const listed = toFinancialEntryListDto(await entries.list(ctx, { account_id: account.id })).items;
+  const reversed = (id: string) => listed.find((item) => item.id === id)?.reversed;
+  assert.deepEqual([reversed(entry.id), reversed(other.id), reversed(contra.id)], [true, false, false]);
+  assert.equal(listed.find((item) => item.id === contra.id)?.description, "Estorno de lançamento");
+  assert.equal(listed.some((item) => item.description?.includes(entry.id)), false);
+  // Estorno gravado antes: o código sai do texto e o motivo fica.
+  assert.equal(publicEntryDescription(`Estorno de ${entry.id}. Motivo: conta errada`), "Estorno de lançamento. Motivo: conta errada");
+  assert.equal(publicEntryDescription("Estorno de tarifa do banco"), "Estorno de tarifa do banco");
 });
 
 test("[pós-análise A1] DELETE de lançamento já ESTORNADO → 422 (não desbalança o saldo); saldo intacto", async () => {

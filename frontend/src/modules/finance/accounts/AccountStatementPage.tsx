@@ -28,7 +28,7 @@ import { PeriodFields, periodProblem } from "../yard-stamps/YardStampsFilters";
 import { EmptyRows, LoadFailed, LoadingRows } from "../yard-stamps/YardStampsParts";
 import { AccountStatementPrintPortal, type StatementDocument } from "./AccountStatementPrint";
 import { getAccountStatement, getWholeStatement, StatementChangedError, type StatementFilters, type StatementRow } from "./account-statement.service";
-import { entryText } from "./account-statement.text";
+import { categoryLabel, entryText } from "./account-statement.text";
 import { useFinancialAccounts } from "./useFinancialAccounts";
 
 // B-LEG-M04-07 (07d) — Extrato da conta (`/finance?aba=extrato&conta=<id>`): cada lançamento com o saldo depois dele, em
@@ -398,7 +398,7 @@ function StatementDetail({ row: { entry, balanceAfter }, accountId }: { readonly
         <div className="pat-ab-detail-col">
           <DetailProp label="Data">{day(entry.occurredAt)}</DetailProp>
           <DetailProp label="Lançamento">{entryText(entry)}</DetailProp>
-          {entry.category ? <DetailProp label="Categoria">{entry.category}</DetailProp> : null}
+          {entry.category ? <DetailProp label="Categoria">{categoryLabel(entry.category)}</DetailProp> : null}
           <DetailProp label="Meio">{paymentMethodLabel(entry.paymentMethod)}</DetailProp>
         </div>
         <div className="pat-ab-detail-col">

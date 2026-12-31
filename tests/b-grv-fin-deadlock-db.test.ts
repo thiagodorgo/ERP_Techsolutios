@@ -619,7 +619,7 @@ if (!adminUrl) {
       const feito = await o.chamar("POST", `/financial-entries/${entryId}/reverse`, { reason: MOTIVO });
       assert.equal(feito.status, 201, JSON.stringify(feito));
       const contra = await um<{ description: string; amount: number }>("SELECT description, amount::float AS amount FROM financial_entries WHERE reversal_of = $1::uuid", entryId);
-      assert.deepEqual(contra, { description: `Estorno de ${entryId}. Motivo: ${MOTIVO}`, amount: 100 });
+      assert.deepEqual(contra, { description: `Estorno de lançamento. Motivo: ${MOTIVO}`, amount: 100 });
       const trilha = await um<{ metadata: any }>("SELECT metadata FROM audit_logs WHERE tenant_id = $1::uuid AND action = 'financial_entry.reversed' AND entity_id = $2", o.tenantId, feito.data.id);
       assert.deepEqual({ severity: trilha.metadata.severity, justification: trilha.metadata.justification }, { severity: "warning", justification: MOTIVO });
 

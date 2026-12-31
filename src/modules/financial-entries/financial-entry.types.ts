@@ -195,8 +195,11 @@ export type ReconciliationPolicy = {
   readonly delegatedToFinance: boolean;
 };
 
+/** `reversed`: há estorno ativo deste lançamento. Só a lista responde; não é campo do lançamento. */
+export type ListedFinancialEntry = FinancialEntry & { readonly reversed?: boolean };
+
 export type ListFinancialEntryResult = {
-  readonly items: readonly FinancialEntry[];
+  readonly items: readonly ListedFinancialEntry[];
   readonly total: number;
   readonly limit: number;
   readonly offset: number;
