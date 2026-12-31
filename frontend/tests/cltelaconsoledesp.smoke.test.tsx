@@ -395,14 +395,9 @@ test("despachos: a busca de criação consulta número, placa e nome, e só acei
   }
 });
 
-test("despachos: sem ler pessoas, Criar e Reatribuir explicam e bloqueiam o envio sem consultar nomes", async () => {
-  const tela = await montar({ permissions: [...READ, ...WRITE], url: "/operations/dispatches?workOrderId=wo-1&operatorUserId=op-a" });
+test("despachos: sem ler pessoas nem criar despacho, Reatribuir explica e bloqueia o envio sem consultar nomes", async () => {
+  const tela = await montar({ permissions: [...READ, "field_dispatch:reassign"], url: "/operations/dispatches?workOrderId=wo-1&operatorUserId=op-a" });
   try {
-    assert.match(tela.texto(), /Seu perfil não tem permissão para consultar pessoas/);
-    const criar = tela.botao("Criar despacho")!;
-    assert.equal(propsOf(criar).disabled, true);
-    await tela.clicar(criar);
-    await tela.clicar(tela.botao("Voltar"));
     await tela.clicar(tela.abrir("d-1"));
     await tela.clicar(tela.botao("Reatribuir"));
     assert.match(tela.texto(), /Seu perfil não tem permissão para consultar pessoas/);
@@ -651,4 +646,23 @@ test("despachos: a barra lateral e o operador encontram registros além da pági
   } finally {
     await tela.fechar();
   }
+});
+
+test("despachos: quem só cria despacho escolhe o operador sem users.read", async () => {
+  const tela = await montar({ permissions: [...READ, ...WRITE] });
+  try {
+    await tela.clicar(tela.botao("Novo despacho"));
+    assert.doesNotMatch(tela.texto(), /não tem permissão para consultar pessoas/);
+  } finally {
+    await tela.fechar();
+  }
+});
+
+test("concluir ordem: só em atendimento, com o motivo quando o servidor recusa", async () => {
+  const { canConcludeWorkOrder, concludeRefusalMessage } = await import("../src/modules/work-orders/components/ConcludeWorkOrderDialog");
+  const { ApiError } = await import("../src/services/api/client");
+  assert.equal(canConcludeWorkOrder(["work_orders:status"], "in_progress"), true);
+  assert.equal(canConcludeWorkOrder(["work_orders:status"], "assigned"), false);
+  assert.equal(canConcludeWorkOrder([], "in_progress"), false);
+  assert.match(concludeRefusalMessage(new ApiError(422, "x", "WORK_ORDER_UNPROCESSABLE", "delivery_checklist_pending")), /vistoria de entrega/);
 });

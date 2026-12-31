@@ -433,7 +433,7 @@ function DispatchesScreen() {
                           canSeeWorkOrder={can("work_orders:read")}
                         />
                       ) : null}
-                      {panel === "status" && canStatus && !showCreate ? (
+                      {panel === "status" && canStatus && !(showCreate && canCreate) ? (
                         <DispatchStatusActions
                           key={item.id}
                           currentStatus={item.status}
@@ -444,7 +444,7 @@ function DispatchesScreen() {
                           onSubmit={(payload) => send(`${item.id}:status`, () => updateDispatchStatus(context, item.id, payload), () => closePanel(item.id))}
                         />
                       ) : null}
-                      {panel === "reassign" && canReassign && !showCreate ? (
+                      {panel === "reassign" && canReassign && !(showCreate && canCreate) ? (
                         <DispatchReassignForm
                           key={item.id}
                           context={context}

@@ -21,6 +21,7 @@ export type DispatchListItem = {
   readonly workOrderTitle?: string;
   readonly operatorUserId: string;
   readonly operatorName?: string;
+  readonly workOrderStatus?: string;
   readonly status: DispatchStatus;
   readonly priority: DispatchPriority;
   readonly observation?: string | null;

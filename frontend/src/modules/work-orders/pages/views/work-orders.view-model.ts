@@ -70,6 +70,7 @@ export type WorkOrdersViewModel = {
   /** "Atribuir técnico": Despachos com a OS pré-selecionada (o destino de hoje). */
   readonly onAssign: (id: string) => void;
   readonly onAdvance: (order: WorkOrderListItem) => void;
+  readonly onConclude?: (order: WorkOrderListItem) => void;
   readonly onRevoke: (order: WorkOrderListItem) => void;
   readonly onCreate: () => void;
   readonly onRetry: () => void;

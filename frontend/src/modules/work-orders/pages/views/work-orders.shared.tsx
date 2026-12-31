@@ -16,6 +16,7 @@ import {
   WORK_ORDER_PRIORITY_LABEL,
   WORK_ORDER_STATUS_LABEL,
 } from "../../work-orders-row.logic";
+import { canConcludeWorkOrder } from "../../components/ConcludeWorkOrderDialog";
 import { workOrderYardLabel } from "../../work-orders.adapter";
 import { listStatusKind, type WorkOrdersListStatus } from "../../work-orders.state";
 import type { WorkOrderBillingPending, WorkOrderFinancialCancellationDecision, WorkOrderListItem, WorkOrderPriority, WorkOrderStatus } from "../../work-orders.types";
@@ -856,6 +857,11 @@ export function WorkOrderSummary({ order, model, variant }: { readonly order: Wo
         {advance ? (
           <button type="button" className="pat-btn" disabled={busy} aria-label={advance} title={advance} onClick={() => model.onAdvance(order)}>
             {busy ? "Enviando…" : advance}
+          </button>
+        ) : null}
+        {model.onConclude && canConcludeWorkOrder(access.permissions, order.status) ? (
+          <button type="button" className="pat-btn" aria-haspopup="dialog" onClick={() => model.onConclude?.(order)}>
+            Concluir ordem
           </button>
         ) : null}
         {!order.assignedOperatorId && !final && access.dispatch ? (

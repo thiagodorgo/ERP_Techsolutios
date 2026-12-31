@@ -71,6 +71,7 @@ export function enrichDispatchesWithWorkOrders(items: readonly DispatchListItem[
       ...item,
       workOrderCode: workOrder.code,
       workOrderTitle: workOrder.title,
+      workOrderStatus: workOrder.status,
       priority: workOrder.priority,
     };
   });

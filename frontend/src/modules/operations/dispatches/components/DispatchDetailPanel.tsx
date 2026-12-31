@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { MapPin, Route, UserRound } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -41,6 +42,12 @@ export function DispatchDetailPanel({
           <div role="alert" className="pat-banner pat-banner--warning" style={{ marginBottom: 0 }}>
             <span>{problem === "refused" ? "O seu perfil não permite ver os horários e o histórico deste despacho." : "Não foi possível carregar os detalhes deste despacho."}</span>
             {problem === "failed" ? <button type="button" className="pat-link" onClick={onRetry}>Tentar novamente</button> : null}
+          </div>
+        ) : null}
+        {item.status === "completed" && item.workOrderStatus && !["completed", "cancelled", "rejected"].includes(item.workOrderStatus) ? (
+          <div role="status" className="pat-banner pat-banner--warning" style={{ marginBottom: 0 }}>
+            <span>O despacho terminou, mas a ordem de serviço ainda não foi concluída.</span>
+            <Link className="pat-link" to={`/work-orders/${item.workOrderId}`}>Abrir a ordem para concluir</Link>
           </div>
         ) : null}
         <div className="pat-ab-detail-grid">
