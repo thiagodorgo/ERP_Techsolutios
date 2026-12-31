@@ -344,3 +344,22 @@ test("T-L5-X1-DB · despacho substituído conserva recibo sem promover veículo"
     assert.deepEqual((await pkg.state(pkg.lots[0].process_id)).rounds, []);
   });
 });
+
+test("T-L5-X1-DB · passagem que leva mais de 5 segundos termina na mesma rodada", async (t) => {
+  await withPassageFixture(async (fixture) => {
+    const pkg = await makePackage(fixture, 1);
+    const attemptId = await pkg.send();
+    // As diárias em atraso são lançadas uma a uma nesta transação; aqui só a demora é simulada.
+    const original = PrismaAuctionRepository.prototype.handOverToAuctioneerAtomic;
+    t.mock.method(PrismaAuctionRepository.prototype, "handOverToAuctioneerAtomic",
+      async function (this: PrismaAuctionRepository, input: Parameters<typeof original>[0]) {
+        await new Promise((resolve) => setTimeout(resolve, 5_500));
+        return original.call(this, input);
+      });
+    await pkg.scan(async () => ({ messageId: "demorado" }));
+    const request = await pkg.findRequest(attemptId);
+    assert.deepEqual([request.status, request.last_error_code], ["COMPLETED", null]);
+    const { process, events } = await pkg.state(pkg.lots[0].process_id);
+    assert.deepEqual([process.status, events.length], ["LOTTED", 1]);
+  });
+});

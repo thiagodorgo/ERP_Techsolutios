@@ -36,6 +36,9 @@ async function lockAcceptedDispatch(
   return dispatch;
 }
 
+/** A passagem lança, numa só transação, todas as diárias em atraso; o prazo padrão de 5 s não basta e desfaria tudo a cada tentativa. */
+export const HAND_OVER_TX_BUDGET = { maxWait: 5_000, timeout: 60_000 } as const;
+
 export async function handOverToAuctioneer(client: PrismaClient, input: AuctionLotHandOverInput): Promise<void> {
   const { tenantId, dispatchId } = input;
   const snapshot = await withTenantRls(client, tenantId, async (tx) => {
@@ -73,7 +76,7 @@ export async function handOverToAuctioneer(client: PrismaClient, input: AuctionL
          WHERE tenant_id=${tenantId}::uuid AND id=${dispatch.outboxId}::uuid
       `;
       return result;
-    });
+    }, HAND_OVER_TX_BUDGET);
     if (result === undefined) return;
     if (result === "lot_withdrawn_settled") settledLots.push(member.lot_id);
   }
