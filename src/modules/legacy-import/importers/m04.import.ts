@@ -249,8 +249,15 @@ export type M04SourceProof = {
   /** Dados homologados pelo extrator. Campos estruturalmente vazios de bancos continuam sujeitos à regra de acervo. */
   readonly bankAccount?: { readonly institutionSourceKey: string; readonly agency: string; readonly accountNumber: string }
     | M04SheetBankAccount;
-  /** O que a ficha completou na pessoa. Nunca troca o que o retrato já traz: valor diferente é conflito de cadastro. */
-  readonly partyCompletion?: { readonly document?: string; readonly phone?: string; readonly email?: string };
+  /**
+   * O que a ficha completou na pessoa. Não troca o que o retrato traz: valor diferente é conflito de cadastro. Só o documento que
+   * não se lê aceita troca confirmada, e `replacedDocument` leva o valor antigo para ficar guardado.
+   */
+  readonly partyCompletion?: { readonly document?: string; readonly replacedDocument?: string; readonly phone?: string; readonly email?: string };
+  /** Pátios antigos do fornecedor, provados pelas contas dele ou escolhidos na ficha. Sem pátio nem filial ele não nasce (D-DONO-2312). */
+  readonly supplierYards?: readonly string[];
+  /** Filiais do de-para aprovado para as empresas antigas das contas dele (D-M02-7). Só valem quando não há pátio. */
+  readonly supplierBranches?: readonly string[];
   /** Classificação do estado legado da conta, comprovada pelo mapa do extrator. A porta nunca infere estado por nome ou valor. */
   readonly accountState?: { readonly state: string; readonly isTest: boolean };
   /** Vínculo do produtor M04-05: origem `bancos` comprovada da conta competente que recebe os fatos financeiros da conta. */
@@ -271,7 +278,8 @@ export type M04AccountPartyDecision =
   | { readonly motive: M04CatalogHoldMotive }
   | { readonly kind: "FinancialAccount"; readonly name: string; readonly bank: NonNullable<M04SourceProof["bankAccount"]> }
   | { readonly kind: "Customer" | "Supplier"; readonly name: string; readonly document: string;
-      readonly documentInput: string; readonly phone?: string; readonly email?: string };
+      readonly documentInput: string; readonly phone?: string; readonly email?: string; readonly yards: readonly string[]; readonly branches: readonly string[];
+      readonly replacedDocument?: string };
 
 function m04Text(value: unknown, limit: number): string | undefined {
   const trimmed = typeof value === "string" ? value.trim() : "";
@@ -294,12 +302,14 @@ export function isM04PartyActive(table: "pessoas" | "auto_socorro", row: M04Sour
   return table === "pessoas" ? active !== "N" : active === "S";
 }
 
-/** Documento e contato que o retrato traz: o texto como está e o valor que passa na validação do cadastro normal. */
+/**
+ * Documento e contato que o retrato traz: o texto como está e o valor que passa na validação do cadastro normal. O texto que não
+ * cabe no cadastro não tem valor, mas continua informado: a ficha que diz outra coisa é conflito, nunca troca calada.
+ */
 export function m04PartyFacts(table: "pessoas" | "auto_socorro", row: M04SourceRow["row"]) {
   const prefix = table === "pessoas" ? "pe" : "as";
-  const documentText = m04Text(row[`${prefix}_cpfcnpj`], 18);
-  const phoneText = m04Text(row[`${prefix}_fone`], 20);
-  const emailText = m04Text(row[`${prefix}_email`], 160);
+  const told = (column: string) => String(row[`${prefix}_${column}`] ?? "").trim() || undefined;
+  const [documentText, phoneText, emailText] = [told("cpfcnpj"), told("fone"), told("email")];
   const valid = (parse: (value: unknown) => string | undefined, value: string | undefined) => {
     try {
       return parse(value);
@@ -310,9 +320,13 @@ export function m04PartyFacts(table: "pessoas" | "auto_socorro", row: M04SourceR
   };
   return {
     documentText, phoneText, emailText,
-    document: m04PartyDocument(documentText), phone: valid(parseOptionalPhone, phoneText), email: valid(parseOptionalEmail, emailText),
+    document: m04PartyDocument(m04Text(documentText, 18)), phone: valid(parseOptionalPhone, m04Text(phoneText, 20)),
+    email: valid(parseOptionalEmail, m04Text(emailText, 160)),
   };
 }
+
+/** O valor antigo só se troca quando dá para guardá-lo inteiro no de-para da carga. */
+export const isKeepableM04Document = (value: string | undefined): boolean => m04Text(value, 512) !== undefined;
 
 function planM04AccountParty(
   origin: M04Origin,
@@ -346,8 +360,9 @@ function planM04AccountParty(
   if (kind !== "Customer" && kind !== "Supplier") return held;
   const own = m04PartyFacts(table, row);
   const filled = proof.partyCompletion ?? {};
-  // A ficha completa o que falta. O retrato nunca é trocado: preenchimento diferente dele é conflito, não correção.
-  if (own.documentText && filled.document && own.document !== filled.document
+  // A ficha completa o que falta. Preenchimento diferente do retrato é conflito, não correção, salvo a troca confirmada do ilegível.
+  const replacedDocument = !own.document && own.documentText === filled.replacedDocument ? filled.replacedDocument : undefined;
+  if (own.documentText && filled.document && own.document !== filled.document && !replacedDocument
     || own.phoneText && filled.phone && own.phoneText.replace(/\D/g, "") !== filled.phone.replace(/\D/g, "")
     || own.emailText && filled.email && own.emailText.toLowerCase() !== filled.email.toLowerCase()) return { motive: "conflito_de_cadastro" };
   const document = own.document ?? filled.document;
@@ -356,8 +371,10 @@ function planM04AccountParty(
   if ((documents.get(document) ?? 0) > 1) return { motive: "conflito_de_cadastro" };
   const phone = own.phone ?? filled.phone;
   const email = own.email ?? filled.email;
-  if (!phone && !email) return held;
-  return { kind, name, document, documentInput, phone, email };
+  const yards = kind === "Supplier" ? proof.supplierYards ?? [] : [];
+  const branches = kind === "Supplier" && !yards.length ? proof.supplierBranches ?? [] : [];
+  if (!phone && !email || kind === "Supplier" && !yards.length && !branches.length) return held;
+  return { kind, name, document, documentInput, phone, email, yards, branches, ...(replacedDocument && { replacedDocument }) };
 }
 
 /** Pré-arquivo da origem lido pelo executor: primeira carga encerrada que ficou histórica no acervo privado. */
@@ -1521,12 +1538,16 @@ export type M04ResolvedMoney = {
   readonly correction?: { readonly previousCents: bigint; readonly predecessorChangeId?: string; readonly confirmedChangeId?: string };
   readonly settlement?: {
     readonly cents: bigint;
+    /** D-DONO-3012: quanto faltou na conta que o sistema antigo quitou por valor menor. Registra-se; não se cobra nem entra no caixa. */
+    readonly differenceCents?: bigint;
     readonly paidOn: string;
     /** Ausente quando o sistema antigo não registrou quem baixou: o pagamento fica sem autor. */
     readonly historicalAuthorId?: string;
     readonly paymentMethod: "cash" | "pix" | "boleto" | "card" | "transfer";
   };
 };
+
+const LEGACY_DIFFERENCE_REASON = "Diferença do sistema antigo";
 
 /** Chamada apenas numa unidade já aberta. Um destino anterior só é reutilizado após conferir o claim. */
 export async function applyLegacyM04Finance(
@@ -1544,6 +1565,11 @@ export async function applyLegacyM04Finance(
       || !["cash", "pix", "boleto", "card", "transfer"].includes(settlement.paymentMethod)))) {
     return { kind: "hold", motive: "valor_invalido" } as const;
   }
+  const difference = settlement?.differenceCents ?? 0n;
+  if (difference !== 0n && (difference < 0n || settlement!.cents + difference !== cents)) return { kind: "hold", motive: "valor_invalido" } as const;
+  const legacyDifference = difference === 0n ? {} : {
+    abatementAmount: Number(difference) / 100, abatementReason: LEGACY_DIFFERENCE_REASON, abatementOrigin: "legacy" as const,
+  };
   const { actionId, claimActorId } = buildM04ClaimInput({ ...input, effect: "obligation" });
   const fingerprint = (amount: bigint) => digestM04([direction, amount.toString(), account.id, account.currency, party.id,
     issueDate, dueDate, document ?? null, ...(input.yardId ? [input.yardId] : [])]);
@@ -1579,6 +1605,10 @@ export async function applyLegacyM04Finance(
       if (!settlement || current !== cents || paid < settlement.cents || Math.round(entry.amount * 100) !== Number(settlement.cents)
         || entry.accountId !== account.id || (entry.createdBy ?? undefined) !== settlement.historicalAuthorId
         || entry.paymentMethod !== settlement.paymentMethod || entry.occurredAt.toISOString().slice(0, 10) !== settlement.paidOn) {
+        return { kind: "hold", motive: "caixa_ja_efetivado" } as const;
+      }
+      const recorded = await ctx.abatements.findActiveBySettlementEntry(tenantId, entry.id);
+      if (BigInt(Math.round((recorded?.amount ?? 0) * 100)) !== difference || (recorded && recorded.origin !== "legacy")) {
         return { kind: "hold", motive: "caixa_ja_efetivado" } as const;
       }
       return { kind: "replayed", titleId: title.id, entryId: entry.id } as const;
@@ -1624,7 +1654,7 @@ export async function applyLegacyM04Finance(
         return { kind: "hold", motive: "caixa_ja_efetivado" } as const;
       }
       const newEntry = await applyTitlePaymentInUnit(ctx, {
-        tenantId, userId: settlement.historicalAuthorId, title: locked, account, amount: Number(settlement.cents) / 100,
+        tenantId, userId: settlement.historicalAuthorId, title: locked, account, amount: Number(settlement.cents) / 100, ...legacyDifference,
         direction: direction === "receivable" ? "in" : "out", paymentMethod: settlement.paymentMethod,
         occurredAt: new Date(settlement.paidOn + "T00:00:00.000Z"), competencia: settlementPeriod,
         clientActionId: settlementActionId,
@@ -1668,7 +1698,7 @@ export async function applyLegacyM04Finance(
   });
   if (!settlement || !settlementPeriod) return { kind: "applied", titleId: title.id } as const;
   const entry = await applyTitlePaymentInUnit(ctx, {
-    tenantId, userId: settlement.historicalAuthorId, title, account, amount: Number(settlement.cents) / 100,
+    tenantId, userId: settlement.historicalAuthorId, title, account, amount: Number(settlement.cents) / 100, ...legacyDifference,
     direction: direction === "receivable" ? "in" : "out", paymentMethod: settlement.paymentMethod,
     occurredAt: new Date(settlement.paidOn + "T00:00:00.000Z"), competencia: settlementPeriod,
     clientActionId: settlementActionId,
@@ -1735,7 +1765,7 @@ function prepareM04PairMoney(
 /** Situação que a conta tem no ERP depois da carga. */
 export function m04MoneyStatus({ projection, settlement }: Extract<M04PreparedMoney, { kind: "ready" }>): "open" | "paid" | "partially_paid" {
   if (!settlement) return "open";
-  return settlement.cents === projection.cents ? "paid" : "partially_paid";
+  return settlement.cents + (settlement.differenceCents ?? 0n) === projection.cents ? "paid" : "partially_paid";
 }
 
 /** Régua única de `contas`: a carga e o retrato da conferência decidem aqui o que está aberto, pago ou em espera. */
@@ -1769,8 +1799,9 @@ export function prepareM04Money(
   if (!proofOfPayment || proofOfPayment.author?.sourceKey !== author) return { kind: "hold", motive: "autor_baixa_ausente" };
   const { paymentMethod } = proofOfPayment;
   if (!paymentMethod) return { kind: "hold", motive: "forma_pagamento_a_confirmar" };
-  // D-DONO-3012: a quitada paga a menor entra quitada, com a diferença registrada. Enquanto não há onde registrá-la, ela espera:
-  // entrar "em parte" abriria uma cobrança que o dono mandou não abrir.
-  if (values.ct_quitado?.trim().toUpperCase() === "S" && paid < projection.cents) return { kind: "hold", motive: "quitada_a_menor" };
-  return { kind: "ready", projection, settlement: { paidOn, cents: paid, ...proofOfPayment, paymentMethod } };
+  // D-DONO-3012: a quitada paga a menor entra quitada, com a diferença registrada. A aberta paga em parte não muda.
+  const differenceCents = values.ct_quitado?.trim().toUpperCase() === "S" ? projection.cents - paid : 0n;
+  return { kind: "ready", projection, settlement: {
+    paidOn, cents: paid, ...(differenceCents > 0n && { differenceCents }), ...proofOfPayment, paymentMethod,
+  } };
 }

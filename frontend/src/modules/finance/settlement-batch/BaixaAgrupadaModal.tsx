@@ -760,6 +760,7 @@ function ParcelaDetalhe({ title }: { readonly title: FinancialTitle }) {
     ["Valor", formatBRL(title.amount)],
     ["Já pago", formatBRL(title.paidAmount)],
     ["Abatimento", formatBRL(title.abatementAmount ?? 0)],
+    ...(title.legacyDifferenceAmount ? ([["Diferença do sistema antigo", formatBRL(title.legacyDifferenceAmount)]] as const) : []),
     ["Saldo", formatBRL(title.openBalance)],
     ...(title.description ? ([["Descrição", title.description]] as const) : []),
   ];

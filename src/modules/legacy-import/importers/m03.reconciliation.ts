@@ -233,20 +233,22 @@ function billFacts(
   key: string, money: Extract<ReturnType<typeof prepareM04Money>, { kind: "ready" }>, archiveKey: string | undefined,
 ): M03ReconciliationMoneyFact[] {
   const { projection, settlement } = money;
-  const fact = (settlementKey: "obligation" | "settlement", day: string, sourceColumn: string, amounts: Partial<Record<LegacyReconciliationMoneyField, bigint>>): M03ReconciliationMoneyFact => ({
+  const fact = (settlementKey: "obligation" | "settlement", day: string, sourceColumn: string, amounts: Partial<Record<LegacyReconciliationMoneyField, bigint>>, balanceColumn = sourceColumn): M03ReconciliationMoneyFact => ({
     obligationKey: key, settlementKey, currency: LEGACY_CURRENCY, process: projection.document ?? "sem documento",
     account: projection.accountSourceKey, month: day.slice(0, 7), beneficiary: projection.partySourceKey,
     state: `${projection.direction}:${m04MoneyStatus(money)}`,
     amounts: { ...NO_MONEY, ...Object.fromEntries(Object.entries(amounts).map(([field, cents]) => [`${field}Cents`, cents.toString()])) },
     ...(archiveKey === undefined ? {} : {
       cells: Object.fromEntries(LEGACY_RECONCILIATION_MONEY_FIELDS.map((field) => [field, amounts[field] === undefined ? [] : [{
-        sourceTable: m04PrivateSourceTable("contas"), sourceColumn, sourceKey: archiveKey, ...(amounts[field]! < 0n ? { negative: true } : {}),
+        sourceTable: m04PrivateSourceTable("contas"), sourceColumn: field === "balance" ? balanceColumn : sourceColumn, sourceKey: archiveKey, ...(amounts[field]! < 0n ? { negative: true } : {}),
       }]])) as unknown as Record<LegacyReconciliationMoneyField, LegacyMoneyCell[]>,
     }),
   });
   const { cents } = projection;
+  // D-DONO-3012: a quitada a menor zera o saldo pelo valor da conta; pago é só o que entrou, e a diferença não vira recebimento.
+  const settled = settlement?.differenceCents ? { balance: -cents, column: "ct_valor" } : { balance: -(settlement?.cents ?? 0n), column: "ct_valorpago" };
   return [
     fact("obligation", projection.issueDate, "ct_valor", { calculated: cents, charged: cents, balance: cents }),
-    ...(settlement ? [fact("settlement", settlement.paidOn, "ct_valorpago", { paid: settlement.cents, net: settlement.cents, balance: -settlement.cents })] : []),
+    ...(settlement ? [fact("settlement", settlement.paidOn, "ct_valorpago", { paid: settlement.cents, net: settlement.cents, balance: settled.balance }, settled.column)] : []),
   ];
 }

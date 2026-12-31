@@ -38,7 +38,7 @@ export function toFinancialTitleDto(title: FinancialTitle, personal = false) {
     issueDate: title.issueDate.toISOString(),
     dueDate: title.dueDate.toISOString(),
     paidAmount: title.paidAmount,
-    abatementAmount: title.abatementAmount,
+    ...reductionOf(title),
     openBalanceCents: titleOpenBalanceCents(title), // o mesmo saldo da lista: a tela mostra, não calcula
     status: title.status,
     competencia: title.competencia,
@@ -66,6 +66,10 @@ export function toFinancialTitleDto(title: FinancialTitle, personal = false) {
   };
 }
 
+/** A diferença do sistema antigo sai em campo próprio: quem soma abatimento não a conta como desconto dado. */
+const reductionOf = ({ abatementAmount, legacyDifference }: FinancialTitle) =>
+  legacyDifference ? { abatementAmount: 0, legacyDifferenceAmount: abatementAmount } : { abatementAmount };
+
 const toCents = (value: number) => Math.round(value * 100);
 
 /** Saldo em aberto da linha, em centavos, pela MESMA conta do `balanceCents` do recorte: valor − pago − abatimento. */
@@ -88,7 +92,7 @@ export function toFinancialTitleListDto(result: ListFinancialTitleResult, person
       currency: title.currency,
       dueDate: title.dueDate.toISOString(),
       paidAmount: title.paidAmount,
-      abatementAmount: title.abatementAmount,
+      ...reductionOf(title),
       openBalanceCents: titleOpenBalanceCents(title),
       status: title.status,
       competencia: title.competencia,

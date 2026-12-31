@@ -142,6 +142,7 @@ function adaptFinancialTitle(input: unknown): FinancialTitle | null {
     dueDate,
     paidAmount: readNumber(item, ["paidAmount", "paid_amount"]) ?? 0,
     abatementAmount: readNumber(item, ["abatementAmount", "abatement_amount"]) ?? 0,
+    legacyDifferenceAmount: readNumber(item, ["legacyDifferenceAmount"]) ?? 0,
     openBalance: readOpenBalance(item.openBalanceCents),
     installmentLabel: readString(readRecord(item.installment), ["label"]) ?? null,
     yardId: readNullableString(item, ["yardId", "yard_id"]),

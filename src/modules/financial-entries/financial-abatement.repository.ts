@@ -17,7 +17,11 @@ export class InMemoryFinancialAbatementRepository implements FinancialAbatementR
   private rows: FinancialAbatement[] = [];
 
   async create(input: CreateFinancialAbatementInput): Promise<FinancialAbatement> {
-    const row: FinancialAbatement = { ...input, id: randomUUID(), createdAt: new Date() };
+    const origin = input.origin ?? "standard";
+    // As mesmas travas do banco: financial_title_abatements_author_check e _origin_check.
+    if (!input.createdBy && origin !== "legacy") throw new Error("financial_title_abatements_author_check");
+    if (origin === "legacy" && input.reversesAbatementId) throw new Error("financial_title_abatements_origin_check");
+    const row: FinancialAbatement = { ...input, origin, id: randomUUID(), createdAt: new Date() };
     this.rows.push(row);
     return { ...row };
   }

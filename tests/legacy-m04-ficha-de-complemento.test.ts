@@ -19,15 +19,16 @@ type Row = Record<string, string | null>;
 const CPF = "529.982.247-25";
 const CNPJ = "11.222.333/0001-81";
 const conta = (ct_id: string, change: Row = {}): Row => ({
-  ct_id, ct_receber_pagar: "R", ct_cliente_forn: "81", ct_banco: "7", ct_emissao: "2026-01-05", ct_vencto: "2026-01-20", ct_valor: "100.00",
+  ct_id, ct_empresa: "1", ct_receber_pagar: "R", ct_cliente_forn: "81", ct_banco: "7", ct_emissao: "2026-01-05", ct_vencto: "2026-01-20", ct_valor: "100.00",
   ct_quitado: "N", ct_canc: "N", ct_apagado: "N", ct_tipdoc: "55", ...change,
 });
 const banco = (bc_id: string, change: Row = {}): Row => ({ bc_id, bc_empresa: "1", bc_apagado: "N", bc_descricao: `Conta ${bc_id}`, ...change });
 const pessoa = (pe_id: string, change: Row = {}): Row => ({ pe_id, pe_empresa: "1", pe_razao: `Pessoa ${pe_id}`, pe_ativo: null, pe_apagado: "N", ...change });
+const patio = (pa_id: string, pa_empresa: string | null = "1", pa_apagado = "N") => ({ pa_id, pa_empresa, pa_apagado, pa_descricao: `Pátio ${pa_id}` });
 const papel = (pe_id: string, pe_cliente: string | null, pe_fornecedor: string | null) => ({ pe_id, pe_cliente, pe_fornecedor });
 
-const pedido = ({ contas = [conta("1")], bancos = [banco("7")], pessoas = [pessoa("81")], papeis = [papel("81", "S", "N")] }: {
-  contas?: Row[]; bancos?: Row[]; pessoas?: Row[]; papeis?: ReturnType<typeof papel>[];
+const pedido = ({ contas = [conta("1")], bancos = [banco("7")], pessoas = [pessoa("81")], papeis = [papel("81", "S", "N")], patios = [patio("5")] }: {
+  contas?: Row[]; bancos?: Row[]; pessoas?: Row[]; papeis?: ReturnType<typeof papel>[]; patios?: ReturnType<typeof patio>[];
 } = {}) => {
   const given: Record<string, { sourceKey: string; row: Row }[]> = {
     contas: contas.map((row) => ({ sourceKey: row.ct_id!, row })), bancos: bancos.map((row) => ({ sourceKey: row.bc_id!, row })),
@@ -41,7 +42,7 @@ const pedido = ({ contas = [conta("1")], bancos = [banco("7")], pessoas = [pesso
       m04Projection: { financialMoney: true as const, inventory, rows, manifest: Object.fromEntries(tables.map((table) => [table, rows[table]!.length])) },
     },
     documentTypes: { sourceSnapshot: "retrato-1", rows: [{ dc_id: "55", dc_descricao: "PIX", dc_apagado: "N" }] },
-    partyRoles: { sourceSnapshot: "retrato-1", rows: papeis },
+    partyRoles: { sourceSnapshot: "retrato-1", rows: papeis }, yards: { sourceSnapshot: "retrato-1", rows: patios },
   };
 };
 type Pedido = ReturnType<typeof pedido>;
@@ -108,6 +109,136 @@ test("o retrato nunca é trocado pela ficha: valor diferente vai à lista como c
   assert.deepEqual(entra(pedido({ pessoas: [pessoa("81", { pe_cpfcnpj: "123" })] })), { pessoa_em_conflito: "1/10000" }, "o ilegível do retrato pede decisão");
 });
 
+test("texto do retrato que não cabe no cadastro continua informado: a ficha não passa por cima", () => {
+  const cheia = { document: CPF, phone: "(11) 98765-4321", email: "a@example.invalid" };
+  const longos: Row = { pe_cpfcnpj: `${CNPJ} e outro`, pe_fone: "(11) 3333-4444 ramal 555", pe_email: `${"b".repeat(150)}@example.invalid` };
+  for (const [coluna, valor] of [...Object.entries(longos), ["pe_cpfcnpj", "1\0"], ["pe_fone", "\0"], ["pe_email", "x\0"]] as const) {
+    const request = pedido({ pessoas: [pessoa("81", { [coluna]: valor })] });
+    assert.deepEqual(entra(request, CONTA_CHEIA, cheia), { pessoa_em_conflito: "1/10000" }, JSON.stringify([coluna, valor]));
+    assert.equal(measureM04Registry(request, ficha({}, { 81: cheia })).refusals.filter(({ reason }) => reason === (coluna === "pe_cpfcnpj" && valor !== "1\0" ? "change_not_confirmed" : "differs_from_snapshot")).length, 1, coluna);
+  }
+  for (const vazio of [null, "", "   "]) {
+    assert.deepEqual(entra(pedido({ pessoas: [pessoa("81", { pe_cpfcnpj: vazio, pe_fone: vazio, pe_email: vazio })] }), CONTA_CHEIA, cheia), ENTRA, "em branco é ausente");
+  }
+  assert.deepEqual(entra(pedido({ pessoas: [pessoa("81", { pe_fone: "(11)   98765   -   4321" })] })), ENTRA, "o mesmo número, só espaçado, não é conflito");
+});
+
+test("documento ilegível: a ficha mostra o valor antigo e só troca com confirmação, guardando o que havia", () => {
+  const ilegivel = "529.982.247-2X";
+  const cheia = { pe_fone: "(11) 98765-4321" };
+  const pede = (pe_cpfcnpj: string | null, change: Row = {}, papeis = [papel("81", "S", "N")]) => pedido({ pessoas: [pessoa("81", { ...cheia, pe_cpfcnpj, ...change })], papeis });
+  const mede = (request: Pedido, fill: Row) => measureM04Registry(request, ficha({ 7: CONTA_CHEIA }, { 81: fill }));
+  const recusas = (request: Pedido, fill: Row) => mede(request, fill).refusals.map(({ field, reason }) => [field, reason]);
+  const troca = { document: CPF, confirmDocumentChange: "sim" };
+
+  const [linha] = measureM04Registry(pede(` ${ilegivel} `)).sheet.people;
+  assert.deepEqual([linha!.missing, linha!.snapshotDocument, linha!.fill.confirmDocumentChange], [["document"], ilegivel, null]);
+  assert.equal("snapshotDocument" in measureM04Registry(pede(null)).sheet.people[0]!, false, "sem valor antigo não há o que trocar");
+  assert.deepEqual(measureM04Registry(pede(CPF)).sheet.people, [], "o legível não aparece para ser trocado");
+  const [semContato] = measureM04Registry(pede(CPF, { pe_fone: null })).sheet.people;
+  assert.deepEqual([semContato!.missing, "snapshotDocument" in semContato!], [["contact"], false], "quem falta outro dado não expõe o documento legível");
+
+  for (const confirmDocumentChange of ["sim", " Sim "]) assert.deepEqual(entra(pede(ilegivel), CONTA_CHEIA, { document: CPF, confirmDocumentChange }), ENTRA);
+  const pessoaDe = (request: Pedido, fill: Row) => mede(request, fill).prepared.units.flat().find(({ origin }) => origin.table === "pessoas")!.accountParty as { document?: string; replacedDocument?: string };
+  assert.deepEqual([pessoaDe(pede(` ${ilegivel} `), troca).document, pessoaDe(pede(` ${ilegivel} `), troca).replacedDocument], ["52998224725", ilegivel]);
+  assert.equal(pessoaDe(pede(null), troca).replacedDocument, undefined, "completar o que faltava não é troca");
+
+  for (const confirmDocumentChange of [null, "", "não", "nao"]) {
+    assert.deepEqual(recusas(pede(ilegivel), { document: CPF, confirmDocumentChange }), [["document", "change_not_confirmed"]]);
+    assert.deepEqual(entra(pede(ilegivel), CONTA_CHEIA, { document: CPF, confirmDocumentChange }), { pessoa_em_conflito: "1/10000" });
+  }
+  assert.deepEqual(recusas(pede(ilegivel), { document: CPF, confirmDocumentChange: "talvez" })[0], ["confirmDocumentChange", "invalid"]);
+  assert.deepEqual([recusas(pede(ilegivel), { ...troca, document: "111.111.111-11" }), entra(pede(ilegivel), CONTA_CHEIA, { ...troca, document: "111.111.111-11" })],
+    [[["document", "invalid"]], { pessoa_incompleta: "1/10000" }], "a troca também passa pelo dígito");
+  assert.deepEqual(entra(pede(ilegivel), CONTA_CHEIA, { confirmDocumentChange: "sim" }), { pessoa_incompleta: "1/10000" }, "confirmar sem documento não troca nada");
+  assert.deepEqual([recusas(pede(CNPJ), troca), entra(pede(CNPJ), CONTA_CHEIA, troca)], [[["document", "differs_from_snapshot"]], { pessoa_em_conflito: "1/10000" }], "o legível não se troca nem confirmado");
+  for (const semGuarda of ["1\0", "9".repeat(513)]) {
+    assert.deepEqual([recusas(pede(semGuarda), troca), entra(pede(semGuarda), CONTA_CHEIA, troca)], [[["document", "differs_from_snapshot"]], { pessoa_em_conflito: "1/10000" }], "o valor antigo que não dá para guardar não se troca");
+  }
+  const apagada = pede(ilegivel, { pe_apagado: "S" });
+  assert.deepEqual([measureM04Registry(apagada).sheet.people, entra(apagada, CONTA_CHEIA, troca)], [[], { pessoa_incompleta: "1/10000" }], "pessoa apagada fica de fora");
+  const dono = pedido({ pessoas: [pessoa("81", { ...cheia, pe_cpfcnpj: ilegivel }), pessoa("82", { pe_cpfcnpj: CPF, pe_email: "x@example.invalid" })] });
+  assert.deepEqual(entra(dono, CONTA_CHEIA, troca), { pessoa_em_conflito: "1/10000" }, "o documento corrigido que já é de outra pessoa não escolhe ninguém");
+});
+
+test("fornecedor só nasce com pátio: das contas dele quando o retrato prova, senão da ficha", () => {
+  const cheia = { pe_cpfcnpj: CPF, pe_email: "a@example.invalid" };
+  const paga = (id: string, change: Row = {}) => conta(id, { ct_receber_pagar: "P", ...change });
+  const pede = (contas: Row[], patios: ReturnType<typeof patio>[], papeis = [papel("81", "N", "S")]) => pedido({ contas, patios, papeis, pessoas: [pessoa("81", cheia)] });
+  const falta = (request: Pedido) => measureM04Registry(request).sheet.people.map(({ missing }) => missing);
+  const provado = pede([paga("1")], [patio("5"), patio("6", "2"), patio("7", "1", "S")]);
+  assert.deepEqual(entra(provado, CONTA_CHEIA, {}), ENTRA, "a empresa da conta tem um só pátio vivo");
+  assert.deepEqual(falta(provado), []);
+  const cinco = [patio("5"), patio("6")];
+  for (const [motivo, request] of Object.entries({
+    "empresa com dois pátios": pede([paga("1")], cinco), "empresa sem pátio": pede([paga("1")], [patio("5", "2")]),
+    "só pátio apagado": pede([paga("1")], [patio("5", "1", "S")]), "conta sem empresa": pede([paga("1", { ct_empresa: null })], [patio("5"), patio("6", null)]),
+    "outra conta dele, mesmo no histórico, não prova": pede([paga("1"), paga("2", { ct_empresa: "3", ct_canc: "S" })], [patio("5"), patio("6")].map((row, i) => i ? { ...row, pa_empresa: "2" } : row)),
+  })) {
+    assert.deepEqual(falta(request), [["yards"]], motivo);
+    assert.deepEqual(entra(request, CONTA_CHEIA, {}), { pessoa_incompleta: "1/10000" }, motivo);
+  }
+  const aberto = pede([paga("1")], cinco);
+  for (const yards of ["5", " 5 , 6 ", "6"]) assert.deepEqual(entra(aberto, CONTA_CHEIA, { yards }), ENTRA, yards);
+  for (const yards of ["50", "5,50", ",", "Pátio 5"]) {
+    const { refusals, destinations } = measureM04Registry(aberto, ficha({ 7: CONTA_CHEIA }, { 81: { yards } }));
+    assert.deepEqual(refusals.map(({ field, reason }) => [field, reason]), [["yards", "invalid"]], yards);
+    assert.equal(destinations[0]!.reason, "pessoa_incompleta");
+  }
+  assert.deepEqual(entra(pede([paga("1")], [patio("5"), patio("7", "1", "S"), patio("6", "2")]), CONTA_CHEIA, { yards: "7" }), { pessoa_incompleta: "1/10000" }, "pátio apagado não serve");
+  assert.deepEqual(entra(provado, CONTA_CHEIA, { yards: "5,6" }), ENTRA, "a ficha pode somar pátio ao provado");
+  assert.deepEqual(entra(provado, CONTA_CHEIA, { yards: "6" }), { pessoa_incompleta: "1/10000" }, "e não pode tirar o provado");
+  const yardsDe = (request: Pedido, fill: Row = {}) => measureM04Registry(request, ficha({}, { 81: fill })).prepared.units.flat()
+    .map(({ accountParty }) => accountParty).filter((party) => party && "document" in party).map((party) => (party as { yards: readonly string[] }).yards);
+  const duas = pede([paga("1"), paga("2", { ct_empresa: "2" })], [patio("5"), patio("6", "2")]);
+  assert.deepEqual([yardsDe(provado), yardsDe(duas), yardsDe(aberto, { yards: "6, 5,6" })], [[["5"]], [["5", "6"]], [["6", "5"]]]);
+  assert.deepEqual(measureM04Registry(aberto).sheet.yards, [{ legacyKey: "5", name: "Pátio 5" }, { legacyKey: "6", name: "Pátio 6" }]);
+  const cliente = pede([conta("1")], cinco, [papel("81", "S", "N")]);
+  assert.deepEqual([falta(cliente), entra(cliente, CONTA_CHEIA, {})], [[], ENTRA], "cliente não tem vínculo de pátio");
+  assert.deepEqual(entra(cliente, CONTA_CHEIA, { yards: "5" }), { pessoa_incompleta: "1/10000" }, "resposta que não cabe não some calada");
+  assert.deepEqual(falta(pede([paga("1")], cinco, [papel("81", "S", "S")])), [["role", "yards"]]);
+});
+
+test("sem pátio provado, o fornecedor nasce na filial da empresa antiga: só com o de-para aprovado e todas as contas resolvidas", () => {
+  const cheia = { pe_cpfcnpj: CPF, pe_email: "a@example.invalid" };
+  const [centro, norte] = ["00000000-0000-4000-8000-0000000000c1", "00000000-0000-4000-8000-0000000000c2"];
+  const paga = (id: string, change: Row = {}) => conta(id, { ct_receber_pagar: "P", ...change });
+  const dois = [patio("5"), patio("6")];
+  const pede = (contas: Row[], change: object, patios = dois, papeis = [papel("81", "N", "S")]) => {
+    const request = pedido({ contas, patios, papeis, pessoas: [pessoa("81", cheia)] });
+    return { ...request, input: { ...request.input, ...change } };
+  };
+  const aprovado = (sourceOrganizationMap: Record<string, string>) => ({ sourceOrganizationMapVersion: "v1", sourceOrganizationMap });
+  const falta = (request: Pedido) => measureM04Registry(request).sheet.people.map(({ missing }) => missing);
+  const vinculos = (request: Pedido, fill: Row = {}) => measureM04Registry(request, ficha({}, { 81: fill })).prepared.units.flat()
+    .map(({ accountParty }) => accountParty as { yards?: readonly string[]; branches?: readonly string[] } | undefined)
+    .filter((party) => party && "document" in party).map((party) => [party!.yards, party!.branches]);
+
+  const resolvido = pede([paga("1")], aprovado({ 1: centro }));
+  assert.deepEqual([falta(resolvido), entra(resolvido, CONTA_CHEIA, {}), vinculos(resolvido)], [[], ENTRA, [[[], [centro]]]]);
+  const duas = [paga("1"), paga("2", { ct_empresa: "2", ct_canc: "S" })];
+  assert.deepEqual(vinculos(pede(duas, aprovado({ 1: norte, 2: centro }))), [[[], [centro, norte]]], "um vínculo para cada filial");
+  assert.deepEqual(vinculos(pede(duas, aprovado({ 1: centro, 2: centro }))), [[[], [centro]]], "duas empresas na mesma filial dão um vínculo");
+  for (const [motivo, request] of Object.entries({
+    "sem de-para": pede([paga("1")], {}),
+    "de-para sem versão aprovada": pede([paga("1")], { sourceOrganizationMap: { 1: centro } }),
+    "versão em branco": pede([paga("1")], { ...aprovado({ 1: centro }), sourceOrganizationMapVersion: " " }),
+    "uma conta de empresa fora do de-para": pede(duas, aprovado({ 1: centro })),
+    "uma conta sem empresa": pede([paga("1"), paga("2", { ct_empresa: null, ct_canc: "S" })], aprovado({ 1: centro })),
+    "nome herdado do objeto não é empresa": pede([paga("1", { ct_empresa: "constructor" })], aprovado({ 1: centro })),
+  })) {
+    assert.deepEqual(falta(request), [["yards"]], motivo);
+    assert.deepEqual(entra(request, CONTA_CHEIA, {}), { pessoa_incompleta: "1/10000" }, motivo);
+  }
+  const provado = pede([paga("1")], aprovado({ 1: centro }), [patio("5")]);
+  assert.deepEqual(vinculos(provado), [[["5"], []]], "o pátio provado vale antes da filial");
+  assert.deepEqual(entra(provado, CONTA_CHEIA, { yards: "6" }), { pessoa_incompleta: "1/10000" }, "resposta recusada não cai na filial");
+  const outroVivo = pede([paga("1")], aprovado({ 1: centro }), [patio("5"), patio("6", "2")]);
+  assert.deepEqual(entra(outroVivo, CONTA_CHEIA, { yards: "6" }), { pessoa_incompleta: "1/10000" }, "trocar o pátio provado por outro vivo também não cai na filial");
+  assert.deepEqual(vinculos(resolvido, { yards: "6" }), [[["6"], []]], "e o pátio escolhido na ficha também");
+  assert.deepEqual(vinculos(pede([conta("1")], aprovado({ 1: centro }), dois, [papel("81", "S", "N")])), [[[], []]], "cliente não tem vínculo");
+});
+
 test("papel: só a marca clara vale; com as duas ou nenhuma a ficha decide, e o papel tem de servir à conta", () => {
   assert.equal(legacyPartyRole(papel("1", "S", "N")), "Customer");
   assert.equal(legacyPartyRole(papel("1", " n ", "s")), "Supplier");
@@ -155,6 +286,8 @@ test("a ficha é do mesmo retrato e só fala de cadastro que existe nele", () =>
   }
   assert.throws(() => measureM04Registry({ ...pedido(), partyRoles: { sourceSnapshot: "retrato-2", rows: [] } }), { message: "legacy_m04_party_roles_snapshot_mismatch" });
   assert.throws(() => measureM04Registry({ ...pedido(), partyRoles: undefined } as never), { message: "legacy_m04_party_roles_required" });
+  assert.throws(() => measureM04Registry({ ...pedido(), yards: { sourceSnapshot: "retrato-2", rows: [] } }), { message: "legacy_m04_yards_snapshot_mismatch" });
+  assert.throws(() => measureM04Registry({ ...pedido(), yards: undefined }), { message: "legacy_m04_yards_required" });
 });
 
 test("o comando grava a ficha fora do repositório, confere a preenchida e só mostra quantidades", async (t) => {
