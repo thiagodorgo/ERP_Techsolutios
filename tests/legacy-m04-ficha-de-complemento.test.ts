@@ -135,6 +135,8 @@ test("documento ilegível: a ficha mostra o valor antigo e só troca com confirm
   assert.deepEqual([linha!.missing, linha!.snapshotDocument, linha!.fill.confirmDocumentChange], [["document"], ilegivel, null]);
   assert.equal("snapshotDocument" in measureM04Registry(pede(null)).sheet.people[0]!, false, "sem valor antigo não há o que trocar");
   assert.deepEqual(measureM04Registry(pede(CPF)).sheet.people, [], "o legível não aparece para ser trocado");
+  const [semContato] = measureM04Registry(pede(CPF, { pe_fone: null })).sheet.people;
+  assert.deepEqual([semContato!.missing, "snapshotDocument" in semContato!], [["contact"], false], "quem falta outro dado não expõe o documento legível");
 
   for (const confirmDocumentChange of ["sim", " Sim "]) assert.deepEqual(entra(pede(ilegivel), CONTA_CHEIA, { document: CPF, confirmDocumentChange }), ENTRA);
   const pessoaDe = (request: Pedido, fill: Row) => mede(request, fill).prepared.units.flat().find(({ origin }) => origin.table === "pessoas")!.accountParty as { document?: string; replacedDocument?: string };
@@ -231,6 +233,8 @@ test("sem pátio provado, o fornecedor nasce na filial da empresa antiga: só co
   const provado = pede([paga("1")], aprovado({ 1: centro }), [patio("5")]);
   assert.deepEqual(vinculos(provado), [[["5"], []]], "o pátio provado vale antes da filial");
   assert.deepEqual(entra(provado, CONTA_CHEIA, { yards: "6" }), { pessoa_incompleta: "1/10000" }, "resposta recusada não cai na filial");
+  const outroVivo = pede([paga("1")], aprovado({ 1: centro }), [patio("5"), patio("6", "2")]);
+  assert.deepEqual(entra(outroVivo, CONTA_CHEIA, { yards: "6" }), { pessoa_incompleta: "1/10000" }, "trocar o pátio provado por outro vivo também não cai na filial");
   assert.deepEqual(vinculos(resolvido, { yards: "6" }), [[["6"], []]], "e o pátio escolhido na ficha também");
   assert.deepEqual(vinculos(pede([conta("1")], aprovado({ 1: centro }), dois, [papel("81", "S", "N")])), [[[], []]], "cliente não tem vínculo");
 });
