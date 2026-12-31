@@ -296,6 +296,14 @@ const FROZEN_ALLOWLIST: ReadonlyMap<string, { readonly count: number; readonly r
       },
     ],
     [
+      "leg-m04-03e-abatement-origin-migration-drill-db.test.ts",
+      {
+        count: 1,
+        reason:
+          "Drill da procedência do abatimento em base própria e descartável. A ocorrência é a palavra GRANT dentro da expressão que PROÍBE concessão na migração; a suíte não cria papel nem concede acesso.",
+      },
+    ],
+    [
       "b-leg-m05-08b-import-origin-migration-drill-db.test.ts",
       {
         count: 4,

@@ -28,7 +28,7 @@ import { NAVIGATION_REGISTRY } from "../src/modules/navigation/navigation.regist
 
 // -----------------------------------------------------------------------------------------------------------------------
 // B-GRUPO-GESTOR-1b — contrato da TELA do Painel do grupo (R14 do plano: FRO-1 a FRO-6).
-//  FRO-1 a tela usa os componentes da biblioteca (DenseTable com detalhe, KpiStatCard, ClickableKpiCard) e não monta tabela
+//  FRO-1 a tela usa os componentes da biblioteca (DenseTable com detalhe, KpiStatCard, DetailProp) e não monta tabela
 //        nem componente próprio;
 //  FRO-2 a tela NÃO SOMA: o valor do grupo é o `consolidated` do servidor, e total não publicado fica sem número;
 //  FRO-3 os 5 estados §7 (carregando, vazio, erro, acesso não permitido, dados desatualizados) e a faixa de cobertura;
@@ -146,13 +146,14 @@ function frontSummary(options?: Parameters<typeof backendSummary>[0]): FrontSumm
 }
 
 // ── FRO-1 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
-test("FRO-1 — a tela usa a biblioteca (DenseTable com detalhe, KpiStatCard, ClickableKpiCard) e não monta tabela própria", () => {
+test("FRO-1 — a tela usa a biblioteca (DenseTable com detalhe, KpiStatCard, DetailProp) e não monta tabela própria", () => {
   const page = read(join(MODULE_DIR, "pages", "GroupPanelPage.tsx"));
   const detail = read(join(MODULE_DIR, "components", "GroupPanelOrganizationDetail.tsx"));
   assert.match(page, /import \{ DenseTable \} from "\.\.\/\.\.\/\.\.\/components\/dense-list";/);
   assert.match(page, /<DenseTable<GroupPanelOrganization>[\s\S]*renderDetail=/, "a lista é o DenseTable com renderDetail (DenseExpandableRow)");
   assert.match(page, /import \{ KpiStatCard, PageHeader \} from "\.\.\/\.\.\/\.\.\/components\/patterns";/);
-  assert.match(detail, /import \{ ClickableKpiCard \} from "\.\.\/\.\.\/\.\.\/components\/kpi";/);
+  assert.match(detail, /import \{ DetailProp as Field \} from "\.\.\/\.\.\/\.\.\/components\/patterns";/);
+  assert.doesNotMatch(detail, /function Field\b|pat-ab-detail-field/, "a propriedade do detalhe é a da biblioteca");
   for (const file of moduleFiles()) {
     const text = read(file);
     assert.doesNotMatch(text, /<(table|tr|td|thead|tbody)\b/, `${file}: tabela montada à mão (use o DenseTable)`);

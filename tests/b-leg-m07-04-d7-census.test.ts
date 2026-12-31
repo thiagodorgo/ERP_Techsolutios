@@ -94,7 +94,10 @@ test("T04C-15 C-1 — todo sítio que escreve process_charges está nos dois rep
   // estornada. A guarda D7 dele está no ato (charge.settlement-reversal.ts) e entra no ORDER do C-4.
   // 11º e 12º sítios de CH_PRISMA (B-DIARIA-SERVICO-DO-PERFIL N4): `accrueDailyChargesInTransaction` grava em lote, na
   // quitação, as diárias atrasadas e o ajuste mantido de cada dia. O lote de ajuste passa antes por `assertFiscalRitoInTx`.
-  assert.deepEqual(out, { [CH_PRISMA]: 12, [IMP_PRISMA]: 1 });
+  // 13º sítio de CH_PRISMA: o crédito da prestação de contas do leiloeiro em `settleProcess`. Não é estorno: soma só em
+  // `paid_amount` de cobrança em aberto, com o valor lido na condição; não cria linha nem muda o valor cobrado.
+  assert.deepEqual(out, { [CH_PRISMA]: 13, [IMP_PRISMA]: 1 });
+  assert.match(FILES.get(CH_PRISMA)!, /UPDATE process_charges SET paid_amount=\$\{update\.after\}::numeric, updated_at=clock_timestamp\(\), updated_by=\$\{input\.actorId \?\? null\}::uuid\s+WHERE tenant_id=[^;]*AND paid_amount=\$\{update\.before\}::numeric AND settled_at IS NULL RETURNING id`/);
 });
 
 // ------------------------------------------------------------------------------------------------- C-2
@@ -174,7 +177,10 @@ test("T04C-15 C-3 — forma de chamada fecha os três pontos (Emenda 4 V2)", () 
   assert.deepEqual(tallyOutside(/\.settleProcess\(/g, [CH_PRISMA, CH_MEMORY]), {
     [CH_SERVICE]: 1,
     "src/modules/charging/charge.settlement-core.ts": 1,
+    "src/modules/auction/auction-accounting.service.ts": 1,
   });
+  // A prestação do leiloeiro quita pelo mesmo ato, sem estornar diária: a lista de estornos nasce vazia.
+  assert.match(FILES.get("src/modules/auction/auction-accounting.service.ts")!, /\.settleProcess\(\{[^}]*origin: "auctioneer"[^}]*estornos: \[\]/);
   // .reverseDailyCharges( fora de charge*.repository.ts: o chamador reconcileDailyAccrual e, desde
   // B-LEG-M03-CONFERENCIA-PERIODO F2, a correção da conferência do sistema antigo. Ela não grava estorno próprio: passa pela
   // mesma função, que confere o rito fiscal (D7_ENTRY_CORRECTION) antes da 1ª escrita.
