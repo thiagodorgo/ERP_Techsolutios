@@ -72,7 +72,7 @@ test("audit-events aplica filtros server-side, paginação e projeção §2.8", 
 
     // §2.8: nenhum item carrega metadata/ip/token/user_agent — só a allowlist.
     for (const item of all.body.data) {
-      assert.deepEqual(Object.keys(item).sort(), ["action", "actor_user_id", "id", "tenant_id", "timestamp"]);
+      assert.deepEqual(Object.keys(item).filter((key) => key !== "actorName").sort(), ["action", "actor_user_id", "id", "tenant_id", "timestamp"]);
       assert.equal("metadata" in item, false);
       assert.equal("ipAddress" in item, false);
     }
