@@ -128,7 +128,10 @@ export function LiquidacaoPanel({
   // AUCTION_CLOSED sem liquidação distribuída → o formulário da cascata §6º.
   if (stage === "distribute" || !settlement) {
     if (!auctionLoaded) return <Card title="Liquidação"><Skeleton lines={4} /></Card>;
-    if (auctionError || !certame) return <Card title="Liquidação"><Alert tone="warning" title="Venda indisponível">Não foi possível identificar a venda vigente.</Alert></Card>;
+    if (!auctionRead || !certame) return <Card title="Liquidação"><Alert tone="warning" title="Venda indisponível">Não foi possível identificar a venda vigente.</Alert></Card>;
+    if (auction?.edicts.find((edict) => edict.roundNumber === certame.roundNumber)?.conduct === "AUCTIONEER") {
+      return <Card title="Liquidação"><p>A distribuição desta venda é feita pelo leiloeiro. Consulte a prestação de contas do leilão.</p></Card>;
+    }
     return (
       <Card title="Liquidação">
         <p className="ondas-liquidacaopanel-1" >
