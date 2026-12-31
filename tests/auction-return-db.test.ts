@@ -142,6 +142,57 @@ if (!connectionString) {
     assert.deepEqual(await state(ctx), pending);
   });
 
+  test("D8 DB HTTP: 409 na alteração e na conferência preserva o estado gravado", async () => {
+    const ctx = await seed();
+    const { createApp } = await import("../src/app.js");
+    const { PrismaCoreSaasService } = await import("../src/modules/core-saas/services/prisma-core-saas.service.js");
+    const { PrismaCoreSaasStore } = await import("../src/modules/core-saas/store/prisma-core-saas.store.js");
+    const { signAccessToken } = await import("../src/modules/auth/index.js");
+    await client.tenant.update({ where: { id: ctx.tenantId }, data: { modules: ["dashboard", "patios", "finance"] } });
+    const role = await client.role.create({ data: { tenant_id: ctx.tenantId, key: "manager", name: "Gestão sintética", scope: "tenant" } });
+    const server = createApp(new PrismaCoreSaasService(new PrismaCoreSaasStore(client), client)).listen(0, "127.0.0.1");
+    try {
+      for (const key of ["impound:read", "auction:manage", "impound:transition", "auction:record_return", "charging:read", "charging:settle"]) {
+        const permission = await client.permission.upsert({ where: { key }, update: {}, create: { key, description: "Permissão de teste" } });
+        await client.rolePermission.create({ data: { role_id: role.id, permission_id: permission.id } });
+      }
+      for (const userId of [ctx.ana, ctx.bia]) await client.userRoleAssignment.create({ data: { tenant_id: ctx.tenantId, user_id: userId, role_id: role.id } });
+      if (!server.listening) await new Promise<void>((resolve) => server.once("listening", resolve));
+      const port = (server.address() as { port: number }).port;
+      const tokens = new Map<string, string>();
+      for (const userId of [ctx.ana, ctx.bia]) {
+        const user = await client.user.findUniqueOrThrow({ where: { id: userId } });
+        tokens.set(userId, await signAccessToken({ user_id: userId, tenant_id: ctx.tenantId, email: user.email!, roles: ["manager"] }));
+      }
+      const call = async (userId: string, method: string, suffix: string, payload: unknown) => {
+        const response = await fetch(`http://127.0.0.1:${port}/api/v1/auction-events/${ctx.eventId}${suffix}`, { method, headers: { authorization: `Bearer ${tokens.get(userId)}`, "content-type": "application/json" }, body: JSON.stringify(payload) });
+        return { status: response.status, body: await response.json() as { error?: { reason?: string }; data?: { id?: string }; id?: string } };
+      };
+      const event = await withTenantRls(client, ctx.tenantId, (tx) => tx.auctionEvent.findUniqueOrThrow({ where: { id: ctx.eventId } }));
+      await withTenantRls(client, ctx.tenantId, (tx) => tx.impoundProcess.update({ where: { id: ctx.processId }, data: { regime_auction_eligible_day: 200 } }));
+      const changed = await call(ctx.ana, "PATCH", "", { expectedVersion: event.version, auction_on: new Date(Date.now() + DAY).toISOString().slice(0, 10), reason: "Correção sintética" });
+      assert.equal(changed.status, 409, JSON.stringify(changed.body));
+      assert.equal(changed.body.error?.reason, "auction_date_not_eligible");
+      assert.deepEqual(await withTenantRls(client, ctx.tenantId, (tx) => tx.auctionEvent.findUniqueOrThrow({ where: { id: ctx.eventId } })), event);
+      await withTenantRls(client, ctx.tenantId, (tx) => tx.impoundProcess.update({ where: { id: ctx.processId }, data: { regime_auction_eligible_day: 60 } }));
+      const launched = await call(ctx.ana, "POST", "/return/entries", body(ctx));
+      assert.equal(launched.status, 201, JSON.stringify(launched.body));
+      const entryId = launched.body.id ?? launched.body.data?.id;
+      assert.ok(entryId);
+      await withTenantRls(client, ctx.tenantId, (tx) => tx.impoundProcess.update({ where: { id: ctx.processId }, data: { regime_auction_eligible_day: 200 } }));
+      const pending = await state(ctx);
+      const confirmed = await call(ctx.bia, "POST", `/return/entries/${entryId}/confirm`, {});
+      assert.equal(confirmed.status, 409, JSON.stringify(confirmed.body));
+      assert.equal(confirmed.body.error?.reason, "auction_date_not_eligible");
+      assert.deepEqual(await state(ctx), pending);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+      await client.userRoleAssignment.deleteMany({ where: { role_id: role.id } });
+      await client.rolePermission.deleteMany({ where: { role_id: role.id } });
+      await client.role.delete({ where: { id: role.id } });
+    }
+  });
+
   test("retorno DB: só o lote com envio aceito aparece", async () => {
     const service = await createDefaultAuctionReturnService();
     const sent = await seed();

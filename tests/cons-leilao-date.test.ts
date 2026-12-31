@@ -26,6 +26,7 @@ test("D8: mudança inválida recusa 409, preserva data, versão, histórico e to
   const tenantId = randomUUID(), actorId = randomUUID();
   const processId = await seedEligibleProcess(tenantId);
   const process = (await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, processId))!;
+  getMemoryImpoundRepositoryForTests().seedProcessForTests({ ...process, vehicleUnidentified: false, vehiclePlate: "SYN1A11" });
   getMemoryAuctionRepositoryForTests().setAuctionProfileForTests(tenantId, process.profileId, {
     scope: "PUBLIC_AGREEMENT", ownerNotifDays: 10, noticeEdictDay: 30, auctionEligibleDay: 200,
   });
@@ -36,10 +37,12 @@ test("D8: mudança inválida recusa 409, preserva data, versão, histórico e to
   const before = structuredClone(await repo.listLots(tenantId, event.id, 0, 100));
   await assert.rejects(repo.update(tenantId, event.id, actorId, 1, { ...fields, auctionOn: new Date(Date.now() + 86400000) }, null),
     (error: unknown) => {
-      const refused = error as { statusCode: number; reason: string; items: { process_id: string }[] };
+      const refused = error as { statusCode: number; reason: string; message: string; items: { process_id: string; plate: string }[] };
       assert.equal(refused.statusCode, 409);
       assert.equal(refused.reason, "auction_date_not_eligible");
       assert.equal(refused.items[0]?.process_id, processId);
+      assert.equal(refused.items[0]?.plate, "SYN1A11");
+      assert.match(refused.message, /SYN1A11/);
       return true;
     });
   assert.equal((await repo.get(tenantId, event.id))?.version, 1);
