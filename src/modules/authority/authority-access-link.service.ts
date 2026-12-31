@@ -26,6 +26,7 @@ export class AuthorityAccessLinkService {
   async issueAndSend(credential: AuthorityCredential, createdBy: string): Promise<AccessLinkSendResult> {
     const { links, delivery, portalUrl } = this.deps;
     if (!delivery.isAvailable() || !portalUrl || !credential.agentEmail) return { delivery: "unavailable" };
+    if (!delivery.admit({ tenantId: credential.tenantId, credentialId: credential.id })) return { delivery: "failed" };
     const token = createOpaqueToken();
     const expiresAt = new Date((this.deps.now ?? Date.now)() + AUTHORITY_ACCESS_LINK_TTL_MS);
     const issued = await links.issue({

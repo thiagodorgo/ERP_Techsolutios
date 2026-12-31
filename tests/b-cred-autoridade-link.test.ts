@@ -43,6 +43,7 @@ function harness(options: Options = {}) {
       links: new InMemoryAuthorityAccessLinkRepository(repository),
       delivery: {
         isAvailable: () => mail !== "off",
+        admit: () => true,
         send: async (message) => {
           if (mail !== "off" && mail.fails) throw new Error(`falha do transporte: ${message.text}`);
           outbox.push(message);
