@@ -47,12 +47,6 @@
     "/relatorios/autoridade-mensal": [
       "estilo-local"
     ],
-    "/patios/patios/:yardId": [
-      "estado-antigo"
-    ],
-    "/patios/processos/:processId": [
-      "estado-antigo"
-    ],
     "/patios/leiloes": [
       "acoes-na-linha"
     ],
