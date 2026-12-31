@@ -1203,6 +1203,52 @@ export const YARD_AREAS: readonly YardArea[] = [
     "PATCH /auction-events/:eventId",
     "POST /auction-events/:eventId/cancel",
   ]),
+  // Rotas do pós-venda do leilão. O serviço já recorta pelo alcance, mas falta o teste com sessão restrita e recurso de
+  // outro pátio que a classe SEPARA exige; até lá, só a empresa inteira entra.
+  ...area({
+    area: "leilao-por-processo", class: "FECHADA", owner: "B-SEG-RECORTE-PATIO F04a",
+    reach: ["charging:read", "charging:settle", "impound:read"], evidence: null,
+  }, [
+    "GET /impound-processes/:processId/auction/accounting",
+  ]),
+  ...area({
+    area: "leilao-por-processo", class: "FECHADA", owner: "B-SEG-RECORTE-PATIO F04a",
+    reach: ["charging:read", "charging:settle", "impound:read", "impound:transition"], evidence: null,
+  }, [
+    "POST /impound-processes/:processId/auction/accounting",
+  ]),
+  ...area({
+    area: "leilao-por-processo", class: "FECHADA", owner: "B-SEG-RECORTE-PATIO F04a",
+    reach: ["auction:record_result", "impound:transition"], evidence: null,
+  }, [
+    "POST /impound-processes/:processId/auction/winner",
+  ]),
+  ...area({
+    area: "leilao-por-processo", class: "FECHADA", owner: "B-SEG-RECORTE-PATIO F04a",
+    reach: ["impound:notify", "impound:read"], evidence: null,
+  }, [
+    "POST /auction-receipt-imports",
+    "GET /auction-receipt-imports",
+    "GET /auction-receipt-imports/:importId",
+  ]),
+  ...area({
+    area: "evento-de-leilao", class: "FECHADA", owner: "B-SEG-RECORTE-PATIO F05",
+    reach: ["auction:record_result", "impound:read", "impound:transition"], evidence: null,
+  }, [
+    "POST /auction-events/:eventId/payments/confirm",
+  ]),
+  ...area({
+    area: "evento-de-leilao", class: "FECHADA", owner: "B-SEG-RECORTE-PATIO F05",
+    reach: ["impound:read"], evidence: null,
+  }, [
+    "GET /auction-events/:eventId/lot-notices",
+  ]),
+  ...area({
+    area: "evento-de-leilao", class: "FECHADA", owner: "B-SEG-RECORTE-PATIO F05",
+    reach: ["auction:send_lot", "impound:read"], evidence: null,
+  }, [
+    "POST /auction-events/:eventId/lot-notices/:noticeId/retry",
+  ]),
   ...area({
     area: "eventos-de-leilao-por-alcance", class: "SEPARA", owner: null,
     reach: ["auction:manage", "impound:read"],
@@ -1756,6 +1802,19 @@ export const YARD_AREAS: readonly YardArea[] = [
   ]),
   ...area({
     area: "cadastros-do-patio-da-organizacao", class: "DA_ORGANIZACAO", owner: null,
+    reach: ["authority_units:read", "screen:patios.authorityUnitYards", "screen:registry.authorityUnits"], evidence: null,
+  }, [
+    "GET /authority-units",
+    "GET /authority-units/:unitId",
+  ]),
+  ...area({
+    area: "cadastros-do-patio-da-organizacao", class: "DA_ORGANIZACAO", owner: null,
+    reach: ["authority_units:create", "screen:patios.authorityUnitYards", "screen:registry.authorityUnits"], evidence: null,
+  }, [
+    "POST /authority-units",
+  ]),
+  ...area({
+    area: "cadastros-do-patio-da-organizacao", class: "DA_ORGANIZACAO", owner: null,
     reach: [
       "authority_credentials:manage", "authority_units:create", "authority_units:read",
       "authority_units:update", "impound:read", "impound:update", "jurisdiction:create", "jurisdiction:read",
@@ -1768,9 +1827,6 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /jurisdiction-profiles",
     "GET /jurisdiction-profiles/:profileId",
     "PATCH /jurisdiction-profiles/:profileId",
-    "GET /authority-units",
-    "POST /authority-units",
-    "GET /authority-units/:unitId",
     "PATCH /authority-units/:unitId",
     "GET /external-consultation-credentials",
     "GET /letter-cadastros/auctioneers/:id/portal-access",
@@ -1800,13 +1856,13 @@ export const YARD_AREAS: readonly YardArea[] = [
   ]),
   ...area({
     area: "cadastros-do-patio-da-organizacao", class: "DA_ORGANIZACAO", owner: null,
-    reach: ["authority_units:read"], evidence: null,
+    reach: ["authority_units:read", "screen:patios.authorityUnitYards", "screen:registry.authorityUnits"], evidence: null,
   }, [
     "GET /authority-units/:unitId/yards",
   ]),
   ...area({
     area: "cadastros-do-patio-da-organizacao", class: "DA_ORGANIZACAO", owner: null,
-    reach: ["authority_units:update"], evidence: null,
+    reach: ["authority_units:update", "screen:patios.authorityUnitYards", "screen:registry.authorityUnits"], evidence: null,
   }, [
     "PUT /authority-units/:unitId/yards",
   ]),
