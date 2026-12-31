@@ -14,7 +14,7 @@ import {
 } from "../src/modules/financial-entries/financial-entry-prisma.repository.js";
 import { FinancialEntryService, reverseEntryInUnit } from "../src/modules/financial-entries/financial-entry.service.js";
 import { RlsPrismaFinancialSettlementRepository } from "../src/modules/financial-entries/financial-settlement-prisma.repository.js";
-import { toFinancialTitleListDto } from "../src/modules/financial-titles/financial-title.dto.js";
+import { toFinancialTitleDto, toFinancialTitleListDto } from "../src/modules/financial-titles/financial-title.dto.js";
 import { PrismaFinancialTitleLaunchRepository } from "../src/modules/financial-titles/financial-title-launch-prisma.repository.js";
 import {
   RlsPrismaFinancialPeriodCloseRepository, RlsPrismaFinancialTitleRepository,
@@ -1198,6 +1198,17 @@ test("D-DONO-3012: a quitada a menor entra quitada, o caixa recebe só o pago e 
       [0, false, false], [0, false, false], [2512, true, false], [2512, true, true],
     ]);
     const uow = new PrismaFinancialUnitOfWork(role.client);
+    // Repetir a situação devolve o título com a diferença separada, igual à consulta por id.
+    await admin.userAccessScope.create({ data: { ...where, user_id: operator.id, scope_type: "ORGANIZATION", created_by: operator.id, updated_by: operator.id } });
+    const accountReader = new RlsPrismaAccountReader(role.client);
+    const titleService = new FinancialTitleService(titlesRepository, new RlsPrismaFinancialPeriodCloseRepository(role.client),
+      async (orgId, accountId) => Boolean(await accountReader.findAccount(orgId, accountId)), async () => uow);
+    const titleActor = { tenantId, userId: operator.id, roles: ["finance"], permissions: ["financial_receivables:read", "financial_receivables:update", "financial_payables:read", "financial_payables:update"] };
+    for (const { title_id } of recorded) {
+      const answer = toFinancialTitleDto(await titleService.changeStatus(titleActor as never, title_id, { status: "paid" }));
+      const read = toFinancialTitleDto(await titleService.get(titleActor as never, title_id));
+      for (const title of [answer, read]) assert.deepEqual([title.abatementAmount, "legacyDifferenceAmount" in title && title.legacyDifferenceAmount], [0, 25.12]);
+    }
     for (const { settlement_entry_id } of recorded) {
       await assert.rejects(uow.run(tenantId, (ctx) => reverseEntryInUnit(ctx, {
         tenantId, userId: operator.id, entryId: settlement_entry_id, occurredAt: new Date("2026-12-30T12:00:00Z"), competencia: "2026-12",

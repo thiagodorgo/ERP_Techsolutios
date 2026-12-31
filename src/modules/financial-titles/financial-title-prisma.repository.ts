@@ -184,6 +184,11 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository,
   async findById(tenantId: string, financialTitleId: string): Promise<FinancialTitle | undefined> {
     // Retorna mesmo deletado (GET e o pré-check do chokepoint decidem 404 no serviço).
     const record = await this.client.financialTitle.findFirst({ where: { tenant_id: tenantId, id: financialTitleId } });
+    return this.one(tenantId, record);
+  }
+
+  /** Todo título devolvido sozinho passa por aqui: a diferença do sistema antigo sai separada em qualquer resposta. */
+  private async one(tenantId: string, record: TitleRecord | null | undefined): Promise<FinancialTitle | undefined> {
     return record ? (await this.markLegacyDifference(tenantId, [mapRecord(record)]))[0] : undefined;
   }
 
@@ -204,7 +209,7 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository,
       // financial_titles_wo_direction_original_active_key há no máximo UMA linha que satisfaz este WHERE.
       where: { tenant_id: tenantId, work_order_id: workOrderId, direction, deleted_at: null, parent_title_id: null },
     });
-    return record ? mapRecord(record) : undefined;
+    return this.one(tenantId, record);
   }
 
   async findActiveBySource(
@@ -216,7 +221,7 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository,
     const record = await this.client.financialTitle.findFirst({
       where: { tenant_id: tenantId, source_type: sourceType, source_id: sourceId, direction, deleted_at: null },
     });
-    return record ? mapRecord(record) : undefined;
+    return this.one(tenantId, record);
   }
 
   // B-LEG-M04-02b (§3.4) — os títulos do lançamento em ordem de parcela, INCLUSIVE os excluídos
@@ -226,7 +231,7 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository,
       where: { tenant_id: tenantId, launch_id: launchId },
       orderBy: [{ installment_number: "asc" }, { id: "asc" }],
     });
-    return records.map(mapRecord);
+    return this.markLegacyDifference(tenantId, records.map(mapRecord));
   }
 
   // E1-3 — janela da chave legada: o título MAIS ANTIGO DAQUELE ator com a mesma client_action_id
@@ -236,7 +241,7 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository,
       where: { tenant_id: tenantId, created_by: actorUserId, client_action_id: clientActionId },
       orderBy: [{ created_at: "asc" }, { id: "asc" }],
     });
-    return record ? mapRecord(record) : undefined;
+    return this.one(tenantId, record);
   }
 
   // §3.4 — next-document: o maior `document` PURAMENTE NUMÉRICO (^[0-9]{1,9}$) entre os títulos NÃO
@@ -310,7 +315,7 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository,
       where: { tenant_id: input.tenantId, id: input.financialTitleId, status: input.fromStatus, deleted_at: null },
       data: compactRecord({ status: input.status, updated_by: input.updatedBy }),
     });
-    return updated[0] ? mapRecord(updated[0]) : undefined;
+    return this.one(input.tenantId, updated[0]);
   }
 
   async softDelete(tenantId: string, financialTitleId: string, deletedBy?: string): Promise<DeleteFinancialTitleResult> {

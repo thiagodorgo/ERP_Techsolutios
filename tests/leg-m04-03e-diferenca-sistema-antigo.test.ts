@@ -10,6 +10,8 @@ import test from "node:test";
 import { resetFinancialAccountRuntimeForTests } from "../src/modules/financial-accounts/financial-account.service.js";
 import { getMemoryFinancialAbatementRepositoryForTests, resetFinancialEntryRuntimeForTests } from "../src/modules/financial-entries/index.js";
 import { InMemoryFinancialAbatementRepository } from "../src/modules/financial-entries/financial-abatement.repository.js";
+import { toFinancialTitleDto } from "../src/modules/financial-titles/financial-title.dto.js";
+import { PrismaFinancialTitleRepository } from "../src/modules/financial-titles/financial-title-prisma.repository.js";
 import { resetFinancialTitleRuntimeForTests } from "../src/modules/financial-titles/index.js";
 import { createDefaultFinancialUnitOfWork } from "../src/modules/financial-uow/financial-uow.js";
 import { applyLegacyM04Finance, type M04ResolvedMoney } from "../src/modules/legacy-import/importers/m04.import.js";
@@ -84,6 +86,11 @@ test("a quitada a menor: saldo zero, caixa igual ao pago, diferença à parte, s
     assert.deepEqual([line.amountCents, line.legacyDifferenceCents, "abatementCents" in line, line.authorMissing, settlements.aggregate.amountCents], [6000, 4000, false, true, 6000]);
     assert.equal((await call("GET", `/financial-accounts/${account.id}/balance`)).body.data.in, 60);
 
+    // Repetir a situação é aceito e devolve o título: a resposta separa a diferença igual à consulta.
+    const repeated = await call("PATCH", `/financial-titles/${titleId}/status`, { status: "paid" });
+    assert.equal(repeated.status, 200);
+    assert.deepEqual([repeated.body.data.abatementAmount, repeated.body.data.legacyDifferenceAmount], [0, 40]);
+
     const reversed = await call("POST", `/financial-entries/${entryId}/reverse`, { reason: "Tentativa sintética" });
     assert.deepEqual([reversed.status, reversed.body.reason ?? reversed.body.error?.reason], [422, "legacy_difference_immutable"]);
     for (const [method, path, body] of [
@@ -92,6 +99,37 @@ test("a quitada a menor: saldo zero, caixa igual ao pago, diferença à parte, s
     ] as const) assert.equal((await call(method, path, body)).status, 422, `${method} ${path}`);
     assert.deepEqual(await state(), ["paid", 100, 60, 0, 40, 0], "nada reabriu a diferença");
   } finally { await close(); }
+});
+
+test("no banco, toda leitura ou mudança que devolve o título separa a diferença igual à consulta por id", async () => {
+  const day = new Date("2026-12-20T00:00:00Z");
+  for (const [origin, expected] of [["legacy", [0, 40]], ["standard", [40, undefined]]] as const) {
+    const record = {
+      id: "titulo", tenant_id: "org", direction: "receivable", party_type: "customer", party_name: "Contraparte sintética", amount: 100, currency: "BRL",
+      issue_date: day, due_date: day, competencia: "2026-12", status: "paid", paid_amount: 60, abatement_amount: 40, created_at: day, updated_at: day,
+    };
+    const asked: unknown[] = [];
+    const repository = new PrismaFinancialTitleRepository({
+      financialTitle: { findFirst: async () => record, findMany: async () => [record], updateManyAndReturn: async () => [record] },
+      financialTitleAbatement: { findMany: async ({ where }: { where: { tenant_id: string; title_id: { in: string[] }; origin: string } }) => {
+        asked.push(where.tenant_id);
+        return where.origin === origin ? where.title_id.in.map((title_id) => ({ title_id })) : [];
+      } },
+    } as never);
+    const outputs = {
+      consulta: await repository.findById("org", "titulo"),
+      situacao: await repository.changeStatus({ tenantId: "org", financialTitleId: "titulo", fromStatus: "paid", status: "paid" }),
+      ordem: await repository.findActiveByWorkOrder("org", "os", "receivable"),
+      origem: await repository.findActiveBySource("org", "fonte", "f", "receivable"),
+      lancamento: (await repository.listByLaunch("org", "l"))[0],
+      repeticao: await repository.findFirstByClientActionId("org", "u", "a"),
+    };
+    for (const [name, title] of Object.entries(outputs)) {
+      const dto = toFinancialTitleDto(title!) as { abatementAmount: number; legacyDifferenceAmount?: number };
+      assert.deepEqual([name, dto.abatementAmount, dto.legacyDifferenceAmount], [name, ...expected]);
+    }
+    assert.deepEqual(asked, Object.keys(outputs).map(() => "org"));
+  }
 });
 
 test("o abatimento comum não muda: nenhuma rota grava a origem do sistema antigo, e o estorno continua devolvendo o saldo", async () => {
