@@ -7,7 +7,7 @@ import test from "node:test";
 import type { PrismaClient } from "@prisma/client";
 import { loadLegacyFinance } from "../scripts/legacy-import/load.mjs";
 import { createLegacyM04SourceProver } from "../src/modules/legacy-import/importers/m04-source-proof.js";
-import { prepareM04Money, type M04SourceProof } from "../src/modules/legacy-import/importers/m04.import.js";
+import { m04MoneyStatus, prepareM04Money, type M04SourceProof } from "../src/modules/legacy-import/importers/m04.import.js";
 import { compileLegacyM04ColumnPlan } from "../src/modules/legacy-import/importers/m04.js";
 
 const inventory = readFileSync(new URL("../docs/migracao-legado/inventario-esquema-m04.csv", import.meta.url), "utf8")
@@ -67,11 +67,16 @@ test("D-DONO-3012: Débito em Conta entra como transferência pelo nome do cadas
   for (const nome of ["Débito", "Débito Automático", "Débito em Conta Garantida"]) assert.equal(formaDe(nome), null, nome);
 });
 
-test("quitada com valor pago menor espera com motivo próprio; a aberta paga em parte não muda", () => {
-  assert.equal(destino({ ...PAGA, ct_valorpago: "99.99" }), "quitada_a_menor");
-  assert.equal(destino({ ...PAGA, ct_quitado: " s ", ct_valorpago: "40.00" }), "quitada_a_menor");
-  assert.equal(destino(PAGA), "ready");
-  assert.equal(destino({ ...PAGA, ct_quitado: "N", ct_valorpago: "40.00" }), "ready", "aberta com pagamento parcial");
+test("D-DONO-3012: quitada com valor pago menor entra quitada com a diferença; a aberta paga em parte não muda", () => {
+  const situacao = (change: Row) => {
+    const row = conta({ ...PAGA, ...change });
+    const money = prepareM04Money(plan, { table: "contas", sourceKey: "1" }, row, provaDe({ ...PAGA, ...change }) ?? {});
+    return money.kind === "ready" ? [m04MoneyStatus(money), money.settlement?.cents, money.settlement?.differenceCents] : [money.kind];
+  };
+  assert.deepEqual(situacao({ ct_valorpago: "99.99" }), ["paid", 9999n, 1n]);
+  assert.deepEqual(situacao({ ct_quitado: " s ", ct_valorpago: "40.00" }), ["paid", 4000n, 6000n]);
+  assert.deepEqual(situacao({}), ["paid", 10000n, undefined]);
+  assert.deepEqual(situacao({ ct_quitado: "N", ct_valorpago: "40.00" }), ["partially_paid", 4000n, undefined], "aberta com pagamento parcial");
   assert.equal(destino({ ...PAGA, ct_valorpago: "40.00", ct_tipdoc: "58" }), "forma_pagamento_a_confirmar", "a forma pendente vem antes");
   assert.equal(destino({ ...PAGA, ct_valorpago: "40.00", ct_banco: "9" }), "conta_bancaria_a_confirmar", "o banco pendente também");
   assert.equal(destino({ ...PAGA, ct_valorpago: "100.01" }), "sobrepagamento");

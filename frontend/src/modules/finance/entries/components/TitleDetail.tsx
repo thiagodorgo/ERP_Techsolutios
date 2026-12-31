@@ -62,6 +62,7 @@ export function TitleDetail({
           <Field label="Valor">{formatBRL(title.amount)}</Field>
           <Field label={receivable ? "Já recebido" : "Já pago"}>{formatBRL(title.paidAmount)}</Field>
           {(title.abatementAmount ?? 0) > 0 ? <Field label="Abatimento">{formatBRL(title.abatementAmount ?? 0)}</Field> : null}
+          {(title.legacyDifferenceAmount ?? 0) > 0 ? <Field label="Diferença do sistema antigo">{formatBRL(title.legacyDifferenceAmount ?? 0)}</Field> : null}
           <Field label="Saldo em aberto">
             <b style={{ color: open === 0 ? "var(--tela-ok-marca)" : "var(--text-strong)" }}>{open === null ? "Indisponível" : formatBRL(open)}</b>
           </Field>

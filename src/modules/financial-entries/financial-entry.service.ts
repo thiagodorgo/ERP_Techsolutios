@@ -218,6 +218,12 @@ function abatementClientActionRequiredError(): FinancialEntryError {
   return new FinancialEntryError(400, "FINANCIAL_ENTRY_INVALID", "client_action_id_required", "clientActionId is required with an abatement.");
 }
 
+/** D-DONO-3012: a conta foi quitada no sistema antigo. Desfazer a baixa reabriria a diferença como cobrança. */
+function legacyDifferenceImmutableError(): FinancialEntryError {
+  return new FinancialEntryError(422, "FINANCIAL_ENTRY_UNPROCESSABLE", "legacy_difference_immutable",
+    "This settlement was closed in the previous system with a registered difference and cannot be reversed.");
+}
+
 function titleHasActiveAbatementError(): FinancialEntryError {
   return new FinancialEntryError(422, "FINANCIAL_ENTRY_UNPROCESSABLE", "title_has_active_abatement", "Reverse the settlement that owns the active abatement first.");
 }
@@ -1478,6 +1484,7 @@ export async function reverseEntryInUnit(
     const titleAbatement = lockedTitle?.abatementAmount
       ? await ctx.abatements.findActiveByTitle(input.tenantId, locked.titleId)
       : undefined;
+    if (titleAbatement?.origin === "legacy") throw legacyDifferenceImmutableError();
     if (titleAbatement !== undefined && settlementAbatement === undefined) {
       throw titleHasActiveAbatementError();
     }

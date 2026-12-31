@@ -350,6 +350,8 @@ function SettlementDetail({
         <div className="pat-ab-detail-col">
           <DetailProp label="Valor">{formatBRL(settlement.amount)}</DetailProp>
           {settlement.abatement > 0 ? <DetailProp label="Abatimento">{formatBRL(settlement.abatement)}</DetailProp> : null}
+          {settlement.legacyDifference > 0 ? <DetailProp label="Diferença do sistema antigo">{formatBRL(settlement.legacyDifference)}</DetailProp> : null}
+          {settlement.authorMissing ? <DetailProp label="Autor da baixa">não registrado</DetailProp> : null}
           <DetailProp label="Meio">{paymentMethodLabel(settlement.paymentMethod)}</DetailProp>
           {accountName ? <DetailProp label="Conta">{accountName}</DetailProp> : null}
         </div>
@@ -376,7 +378,8 @@ function SettlementDetail({
             Ver no extrato
           </Link>
         ) : null}
-        {canReverse && step === "idle" ? (
+        {settlement.legacyDifference > 0 ? <span>Conta quitada no sistema antigo: esta baixa não pode ser estornada.</span> : null}
+        {canReverse && settlement.legacyDifference === 0 && step === "idle" ? (
           <button type="button" className="pat-btn" onClick={() => setStep("confirm")}>
             <Undo2 size={14} aria-hidden="true" />
             Estornar
@@ -403,6 +406,7 @@ function settlementErrorMessage(error: unknown): string {
   const reason = (error as { reason?: unknown } | null)?.reason;
   if (reason === "entry_reconciled") return "Este lançamento está conciliado. Desfaça a conciliação no extrato antes de estornar.";
   if (reason === "already_reversed") return "Este lançamento já foi estornado. Atualize a lista.";
+  if (reason === "legacy_difference_immutable") return "Esta conta foi quitada no sistema antigo. A baixa não pode ser estornada.";
   if (reason === "cheque_entry_immutable") return "Esta baixa veio de um cheque. O desfazer é feito em Cheques.";
   return financeErrorMessage(error);
 }

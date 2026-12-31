@@ -1521,12 +1521,16 @@ export type M04ResolvedMoney = {
   readonly correction?: { readonly previousCents: bigint; readonly predecessorChangeId?: string; readonly confirmedChangeId?: string };
   readonly settlement?: {
     readonly cents: bigint;
+    /** D-DONO-3012: quanto faltou na conta que o sistema antigo quitou por valor menor. Registra-se; não se cobra nem entra no caixa. */
+    readonly differenceCents?: bigint;
     readonly paidOn: string;
     /** Ausente quando o sistema antigo não registrou quem baixou: o pagamento fica sem autor. */
     readonly historicalAuthorId?: string;
     readonly paymentMethod: "cash" | "pix" | "boleto" | "card" | "transfer";
   };
 };
+
+const LEGACY_DIFFERENCE_REASON = "Diferença do sistema antigo";
 
 /** Chamada apenas numa unidade já aberta. Um destino anterior só é reutilizado após conferir o claim. */
 export async function applyLegacyM04Finance(
@@ -1544,6 +1548,11 @@ export async function applyLegacyM04Finance(
       || !["cash", "pix", "boleto", "card", "transfer"].includes(settlement.paymentMethod)))) {
     return { kind: "hold", motive: "valor_invalido" } as const;
   }
+  const difference = settlement?.differenceCents ?? 0n;
+  if (difference !== 0n && (difference < 0n || settlement!.cents + difference !== cents)) return { kind: "hold", motive: "valor_invalido" } as const;
+  const legacyDifference = difference === 0n ? {} : {
+    abatementAmount: Number(difference) / 100, abatementReason: LEGACY_DIFFERENCE_REASON, abatementOrigin: "legacy" as const,
+  };
   const { actionId, claimActorId } = buildM04ClaimInput({ ...input, effect: "obligation" });
   const fingerprint = (amount: bigint) => digestM04([direction, amount.toString(), account.id, account.currency, party.id,
     issueDate, dueDate, document ?? null, ...(input.yardId ? [input.yardId] : [])]);
@@ -1579,6 +1588,10 @@ export async function applyLegacyM04Finance(
       if (!settlement || current !== cents || paid < settlement.cents || Math.round(entry.amount * 100) !== Number(settlement.cents)
         || entry.accountId !== account.id || (entry.createdBy ?? undefined) !== settlement.historicalAuthorId
         || entry.paymentMethod !== settlement.paymentMethod || entry.occurredAt.toISOString().slice(0, 10) !== settlement.paidOn) {
+        return { kind: "hold", motive: "caixa_ja_efetivado" } as const;
+      }
+      const recorded = await ctx.abatements.findActiveBySettlementEntry(tenantId, entry.id);
+      if (BigInt(Math.round((recorded?.amount ?? 0) * 100)) !== difference || (recorded && recorded.origin !== "legacy")) {
         return { kind: "hold", motive: "caixa_ja_efetivado" } as const;
       }
       return { kind: "replayed", titleId: title.id, entryId: entry.id } as const;
@@ -1624,7 +1637,7 @@ export async function applyLegacyM04Finance(
         return { kind: "hold", motive: "caixa_ja_efetivado" } as const;
       }
       const newEntry = await applyTitlePaymentInUnit(ctx, {
-        tenantId, userId: settlement.historicalAuthorId, title: locked, account, amount: Number(settlement.cents) / 100,
+        tenantId, userId: settlement.historicalAuthorId, title: locked, account, amount: Number(settlement.cents) / 100, ...legacyDifference,
         direction: direction === "receivable" ? "in" : "out", paymentMethod: settlement.paymentMethod,
         occurredAt: new Date(settlement.paidOn + "T00:00:00.000Z"), competencia: settlementPeriod,
         clientActionId: settlementActionId,
@@ -1668,7 +1681,7 @@ export async function applyLegacyM04Finance(
   });
   if (!settlement || !settlementPeriod) return { kind: "applied", titleId: title.id } as const;
   const entry = await applyTitlePaymentInUnit(ctx, {
-    tenantId, userId: settlement.historicalAuthorId, title, account, amount: Number(settlement.cents) / 100,
+    tenantId, userId: settlement.historicalAuthorId, title, account, amount: Number(settlement.cents) / 100, ...legacyDifference,
     direction: direction === "receivable" ? "in" : "out", paymentMethod: settlement.paymentMethod,
     occurredAt: new Date(settlement.paidOn + "T00:00:00.000Z"), competencia: settlementPeriod,
     clientActionId: settlementActionId,
@@ -1735,7 +1748,7 @@ function prepareM04PairMoney(
 /** Situação que a conta tem no ERP depois da carga. */
 export function m04MoneyStatus({ projection, settlement }: Extract<M04PreparedMoney, { kind: "ready" }>): "open" | "paid" | "partially_paid" {
   if (!settlement) return "open";
-  return settlement.cents === projection.cents ? "paid" : "partially_paid";
+  return settlement.cents + (settlement.differenceCents ?? 0n) === projection.cents ? "paid" : "partially_paid";
 }
 
 /** Régua única de `contas`: a carga e o retrato da conferência decidem aqui o que está aberto, pago ou em espera. */
@@ -1769,8 +1782,9 @@ export function prepareM04Money(
   if (!proofOfPayment || proofOfPayment.author?.sourceKey !== author) return { kind: "hold", motive: "autor_baixa_ausente" };
   const { paymentMethod } = proofOfPayment;
   if (!paymentMethod) return { kind: "hold", motive: "forma_pagamento_a_confirmar" };
-  // D-DONO-3012: a quitada paga a menor entra quitada, com a diferença registrada. Enquanto não há onde registrá-la, ela espera:
-  // entrar "em parte" abriria uma cobrança que o dono mandou não abrir.
-  if (values.ct_quitado?.trim().toUpperCase() === "S" && paid < projection.cents) return { kind: "hold", motive: "quitada_a_menor" };
-  return { kind: "ready", projection, settlement: { paidOn, cents: paid, ...proofOfPayment, paymentMethod } };
+  // D-DONO-3012: a quitada paga a menor entra quitada, com a diferença registrada. A aberta paga em parte não muda.
+  const differenceCents = values.ct_quitado?.trim().toUpperCase() === "S" ? projection.cents - paid : 0n;
+  return { kind: "ready", projection, settlement: {
+    paidOn, cents: paid, ...(differenceCents > 0n && { differenceCents }), ...proofOfPayment, paymentMethod,
+  } };
 }

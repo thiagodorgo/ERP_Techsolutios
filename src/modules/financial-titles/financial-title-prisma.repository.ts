@@ -122,7 +122,7 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository,
       this.client.financialTitle.findMany({ where, orderBy: [{ created_at: "desc" }, { id: "desc" }], take: input.limit, skip: input.offset }),
       this.client.financialTitle.count({ where }),
     ]);
-    return { items: items.map(mapRecord), total, limit: input.limit, offset: input.offset };
+    return { items: await this.markLegacyDifference(input.tenantId, items.map(mapRecord)), total, limit: input.limit, offset: input.offset };
   }
 
   // B-LEG-M04-03a (§5.1, R8, R9) — a página da vista e o total do recorte, numa consulta só
@@ -143,7 +143,7 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository,
         `)[0]?.total ?? 0
       : 0);
     return {
-      items: rows.map((row) => mapRecord(row)),
+      items: await this.markLegacyDifference(input.tenantId, rows.map((row) => mapRecord(row))),
       total,
       limit: input.limit,
       offset: input.offset,
@@ -184,7 +184,18 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository,
   async findById(tenantId: string, financialTitleId: string): Promise<FinancialTitle | undefined> {
     // Retorna mesmo deletado (GET e o pré-check do chokepoint decidem 404 no serviço).
     const record = await this.client.financialTitle.findFirst({ where: { tenant_id: tenantId, id: financialTitleId } });
-    return record ? mapRecord(record) : undefined;
+    return record ? (await this.markLegacyDifference(tenantId, [mapRecord(record)]))[0] : undefined;
+  }
+
+  /** Marca o título cuja redução de saldo é a diferença do sistema antigo. Só consulta quando algum da página foi reduzido. */
+  private async markLegacyDifference(tenantId: string, titles: FinancialTitle[]): Promise<FinancialTitle[]> {
+    const reduced = titles.filter((title) => title.abatementAmount > 0).map((title) => title.id);
+    if (reduced.length === 0) return titles;
+    const rows = await this.client.financialTitleAbatement.findMany({
+      where: { tenant_id: tenantId, title_id: { in: reduced }, origin: "legacy" }, select: { title_id: true },
+    });
+    const marked = new Set(rows.map((row) => row.title_id));
+    return titles.map((title) => (marked.has(title.id) ? { ...title, legacyDifference: true } : title));
   }
 
   async findActiveByWorkOrder(tenantId: string, workOrderId: string, direction: string): Promise<FinancialTitle | undefined> {

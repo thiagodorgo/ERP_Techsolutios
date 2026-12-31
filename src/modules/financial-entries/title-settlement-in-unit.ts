@@ -39,6 +39,8 @@ export type TitlePaymentInUnitInput = {
   readonly amount: number;
   readonly abatementAmount?: number;
   readonly abatementReason?: string;
+  /** Só a carga do sistema antigo informa: a diferença da conta que lá foi quitada por valor menor. */
+  readonly abatementOrigin?: "legacy";
   readonly direction: string; // in|out (derivado da direção do título pelo chamador)
   readonly paymentMethod: string;
   readonly occurredAt: Date;
@@ -97,6 +99,7 @@ export async function applyTitlePaymentInUnit(ctx: FinancialUowContext, input: T
     financialTitleId: input.title.id,
     amount: input.amount,
     abatementAmount: input.abatementAmount,
+    abatementOrigin: input.abatementOrigin,
     updatedBy: input.userId,
   });
   if (paid) {
@@ -108,6 +111,7 @@ export async function applyTitlePaymentInUnit(ctx: FinancialUowContext, input: T
         amount: input.abatementAmount ?? 0,
         reason: input.abatementReason ?? "",
         createdBy: abatementAuthor(input),
+        origin: input.abatementOrigin,
       });
     }
     return entry;
@@ -134,6 +138,7 @@ export async function applyTitlePaymentInUnit(ctx: FinancialUowContext, input: T
     financialTitleId: input.title.id,
     amount: input.amount,
     abatementAmount: input.abatementAmount,
+    abatementOrigin: input.abatementOrigin,
     updatedBy: input.userId,
   });
   if (!retried) {
@@ -147,14 +152,15 @@ export async function applyTitlePaymentInUnit(ctx: FinancialUowContext, input: T
       amount: input.abatementAmount ?? 0,
       reason: input.abatementReason ?? "",
       createdBy: abatementAuthor(input),
+      origin: input.abatementOrigin,
     });
   }
   return entry;
 }
 
-/** Abatimento é decisão de alguém: só a baixa trazida do sistema antigo pode ficar sem autor, e ela não abate nada. */
-function abatementAuthor({ userId }: TitlePaymentInUnitInput): string {
-  if (!userId) throw new Error("financial_abatement_author_required");
+/** Abatimento é decisão de alguém: só a diferença trazida do sistema antigo pode ficar sem autor. */
+function abatementAuthor({ userId, abatementOrigin }: TitlePaymentInUnitInput): string | undefined {
+  if (!userId && abatementOrigin !== "legacy") throw new Error("financial_abatement_author_required");
   return userId;
 }
 

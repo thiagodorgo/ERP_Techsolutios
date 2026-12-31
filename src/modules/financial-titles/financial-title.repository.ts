@@ -560,6 +560,7 @@ export class InMemoryFinancialTitleRepository implements FinancialTitleRepositor
       ...current,
       paidAmount: newPaid,
       abatementAmount: newAbatement,
+      ...(input.abatementOrigin === "legacy" && newAbatement > 0 ? { legacyDifference: true as const } : {}),
       status: newPaid + newAbatement >= current.amount ? "paid" : "partially_paid",
       ...(input.updatedBy !== undefined ? { updatedBy: input.updatedBy } : {}),
       updatedAt: new Date(),

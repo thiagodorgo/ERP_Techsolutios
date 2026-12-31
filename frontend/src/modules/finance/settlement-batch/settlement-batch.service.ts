@@ -179,6 +179,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   settlement_batch_too_large: "São mais de 100 pagamentos de uma vez. Divida em baixas menores.",
   cash_drawer_insufficient: "O dinheiro em caixa não cobre este pagamento.",
   already_reversed: "Este lançamento já foi estornado.",
+  legacy_difference_immutable: "Esta conta foi quitada no sistema antigo. A baixa não pode ser estornada.",
 };
 
 export function batchErrorMessage(error: unknown): string {

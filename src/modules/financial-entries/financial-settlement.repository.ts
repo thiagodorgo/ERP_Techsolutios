@@ -73,12 +73,14 @@ export class InMemoryFinancialSettlementRepository implements FinancialSettlemen
       if (!matchesEntry(entry, input)) continue;
       // B-SEG-FINANCEIRO-PATIO (§4.4-1) — lançamento E título visíveis: o pátio de cada um precisa estar no alcance.
       if (!matchesYard(entry, title, input)) continue;
+      const abatement = await this.abatements.findActiveBySettlementEntry(input.tenantId, entry.id);
       rows.push({
         entryId: entry.id,
         titleId: entry.titleId,
         occurredAt: entry.occurredAt,
         amountCents: Math.round(entry.amount * 100),
-        abatementCents: Math.round(((await this.abatements.findActiveBySettlementEntry(input.tenantId, entry.id))?.amount ?? 0) * 100),
+        abatementCents: Math.round((abatement?.amount ?? 0) * 100),
+        ...(abatement?.origin === "legacy" ? { legacyDifference: true as const, ...(abatement.createdBy ? {} : { authorMissing: true as const }) } : {}),
         paymentMethod: entry.paymentMethod,
         accountId: entry.accountId,
         partyName: title.partyName,

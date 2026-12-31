@@ -12,7 +12,9 @@ import { LegacyImportBatchRunner, type RunLegacyImportInput } from "../src/modul
 import {
   RlsPrismaAccountReader, RlsPrismaFinancialEntryRepository, RlsPrismaFinancialYardAccess,
 } from "../src/modules/financial-entries/financial-entry-prisma.repository.js";
-import { FinancialEntryService } from "../src/modules/financial-entries/financial-entry.service.js";
+import { FinancialEntryService, reverseEntryInUnit } from "../src/modules/financial-entries/financial-entry.service.js";
+import { RlsPrismaFinancialSettlementRepository } from "../src/modules/financial-entries/financial-settlement-prisma.repository.js";
+import { toFinancialTitleListDto } from "../src/modules/financial-titles/financial-title.dto.js";
 import { PrismaFinancialTitleLaunchRepository } from "../src/modules/financial-titles/financial-title-launch-prisma.repository.js";
 import {
   RlsPrismaFinancialPeriodCloseRepository, RlsPrismaFinancialTitleRepository,
@@ -1139,6 +1141,78 @@ test("B-LEG-M04-08: com a prova do extrator a carga grava o que se comprova, e o
     await assert.rejects(load("prova-real-2", consertada), /legacy_import_blocking_issues_open/);
     assert.deepEqual(await accountsOf((await batchOf("prova-real-2")).id), { balanced: true, obrigacao: 4, lista: [lista[0], lista[2]] });
     assert.equal((await snapshot())[1].length, 4);
+  });
+});
+
+test("D-DONO-3012: a quitada a menor entra quitada, o caixa recebe só o pago e a diferença tem origem própria", async (t) => {
+  const { admin, role, tenantId, where, operator, historicalAuthor, input, rows, changeRow, actor, snapshot } = await createMoneyFixture(t);
+  const paga = { ct_canc: "N", ct_apagado: "N", ct_quitado: "S", ct_tipdoc: "55", ct_valorpago: "100,00" };
+  const contas = [
+    changeRow("a-menor", paga, true), changeRow("a-menor-sem-autor", { ...paga, ct_baixado_por: null }, true),
+    changeRow("inteira", { ...paga, ct_valorpago: "125,12" }, true), changeRow("aberta-em-parte", { ...paga, ct_quitado: "N" }, true),
+    changeRow("a-menor-sem-forma", { ...paga, ct_tipdoc: "58" }, true), changeRow("a-menor-sem-banco", { ...paga, ct_banco: "0" }, true),
+  ];
+  const bancos = [{ sourceKey: "001", row: { bc_id: "001", bc_apagado: "N" } }];
+  const prover = createLegacyM04SourceProver({ accounts: bancos.map(({ row }) => row), documentTypes: [["55", "PIX"], ["58", "Fatura"]]
+    .map(([dc_id, dc_descricao]) => ({ dc_id, dc_descricao, dc_apagado: "N" })) });
+  const service = new LegacyImportService(new LegacyImportBatchRunner(createPrismaLegacyImportRepositoryWithYards(role.client, undefined, undefined, prover)));
+  const load = (sourceSnapshot: string) => service.run(actor(operator.id), { ...input, sourceSnapshot, m04Projection: {
+    ...input.m04Projection, reconciliation: true, rows: { ...rows, bancos, contas, patio_split: [] },
+    manifest: { ...input.m04Projection.manifest, bancos: 1, contas: contas.length, patio_split: 0 },
+  } });
+  const differences = () => admin.financialTitleAbatement.findMany({ where, orderBy: { id: "asc" } });
+  await assert.rejects(load("a-menor-1"), /legacy_import_blocking_issues_open/);
+  const accounts = (await new PrismaLegacyReconciliationRepository(role.client).list(tenantId,
+    (await admin.legacyImportBatch.findFirstOrThrow({ where: { ...where, source_snapshot: "a-menor-1" } })).id))
+    .find(({ dimension }) => dimension === "money")?.result as { data: { accounts: { balanced: boolean; review: { sourceKey: string; motives: string[] }[] } } };
+  assert.deepEqual([accounts.data.accounts.balanced, accounts.data.accounts.review.map(({ sourceKey, motives }) => [sourceKey, ...motives])], [true, [
+    ["a-menor-sem-banco", "conta_bancaria_a_confirmar"], ["a-menor-sem-forma", "forma_pagamento_a_confirmar"],
+  ]]);
+  const [, titles, entries] = await snapshot();
+  assert.deepEqual(titles.map((title) => [title.status, title.paid_amount.toFixed(2), title.abatement_amount.toFixed(2)]).sort(), [
+    ["paid", "100.00", "25.12"], ["paid", "100.00", "25.12"], ["paid", "125.12", "0.00"], ["partially_paid", "100.00", "0.00"],
+  ]);
+  assert.equal(entries.reduce((sum, entry) => sum + Math.round(Number(entry.amount) * 100), 0), 42512, "caixa = pago");
+  const recorded = await differences();
+  assert.deepEqual(recorded.map((row) => [row.origin, row.amount.toFixed(2), row.reason, row.created_by]).sort(), [
+    ["legacy", "25.12", "Diferença do sistema antigo", historicalAuthor.id], ["legacy", "25.12", "Diferença do sistema antigo", null],
+  ].sort());
+
+  await t.test("a recarga não duplica título, caixa nem diferença", async () => {
+    const before = await snapshot();
+    await assert.rejects(load("a-menor-2"), /legacy_import_blocking_issues_open/);
+    assert.deepEqual([await snapshot(), await differences()], [before, recorded]);
+  });
+
+  await t.test("as leituras separam a diferença do abatimento, e o estorno não a reabre", async () => {
+    const titlesRepository = new RlsPrismaFinancialTitleRepository(role.client);
+    for (const search of [undefined, "Cliente"]) {
+      const page = await titlesRepository.list({ tenantId, includeDeleted: false, limit: 50, offset: 0, ...(search && { search }) });
+      assert.deepEqual(toFinancialTitleListDto(page).items.map((title) => [title.abatementAmount, title.legacyDifferenceAmount ?? 0, title.openBalanceCents]).sort(), [
+        [0, 0, 0], [0, 0, 2512], [0, 25.12, 0], [0, 25.12, 0],
+      ]);
+    }
+    const settlements = await new RlsPrismaFinancialSettlementRepository(role.client).list({ tenantId, view: "received", limit: 50, offset: 0 });
+    assert.deepEqual(settlements.items.map((item) => [item.abatementCents, item.legacyDifference ?? false, item.authorMissing ?? false]).sort(), [
+      [0, false, false], [0, false, false], [2512, true, false], [2512, true, true],
+    ]);
+    const uow = new PrismaFinancialUnitOfWork(role.client);
+    for (const { settlement_entry_id } of recorded) {
+      await assert.rejects(uow.run(tenantId, (ctx) => reverseEntryInUnit(ctx, {
+        tenantId, userId: operator.id, entryId: settlement_entry_id, occurredAt: new Date("2026-12-30T12:00:00Z"), competencia: "2026-12",
+      })), { reason: "legacy_difference_immutable" });
+    }
+    assert.equal((await admin.financialEntry.count({ where: { ...where, reversal_of: { not: null } } })), 0);
+  });
+
+  await t.test("o banco recusa autor vazio na origem normal, origem desconhecida e desfazer com a origem do sistema antigo", async () => {
+    const [row] = recorded;
+    const [free] = entries.filter(({ id }) => !recorded.some(({ settlement_entry_id }) => settlement_entry_id === id));
+    const data = { ...where, title_id: free!.title_id!, settlement_entry_id: free!.id, amount: 1, reason: "Teste sintético" };
+    await assert.rejects(admin.financialTitleAbatement.create({ data }), /financial_title_abatements_author_check/);
+    await assert.rejects(admin.financialTitleAbatement.create({ data: { ...data, origin: "outra", created_by: operator.id } }), /origin_check/);
+    await assert.rejects(admin.financialTitleAbatement.create({ data: { ...data, origin: "legacy", reverses_abatement_id: row!.id } }), /origin_check/);
+    assert.equal((await differences()).length, 2);
   });
 });
 

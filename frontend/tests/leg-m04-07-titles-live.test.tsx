@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router-dom";
 
 import { ACC_BANCO, button, calls, field, json, link, mount, plain, press, refreshAll, refuse, release, row, rows, submit, type, uuid, type Call } from "./helpers/finance-live";
 
 // B-LEG-M04-07 (07b) — Recebidos e Pagos (`/finance?aba=recebidos|pagos`) e o título igual nas três aparências.
 const { FinanceiroPage } = await import("../src/modules/finance/pages/FinanceiroPage");
+const { TitleDetail } = await import("../src/modules/finance/entries/components/TitleDetail");
+const { adaptFinancialTitleResponse } = await import("../src/modules/finance/titles/financial-titles.adapter");
 const { settlementPeriods } = await import("../src/modules/finance/settlements/settlement-periods");
 
 const E1 = uuid(11);
@@ -125,4 +130,34 @@ test("07b resposta atrasada do filtro anterior não substitui a nova", async () 
   assert.match(plain(container), /Só cartão/);
   assert.doesNotMatch(plain(container), /Atrasado/);
   await unmount();
+});
+
+test("D-DONO-3012: a diferença do sistema antigo aparece com nome próprio, sem autor e sem estorno; o abatimento comum não muda", async () => {
+  const respond = (call: Call) => (call.path === "/financial-settlements"
+    ? envelope([settlement({ legacyDifferenceCents: 1000, authorMissing: true }), settlement({ entryId: uuid(12), partyName: "Cliente Beta", abatementCents: 500 })], 2, 90000) : null);
+  const { container, unmount } = await mount(FinanceiroPage, { url: "/finance?aba=recebidos", respond });
+  await press(row(container, E1)!);
+  assert.match(plain(container), /Diferença do sistema antigoR\$ 10,00/);
+  assert.match(plain(container), /Autor da baixanão registrado/);
+  assert.match(plain(container), /esta baixa não pode ser estornada/);
+  assert.doesNotMatch(plain(container), /AbatimentoR\$/);
+  assert.equal(Boolean(button(container, "Estornar")), false);
+  await press(row(container, uuid(12))!);
+  assert.match(plain(container), /AbatimentoR\$ 5,00/);
+  assert.doesNotMatch(plain(container), /Diferença do sistema antigo|não registrado/);
+  assert.equal(Boolean(button(container, "Estornar")), true);
+  await unmount();
+});
+
+test("D-DONO-3012: o detalhe do título separa a diferença do abatimento", () => {
+  const show = (over: object) => renderToStaticMarkup(createElement(MemoryRouter, null, createElement(TitleDetail, {
+    title: { ...adaptFinancialTitleResponse({ data: { id: uuid(1), direction: "receivable", partyType: "customer", partyName: "Cliente", status: "paid", dueDate: "2026-12-20", amount: 100, paidAmount: 60, openBalanceCents: 0, ...over } })! },
+    canPay: true, onPay: () => undefined,
+  } as never)));
+  const legacy = show({ abatementAmount: 0, legacyDifferenceAmount: 40 });
+  assert.match(legacy, /Diferença do sistema antigo/);
+  assert.doesNotMatch(legacy, /Abatimento/);
+  const common = show({ abatementAmount: 40 });
+  assert.match(common, /Abatimento/);
+  assert.doesNotMatch(common, /Diferença do sistema antigo/);
 });

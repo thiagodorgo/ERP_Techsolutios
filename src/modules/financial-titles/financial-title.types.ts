@@ -79,6 +79,8 @@ export type FinancialTitle = {
   readonly dueDate: Date;
   readonly paidAmount: number;
   readonly abatementAmount: number;
+  /** O abatimento é a diferença trazida do sistema antigo (D-DONO-3012), não um desconto dado aqui. */
+  readonly legacyDifference?: true;
   readonly status: string;
   readonly competencia: string;
   readonly accountId?: string;
@@ -247,6 +249,7 @@ export type GuardedTitlePaymentInput = {
   readonly financialTitleId: string;
   readonly amount: number;
   readonly abatementAmount?: number;
+  readonly abatementOrigin?: "legacy";
   readonly updatedBy?: string;
 };
 

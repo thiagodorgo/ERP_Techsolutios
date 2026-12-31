@@ -30,6 +30,8 @@ type SettlementRow = {
   readonly occurred_at: Date;
   readonly amount_cents: string;
   readonly abatement_cents: string;
+  readonly abatement_origin: string | null;
+  readonly author_missing: boolean;
   readonly payment_method: string;
   readonly account_id: string;
   readonly party_name: string;
@@ -50,6 +52,8 @@ export class PrismaFinancialSettlementRepository implements FinancialSettlementR
              e.occurred_at,
              (e.amount * 100)::bigint::text AS amount_cents,
              COALESCE((a.amount * 100)::bigint, 0)::text AS abatement_cents,
+             a.origin AS abatement_origin,
+             a.created_by IS NULL AS author_missing,
              e.payment_method,
              e.account_id,
              t.party_name,
@@ -159,6 +163,7 @@ function mapSettlementRow(row: SettlementRow): FinancialSettlementItem {
     occurredAt: row.occurred_at,
     amountCents: Number(row.amount_cents),
     abatementCents: Number(row.abatement_cents),
+    ...(row.abatement_origin === "legacy" ? { legacyDifference: true as const, ...(row.author_missing ? { authorMissing: true as const } : {}) } : {}),
     paymentMethod: row.payment_method,
     accountId: row.account_id,
     partyName: row.party_name,
