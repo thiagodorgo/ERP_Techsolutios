@@ -32,7 +32,7 @@ type Props = {
 
 export function ReboqueFormModal({ reboque, context, onClose, onSaved }: Props) {
   const isEdit = Boolean(reboque);
-  const suppliers = useSuppliers(STABLE_SUPPLIER_FILTERS);
+  const suppliers = useSuppliers(STABLE_SUPPLIER_FILTERS, { allPages: true });
   const yards = useYards(STABLE_YARD_FILTERS);
 
   // A página resolve o DTO único antes de editar; por isso a vigência atual chega preenchida.
@@ -141,6 +141,9 @@ export function ReboqueFormModal({ reboque, context, onClose, onSaved }: Props) 
       <form onSubmit={submit} noValidate className="page-stack fleet-registration-form">
         {error ? (
           <StatePanel embedded tone="error" title="Não foi possível salvar" detail={error} />
+        ) : null}
+        {suppliers.error ? (
+          <StatePanel embedded tone="error" title="A lista de fornecedores não carregou" detail="Feche e abra de novo para tentar." />
         ) : null}
         {yards.error ? (
           <StatePanel embedded tone="error" title="A lista de pátios não carregou" detail="Feche e abra de novo para tentar." />

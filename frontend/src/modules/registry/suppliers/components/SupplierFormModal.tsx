@@ -122,7 +122,7 @@ export function SupplierFormModal({
 }) {
   const isEdit = Boolean(supplier);
   const yards = useYards(STABLE_YARD_FILTERS);
-  const branches = useBranches(STABLE_BRANCH_FILTERS);
+  const branches = useBranches(STABLE_BRANCH_FILTERS, { allPages: true });
 
   // O NOME é a chave natural do 409, mas o backend aceita renomear — na edição ele
   // permanece EDITÁVEL (diferente do `code` de Filiais, que é imutável).
@@ -271,7 +271,7 @@ export function SupplierFormModal({
                 <div>
                   <span className="pat-supplier-heading">Filiais</span>
                   <div className="pat-supplier-options" role="group" aria-label="Filiais">
-                    {branchOptions.length === 0 ? <span className="pat-supplier-hint">Nenhuma filial disponível.</span> : null}
+                    {branches.error ? <span className="form-error" role="alert">A lista de filiais não carregou. Feche e abra de novo para tentar.</span> : branchOptions.length === 0 ? <span className="pat-supplier-hint">Nenhuma filial disponível.</span> : null}
                     {branchOptions.map((option) => (
                       <Checkbox
                         key={option.id}

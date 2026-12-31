@@ -45,7 +45,7 @@ export function GuincheirosPage() {
   const { activeContext } = useTenantContext();
 
   const { items, pagination, loading, error, lastUpdatedAt, refresh } = useGuincheiros(STABLE_FILTERS);
-  const suppliers = useSuppliers(STABLE_SUPPLIER_FILTERS);
+  const suppliers = useSuppliers(STABLE_SUPPLIER_FILTERS, { allPages: true });
   const yards = useYards(STABLE_YARD_FILTERS);
 
   const [foundId, setFoundId] = useState<string | null>(null);
