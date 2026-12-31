@@ -91,7 +91,7 @@ export function NotificacoesPage() {
   }, [kind, plate, target]);
 
   const debouncedPlate = useDebouncedValue(plate, PLATE_SEARCH_DEBOUNCE_MS);
-  const { queue, trail, work, status, stale, lastUpdatedAt, refresh, context } = useNotificationQueues(target, debouncedPlate, page, pageSize, kind);
+  const { queue, trail, work, dataTarget, dueOutside, status, stale, lastUpdatedAt, refresh, context } = useNotificationQueues(target, debouncedPlate, page, pageSize, kind);
   useAutoRefresh(refresh, { enabled: Boolean(context.tenantId) });
 
   const write = (next: { bloco?: NotificationsTarget | null; placa?: string; tipo?: NotificationKind | null; pagina?: number }) => {
@@ -131,7 +131,7 @@ export function NotificacoesPage() {
 
   const exportList = () => {
     if (isWorkTarget(target)) {
-      downloadCsv("notificacoes-fila-de-trabalho.csv", [...WORK_CSV_HEADER], workRowsFor(target, queue.items, trail.items, work, new Date()).map((row) => workRowToCsv(row).map(neutralize)));
+      downloadCsv("notificacoes-fila-de-trabalho.csv", [...WORK_CSV_HEADER], workRowsFor(dataTarget === undefined ? target : dataTarget, queue.items, trail.items, work, new Date()).map((row) => workRowToCsv(row).map(neutralize)));
       return;
     }
     downloadCsv(
@@ -266,6 +266,8 @@ export function NotificacoesPage() {
     queue,
     trail,
     work,
+    dataTarget,
+    dueOutside,
     target,
     kind,
     plate,

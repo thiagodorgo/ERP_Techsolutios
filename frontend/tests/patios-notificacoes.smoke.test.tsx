@@ -410,3 +410,10 @@ test("T-F6 · diff da 05b não cria hex nem termo técnico visível", () => {
     }
   }
 });
+
+test("A4 · prazo que vence hoje já vencido fica em Notificar agora", () => {
+  const queue = adaptToNotifyResponse({ items: [{ processId: "p-0", plate: "TST0H00", processStatus: "ACTIVE_CUSTODY", kind: "OWNER_INITIAL", dueAt: "2026-12-11T13:00:00.000Z", overdue: true, daysToDue: 0 }], total: 1, counts: { overdue: 1, all: 1 } });
+  const body = render(model({ queue })).replace(/<!-- -->/g, "");
+  assert.match(body, /Notificar agora · prazo vencido/);
+  assert.doesNotMatch(body, /<\/i>Vencem em 7 dias/);
+});

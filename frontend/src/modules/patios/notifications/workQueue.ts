@@ -11,7 +11,13 @@ export type WorkRow =
   | { readonly source: "prazo"; readonly key: string; readonly group: WorkGroupKey; readonly item: ToNotifyItem }
   | { readonly source: "carta"; readonly key: string; readonly group: WorkGroupKey; readonly item: TrailItem };
 
-export type WorkTrail = { readonly awaiting: readonly TrailItem[]; readonly returned: readonly TrailItem[] };
+export type WorkTrail = {
+  readonly awaiting: readonly TrailItem[];
+  readonly returned: readonly TrailItem[];
+  /** Reapresentações após reparo ainda devidas (a fila de prazos do servidor não as traz). */
+  readonly repairs?: readonly TrailItem[];
+  readonly repairsTotal?: number;
+};
 
 /** Na ordem da tela: o que exige ação primeiro. */
 export const WORK_GROUPS: readonly { readonly key: WorkGroupKey; readonly label: string }[] = [
@@ -43,6 +49,7 @@ export function buildWorkRows(queue: readonly ToNotifyItem[], trail: WorkTrail, 
   const awaitingIds = new Set(trail.awaiting.map((item) => item.id));
   return [
     ...queue.map((item): WorkRow => ({ source: "prazo", key: queueRowKey(item), group: queueGroup(item), item })),
+    ...(trail.repairs ?? []).map((item): WorkRow => ({ source: "carta", key: item.id, group: "agora", item })),
     ...trail.awaiting.map((item): WorkRow => ({ source: "carta", key: item.id, group: awaitingGroup(item, now), item })),
     ...trail.returned.filter((item) => !awaitingIds.has(item.id)).map((item): WorkRow => ({ source: "carta", key: item.id, group: "devolvida", item })),
   ];
