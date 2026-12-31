@@ -444,9 +444,21 @@ export function roleKindFor(roles: readonly string[]): RoleKind {
   return "gestor";
 }
 
+const DISPATCHER_FAMILY_PROFILES: readonly (readonly [string, string])[] = [
+  ["field_dispatcher", "Operação de Campo"],
+  ["operator", "Operador Logístico"],
+  ["field_technician", "Técnico de Campo"],
+  ["technician", "Operador Logístico"],
+];
+
 /** O perfil escrito no menu. O auditor usa o menu do gestor, mas não é gestor. */
-export function roleSubtitleFor(roles: readonly string[]): string {
+export function roleSubtitleFor(roles: readonly string[], backendRoles: readonly string[] = []): string {
   const kind = roleKindFor(roles);
+  // O menu "dispatcher" junta três perfis diferentes; o texto mostrado é o do perfil verdadeiro da pessoa.
+  const profile = kind === "dispatcher"
+    ? DISPATCHER_FAMILY_PROFILES.find(([key]) => backendRoles.some((role) => role.trim().toLowerCase() === key))
+    : undefined;
+  if (profile) return profile[1];
   const onlyAuditor = kind === "gestor" && roles.includes("Auditor") && !roles.includes("Gestor Operacional");
   return onlyAuditor ? "Auditor" : ROLE_SUBTITLE[kind];
 }

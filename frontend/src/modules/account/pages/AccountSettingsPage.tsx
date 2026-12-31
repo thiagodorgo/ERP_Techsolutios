@@ -278,7 +278,7 @@ function AccountSettings({
                   account={account}
                   photoUrl={photoUrl}
                   context={context}
-                  roleLabel={scope === "platform" ? "Admin Plataforma" : roleSubtitleFor(session?.user?.roles ?? [])}
+                  roleLabel={scope === "platform" ? "Admin Plataforma" : roleSubtitleFor(session?.user?.roles ?? [], session?.user?.backendRoles)}
                   tenantScope={scope !== "platform"}
                   userId={userId}
                   nickname={nickname}
