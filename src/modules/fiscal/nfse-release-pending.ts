@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 
+import { INVOICE_BASIS_SELECT, invoiceBasisOf, toInvoiceBasisLine } from "../charging/charge.invoice-basis.js";
 import type { ChargeKind } from "../charging/charge.types.js";
 import { parseCanonicalAmountCents } from "./fiscal-document.repository.js";
 import { classifyNfseLine } from "./nfse-situation.js";
@@ -121,9 +122,13 @@ export async function readNfseReleasePending(
         select: { payload: true },
       },
       charges: {
-        where: { tenant_id: tenantId, fiscal_documents: { none: { tenant_id: tenantId } } },
+        // O livro inteiro: o acréscimo se lê pelo encargo que ele corrige, mesmo que esse encargo já tenha nota.
+        where: { tenant_id: tenantId },
         orderBy: { id: "asc" },
-        select: { id: true, kind: true, total_amount: true, settled_at: true },
+        select: {
+          ...INVOICE_BASIS_SELECT,
+          fiscal_documents: { where: { tenant_id: tenantId }, take: 1, select: { id: true } },
+        },
       },
     },
   });
@@ -136,17 +141,18 @@ export async function readNfseReleasePending(
     const payload = event?.payload;
     const releaseId = payload && typeof payload === "object" && !Array.isArray(payload)
       ? payload.releaseId : undefined;
+    const book = row.charges.map(toInvoiceBasisLine);
     return [{
       processId: row.id,
       yardId: row.yard_id,
       status: row.status,
       release: release ? { id: release.id, kind: release.kind, status: release.status, releasedAt: release.released_at } : null,
       releaseEvent: event ? { releaseId } : null,
-      charges: row.charges.map((charge) => ({
+      charges: row.charges.filter((charge) => charge.fiscal_documents.length === 0).map((charge) => ({
         id: charge.id,
         kind: charge.kind as ChargeKind,
         amountCents: parseCanonicalAmountCents(charge.total_amount.toFixed(2)),
-        settled: charge.settled_at !== null,
+        settled: invoiceBasisOf(toInvoiceBasisLine(charge), book).settledAt !== null,
       })),
     }];
   });

@@ -51,7 +51,8 @@ function classifyDocument(document: LineDocument | null, now: Date): IssuableSit
 }
 
 export function classifyNfseLine(input: NfseLineInput, now: Date): NfseSituation {
-  if (input.kind === "ADJUSTMENT") return { situation: "none", notEligibleReason: "adjustment" };
+  // Acréscimo pago gera nota como qualquer serviço; desconto e acréscimo sem valor recebido próprio, não.
+  if (input.kind === "ADJUSTMENT" && (input.amountCents <= 0n || !input.settled)) return { situation: "none", notEligibleReason: "adjustment" };
   if (input.amountCents <= 0n) return { situation: "none", notEligibleReason: "non_positive_amount" };
   if (input.isCte) return { situation: "none", notEligibleReason: "cte" };
   if (!input.settled) return { situation: "none", notEligibleReason: "not_settled" };

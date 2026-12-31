@@ -117,7 +117,7 @@ export async function resolveNfseReadContext(input: NfseReadInput, source: NfseR
     reason = classifications.find((classification, index) => {
       const charge = source.charges[index]!;
       return classification.reason && !classification.isCte && charge.settledAt
-        && charge.kind !== "ADJUSTMENT" && parseCanonicalAmountCents(charge.totalAmount) > 0n;
+        && parseCanonicalAmountCents(charge.totalAmount) > 0n;
     })?.reason ?? null;
     if (!reason) {
       try {

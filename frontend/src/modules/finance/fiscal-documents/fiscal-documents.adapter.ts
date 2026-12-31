@@ -240,7 +240,8 @@ export function adaptNfseProcessTotals(body: unknown): NfseProcessTotals {
   const releasePendingChargeIds = lines.filter((line) => line.releasePending === true)
     .map((line) => str(line.chargeId, "encargo a emitir"));
   return {
-    withNote: lines.filter((line) => line.situation !== "none").length,
+    // Contado no servidor, com a mesma regra do valor. Resposta sem o número: a tela não afirma nenhum.
+    withNote: typeof data.withNoteCount === "number" ? data.withNoteCount : 0,
     ...(suggestedRecipient ? { suggestedRecipient } : {}),
     ...(releasePendingChargeIds.length ? { releasePendingChargeIds } : {}),
     withNoteTotal: str(data.withNoteTotal, "total com nota"),
