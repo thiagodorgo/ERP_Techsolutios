@@ -14,6 +14,7 @@ import {
   type AttachmentDownload,
   type AttachmentUpload,
 } from "../attachments/attachment.storage.js";
+import type { EntryUnitReader } from "../authority/authority-unit.repository.js";
 import type { BranchRepository } from "../branches/branch.repository.js";
 import type { Branch } from "../branches/branch.types.js";
 import {
@@ -276,7 +277,10 @@ export type EntryBranchOption = { readonly id: string; readonly name: string; re
 export type EntryBranchOptions = {
   readonly yardId?: string;
   readonly sectors: readonly EntryBranchOption[];
-  readonly uops: readonly EntryBranchOption[];
+  // `uops`: unidades de Órgãos e unidades que valem para o pátio. `formerUops`: UOPs de filial, só para o filtro
+  // da lista achar os processos antigos; a abertura não as oferece.
+  readonly uops: readonly { readonly id: string; readonly name: string }[];
+  readonly formerUops: readonly EntryBranchOption[];
   readonly defaultBranchId?: string;
   readonly defaultUopId?: string;
 };
@@ -302,11 +306,16 @@ async function listAllEntryBranches(
   return rows;
 }
 
+function singleLinkedUnitId(units: readonly { readonly id: string; readonly linked: boolean }[]): string | undefined {
+  const linked = units.filter((unit) => unit.linked);
+  return linked.length === 1 ? linked[0].id : undefined;
+}
+
 function toEntryBranchOption(branch: Branch): EntryBranchOption {
   return { id: branch.id, name: branch.name, kind: branch.kind };
 }
 
-function byEntryBranchName(a: EntryBranchOption, b: EntryBranchOption): number {
+function byEntryBranchName(a: { readonly name: string }, b: { readonly name: string }): number {
   return a.name.localeCompare(b.name, "pt-BR");
 }
 
@@ -616,6 +625,8 @@ export class ImpoundService {
     private readonly samePersonNotice?: ExitSamePersonNotice,
     // B-LEG-M09-06 (G-CAMPOS) — DI opcional (testes); o padrão segue a persistência do processo.
     private readonly removalPartyReader: RemovalPartyReader = defaultRemovalPartyReader,
+    // Unidades de Órgãos e unidades (campo UOP) — DI opcional (testes); o padrão segue a persistência do processo.
+    private readonly entryUnits?: EntryUnitReader,
   ) {}
 
   // B-LEG-M09-06 (G-CAMPOS) — confere só o que MUDOU: um cadastro inativado depois não trava a correção de outro
@@ -952,7 +963,8 @@ export class ImpoundService {
       .filter((branch) => canReadBranchResource(readable, branch.id))
       .map(toEntryBranchOption)
       .sort(byEntryBranchName);
-    const uops = yardId
+    const units = yardId ? [...(await (await this.entryUnitReader()).listEntryUnits(actor.tenantId, yardId))].sort(byEntryBranchName) : [];
+    const formerUops = yardId
       ? (await listAllEntryBranches(reader, { tenantId: actor.tenantId, kind: "UOP", yardId, status: "active" }))
           .map(toEntryBranchOption)
           .sort(byEntryBranchName)
@@ -966,9 +978,10 @@ export class ImpoundService {
     return {
       yardId,
       sectors,
-      uops,
+      uops: units.map(({ id, name }) => ({ id, name })),
+      formerUops,
       defaultBranchId,
-      defaultUopId: uops.length === 1 ? uops[0].id : undefined,
+      defaultUopId: singleLinkedUnitId(units),
     };
   }
 
@@ -1121,7 +1134,7 @@ export class ImpoundService {
     const warnOpenProcess = readOptionalBoolean(body.warn_open_process ?? body.warnOpenProcess) ?? false;
     const confirmOpenProcess = readOptionalBoolean(body.confirm_open_process ?? body.confirmOpenProcess) ?? false;
     const branchId = await this.resolveEntryBranchId(actor.tenantId, body, scope, yardId);
-    const uopId = await this.resolveEntryUopId(actor.tenantId, body, yardId);
+    const uop = await this.resolveEntryUop(actor.tenantId, body, yardId);
 
     const vehicleBrand = optionalString(body.vehicle_brand ?? body.vehicleBrand, 80);
     const vehicleModel = optionalString(body.vehicle_model ?? body.vehicleModel, 80);
@@ -1193,7 +1206,7 @@ export class ImpoundService {
       yardId,
       profileId,
       branchId,
-      uopId,
+      ...uop,
       originAuthority: assertNonEmptyString(body.origin_authority ?? body.originAuthority, "originAuthority", 200),
       originAgentName: optionalString(body.origin_agent_name ?? body.originAgentName, 160),
       authorityCaseNumber: optionalString(body.authority_case_number ?? body.authorityCaseNumber, 80),
@@ -1633,7 +1646,9 @@ export class ImpoundService {
       if (process.branchId) ids.add(process.branchId);
       if (process.uopId) ids.add(process.uopId);
     }
-    if (ids.size === 0) return [...processes];
+    const unitIds = [...new Set(processes.flatMap((process) => process.authorityUnitId ?? []))];
+    if (ids.size === 0 && unitIds.length === 0) return [...processes];
+    const unitNames = unitIds.length === 0 ? new Map<string, string>() : await (await this.entryUnitReader()).unitNames(tenantId, unitIds);
     const reader = await this.entryBranchReader();
     const names = new Map<string, string>();
     for (const id of ids) {
@@ -1643,7 +1658,7 @@ export class ImpoundService {
     return processes.map((process) => ({
       ...process,
       branchName: process.branchId ? names.get(process.branchId) : undefined,
-      uopName: process.uopId ? names.get(process.uopId) : undefined,
+      uopName: process.authorityUnitId ? unitNames.get(process.authorityUnitId) : process.uopId ? names.get(process.uopId) : undefined,
     }));
   }
 
@@ -1762,6 +1777,12 @@ export class ImpoundService {
     return createPrismaBranchRepository();
   }
 
+  private async entryUnitReader(): Promise<EntryUnitReader> {
+    if (this.entryUnits) return this.entryUnits;
+    const { createPrismaAuthorityUnitRepository, getMemoryAuthorityUnitRepository } = await import("../authority/authority-unit.repository.js");
+    return env.CORE_SAAS_PERSISTENCE === "prisma" ? createPrismaAuthorityUnitRepository() : getMemoryAuthorityUnitRepository();
+  }
+
   // Pátio é obrigatório na entrada (RN-PP-016). Omitido, herda do recorte do usuário quando há UM pátio
   // concedido; sem herança possível, recusa com a mensagem do campo (nunca escolhe um pátio arbitrário).
   private resolveEntryYardId(body: RawRecord, scope: EffectiveUserAccessScope): string {
@@ -1806,20 +1827,38 @@ export class ImpoundService {
     return branch && (branch.kind === "FILIAL" || branch.kind === "SETOR") ? branch.id : undefined;
   }
 
-  // UOP da entrada: informada (validada por organização, tipo e pátio) ou herdada quando o pátio tem UMA
-  // UOP ativa. Vínculo aditivo: sem herança, o processo segue sem UOP.
-  private async resolveEntryUopId(tenantId: string, body: RawRecord, yardId: string): Promise<string | undefined> {
-    const reader = await this.entryBranchReader();
+  // UOP da entrada: a unidade de Órgãos e unidades informada (da organização, tipo UOP, ativa e do pátio) ou, sem
+  // informar, a ÚNICA ligada ao pátio. O id de uma UOP de filial (tela aberta antes da troca) ainda é aceito, com a
+  // regra antiga. Vínculo aditivo: sem herança, o processo segue sem UOP.
+  private async resolveEntryUop(
+    tenantId: string,
+    body: RawRecord,
+    yardId: string,
+  ): Promise<{ readonly uopId?: string; readonly authorityUnitId?: string }> {
+    const reader = await this.entryUnitReader();
     const explicit = parseOptionalUuid(body.uop_id ?? body.uopId, "uopId");
-    if (explicit) {
-      const uop = await this.requireEntryBranch(tenantId, explicit, "uopId", ["UOP"]);
-      if (uop.yardId && uop.yardId !== yardId) {
-        throw new ImpoundError(400, "IMPOUND_INVALID", "uop_yard_mismatch", "uopId must belong to the selected yard.");
-      }
-      return uop.id;
+    if (!explicit) {
+      const inherited = singleLinkedUnitId(await reader.listEntryUnits(tenantId, yardId));
+      return inherited ? { authorityUnitId: inherited } : {};
     }
-    const candidates = await reader.list({ tenantId, kind: "UOP", yardId, status: "active", limit: 2, offset: 0 });
-    return candidates.items.length === 1 ? candidates.items[0].id : undefined;
+    const unit = await reader.findById(tenantId, explicit);
+    if (unit) {
+      if (unit.kind !== "UOP") {
+        throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_unit_kind", "Escolha uma unidade do tipo Unidade operacional.", "uopId");
+      }
+      if (!unit.isActive) {
+        throw new ImpoundError(422, "IMPOUND_INVALID", "uop_inactive", "A UOP está inativa. Escolha uma UOP ativa.", "uopId");
+      }
+      if (!(await reader.listEntryUnits(tenantId, yardId)).some((option) => option.id === unit.id)) {
+        throw new ImpoundError(400, "IMPOUND_INVALID", "uop_yard_mismatch", "A UOP não atende o pátio escolhido.", "uopId");
+      }
+      return { authorityUnitId: unit.id };
+    }
+    const uop = await this.requireEntryBranch(tenantId, explicit, "uopId", ["UOP"]);
+    if (uop.yardId && uop.yardId !== yardId) {
+      throw new ImpoundError(400, "IMPOUND_INVALID", "uop_yard_mismatch", "A UOP não atende o pátio escolhido.", "uopId");
+    }
+    return { uopId: uop.id };
   }
 
   private async requireEntryBranch(

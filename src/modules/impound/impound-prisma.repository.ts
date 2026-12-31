@@ -309,6 +309,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
           profile_id: input.profileId,
           branch_id: input.branchId ?? null,
           uop_id: input.uopId ?? null,
+          authority_unit_id: input.authorityUnitId ?? null,
           supplier_id: input.supplierId ?? null,
           tow_driver_id: input.towDriverId ?? null,
           authority_credential_id: input.authorityCredentialId ?? null,
@@ -2679,7 +2680,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       vehicleBrand: origin.vehicleBrand, vehicleModel: origin.vehicleModel, vehicleColor: origin.vehicleColor,
       vehicleYear: origin.vehicleYear, vehicleCategory: origin.vehicleCategory, vehicleTypeId: origin.vehicleTypeId,
       vehicleUnidentified: origin.vehicleUnidentified, unidentifiedReason: origin.unidentifiedReason,
-      yardId: origin.yardId, profileId: origin.profileId, branchId: origin.branchId, uopId: origin.uopId,
+      yardId: origin.yardId, profileId: origin.profileId, branchId: origin.branchId, uopId: origin.uopId, authorityUnitId: origin.authorityUnitId,
       originAuthority: origin.originAuthority, identityId: origin.identityId, originProcessId: origin.id,
       declaredEnteredAt: input.entryOnArrival ? undefined : declaredEnteredAt,
       createdBy: input.actorId, updatedBy: input.actorId,
@@ -3955,7 +3956,7 @@ function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereI
         ...(input.unassignedYard ? { yard_id: null } : input.yardId !== undefined ? { yard_id: input.yardId } : {}),
         ...(input.profileId !== undefined ? { profile_id: input.profileId } : {}),
         ...(input.branchId !== undefined ? { branch_id: input.branchId } : {}),
-        ...(input.uopId !== undefined ? { uop_id: input.uopId } : {}),
+        ...(input.uopId !== undefined ? { OR: [{ authority_unit_id: input.uopId }, { uop_id: input.uopId }] } : {}),
         ...(input.supplierId !== undefined ? { supplier_id: input.supplierId } : {}),
         ...(input.towDriverId !== undefined ? { tow_driver_id: input.towDriverId } : {}),
         ...(input.vehicleTypeId !== undefined ? { vehicle_type_id: input.vehicleTypeId } : {}),
@@ -4082,6 +4083,7 @@ type ProcessRecord = {
   readonly profile_id: string;
   readonly branch_id?: string | null;
   readonly uop_id?: string | null;
+  readonly authority_unit_id?: string | null;
   readonly supplier_id?: string | null;
   readonly tow_driver_id?: string | null;
   readonly authority_credential_id?: string | null;
@@ -4225,6 +4227,7 @@ function mapProcess(record: ProcessRecord): ImpoundProcess {
     profileId: record.profile_id,
     branchId: record.branch_id ?? undefined,
     uopId: record.uop_id ?? undefined,
+    authorityUnitId: record.authority_unit_id ?? undefined,
     supplierId: record.supplier_id ?? undefined,
     towDriverId: record.tow_driver_id ?? undefined,
     authorityCredentialId: record.authority_credential_id ?? undefined,

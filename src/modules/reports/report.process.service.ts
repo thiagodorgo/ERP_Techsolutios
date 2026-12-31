@@ -34,7 +34,7 @@ export class ProcessReportService {
 
   async queryMovements(actor: ReportActor, filters: ProcessMovementFilters, pagination: Pagination): Promise<ProcessMovementDto> {
     const scope = await this.scope(actor);
-    const query = this.movementQuery(actor, filters, pagination, scope);
+    const query = await this.movementQuery(actor, filters, pagination, scope);
     const baseWhere = this.baseWhere(actor, filters, scope);
     const period = { from: filters.from, toExclusive: filters.toExclusive };
     const listTask = this.repository.listMovements(query);
@@ -81,7 +81,7 @@ export class ProcessReportService {
     if (isProcessSheet(filters, kind) && !actor.permissions.includes("impound:read")) throw forbidden("process_sheet_forbidden");
     const scope = await this.scope(actor);
     const count = kind === "process_movements"
-      ? (await this.repository.listMovements(this.movementQuery(actor, filters as ProcessMovementFilters, { limit: 1, offset: 0 }, scope))).total
+      ? (await this.repository.listMovements(await this.movementQuery(actor, filters as ProcessMovementFilters, { limit: 1, offset: 0 }, scope))).total
       : await this.repository.countRemovals(this.removalsQuery(actor, filters as RemovalsFilters, { limit: 1, offset: 0 }, scope));
     if (count <= SYNC_EXPORT_LIMIT) {
       const file = await this.generate(actor, filters, format, kind, count);
@@ -117,7 +117,7 @@ export class ProcessReportService {
     for (let offset = 0; offset < total; offset += EXPORT_PAGE_SIZE) {
       const limit = Math.min(EXPORT_PAGE_SIZE, total - offset);
       if (kind === "process_movements") {
-        const page = await this.repository.listMovements(this.movementQuery(actor, filters as ProcessMovementFilters, { limit, offset }, scope));
+        const page = await this.repository.listMovements(await this.movementQuery(actor, filters as ProcessMovementFilters, { limit, offset }, scope));
         (rows as ProcessMovementRow[]).push(...page.items);
         if (sheet) for (const [id, fact] of await this.repository.listProcessSheetFacts(actor.tenantId, page.items.map((row) => row.id))) facts.set(id, fact);
       } else {
@@ -205,8 +205,12 @@ export class ProcessReportService {
     return Math.round((quantity * 1000) / totalVehicles) / 10;
   }
 
-  private movementQuery(actor: ReportActor, filters: ProcessMovementFilters, pagination: Pagination, scope: Scope): ProcessMovementQuery {
-    this.assertFiltersInScope(filters, scope);
+  private async movementQuery(actor: ReportActor, filters: ProcessMovementFilters, pagination: Pagination, scope: Scope): Promise<ProcessMovementQuery> {
+    // A unidade de Órgãos e unidades não é filial e não se concede: ela só estreita as linhas que o alcance já libera.
+    // A UOP de filial continua exigindo a concessão dela.
+    const { uopId, ...rest } = filters;
+    const unit = uopId !== undefined && !scope.organizationWide && !scope.branchIds.has(uopId) && (await this.repository.isAuthorityUnit(actor.tenantId, uopId));
+    this.assertFiltersInScope(unit ? rest : filters, scope);
     return { tenantId: actor.tenantId, ...filters, ...pagination, ...this.scopeSuffix(scope) };
   }
 

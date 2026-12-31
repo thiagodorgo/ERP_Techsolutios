@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { getMemoryAuthorityUnitRepository } from "../authority/authority-unit.repository.js";
 import type { RemovalScopeOptions, ReportScopeOption } from "./report.types.js";
 import {
   EXIT_STATUSES,
@@ -66,6 +67,8 @@ export interface ProcessReportRepository {
   aggregateByType(input: Omit<ProcessMovementQuery, "limit" | "offset" | "sortBy" | "sortDir">): Promise<VehicleTypeAggregation[]>;
   listRemovals(input: RemovalsQuery): Promise<RemovalsRepositoryResult>;
   countRemovals(input: Omit<RemovalsQuery, "limit" | "offset">): Promise<number>;
+  /** O filtro de UOP aponta para o cadastro de Órgãos e unidades desta organização (e não para uma filial)? */
+  isAuthorityUnit(tenantId: string, id: string): Promise<boolean>;
   recordExport(tenantId: string, actorUserId: string, metadata: Prisma.InputJsonObject): Promise<void>;
 }
 
@@ -287,9 +290,10 @@ export async function readRemovalScopeOptions(
     SELECT DISTINCT choice.id, choice.label, choice.kind
     ${processFromSql()}
     LEFT JOIN branches ub ON ub.tenant_id = ip.tenant_id AND ub.id = ip.uop_id
+    LEFT JOIN authority_units au ON au.tenant_id = ip.tenant_id AND au.id = ip.authority_unit_id
     LEFT JOIN vehicle_types vt ON vt.tenant_id = ip.tenant_id AND vt.id = ip.vehicle_type_id
     CROSS JOIN LATERAL (VALUES
-      (ub.id::text, ub.name, 'UOP'),
+      (COALESCE(au.id, ub.id)::text, COALESCE(au.name, ub.name), 'UOP'),
       (vt.id::text, vt.name, 'TIPO_VEICULO'),
       (ip.origin_authority, ip.origin_authority, 'ORIGEM')
     ) AS choice(id, label, kind)
@@ -337,7 +341,7 @@ function commonFilterSql(input: ProcessReportBase & { readonly status?: string; 
   const conditions: Prisma.Sql[] = [];
   if (input.branchId !== undefined) conditions.push(Prisma.sql`ip.branch_id = ${input.branchId}::uuid`);
   if (input.yardId !== undefined) conditions.push(Prisma.sql`ip.yard_id = ${input.yardId}::uuid`);
-  if (input.uopId !== undefined) conditions.push(Prisma.sql`ip.uop_id = ${input.uopId}::uuid`);
+  if (input.uopId !== undefined) conditions.push(Prisma.sql`(ip.authority_unit_id = ${input.uopId}::uuid OR ip.uop_id = ${input.uopId}::uuid)`);
   if (input.profileId !== undefined) conditions.push(Prisma.sql`ip.profile_id = ${input.profileId}::uuid`);
   if (input.vehicleTypeId !== undefined) conditions.push(Prisma.sql`ip.vehicle_type_id = ${input.vehicleTypeId}::uuid`);
   if (input.supplierId !== undefined) conditions.push(Prisma.sql`ip.supplier_id = ${input.supplierId}::uuid`);
@@ -543,7 +547,7 @@ export class PrismaProcessReportRepository implements ProcessReportRepository {
                ip.removal_document_number, ip.driver_name, ip.owner_name, ip.status, ip.entered_at,
                ip.origin_authority, ip.identity_id, ip.vehicle_type_id,
                vt.name AS vehicle_type_name, y.name AS yard_name,
-               sb.name AS branch_name, ub.name AS uop_name, jp.name AS profile_name,
+               sb.name AS branch_name, COALESCE(au.name, ub.name) AS uop_name, jp.name AS profile_name,
                ${latestReleaseSql()} AS released_at,
                (SELECT COUNT(*)::int FROM impound_processes ip2
                  LEFT JOIN yards y2 ON y2.tenant_id = ip2.tenant_id AND y2.id = ip2.yard_id
@@ -553,6 +557,7 @@ export class PrismaProcessReportRepository implements ProcessReportRepository {
         LEFT JOIN yards y ON y.tenant_id = ip.tenant_id AND y.id = ip.yard_id
         LEFT JOIN branches sb ON sb.tenant_id = ip.tenant_id AND sb.id = ip.branch_id
         LEFT JOIN branches ub ON ub.tenant_id = ip.tenant_id AND ub.id = ip.uop_id
+        LEFT JOIN authority_units au ON au.tenant_id = ip.tenant_id AND au.id = ip.authority_unit_id
         ${processAuthorityJoinSql()}
         LEFT JOIN vehicle_types vt ON vt.tenant_id = ip.tenant_id AND vt.id = ip.vehicle_type_id
         WHERE ${Prisma.join(movementConditions(input), " AND ")}
@@ -639,11 +644,12 @@ export class PrismaProcessReportRepository implements ProcessReportRepository {
       const rows = await tx.$queryRaw<RemovalDbRow[]>`
         SELECT ip.id, ip.vehicle_plate, ip.vehicle_unidentified, ip.vehicle_brand, ip.vehicle_model,
                ip.removal_document_number, ip.driver_name, ip.owner_name, ip.entered_at,
-               y.name AS yard_name, ub.name AS uop_name,
+               y.name AS yard_name, COALESCE(au.name, ub.name) AS uop_name,
                ${latestReleaseSql()} AS released_at
         FROM impound_processes ip
         LEFT JOIN yards y ON y.tenant_id = ip.tenant_id AND y.id = ip.yard_id
         LEFT JOIN branches ub ON ub.tenant_id = ip.tenant_id AND ub.id = ip.uop_id
+        LEFT JOIN authority_units au ON au.tenant_id = ip.tenant_id AND au.id = ip.authority_unit_id
         WHERE ${where}
         ORDER BY ip.entered_at DESC, ip.id DESC
         LIMIT ${input.limit} OFFSET ${input.offset}
@@ -676,6 +682,10 @@ export class PrismaProcessReportRepository implements ProcessReportRepository {
     });
   }
 
+  isAuthorityUnit(tenantId: string, id: string): Promise<boolean> {
+    return withTenantRls(this.client, tenantId, async (tx) => (await tx.authorityUnit.count({ where: { tenant_id: tenantId, id } })) > 0);
+  }
+
   recordExport(tenantId: string, actorUserId: string, metadata: Prisma.InputJsonObject): Promise<void> {
     return withTenantRls(this.client, tenantId, async (tx) => {
       await tx.auditLog.create({ data: { tenant_id: tenantId, actor_user_id: actorUserId, action: "reports.export.completed", entity: "process_report", metadata } });
@@ -703,6 +713,10 @@ export class InMemoryProcessReportRepository implements ProcessReportRepository 
 
   private seedsFor(input: { readonly tenantId: string }): ProcessMovementSeed[] {
     return this.processes.filter((stored) => stored.tenantId === tenantWhere(input).tenant_id).map((stored) => stored.seed);
+  }
+
+  async isAuthorityUnit(tenantId: string, id: string): Promise<boolean> {
+    return (await getMemoryAuthorityUnitRepository().findById(tenantId, id)) !== undefined;
   }
 
   listRemovalScopeOptions(tenantId: string, allowedYardIds: readonly string[] | undefined): RemovalScopeOptions {

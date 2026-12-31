@@ -262,7 +262,9 @@ export type ImpoundProcess = {
   // B-LEG-M12-12 — setor/filial e UOP da entrada (vínculos aditivos; o órgão segue em originAuthority).
   readonly branchId?: string;
   readonly branchName?: string;
+  // `authorityUnitId` é a unidade de Órgãos e unidades; `uopId`, a UOP de filial dos processos antigos.
   readonly uopId?: string;
+  readonly authorityUnitId?: string;
   readonly uopName?: string;
   // B-LEG-M09-06 (G-CAMPOS) — prestador e guincheiro da remoção, e a credencial da autoridade que pediu.
   readonly supplierId?: string;
@@ -567,6 +569,7 @@ export type CreateImpoundProcessInput = {
   // B-LEG-M12-12 — setor/filial e UOP informados ou herdados do recorte do usuário na entrada manual.
   readonly branchId?: string;
   readonly uopId?: string;
+  readonly authorityUnitId?: string;
   readonly supplierId?: string;
   readonly towDriverId?: string;
   readonly authorityCredentialId?: string;
@@ -726,6 +729,7 @@ export type ListImpoundProcessInput = {
   readonly unassignedYard?: boolean;
   readonly profileId?: string;
   readonly branchId?: string;
+  // Casa a unidade nova ou a UOP de filial do processo antigo.
   readonly uopId?: string;
   readonly supplierId?: string;
   readonly towDriverId?: string;

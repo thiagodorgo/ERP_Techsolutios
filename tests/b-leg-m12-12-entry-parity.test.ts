@@ -11,6 +11,7 @@ import {
   resetBranchRuntimeForTests,
 } from "../src/modules/branches/branch.service.js";
 import { getMemoryChargeRepositoryForTests } from "../src/modules/charging/charge.service.js";
+import { getMemoryAuthorityUnitRepository } from "../src/modules/authority/authority-unit.repository.js";
 import type { UserAccessScopeReader } from "../src/modules/core-saas/access-scope/user-access-scope.js";
 import {
   ImpoundService,
@@ -78,6 +79,13 @@ async function seedBranch(
     parentBranchId: overrides.parentBranchId,
   });
   return branch.id;
+}
+
+async function seedUnit(tenantId: string, name: string, yardId: string | null, active = true): Promise<string> {
+  const units = getMemoryAuthorityUnitRepository();
+  const unit = await units.create({ tenantId, kind: "UOP", name, parentUnitId: null, defaultYardId: yardId, createdBy: null });
+  if (!active) await units.update(tenantId, unit.id, { isActive: false });
+  return unit.id;
 }
 
 test("B-LEG-M12-12: entrada manual recusa NO SERVIDOR cada campo mínimo ausente, com a mensagem do campo", async () => {
@@ -163,7 +171,7 @@ test("B-LEG-M12-12: setor/filial herda do recorte do usuário e do pátio; UOP h
   const a = actor();
   const yardId = randomUUID();
   const setor = await seedBranch(a.tenantId, "SETOR");
-  const uop = await seedBranch(a.tenantId, "UOP", { yardId, parentBranchId: setor });
+  const uop = await seedUnit(a.tenantId, "UOP do pátio", yardId);
   getMemoryBranchRepositoryForTests().registerYardForTests(a.tenantId, yardId, setor);
 
   const service = scopedService([
@@ -172,7 +180,7 @@ test("B-LEG-M12-12: setor/filial herda do recorte do usuário e do pátio; UOP h
   ]);
   const created = await service.create(a, withVehicleType(a, minimumEntry({ yard_id: yardId })));
   assert.equal(created.branchId, setor, "setor herdado da concessão do usuário");
-  assert.equal(created.uopId, uop, "UOP única do pátio herdada na entrada");
+  assert.equal(created.authorityUnitId, uop, "UOP única do pátio herdada na entrada");
 
   const doPatio = scopedService([{ scope_type: "YARD", yard_id: yardId }]);
   const herdadoDoPatio = await doPatio.create(a, withVehicleType(a, minimumEntry({ yard_id: yardId })));

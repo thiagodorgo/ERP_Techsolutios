@@ -6539,6 +6539,8 @@ model ImpoundProcess {
   // Aditivo e opcional: o processo já guarda o órgão em texto; o vínculo nasce para o filtro e para a tela.
   branch_id              String?   @db.Uuid
   uop_id                 String?   @db.Uuid
+  // Unidade de Órgãos e unidades (campo UOP da abertura). `uop_id` fica só para os processos antigos (UOP de filial).
+  authority_unit_id      String?   @db.Uuid
   regime_scope                       String
   regime_owner_notif_days            Int
   regime_notice_edict_day            Int
@@ -6608,6 +6610,7 @@ model ImpoundProcess {
   financial_institution  FinancialInstitution? @relation(fields: [tenant_id, financial_institution_id], references: [tenant_id, id], onDelete: Restrict)
   branch                 Branch?              @relation("ImpoundProcessSector", fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict)
   uop                    Branch?              @relation("ImpoundProcessUop", fields: [tenant_id, uop_id], references: [tenant_id, id], onDelete: Restrict)
+  authority_unit         AuthorityUnit?       @relation(fields: [tenant_id, authority_unit_id], references: [tenant_id, id], onDelete: Restrict)
   supplier               Supplier?            @relation(fields: [tenant_id, supplier_id], references: [tenant_id, id], onDelete: Restrict)
   tow_driver             TowDriver?           @relation(fields: [tenant_id, tow_driver_id], references: [tenant_id, id], onDelete: Restrict)
   authority_credential   AuthorityCredential? @relation(fields: [tenant_id, authority_credential_id], references: [tenant_id, id], onDelete: Restrict)
@@ -6667,6 +6670,7 @@ model ImpoundProcess {
   @@index([tenant_id, status])
   @@index([tenant_id, branch_id])
   @@index([tenant_id, uop_id])
+  @@index([tenant_id, authority_unit_id])
   @@index([tenant_id, supplier_id])
   @@index([tenant_id, tow_driver_id])
   @@index([tenant_id, authority_credential_id])
@@ -10397,6 +10401,7 @@ model AuthorityUnit {
   child_units  AuthorityUnit[]       @relation("AuthorityUnitParent")
   default_yard Yard?                 @relation(fields: [tenant_id, default_yard_id], references: [tenant_id, id], onDelete: Restrict)
   yard_links   AuthorityUnitYard[]
+  impound_processes ImpoundProcess[]
   credentials  AuthorityCredential[]
   removal_requests AuthorityRemovalRequest[]
   work_orders  WorkOrder[]
