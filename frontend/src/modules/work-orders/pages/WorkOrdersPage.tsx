@@ -286,7 +286,7 @@ export function WorkOrdersPage() {
       {showListActions && state.openId ? <WorkOrderDetailWindow key={state.openId} workOrderId={state.openId} onClose={closeWindow} onChanged={() => void refresh(true)} onOpenPage={openPage} /> : null}
 
       {concluding ? (
-        <ConcludeWorkOrderDialog workOrderId={concluding.id} workOrderCode={concluding.code} context={context} onClose={() => setConcluding(null)} onDone={() => void refresh()} />
+        <ConcludeWorkOrderDialog key={concluding.id} workOrderId={concluding.id} workOrderCode={concluding.code} context={context} onClose={() => setConcluding(null)} onDone={() => void refresh()} />
       ) : null}
       {revoke ? (
         <RevokeDispatchPrompt
