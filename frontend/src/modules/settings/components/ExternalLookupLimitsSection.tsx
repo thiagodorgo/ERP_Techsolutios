@@ -1,7 +1,8 @@
+import { StatePanel, StatePanelAction } from "../../../components/patterns";
 import { RefreshCw } from "lucide-react";
 import { useMemo, useState, type KeyboardEvent } from "react";
 
-import { Alert, Button, Card, EmptyState, Skeleton } from "../../../components/ui";
+import { Alert, Button, Card, Skeleton } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useExternalLookupLimits } from "../../registry/parties/external-lookup/useExternalLookupLimits";
@@ -32,7 +33,7 @@ export function ExternalLookupLimitsView({ page, loading, isRefreshing, error, o
   const suffix = page?.nextCursor ? " nesta página" : "";
 
   if (loading && !page) return <Card title="Tetos diários de consulta externa"><Skeleton lines={5} /></Card>;
-  if (error && !page) return <Card title="Tetos diários de consulta externa"><Alert title="Não foi possível carregar" tone="warning">{error}</Alert><Button type="button" variant="secondary" onClick={onRetry}>Tentar novamente</Button></Card>;
+  if (error && !page) return <Card title="Tetos diários de consulta externa"><StatePanel tone="error" title="Não foi possível carregar" detail={error} actions={<StatePanelAction label="Tentar novamente" onClick={onRetry} />} /></Card>;
 
   return (
     <Card title="Tetos diários de consulta externa" action={isRefreshing ? <span className="external-lookup-refreshing"><RefreshCw size={14} aria-hidden /> Atualizando</span> : null}>
@@ -45,8 +46,8 @@ export function ExternalLookupLimitsView({ page, loading, isRefreshing, error, o
       </div>
       {filter !== "all" ? <Button type="button" variant="ghost" size="sm" onClick={() => onFilter("all")}>Remover filtro</Button> : null}
       {error ? <><Alert title="A lista visível foi mantida" tone="warning">{error}</Alert><Button type="button" variant="secondary" onClick={onRetry}>Tentar novamente</Button></> : null}
-      {!loading && items.length === 0 ? <EmptyState title="Nenhum teto configurado" detail="A lista mostra somente pessoas que já têm um teto diário configurado." /> : null}
-      {items.length > 0 && filtered.length === 0 ? <EmptyState title="Nenhum resultado neste filtro" detail="Remova o filtro para voltar à lista completa desta página." /> : null}
+      {!loading && items.length === 0 ? <StatePanel tone="empty" title="Nenhum teto configurado" detail="A lista mostra somente pessoas que já têm um teto diário configurado." /> : null}
+      {items.length > 0 && filtered.length === 0 ? <StatePanel tone="empty" title="Nenhum resultado neste filtro" detail="Remova o filtro para voltar à lista completa desta página." /> : null}
       <div className="external-lookup-limit-list">
         {filtered.map((item) => {
           const open = item.userId === openId;

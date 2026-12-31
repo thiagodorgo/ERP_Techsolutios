@@ -1,3 +1,4 @@
+import { STATE_PANEL_LABELS } from "../../../components/patterns/statePanelLabels";
 import { isMockMode } from "../../../config/env";
 import { ApiError, apiRequest } from "../../../services/api/client";
 import { adaptProcessCreateResponse } from "./processes.adapter";
@@ -92,7 +93,7 @@ export function describeServiceOrderLinkFailure(error: unknown): ServiceOrderLin
       return { kind: "list", title: LIST_REFUSALS[reason], detail: "Nada foi gravado. Escolha outra OS na lista." };
     }
     if (reason && PROCESS_REFUSALS[reason]) return { kind: "process", title: PROCESS_REFUSALS[reason], detail: "Nada foi gravado agora. Feche esta janela para ver a ficha atualizada." };
-    if (status === 403) return { kind: "denied", title: "Acesso não permitido", detail: "O seu perfil não permite vincular uma OS a este processo." };
+    if (status === 403) return { kind: "denied", title: STATE_PANEL_LABELS.forbidden, detail: "O seu perfil não permite vincular uma OS a este processo." };
     if (status === 404) return { kind: "list", title: "Esta OS não está mais disponível para este processo.", detail: "Nada foi gravado. Escolha outra OS na lista." };
     if (status < 500) return { kind: "retry", title: "Não foi possível vincular a OS", detail: error.safeMessage };
   }

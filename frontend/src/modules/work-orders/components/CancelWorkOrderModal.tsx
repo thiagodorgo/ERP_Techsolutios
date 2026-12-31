@@ -33,15 +33,8 @@ const DECISIONS: readonly {
     help: "os itens financeiros desta OS são removidos e o total vai a zero",
   },
 ];
-
-const introStyle: CSSProperties = { fontSize: 13, color: "var(--tela-texto-2)", marginBottom: 14 };
-const legendStyle: CSSProperties = { fontSize: 12.5, fontWeight: 700, color: "var(--tela-texto)", marginBottom: 8 };
 const optionStyle: CSSProperties = { display: "flex", alignItems: "flex-start", gap: 10, padding: "11px 12px", border: "1px solid var(--tela-fio)", borderRadius: 10, cursor: "pointer", marginBottom: 8 };
 const optionSelectedStyle: CSSProperties = { ...optionStyle, borderColor: "var(--tela-info)", background: "var(--tela-info-fundo-3)" };
-const optionLabelStyle: CSSProperties = { fontSize: 13, fontWeight: 700, color: "var(--text-strong)" };
-const optionHelpStyle: CSSProperties = { fontSize: 12, color: "var(--tela-texto-3)", marginTop: 2 };
-const textareaStyle: CSSProperties = { width: "100%", minHeight: 84, padding: "9px 11px", border: "1px solid var(--tela-fio-forte)", borderRadius: 9, fontSize: 13, fontFamily: "inherit", boxSizing: "border-box", resize: "vertical" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 18 };
 
 // Mapa de erro do backend → frase de negócio. A decisão e o motivo já são barrados antes do envio
 // (guardas abaixo), então um 422 que CHEGA da rede é a OS não-cancelável (já cancelada/concluída).
@@ -108,12 +101,12 @@ export function CancelWorkOrderModal({
           </Alert>
         ) : null}
 
-        <p style={introStyle}>
+        <p className="ondas-cancelworkordermodal-1" >
           A OS {workOrderCode} será cancelada. Escolha o que acontece com os valores já lançados nela e registre o motivo.
         </p>
 
         <fieldset style={{ border: "none", padding: 0, margin: 0 }}>
-          <legend style={legendStyle}>Decisão financeira *</legend>
+          <legend className="ondas-cancelworkordermodal-2" >Decisão financeira *</legend>
           {DECISIONS.map((option) => {
             const selected = decision === option.value;
             return (
@@ -126,8 +119,8 @@ export function CancelWorkOrderModal({
                   style={{ marginTop: 3, width: 16, height: 16, flexShrink: 0, accentColor: "var(--tela-info)" }}
                 />
                 <span>
-                  <span style={optionLabelStyle}>{option.label}</span>
-                  <span style={{ ...optionHelpStyle, display: "block" }}>{option.help}</span>
+                  <span className="ondas-cancelworkordermodal-3" >{option.label}</span>
+                  <span className="ondas-cancelworkordermodal-4" >{option.help}</span>
                 </span>
               </label>
             );
@@ -135,19 +128,19 @@ export function CancelWorkOrderModal({
         </fieldset>
 
         <label style={{ display: "block", marginTop: 14 }}>
-          <span style={legendStyle}>Motivo *</span>
+          <span className="ondas-cancelworkordermodal-2" >Motivo *</span>
           <textarea
             id="wo-cancel-reason"
             value={reason}
             maxLength={1000}
             placeholder="Ex.: cliente desistiu do atendimento antes do deslocamento"
             aria-required
-            style={textareaStyle}
+            className="ondas-cancelworkordermodal-5"
             onChange={(event) => setReason(event.target.value)}
           />
         </label>
 
-        <footer style={footerStyle}>
+        <footer className="ondas-cancelworkordermodal-6" >
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Voltar
           </Button>

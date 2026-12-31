@@ -1,6 +1,7 @@
+import { StatePanel } from "../../../../components/patterns";
 import { useState } from "react";
 
-import { Alert, Button, Card, Chip, EmptyState, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Chip, Skeleton } from "../../../../components/ui";
 import { numberRepeatedLabels, shortPositionLabel } from "../inspection-photos.labels";
 import { LEGACY_PHOTO_STAGE_LABELS, legacyPhotoLabel, legacyPhotoPath, legacyPhotoSide, type LegacyPhotoStage } from "../legacy-photos.logic";
 import type { ProcessesApiContext } from "../processes.types";
@@ -39,7 +40,7 @@ export function LegacyPhotosSection({ processId, context }: { readonly processId
           {state.status === "loading" ? (
             <div role="status" aria-label="Carregando fotos do sistema antigo"><Skeleton lines={3} /></div>
           ) : state.status === "denied" ? (
-            <EmptyState title="Sem acesso às fotos do sistema antigo" detail="Seu perfil não tem permissão para consultar as fotos deste processo." />
+            <StatePanel tone="forbidden" title="Sem acesso às fotos do sistema antigo" detail="Seu perfil não tem permissão para consultar as fotos deste processo." />
           ) : state.status === "error" ? (
             <div className="inspection-photos">
               <Alert title="Não foi possível carregar as fotos do sistema antigo" tone="danger">Confira a conexão e tente de novo.</Alert>

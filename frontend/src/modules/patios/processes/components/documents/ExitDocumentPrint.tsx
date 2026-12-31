@@ -1,3 +1,4 @@
+import { StatePanel } from "../../../../../components/patterns/StatePanel";
 import { FilePlus2, Printer, X } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useEffect, useId, useRef, useState } from "react";
@@ -294,19 +295,19 @@ function ExitDocumentPrintShell({
             ) : null}
             {load.status === "forbidden" || snapshot.load.status === "forbidden" ? (
               <div className="exit-document-noprint">
-                <Alert title="Acesso não permitido" tone="warning">
+                <StatePanel embedded tone="forbidden" title="Acesso não permitido" detail={<>
                   O seu perfil não pode emitir este documento de saída.
-                </Alert>
+                </>} />
               </div>
             ) : null}
             {load.status === "error" || snapshot.load.status === "error" || selectedMissing ? (
               <div className="exit-document-noprint">
-                <Alert title="Não foi possível carregar o documento" tone="danger">
+                <StatePanel embedded tone="error" title="Não foi possível carregar o documento" detail={<>
                   <span>{load.status === "error" ? load.message : "Os dados da emissão escolhida não chegaram."} </span>
                   <button type="button" className="pat-btn" onClick={snapshot.load.status === "error" ? snapshot.retry : retry}>
                     Tentar de novo
                   </button>
-                </Alert>
+                </>} />
               </div>
             ) : null}
             {registerError ? (

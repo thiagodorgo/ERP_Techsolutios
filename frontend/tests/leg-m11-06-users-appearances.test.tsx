@@ -173,10 +173,10 @@ function panelProps(sources: typeof KNOWN | typeof UNKNOWN) {
 
 const buttonCount = (html: string, pattern: RegExp) => (html.match(pattern) ?? []).length;
 
-test("B-LEG-M11-06 (V1/V4/V6): opção A — 5 indicadores clicáveis, composição por perfil e por último acesso", () => {
+test("B-LEG-M11-06 (V1/V4/V6): opção A — 4 indicadores clicáveis e recorte de acesso total, composição por perfil e por último acesso", () => {
   const props = panelProps(KNOWN);
   const kpis = renderToString(<UsersKpisA {...props} tenantHint="na organização Exemplo" />);
-  assert.equal(buttonCount(kpis, /class="pat-kpi pat-kpi--clickable"/g), 5);
+  assert.equal(buttonCount(kpis, /class="pat-kpi pat-kpi--clickable"/g), 4);
   assert.match(kpis, /Usuários cadastrados/);
   assert.doesNotMatch(kpis, /Usuários com acesso/);
   assert.match(kpis, /Nunca acessaram/);
@@ -193,7 +193,7 @@ test("B-LEG-M11-06 (V2/V4/V7): opção B — KPIs de acesso, painéis clicáveis
   const props = panelProps(KNOWN);
   const kpis = renderToString(<UsersKpisB {...props} />);
   for (const label of ["Acessaram hoje", "Ativos nos últimos 7 dias", "Sem acesso há 30+ dias", "Nunca acessaram", "Sessões abertas agora"]) assert.match(kpis, new RegExp(label.replace("+", "\\+")));
-  assert.equal(buttonCount(kpis, /class="pat-kpi pat-kpi--clickable"/g), 5);
+  assert.equal(buttonCount(kpis, /class="pat-kpi pat-kpi--clickable"/g), 4);
   const panels = renderToString(<UsersAnalyticsB {...props} />);
   for (const title of ["Perfis de acesso", "Último acesso", "Cadastros por mês", "Higiene do acesso"]) assert.match(panels, new RegExp(title));
   assert.doesNotMatch(panels, /Convites pendentes|Movimento|Entradas por dia/);

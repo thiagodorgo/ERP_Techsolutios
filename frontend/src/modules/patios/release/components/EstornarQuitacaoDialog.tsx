@@ -18,7 +18,6 @@ import { OndeEstaOVeiculo, useFreeSpots } from "./OndeEstaOVeiculo";
 //   • nada muda no recibo antes da resposta. Quem relê é a janela do recibo.
 const REASON_MIN = 3;
 const REASON_MAX = 500;
-const consequences: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 340px), 1fr))", gap: "var(--space-4) var(--space-24)", margin: 0, paddingLeft: "var(--space-20)", fontSize: "var(--text-sm)", color: "var(--text-primary)" };
 
 type Notice = { readonly tone: "warning" | "danger"; readonly title: string; readonly text: string };
 type Phase = "form" | "sending" | "unknown";
@@ -223,7 +222,7 @@ export function EstornarQuitacaoDialog({
           {asks && !chosen ? (
             <p className="quitacao__ajuda">Depende de onde o veículo está. Marque uma das opções acima.</p>
           ) : (
-            <ul style={consequences}>
+            <ul className="ondas-estornarquitacaodialog-1" >
               <li>{`O recebimento de ${amount} será devolvido no Financeiro.`}</li>
               <li>As cobranças deste recibo voltam a ficar em aberto.</li>
               {chosen === "OUTSIDE" ? (

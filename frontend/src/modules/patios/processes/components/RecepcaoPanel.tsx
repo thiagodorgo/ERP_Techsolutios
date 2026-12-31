@@ -1,10 +1,12 @@
+import { STATE_PANEL_LABELS } from "../../../../components/patterns/statePanelLabels";
+import { StatePanel } from "../../../../components/patterns";
 import { EntryInspectionPrintAction } from "./documents/EntryInspectionPrintAction";
 import { Camera, CheckCircle2, ClipboardCheck, ShieldCheck } from "lucide-react";
 import type { ReactNode } from "react";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 
 import { KpiStatCard } from "../../../../components/patterns";
-import { Alert, Button, Card, Chip, EmptyState, Modal, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Chip, Modal, Skeleton } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import { EVALUATION_PERMISSION } from "../evaluation.logic";
 import { TransitionError, transitionProcess } from "../fsm";
@@ -201,7 +203,7 @@ function EntryDocuments({ processId, context, canConfirm, onConfirmed }: {
       } else if (reason === "reception_required") {
         setNotice({ title: "Conferência não registrada", text: "O veículo não está mais em recepção. Atualize a página." });
       } else if (errorStatus(error) === 403) {
-        setNotice({ title: "Acesso não permitido", text: "O seu perfil não pode confirmar a conferência." });
+        setNotice({ title: STATE_PANEL_LABELS.forbidden, text: "O seu perfil não pode confirmar a conferência." });
       } else {
         setNotice({ title: "Conferência não registrada", text: "Não foi possível confirmar a conferência. Sua marcação continua aqui; tente de novo." });
       }
@@ -232,9 +234,7 @@ function EntryDocuments({ processId, context, canConfirm, onConfirmed }: {
         </div>
       ) : null}
       {load.status === "forbidden" ? (
-        <Alert title="Acesso não permitido" tone="warning">
-          O seu perfil não pode ver os documentos deste veículo.
-        </Alert>
+        <StatePanel embedded tone="forbidden" title="Acesso não permitido" detail="O seu perfil não pode ver os documentos deste veículo." />
       ) : null}
       {load.status === "error" ? (
         <div role="alert">
@@ -247,7 +247,7 @@ function EntryDocuments({ processId, context, canConfirm, onConfirmed }: {
         </div>
       ) : null}
       {load.status === "ready" && (!data || data.items.length === 0) ? (
-        <EmptyState title="Nenhum documento a conferir" detail="Não há documentos de entrada para este veículo neste ambiente." />
+        <StatePanel tone="empty" title="Nenhum documento a conferir" detail="Não há documentos de entrada para este veículo neste ambiente." />
       ) : null}
       {data && data.items.length > 0 ? (
         <>

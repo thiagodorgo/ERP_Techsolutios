@@ -23,7 +23,6 @@ import { ConferenciaPeriodoModal } from "../../legacy-billing/ConferenciaPeriodo
 import { useLegacyBillingContext } from "../../legacy-billing/useLegacyBilling";
 import type { ChargeCommentView, ChargeKind, ChargeLine, ChargeStatementView, ChargeSubtotal, DailyModel } from "../charges.types";
 import { ChargeCommentForm } from "./ChargeCommentsPanel";
-
 // (5) Guia de débitos — memória de cálculo do processo (RN-DIA-06). B-LEG-M03-03e-a: refeita no padrão do sistema
 // (D-TELAS-SEGUEM-O-PADRAO), a partir das telas-modelo `ProcessoDossiePage.tsx` (dossiê), `WorkOrdersPage.tsx` (lista
 // e linha) e da própria guia anterior; uma aparência só (§4.5 do plano). Padrão de painel com lista
@@ -32,12 +31,7 @@ import { ChargeCommentForm } from "./ChargeCommentsPanel";
 // DenseTable (renderDetail), TablePager, StatusPill; StatePanel e StaleDataBanner seguem importados de work-orders.
 // DINHEIRO (A-29, T-45): a tela só FORMATA as strings que o servidor mandou — nenhum total, saldo, franquia ou teto é
 // recalculado aqui; filtrar e paginar não mexem nos indicadores. Cor só por token (bloco C-1 em app.css).
-const legendStyle: CSSProperties = { fontSize: 11, color: "var(--ps-texto-mudo)" };
-const capBox: CSSProperties = { marginTop: 14, padding: 12, borderRadius: 8, background: "var(--ps-superficie-2)", border: "1px solid var(--ps-fio)" };
-const capGrid: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 10, marginTop: 8 };
-const capLabel: CSSProperties = { fontSize: 11, color: "var(--ps-texto-mudo)", fontWeight: 700, textTransform: "uppercase", letterSpacing: ".03em" };
-const capValue: CSSProperties = { fontSize: 14, color: "var(--ps-texto)" };
-const numCell: CSSProperties = { textAlign: "right", whiteSpace: "nowrap" };
+
 
 const KPI_NEUTRAL = { iconColor: "var(--ps-texto)", iconBg: "var(--ps-superficie-2)" } as const;
 const KPI_OK = { iconColor: "var(--ps-ok)", iconBg: "var(--ps-ok-fundo)" } as const;
@@ -404,12 +398,12 @@ function GuideBody({
       <ProjectionBlock statement={statement} />
 
       {statement.cap ? (
-        <div style={capBox}>
+        <div className="ondas-guiadebitos-1" >
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <span style={{ fontSize: 13, fontWeight: 700, color: "var(--ps-texto)" }}>Teto de diárias</span>
             {statement.cap.capReached ? <Badge tone="warning">Teto atingido</Badge> : null}
           </div>
-          <div style={capGrid}>
+          <div className="ondas-guiadebitos-2" >
             <CapField label="Modelo" value={getDailyModelLabel(statement.cap.model)} />
             <CapField label="Teto" value={statement.cap.capCount != null ? `${statement.cap.capCount} diárias` : getDailyCapLabel(statement.cap.cap)} />
             <CapField label="Diárias devidas" value={`${statement.cap.nAccrue}${statement.cap.capCount != null ? ` de ${statement.cap.capCount}` : ""}`} />
@@ -417,7 +411,7 @@ function GuideBody({
         </div>
       ) : null}
 
-      <p style={{ ...legendStyle, marginTop: 12 }}>{`Calculado até ${formatDateTime(statement.asOf)} (${asOfSourceLabel(statement.asOfSource)}).`}</p>
+      <p className="ondas-guiadebitos-3" >{`Calculado até ${formatDateTime(statement.asOf)} (${asOfSourceLabel(statement.asOfSource)}).`}</p>
     </>
   );
 }
@@ -538,25 +532,25 @@ function SubtotalsTable({ statement, totalLabel }: { readonly statement: ChargeS
         <thead>
           <tr>
             <th>Tipo</th>
-            <th style={numCell}>Total</th>
-            <th style={numCell}>Pago</th>
-            <th style={numCell}>Saldo</th>
+            <th className="ondas-guiadebitos-4" >Total</th>
+            <th className="ondas-guiadebitos-4" >Pago</th>
+            <th className="ondas-guiadebitos-4" >Saldo</th>
           </tr>
         </thead>
         <tbody>
           {statement.subtotals.map((subtotal) => (
             <tr key={subtotal.kind}>
               <td>{`Subtotal · ${subtotal.kindLabel}`}</td>
-              <td style={numCell}>{formatMoney(subtotal.total, statement.currency)}</td>
-              <td style={numCell}>{formatMoney(subtotal.paid, statement.currency)}</td>
-              <td style={numCell}>{formatMoney(subtotal.balance, statement.currency)}</td>
+              <td className="ondas-guiadebitos-4" >{formatMoney(subtotal.total, statement.currency)}</td>
+              <td className="ondas-guiadebitos-4" >{formatMoney(subtotal.paid, statement.currency)}</td>
+              <td className="ondas-guiadebitos-4" >{formatMoney(subtotal.balance, statement.currency)}</td>
             </tr>
           ))}
           <tr className="m03-guia-debitos__total">
             <td>{totalLabel}</td>
-            <td style={numCell}>{statement.total == null ? "Indisponível" : formatMoney(statement.total, statement.currency)}</td>
-            <td style={numCell}>{formatMoney(statement.paidTotal, statement.currency)}</td>
-            <td style={numCell}>{statement.balance == null ? "Indisponível" : formatMoney(statement.balance, statement.currency)}</td>
+            <td className="ondas-guiadebitos-4" >{statement.total == null ? "Indisponível" : formatMoney(statement.total, statement.currency)}</td>
+            <td className="ondas-guiadebitos-4" >{formatMoney(statement.paidTotal, statement.currency)}</td>
+            <td className="ondas-guiadebitos-4" >{statement.balance == null ? "Indisponível" : formatMoney(statement.balance, statement.currency)}</td>
           </tr>
         </tbody>
       </table>
@@ -593,9 +587,9 @@ function ProjectionBlock({ statement }: { readonly statement: ChargeStatementVie
                   <tr>
                     <th>Encargo</th>
                     <th>Data</th>
-                    <th style={numCell}>Cobrada</th>
-                    <th style={numCell}>Unitário</th>
-                    <th style={numCell}>Total</th>
+                    <th className="ondas-guiadebitos-4" >Cobrada</th>
+                    <th className="ondas-guiadebitos-4" >Unitário</th>
+                    <th className="ondas-guiadebitos-4" >Total</th>
                     <th>Situação</th>
                   </tr>
                 </thead>
@@ -604,9 +598,9 @@ function ProjectionBlock({ statement }: { readonly statement: ChargeStatementVie
                     <tr key={`sim-${line.periodSeq}`}>
                       <td>{`Diária #${line.periodSeq}`}</td>
                       <td>{`ref. ${formatRefDate(line.refDate)}`}</td>
-                      <td style={numCell}>{line.quantity}</td>
-                      <td style={numCell}>{formatMoney(line.unitAmount, line.currency)}</td>
-                      <td style={numCell}>{formatMoney(line.totalAmount, line.currency)}</td>
+                      <td className="ondas-guiadebitos-4" >{line.quantity}</td>
+                      <td className="ondas-guiadebitos-4" >{formatMoney(line.unitAmount, line.currency)}</td>
+                      <td className="ondas-guiadebitos-4" >{formatMoney(line.totalAmount, line.currency)}</td>
                       <td>
                         <StatusPill sm label="Simulada" {...PILL_SIM} />
                       </td>
@@ -727,7 +721,7 @@ function ChargeLineComments({
   return (
     <div className="pat-ab-detail-col m03-guia-debitos__comentarios">
       <strong>Observações deste encargo</strong>
-      {comments.length === 0 ? <span style={legendStyle}>Nenhuma observação neste encargo.</span> : null}
+      {comments.length === 0 ? <span className="ondas-guiadebitos-5" >Nenhuma observação neste encargo.</span> : null}
       <ul className="m03-guia-debitos__obs">
         {comments.map((comment) => (
           <li key={comment.id}>
@@ -749,8 +743,8 @@ function ChargeLineComments({
 function CapField({ label, value }: { readonly label: string; readonly value: string }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-      <span style={capLabel}>{label}</span>
-      <span style={capValue}>{value}</span>
+      <span className="ondas-guiadebitos-6" >{label}</span>
+      <span className="ondas-guiadebitos-7" >{value}</span>
     </div>
   );
 }

@@ -1,15 +1,13 @@
+import { StatePanel } from "../../../../components/patterns";
 import type { CSSProperties } from "react";
 
-import { Alert, Badge, Button, Card, Chip, EmptyState, Skeleton } from "../../../../components/ui";
+import { Alert, Badge, Button, Card, Chip, Skeleton } from "../../../../components/ui";
 import { formatDate, getStatusLabel, getStatusTone, getVehicleLabel } from "../processes.adapter";
 import type { CustodyHistoryItem } from "../processes.types";
-
 // Ω-VID PR-09 — aba "Histórico de Custódias" do dossiê. Componente PURO: recebe os itens já adaptados + estados.
 // Mostra as MÚLTIPLAS passagens do MESMO veículo (identidade) pelo pátio; a linha da custódia atual é destacada.
 // §allowlist: nunca renderiza id do processo/identity como texto — só placa (rótulo público), estado, entrada, pátio.
-const legendStyle: CSSProperties = { fontSize: 11, color: "var(--tela-texto-3)" };
-const primaryStyle: CSSProperties = { fontSize: 14, color: "var(--text-strong)", fontWeight: 600 };
-const numCell: CSSProperties = { whiteSpace: "nowrap" };
+
 const currentRow: CSSProperties = { background: "var(--tela-ceu-fundo)" };
 
 export function CustodyHistoryPanel({
@@ -41,10 +39,8 @@ export function CustodyHistoryPanel({
           </Button>
         </Alert>
       ) : !hasItems ? (
-        <EmptyState
-          title="Sem histórico de custódias"
-          detail="As passagens deste veículo pelo pátio aparecem aqui. Se esta custódia foi encerrada ou o vínculo está desatualizado, atualize a ocupação do pátio e tente de novo."
-        />
+        <StatePanel tone="empty" title="Sem histórico de custódias"
+          detail="As passagens deste veículo pelo pátio aparecem aqui. Se esta custódia foi encerrada ou o vínculo está desatualizado, atualize a ocupação do pátio e tente de novo." />
       ) : (
         <>
           {error ? (
@@ -55,14 +51,14 @@ export function CustodyHistoryPanel({
               </Button>
             </Alert>
           ) : null}
-          <p style={{ ...legendStyle, marginBottom: 10 }}>{countLabel}</p>
+          <p className="ondas-custodyhistorypanel-1" >{countLabel}</p>
           <div className="ui-table-wrap">
             <table className="ui-table">
               <thead>
                 <tr>
                   <th>Veículo</th>
                   <th>Situação</th>
-                  <th style={numCell}>Entrada</th>
+                  <th className="ondas-custodyhistorypanel-2" >Entrada</th>
                   <th>Pátio</th>
                 </tr>
               </thead>
@@ -71,14 +67,14 @@ export function CustodyHistoryPanel({
                   <tr key={item.id} style={item.isCurrent ? currentRow : undefined}>
                     <td>
                       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                        <span style={primaryStyle}>{getVehicleLabel({ vehiclePlate: item.vehiclePlate, vehicleUnidentified: item.vehicleUnidentified })}</span>
+                        <span className="ondas-custodyhistorypanel-3" >{getVehicleLabel({ vehiclePlate: item.vehiclePlate, vehicleUnidentified: item.vehicleUnidentified })}</span>
                         {item.isCurrent ? <Badge tone="info">Custódia atual</Badge> : null}
                       </div>
                     </td>
                     <td>
                       <Chip tone={getStatusTone(item.status)}>{getStatusLabel(item.status)}</Chip>
                     </td>
-                    <td style={numCell}>{item.enteredAt ? formatDate(item.enteredAt) : "—"}</td>
+                    <td className="ondas-custodyhistorypanel-2" >{item.enteredAt ? formatDate(item.enteredAt) : "—"}</td>
                     <td>{item.yardName ?? "—"}</td>
                   </tr>
                 ))}

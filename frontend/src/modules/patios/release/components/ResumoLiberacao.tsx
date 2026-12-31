@@ -1,5 +1,7 @@
 import { Coins, Gavel, ListChecks, Truck } from "lucide-react";
 
+import { kpiRowClass } from "../../../../components/patterns/kpiRow";
+
 import { KpiStatCard } from "../../../../components/patterns";
 import { isGatePending, pendingGateCount } from "../release.adapter";
 import type { ReleaseGatePrecondition, ReleaseSection } from "../release.types";
@@ -42,7 +44,7 @@ export function ResumoLiberacao({
   const debtsText = amountsHidden ? "Sem acesso" : debts.length === 0 ? "Quitados" : "Pendentes";
 
   return (
-    <div className={forRepair ? "pat-kpi-row pat-kpi-row--2" : "pat-kpi-row pat-kpi-row--4"} style={{ marginBottom: 0 }} data-resumo-liberacao="">
+    <div className={kpiRowClass(forRepair ? 2 : 4)} style={{ marginBottom: 0 }} data-resumo-liberacao="">
       {forRepair ? null : (
         <>
           <KpiStatCard

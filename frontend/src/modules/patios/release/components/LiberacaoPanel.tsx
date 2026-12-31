@@ -1,8 +1,9 @@
+import { StatePanel } from "../../../../components/patterns";
 import { FileText, Unlock } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { useRef, useState } from "react";
 
-import { Alert, Badge, Button, Card, Chip, EmptyState, Modal, Skeleton } from "../../../../components/ui";
+import { Alert, Badge, Button, Card, Chip, Modal, Skeleton } from "../../../../components/ui";
 import { StaleDataBanner } from "../../../../components/patterns";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
@@ -53,22 +54,17 @@ import { RetiradorModal, type RetiradorFailure } from "./RetiradorModal";
 import { RevogarSaida } from "./RevogarSaida";
 import { TransporteLiberacao, useCarrierCheck } from "./TransporteLiberacao";
 
+// Onde a recusa aparece: no cartão da ação, perto do botão que a pessoa apertou.
+type ActionScope = "geral" | "quem-retira" | "transporte" | "autoridade" | "desfazer" | "conclusao" | "reparo" | "inicio" | "completar";
 // Ω5P PR-11 — painel de Liberação I5 (inserido no dossiê após a Guia de débitos, aditivo/merge-safe). Orquestra
 // por process.status × liberação em curso: iniciar → dossiê (quem retira + checklist) + quitação + autorização +
 // gate visível → consumar; saída/retorno para reparo; comprovante art. 24. A UI é HINT — o backend é a autoridade
 // (gate I5, freeze, hash-chain, reconciliação).
-const chipRow: CSSProperties = { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 10 };
-const subtitle: CSSProperties = { fontSize: 13, color: "var(--tela-texto-2)", margin: "0 0 10px" };
 
 // B-LEG-M01-06b — paisagem: os cartões ficam lado a lado e viram uma coluna onde não cabem (aparência C da ficha).
-const twoColumns: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 400px), 1fr))", gap: "var(--space-16)", alignItems: "start" };
-const vehicleGrid: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "var(--space-8) var(--space-16)", margin: 0 };
 
 // Sem isto a coluna cresceria até o conteúdo mais largo e passaria da borda do cartão que a envolve.
-const fitColumn: CSSProperties = { gridTemplateColumns: "minmax(0, 1fr)" };
 
-// Onde a recusa aparece: no cartão da ação, perto do botão que a pessoa apertou.
-type ActionScope = "geral" | "quem-retira" | "transporte" | "autoridade" | "desfazer" | "conclusao" | "reparo" | "inicio" | "completar";
 
 export async function saveRequirementAndReload({
   code,
@@ -180,7 +176,7 @@ function AvisoLeilao({ link, eventName, title, context, onReread }: { readonly l
               {failure}
             </Alert>
           ) : null}
-          <p style={subtitle}>O veículo sai do leilão “{eventName}”. A liberação não começa sozinha.</p>
+          <p className="ondas-liberacaopanel-1" >O veículo sai do leilão “{eventName}”. A liberação não começa sozinha.</p>
           <label className="ui-field" htmlFor="release-auction-withdraw-reason">
             <span>Motivo da retirada *</span>
             <textarea id="release-auction-withdraw-reason" className="ui-input" rows={3} maxLength={1000} value={reason} onChange={(event) => setReason(event.target.value)} />
@@ -520,7 +516,7 @@ function ProcessReleasePanel({
     return (
       <Card title="Liberação">
         {legacyNotice}
-        <EmptyState title="Sem acesso à liberação" detail={deniedDetail ?? "Você não tem permissão para consultar a liberação deste processo de custódia."} />
+        <StatePanel tone="forbidden" title="Sem acesso à liberação" detail={deniedDetail ?? "Você não tem permissão para consultar a liberação deste processo de custódia."} />
       </Card>
     );
   }
@@ -560,7 +556,7 @@ function ProcessReleasePanel({
   ];
 
   return (
-    <div ref={rootRef} className="page-stack" style={fitColumn} data-liberacao="">
+    <div ref={rootRef} className="page-stack ondas-liberacaopanel-2"  data-liberacao="">
       {stale ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void reload(true)} /> : null}
       <Card title="Liberação">
         {showRenajudWarning ? (
@@ -590,7 +586,7 @@ function ProcessReleasePanel({
         {auctionNotice ? <AvisoLeilao {...auctionNotice} context={context} onReread={onDone} /> : null}
 
         {release ? (
-          <div style={chipRow}>
+          <div className="ondas-liberacaopanel-3" >
             <Chip tone={release.kind === "FOR_REPAIR" ? "warning" : "info"}>{release.kindLabel}</Chip>
             <Chip tone={release.status === "COMPLETED" ? "success" : release.status === "RETURNED" ? "default" : "info"}>{release.statusLabel}</Chip>
             {release.repairOverdue ? <Badge tone="warning">Prazo de reparo estourado</Badge> : null}
@@ -599,7 +595,7 @@ function ProcessReleasePanel({
 
         {stage === "start" && !auctionNotice ? (
           <>
-            <p style={subtitle}>Inicie a restituição definitiva (congela o total para quitação) ou prepare a saída para reparo (art. 271 §2º).</p>
+            <p className="ondas-liberacaopanel-1" >Inicie a restituição definitiva (congela o total para quitação) ou prepare a saída para reparo (art. 271 §2º).</p>
             {canTransition && legacyBilledOpen ? (
               <div style={{ display: "flex", justifyContent: "flex-start" }}>
                 <Button type="button" onClick={() => setRecipientOpen(true)} disabled={busy || outcomeUnknown || renajudActive} aria-label="Iniciar liberação">
@@ -607,9 +603,9 @@ function ProcessReleasePanel({
                 </Button>
               </div>
             ) : canTransition ? (
-              legacyBilledUnavailable ? null : <p role="status" style={subtitle}>{legacyCheckText}</p>
+              legacyBilledUnavailable ? null : <p role="status" className="ondas-liberacaopanel-1" >{legacyCheckText}</p>
             ) : (
-              <EmptyState title="Somente leitura" detail="Você não tem permissão para iniciar a liberação deste processo." />
+              <StatePanel tone="empty" title="Somente leitura" detail="Você não tem permissão para iniciar a liberação deste processo." />
             )}
           </>
         ) : null}
@@ -624,16 +620,16 @@ function ProcessReleasePanel({
         ) : null}
 
         {stage === "for_repair_prep" ? (
-          <p style={subtitle}>Saída para reparo em preparação: identifique quem transporta e registre a autorização da saída, depois efetive a saída.</p>
+          <p className="ondas-liberacaopanel-1" >Saída para reparo em preparação: identifique quem transporta e registre a autorização da saída, depois efetive a saída.</p>
         ) : null}
 
         {stage === "standard" ? (
-          <p style={subtitle}>Confira quem retira, os requisitos, a quitação e a autorização da saída antes de concluir.</p>
+          <p className="ondas-liberacaopanel-1" >Confira quem retira, os requisitos, a quitação e a autorização da saída antes de concluir.</p>
         ) : null}
 
         {stage === "completed" ? (
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            <p style={subtitle}>Restituição definitiva concluída{release?.releasedAt ? ` em ${formatDateTime(release.releasedAt)}` : ""}.</p>
+            <p className="ondas-liberacaopanel-1" >Restituição definitiva concluída{release?.releasedAt ? ` em ${formatDateTime(release.releasedAt)}` : ""}.</p>
             {canSeeAmounts && release?.settledTotal != null ? (
               <p style={{ fontSize: 13, color: "var(--tela-ok-forte)", margin: 0 }}>Total quitado: {formatMoney(release.settledTotal, statement?.currency ?? "BRL")}.</p>
             ) : null}
@@ -655,15 +651,15 @@ function ProcessReleasePanel({
         ) : null}
 
         {stage === "for_repair_out" ? (
-          <p style={subtitle}>Veículo fora do pátio para reparo. Acompanhe o prazo de reapresentação.</p>
+          <p className="ondas-liberacaopanel-1" >Veículo fora do pátio para reparo. Acompanhe o prazo de reapresentação.</p>
         ) : null}
 
         {stage === "unavailable" ? (
-          <EmptyState title="Liberação indisponível" detail="Não há ato de liberação disponível a partir do estado atual do processo." />
+          <StatePanel tone="empty" title="Liberação indisponível" detail="Não há ato de liberação disponível a partir do estado atual do processo." />
         ) : null}
 
         {stage === "standard" || stage === "for_repair_prep" ? (
-          <dl style={vehicleGrid} aria-label="Dados do veículo">
+          <dl className="ondas-liberacaopanel-4"  aria-label="Dados do veículo">
             {vehicleFields.map(([label, value]) => (
               <div key={label} style={{ minWidth: 0 }}>
                 <dt style={{ fontSize: "var(--text-xs)", fontWeight: 700, color: "var(--text-secondary)" }}>{label}</dt>
@@ -702,7 +698,7 @@ function ProcessReleasePanel({
               />
             </div>
           ) : null}
-          <div style={twoColumns}>
+          <div className="ondas-liberacaopanel-5" >
             <div data-liberacao-secao="quem-retira">
               <DossieLiberacao
                 key={release.id}
@@ -743,13 +739,13 @@ function ProcessReleasePanel({
 
       {stage === "standard" && release ? (
         <>
-          <div style={twoColumns}>
+          <div className="ondas-liberacaopanel-5" >
             {/* Dinheiro: o pop-up de quitação (B-FECHA-BALCAO-QUITACAO-TELA) abre deste cartão, sem mudar o lugar dele. */}
-            <div data-liberacao-secao="quitacao" className="page-stack" style={fitColumn}>
+            <div data-liberacao-secao="quitacao" className="page-stack ondas-liberacaopanel-2" >
               <QuitacaoPanel statement={statement} settleResult={settleResult} canSettle={canSettle} canViewReceipt={canViewReceipt} canOpenStatement={canOpenStatement} canSeeAmounts={amountsVisible} unanswered={settleUnanswered} busy={busy} onSettle={() => setSettleOpen(true)} />
               {canSeeOnlinePayment ? <OnlinePaymentPanel processId={process.id} onConfirmed={() => handleSettled(null)} /> : null}
             </div>
-            <div data-liberacao-secao="autoridade" className="page-stack" style={fitColumn}>
+            <div data-liberacao-secao="autoridade" className="page-stack ondas-liberacaopanel-2" >
               <AprovacaoAutoridade key={release.id} {...approvalCard} release={release} error={errorIn("autoridade")} carrierWarning={carrierWarning} />
               {canRevert && release.authorityApprovedAt && !release.approvalUndo ? <EstornarAutoridade busy={busy} error={revertError} onRevert={handleRevert} /> : null}
             </div>
@@ -759,7 +755,7 @@ function ProcessReleasePanel({
       ) : null}
 
       {stage === "for_repair_prep" && release && !auctionNotice ? (
-        <div style={twoColumns}>
+        <div className="ondas-liberacaopanel-5" >
           <div data-liberacao-secao="autoridade">
             <AprovacaoAutoridade key={release.id} {...approvalCard} release={release} error={errorIn("autoridade")} carrierWarning={carrierWarning} />
           </div>
@@ -772,7 +768,7 @@ function ProcessReleasePanel({
       ) : null}
 
       {stage === "for_repair_out" && release ? (
-        <div style={twoColumns}>
+        <div className="ondas-liberacaopanel-5" >
           <TransporteLiberacao processId={process.id} context={context} release={release} savedCheck={savedCarrier} canProcess={canProcess} readOnly busy={busy} error={null} onSave={handleTransport} />
           <ReparoPanel mode="return" release={release} canTransition={canTransition} busy={busy || outcomeUnknown} error={errorIn("reparo")} blockedReason={repairBlockedReason} onPrepare={handlePrepareRepair} onEffect={handleEffectRepair} onReturn={handleReturnRepair} />
         </div>

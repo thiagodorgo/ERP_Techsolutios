@@ -1,8 +1,9 @@
+import { StatePanel } from "../../../../components/patterns";
 import { CalendarClock, HandCoins, Landmark } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useState } from "react";
 
-import { Alert, Button, Card, EmptyState, Input } from "../../../../components/ui";
+import { Alert, Button, Card, Input } from "../../../../components/ui";
 import {
   canClaimBalance,
   canRevertToFunset,
@@ -14,19 +15,12 @@ import {
 } from "../settlement.adapter";
 import { AMOUNT_NOT_AVAILABLE_MESSAGE } from "../../release/release.adapter";
 import type { SettlementDto } from "../settlement.types";
-
 // §11 — CICLO do saldo ao ex-proprietário (§12). Sobre uma liquidação DISTRIBUÍDA com saldo>0: mostra os prazos
 // (notificação +30d / reclamação +5a) e as DUAS ações MUTUAMENTE EXCLUSIVAS, gated pelo prazo — "Registrar retirada
 // do saldo" (dentro do prazo) OU "Reverter saldo ao Funset" (após o prazo). O gate client-side é HINT; o backend
 // re-verifica sob lock (409 recarrega). D-Ω5P-07: o pagamento é MANUAL/presencial (SEM PSP) — o sistema REGISTRA a
 // retirada, NÃO movimenta dinheiro. §2.8: claimRecipientRef já vem mascarado; nenhum UUID de ator é exibido.
-const introStyle: CSSProperties = { fontSize: 13, color: "var(--tela-texto-2)", margin: "0 0 10px" };
-const prazoRow: CSSProperties = { display: "flex", flexWrap: "wrap", gap: 16, margin: "0 0 12px" };
-const prazoLabel: CSSProperties = { fontSize: 11, color: "var(--tela-texto-3)", fontWeight: 700, textTransform: "uppercase", letterSpacing: ".03em" };
-const prazoValue: CSSProperties = { fontSize: 14, color: "var(--text-strong)" };
-const actionRow: CSSProperties = { display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
-const hintStyle: CSSProperties = { fontSize: 12, color: "var(--tela-texto-4)", margin: "6px 0 0" };
+
 
 export function SaldoCiclo({
   settlement,
@@ -79,10 +73,8 @@ export function SaldoCiclo({
   if (!balance) {
     return (
       <Card title="Saldo ao proprietário">
-        <EmptyState
-          title="Sem saldo ao proprietário"
-          detail="A cascata consumiu todo o valor arrematado; não há resíduo a restituir ao proprietário."
-        />
+        <StatePanel tone="empty" title="Sem saldo ao proprietário"
+          detail="A cascata consumiu todo o valor arrematado; não há resíduo a restituir ao proprietário." />
       </Card>
     );
   }
@@ -95,7 +87,7 @@ export function SaldoCiclo({
         </Alert>
       ) : null}
 
-      <p style={introStyle}>
+      <p className="ondas-saldociclo-1" >
         {showAmounts
           ? `Há saldo de ${formatMoney(settlement.ownerBalanceAmount, currency)} a restituir ao proprietário (§12).`
           : `${AMOUNT_NOT_AVAILABLE_MESSAGE}. Havendo saldo a restituir ao proprietário (§12), registre aqui o que aconteceu com ele.`}{" "}
@@ -103,23 +95,23 @@ export function SaldoCiclo({
         Funset.
       </p>
 
-      <div style={prazoRow}>
+      <div className="ondas-saldociclo-2" >
         <div>
-          <span style={prazoLabel}>
+          <span className="ondas-saldociclo-3" >
             <CalendarClock size={11} aria-hidden style={{ verticalAlign: "-1px", marginRight: 3 }} /> Notificar até
           </span>
-          <div style={prazoValue}>{formatDateTime(settlement.ownerNotifyDueAt)}</div>
+          <div className="ondas-saldociclo-4" >{formatDateTime(settlement.ownerNotifyDueAt)}</div>
         </div>
         <div>
-          <span style={prazoLabel}>
+          <span className="ondas-saldociclo-3" >
             <CalendarClock size={11} aria-hidden style={{ verticalAlign: "-1px", marginRight: 3 }} /> Reclamar até
           </span>
-          <div style={prazoValue}>{formatDateTime(settlement.ownerClaimExpiresAt)}</div>
+          <div className="ondas-saldociclo-4" >{formatDateTime(settlement.ownerClaimExpiresAt)}</div>
         </div>
       </div>
 
       {canTransition ? (
-        <div style={actionRow}>
+        <div className="ondas-saldociclo-5" >
           <Button type="button" onClick={() => setConfirm("claim")} disabled={busy || !claimEnabled} aria-label="Registrar retirada do saldo pelo proprietário">
             <HandCoins size={15} aria-hidden /> Registrar retirada do saldo
           </Button>
@@ -128,11 +120,11 @@ export function SaldoCiclo({
           </Button>
         </div>
       ) : (
-        <EmptyState title="Somente leitura" detail="Você não tem permissão para conduzir o ciclo do saldo desta liquidação." />
+        <StatePanel tone="empty" title="Somente leitura" detail="Você não tem permissão para conduzir o ciclo do saldo desta liquidação." />
       )}
 
       {canTransition ? (
-        <p style={hintStyle}>
+        <p className="ondas-saldociclo-6" >
           {expired
             ? "Prazo de reclamação encerrado: a retirada pelo proprietário não está mais disponível; o saldo pode reverter ao Funset."
             : "Dentro do prazo de reclamação: a reversão ao Funset só fica disponível após o prazo."}
@@ -159,7 +151,7 @@ export function SaldoCiclo({
               maxLength={200}
               helper="Rótulo minimizado (ex.: iniciais + sufixo de documento) — não dados pessoais completos."
             />
-            <footer style={footerStyle}>
+            <footer className="ondas-saldociclo-7" >
               <Button type="button" variant="ghost" onClick={() => setConfirm(null)} disabled={busy}>
                 Cancelar
               </Button>
@@ -191,7 +183,7 @@ export function SaldoCiclo({
               Confirma a reversão {showAmounts ? `de ${formatMoney(settlement.ownerBalanceAmount, currency)}` : "do saldo"} ao Funset (§12)? O prazo de
               reclamação pelo proprietário está encerrado. Este ato é definitivo.
             </p>
-            <footer style={footerStyle}>
+            <footer className="ondas-saldociclo-7" >
               <Button type="button" variant="ghost" onClick={() => setConfirm(null)} disabled={busy}>
                 Cancelar
               </Button>

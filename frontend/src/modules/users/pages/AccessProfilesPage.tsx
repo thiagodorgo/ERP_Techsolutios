@@ -73,6 +73,7 @@ export const PERMISSION_LABELS: Readonly<Record<string, string>> = {
   "impound:create": "Registrar a entrada",
   "impound:update": "Alterar o processo",
   "impound:inspect": "Fazer a vistoria",
+  "impound:yard_exit_checklist_execute": "Preencher a vistoria de saída do pátio",
   "impound:transition": "Mudar a etapa do processo",
   "impound:notify": "Notificar o proprietário",
   "impound:void": "Anular lançamento",
@@ -296,18 +297,18 @@ function labelsText(permissions: readonly string[]): string {
 }
 
 function AreaList({ areas }: { readonly areas: readonly PermissionArea[] }) {
-  if (areas.length === 0) return <span style={{ color: "var(--text-muted)" }}>nenhuma ação</span>;
+  if (areas.length === 0) return <span className="pat-users-style-9d21da37">nenhuma ação</span>;
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: "var(--space-12)" }}>
+    <div className="pat-users-style-47d1a3af">
       {areas.map((area) => (
         <div key={area.area} className="pat-ab-detail-col" data-area={area.area}>
           <span className="pat-ab-detail-label">{`${area.area} · ${area.total}`}</span>
-          <ul style={{ margin: 0, paddingLeft: "var(--space-16)", fontSize: 12.5, lineHeight: 1.6 }}>
+          <ul className="pat-users-style-3d53584b">
             {area.labeled.map((label) => (
               <li key={label}>{label}</li>
             ))}
             {area.unlabeledCount > 0 ? (
-              <li style={{ color: "var(--text-muted)" }}>{`+${area.unlabeledCount} ${area.unlabeledCount === 1 ? "outra ação" : "outras ações"} de ${area.area}`}</li>
+              <li className="pat-users-style-9d21da37">{`+${area.unlabeledCount} ${area.unlabeledCount === 1 ? "outra ação" : "outras ações"} de ${area.area}`}</li>
             ) : null}
           </ul>
         </div>
@@ -340,7 +341,7 @@ function ProfileDetail({ role }: { readonly role: EnrichedRole }) {
         </div>
         <div className="pat-ab-detail-col">
           {isBroadAccess(role) ? (
-            <div className="pat-banner pat-banner--warning" style={{ marginBottom: 0 }}>
+            <div className="pat-banner pat-banner--warning pat-users-style-b3a2297a" >
               <Shield size={14} aria-hidden="true" />
               <span>Acesso amplo: este perfil gere usuários ou perfis da organização.</span>
             </div>
@@ -385,8 +386,8 @@ export function ProfileList({
           <th style={{ width: showUserCounts ? "18%" : "20%" }}>Tipo</th>
           <th style={{ width: showUserCounts ? "12%" : "16%" }} className="dense-col-right">Ações</th>
           <th style={{ width: showUserCounts ? "16%" : "18%" }} className="dense-col-right">Telas do menu</th>
-          {showUserCounts ? <th style={{ width: "15%" }} className="dense-col-right">Usuários por perfil</th> : null}
-          <th style={{ width: 40 }} aria-label="Abrir" />
+          {showUserCounts ? <th  className="dense-col-right pat-users-style-f7f760e2">Usuários por perfil</th> : null}
+          <th className="pat-users-style-cbd828dc" aria-label="Abrir" />
         </tr>
       </thead>
       <tbody>
@@ -403,7 +404,7 @@ export function ProfileList({
                 title: role.label,
                 content: (
                   <>
-                    <span style={{ color: "var(--text-strong)" }}>{role.label}</span>
+                    <span className="pat-users-style-9ba67d45">{role.label}</span>
                     {isBroadAccess(role) ? (
                       <span className="access-profiles-table__badge">
                         {" "}
@@ -437,20 +438,20 @@ export function MatrixView({ roles, initialOnlyDiff = false }: { readonly roles:
     : matrix;
   return (
     <div>
-      <label style={{ display: "inline-flex", alignItems: "center", gap: "var(--space-6)", fontSize: 12.5, margin: "0 0 var(--space-12)", cursor: "pointer" }}>
+      <label className="pat-users-style-daa72367">
         <input type="checkbox" checked={onlyDiff} onChange={(event) => setOnlyDiff(event.target.checked)} />
         Só o que muda entre os perfis
       </label>
-      <div style={{ overflowX: "auto" }}>
-        <table className="pat-ab-table" aria-label="Matriz por tela" style={{ tableLayout: "auto", width: "auto", minWidth: 220 + roles.length * 104 }}>
+      <div className="pat-users-style-aeadbd09">
+        <table className="pat-ab-table pat-users-style-4c839705" aria-label="Matriz por tela" style={{ minWidth: 220 + roles.length * 104 }}>
           <thead>
             <tr>
-              <th style={{ position: "sticky", left: 0, zIndex: 2, minWidth: 220, width: 220, background: "var(--surface-panel-muted)", boxShadow: "1px 0 0 var(--border-subtle)" }}>Tela</th>
+              <th className="pat-users-style-c7b9b087">Tela</th>
               {roles.map((role) => (
                 <th
                   key={role.role}
                   title={role.label}
-                  style={{ minWidth: 104, width: 104, whiteSpace: "normal", lineHeight: 1.25, verticalAlign: "bottom", textAlign: "center", letterSpacing: 0 }}
+                  className="pat-users-style-5162a294"
                 >
                   {role.label}
                 </th>
@@ -460,19 +461,19 @@ export function MatrixView({ roles, initialOnlyDiff = false }: { readonly roles:
           <tbody>
             {rows.map((screen) => (
               <tr key={screen.screen} className="pat-ab-row pat-ab-row--static">
-                <td style={{ position: "sticky", left: 0, zIndex: 1, background: "var(--surface-panel)", fontWeight: 600, color: "var(--text-strong)", boxShadow: "1px 0 0 var(--border-subtle)" }}>
+                <td className="pat-users-style-d1f87db2">
                   {screen.label}
                 </td>
                 {roles.map((role) => {
                   const perms = screen.roleMap[role.role];
                   return (
-                    <td key={role.role} style={{ textAlign: "center" }}>
+                    <td key={role.role} className="pat-users-style-fb5ec070">
                       {perms ? (
                         <span title={labelsText(perms)} aria-label={`${role.label}: ${labelsText(perms)}`}>
-                          <CheckCircle2 size={14} style={{ color: "var(--color-status-success)", verticalAlign: "middle" }} aria-hidden="true" />
+                          <CheckCircle2 size={14} className="pat-users-style-057e4b96" aria-hidden="true" />
                         </span>
                       ) : (
-                        <span style={{ color: "var(--text-muted)" }}>—</span>
+                        <span className="pat-users-style-9d21da37">—</span>
                       )}
                     </td>
                   );
@@ -512,7 +513,7 @@ export function CompareView({
   const actionsB = roleB ? roleB.permissions.filter((p) => !isScreenPermission(p)) : [];
   return (
     <div>
-      <div style={{ display: "flex", gap: "var(--space-12)", flexWrap: "wrap", marginBottom: "var(--space-16)" }}>
+      <div className="pat-users-style-b3661502">
         {([["Perfil A", a, setA], ["Perfil B", b, setB]] as const).map(([label, value, setValue]) => (
           <select key={label} className="pat-select" aria-label={label} value={value} onChange={(event) => setValue(event.target.value)}>
             <option value="">{`${label}: escolha um perfil`}</option>
@@ -525,7 +526,7 @@ export function CompareView({
         ))}
       </div>
       {!roleA || !roleB ? (
-        <p style={{ color: "var(--text-muted)", textAlign: "center", padding: "var(--space-16) 0" }}>Escolha dois perfis para comparar as ações.</p>
+        <p className="pat-users-style-40a594a1">Escolha dois perfis para comparar as ações.</p>
       ) : (
         <div className="pat-ab-detail-grid">
           <CompareColumn title={`Só ${roleA.label}`} permissions={actionsA.filter((p) => !actionsB.includes(p))} />
@@ -648,11 +649,11 @@ export function AccessProfilesView({ model }: { readonly model: AccessProfilesVi
         <div aria-busy="true" data-state="loading">
           <div className="pat-kpi-row pat-kpi-row--4">
             {Array.from({ length: 4 }).map((_, index) => (
-              <div key={index} className="pat-skel" style={{ height: 96, borderRadius: 13 }} />
+              <div key={index} className="pat-skel pat-users-style-4e056aa0"  />
             ))}
           </div>
           {Array.from({ length: 6 }).map((_, index) => (
-            <div key={index} className="pat-skel" style={{ height: 40, borderRadius: 6, marginBottom: "var(--space-6)" }} />
+            <div key={index} className="pat-skel pat-users-style-9d1bb858"  />
           ))}
         </div>
       </>
@@ -750,7 +751,7 @@ export function AccessProfilesView({ model }: { readonly model: AccessProfilesVi
             </div>
           ) : null}
 
-          <div style={{ display: "flex", gap: "var(--space-12)", flexWrap: "wrap", alignItems: "flex-end", margin: "0 0 var(--space-12)" }}>
+          <div className="pat-users-style-d0861c61">
             <div className="pat-os-tabs" role="tablist" aria-label="Visão">
               {VIEW_LABELS.map(([key, label]) => (
                 <button key={key} type="button" role="tab" aria-selected={model.view === key} className={`pat-os-tab${model.view === key ? " pat-os-tab--active" : ""}`} onClick={() => model.onView(key)}>
@@ -759,7 +760,7 @@ export function AccessProfilesView({ model }: { readonly model: AccessProfilesVi
               ))}
             </div>
             {model.view === "painel" && showUserCounts ? (
-              <div role="group" aria-label="Uso dos perfis" style={{ display: "flex", gap: "var(--space-8)", flexWrap: "wrap" }}>
+              <div role="group" aria-label="Uso dos perfis" className="pat-users-style-ec6bfea4">
                 {(["em-uso", "sem-ninguem"] as const).map((filter) => (
                   <button
                     key={filter}
@@ -788,8 +789,8 @@ export function AccessProfilesView({ model }: { readonly model: AccessProfilesVi
             <>
               <UsersFilterChips chips={chips} />
               <ProfileList roles={rows} expandedId={model.expandedId} onToggle={model.onToggle} onClearSearch={() => model.onSearch("")} search={model.search} />
-              <p style={{ fontSize: 12, color: "var(--text-muted)", margin: "var(--space-12) 0 0", lineHeight: 1.6 }}>
-                <HelpCircle size={13} style={{ verticalAlign: -2, marginRight: 4 }} aria-hidden="true" />
+              <p className="pat-users-style-526177e8">
+                <HelpCircle size={13} className="pat-users-style-7e3b8bb4" aria-hidden="true" />
                 Os perfis são fixos: não se cria, edita nem exclui perfil. Para dar uma ação a mais a uma pessoa, use um complemento ou o
                 ajuste individual no cadastro dela.
                 {screens !== null ? ` Toda categoria principal recebe as ${screens} telas do menu; o que separa os perfis é a ação.` : ""} Esta tela é só de leitura.

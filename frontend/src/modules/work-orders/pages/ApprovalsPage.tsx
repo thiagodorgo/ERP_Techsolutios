@@ -251,7 +251,7 @@ export function ApprovalsQueueContent({
 
       {failed && !loadError ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => onRetry?.()} /> : null}
 
-      <div className="pat-kpi-row pat-kpi-row--3" style={{ maxWidth: "none" }} aria-busy={loading || undefined}>
+      <div className="pat-kpi-row pat-kpi-row--auto" aria-busy={loading || undefined}>
         {cards.map((card) => {
           const pressed = card.filter === null ? filter === null : filter?.kind === card.filter.kind;
           const marked = pressed && card.filter !== null;

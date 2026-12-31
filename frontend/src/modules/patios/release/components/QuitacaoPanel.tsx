@@ -1,20 +1,18 @@
+import { StatePanel } from "../../../../components/patterns";
 import { BadgeCheck, Coins, Landmark, ReceiptText } from "lucide-react";
 import type { CSSProperties } from "react";
 import { Link } from "react-router-dom";
 
-import { Alert, Badge, Button, Card, EmptyState } from "../../../../components/ui";
+import { Alert, Badge, Button, Card } from "../../../../components/ui";
 import { accountDayHref, titleFocusHref } from "../../../finance/pages/financeiro.state";
 import { formatMoney } from "../../charges/charges.adapter";
 import type { ChargeStatementView } from "../../charges/charges.types";
 import { AMOUNT_NOT_AVAILABLE_MESSAGE, hasEarlierPayments } from "../release.adapter";
 import type { RegisteredSettlement } from "../release.types";
-
 // §11 + honestidade de dinheiro — a quitação registra o ATO DE DINHEIRO (charging:settle, SEM PSP/PIX — D-Ω5P-07).
 // A UI EXIBE o total apurado do backend e, após a quitação, o que ELA recebeu (o total do veículo tem linha própria). NUNCA afirma
 // "quitado" enquanto há débito em aberto (o rótulo do total segue a reconciliação, igual à Guia de débitos).
-const totalRow: CSSProperties = { display: "flex", justifyContent: "space-between", alignItems: "baseline", fontSize: 16, fontWeight: 700, color: "var(--text-strong)", padding: "8px 0" };
-const legendStyle: CSSProperties = { fontSize: 12, color: "var(--tela-texto-3)", margin: 0 };
-const settledBox: CSSProperties = { marginTop: 12, padding: 12, borderRadius: 8, background: "var(--tela-ok-fundo)", border: "1px solid var(--tela-ok-borda)" };
+
 
 export function QuitacaoPanel({
   statement,
@@ -58,47 +56,45 @@ export function QuitacaoPanel({
 
       {statement ? (
         <>
-          <div style={totalRow}>
+          <div className="ondas-quitacaopanel-1" >
             {/* Honestidade: sob reconciliação pendente o total é "apurado" (memória de cálculo), não "devido" — o
                 ledger append-only ainda inclui diárias que o estorno da quitação corrige. */}
             <span>{underReconciliation ? "Total apurado (memória de cálculo)" : "Total devido"}</span>
             <span>{formatMoney(statement.balance, currency)}</span>
           </div>
-          {/[1-9]/.test(statement.paidTotal) ? <p style={legendStyle}>{`Já pago: ${formatMoney(statement.paidTotal, currency)}.`}</p> : null}
-          <p style={legendStyle}>
+          {/[1-9]/.test(statement.paidTotal) ? <p className="ondas-quitacaopanel-2" >{`Já pago: ${formatMoney(statement.paidTotal, currency)}.`}</p> : null}
+          <p className="ondas-quitacaopanel-2" >
             A quitação registra o pagamento presencial que já entrou na conta do pátio e acerta as diárias lançadas além do
             início da liberação. A cobrança on-line, quando existir, aparece no cartão abaixo.
           </p>
         </>
       ) : !canSeeAmounts ? (
-        <p style={{ ...legendStyle, fontSize: 14 }}>{AMOUNT_NOT_AVAILABLE_MESSAGE}</p>
+        <p className="ondas-quitacaopanel-3" >{AMOUNT_NOT_AVAILABLE_MESSAGE}</p>
       ) : (
-        <EmptyState
-          title="Guia de débitos indisponível"
-          detail="Não foi possível ler a guia de débitos deste processo agora."
-        />
+        <StatePanel tone="empty" title="Guia de débitos indisponível"
+          detail="Não foi possível ler a guia de débitos deste processo agora." />
       )}
 
       {settleResult ? (
-        <div style={settledBox}>
+        <div className="ondas-quitacaopanel-4" >
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <BadgeCheck size={16} aria-hidden color="var(--tela-ok-medio)" />
             <strong style={{ fontSize: 14, color: "var(--tela-ok-forte)" }}>Quitação registrada</strong>
             {settleResult.amount !== null ? <Badge tone="success">{`${settleResult.chargeCount} ${settleResult.chargeCount === 1 ? "encargo" : "encargos"}`}</Badge> : null}
           </div>
           {settleResult.amount !== null ? (
-            <div style={{ ...totalRow, fontSize: 15, color: "var(--tela-ok-forte)" }}>
+            <div className="ondas-quitacaopanel-5" >
               <span>Recebido nesta quitação</span>
               <span>{formatMoney(settleResult.amount, currency)}</span>
             </div>
           ) : (
-            <p style={legendStyle}>Foi um acerto, sem valor recebido.</p>
+            <p className="ondas-quitacaopanel-2" >Foi um acerto, sem valor recebido.</p>
           )}
           {hasEarlierPayments(settleResult) ? (
-            <p style={legendStyle}>{`${settleResult.amount !== null ? "Total pago neste veículo, com esta quitação" : "Já pago antes neste veículo"}: ${formatMoney(settleResult.settledTotal, currency)}.`}</p>
+            <p className="ondas-quitacaopanel-2" >{`${settleResult.amount !== null ? "Total pago neste veículo, com esta quitação" : "Já pago antes neste veículo"}: ${formatMoney(settleResult.settledTotal, currency)}.`}</p>
           ) : null}
           {settleResult.estornoCount > 0 ? (
-            <p style={legendStyle}>
+            <p className="ondas-quitacaopanel-2" >
               {`${settleResult.estornoCount} ${settleResult.estornoCount === 1 ? "estorno de reconciliação lançado" : "estornos de reconciliação lançados"} (diárias acumuladas além do congelamento).`}
             </p>
           ) : null}
@@ -126,7 +122,7 @@ export function QuitacaoPanel({
           </Button>
         </div>
       ) : (
-        <p style={{ ...legendStyle, marginTop: 10 }}>Você não tem permissão para registrar a quitação.</p>
+        <p className="ondas-quitacaopanel-6" >Você não tem permissão para registrar a quitação.</p>
       )}
     </Card>
   );

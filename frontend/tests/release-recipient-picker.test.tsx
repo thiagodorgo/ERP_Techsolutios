@@ -105,6 +105,7 @@ test("T-07: resposta antiga não permite salvar retirada após falha de atualiza
   await React.act(async () => root.render(React.createElement(DossieLiberacao, { ...props, context: { tenantId: "org-1", token: "renewed" } })));
   for (let i = 0; i < 5; i++) await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
   assert.match(text(host), /Dados desatualizados/);
+  assert.match(text(host), /Atualize as pessoas antes de salvar a retirada/);
   const save = elements(host, (element) => element.localName === "button").find((element) => text(element).includes("Salvar quem retira"));
   assert.ok(save);
   assert.equal(propsOf(save).disabled, true);

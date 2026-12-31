@@ -2,8 +2,9 @@ import { AlertTriangle, Ban, Download, FileText, Filter, KeyRound, UserRoundSear
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
-import { InitialsAvatar, KpiStatCard, PageHeader } from "../../../components/patterns";
-import { ErrorState } from "../../../components/ui";
+import { DetailProp, FilterChip, InitialsAvatar, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../components/patterns";
+import { DenseTable, type DenseColumn } from "../../../components/dense-list";
+import { useKeptList } from "../../../hooks/useKeptList";
 import { downloadCsv } from "../../../lib/csv";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import {
@@ -93,7 +94,13 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export function AuditTenantPage() {
   const { data, loading, isRefreshing, refresh, filters, setFilter, clearFilters, loadMore, hasMore, hasActiveFilters, context, organizationName } =
     useAuditEvents();
-  const { events, forbidden, source } = data;
+  const { forbidden, source } = data;
+  const { rows: events, kept, unavailable } = useKeptList({ items: data.events, total: data.events.length, failed: !forbidden && source === "fallback", scope: JSON.stringify([context.tenantId, context.branchId, context.token, filters]) });
+  const [kpiTarget, setKpiTarget] = useState<"all" | "logins" | "ended" | "denied">("all");
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const shown = useMemo(() => kpiTarget === "all" ? events : events.filter((event) => computeAuditKpis([event])[kpiTarget] > 0), [events, kpiTarget]);
+  const targetLabel = { all: null, logins: "Entradas no sistema", ended: "Sessões encerradas", denied: "Tentativas recusadas" }[kpiTarget];
+  const noData = unavailable || (loading && events.length === 0);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [financialViewSelected, setFinancialView] = useState(false);
   const { permissions } = usePermissions();
@@ -133,7 +140,7 @@ export function AuditTenantPage() {
 
   const now = new Date();
   const kpis = useMemo(() => computeAuditKpis(events), [events]);
-  const groups = useMemo(() => groupAuditEventsByDay(events), [events]);
+  const groups = useMemo(() => groupAuditEventsByDay(shown), [shown]);
   const period = derivePeriod(filters, now);
 
   // Opções do seletor de tipo: ações reais conhecidas (+ a filtrada, se veio de fora), rotuladas em PT-BR.
@@ -150,9 +157,9 @@ export function AuditTenantPage() {
   // §7 — acesso não permitido: gate `audit.read` respondeu 403. Não é erro de sistema.
   if (forbidden) {
     return (
-      <div style={{ color: "var(--text-strong)" }}>
+      <div className="ondas-auditoria" style={{ color: "var(--text-strong)" }}>
         <PageHeader kicker="ADMINISTRAÇÃO" title="Auditoria" subtitle="Trilha de acessos, alterações sensíveis e eventos críticos da organização." />
-        <ErrorState
+        <StatePanel tone="forbidden"
           title="Acesso não permitido"
           detail="Seu perfil não tem permissão para consultar a trilha de auditoria desta organização. Fale com um administrador se precisar deste acesso."
         />
@@ -160,7 +167,13 @@ export function AuditTenantPage() {
     );
   }
 
-  const canExport = events.length > 0;
+  const columns: readonly DenseColumn<AuditEventView>[] = [
+    { key: "when", header: "Quando", width: "25%", render: (event) => formatEventTime(event.whenIso) },
+    { key: "actor", header: "Quem", width: "25%", render: (event) => { const actor = auditActorPresentation(event.actor); return <span className="ondas-auditoria-ator"><InitialsAvatar name={actor.name} size={24} bg={actor.bg} fg={actor.fg} />{actor.name}</span>; } },
+    { key: "action", header: "O que aconteceu", render: (event) => auditActionMeta(event.action).label },
+  ];
+
+  const canExport = shown.length > 0;
   const kpiSkeleton = loading && events.length === 0;
 
   function applyPeriod(key: string) {
@@ -172,7 +185,7 @@ export function AuditTenantPage() {
   }
 
   return (
-    <div style={{ color: "var(--text-strong)" }}>
+    <div className="ondas-auditoria" style={{ color: "var(--text-strong)" }}>
       <PageHeader
         kicker="ADMINISTRAÇÃO"
         title="Auditoria"
@@ -218,7 +231,7 @@ export function AuditTenantPage() {
               disabled={!canExport}
               style={canExport ? undefined : { opacity: 0.55, cursor: "not-allowed" }}
               title={canExport ? "Exportar os eventos carregados" : "Nenhum evento carregado para exportar."}
-              onClick={() => exportAuditCsv(events)}
+              onClick={() => exportAuditCsv(shown)}
             >
               <Download size={15} aria-hidden="true" />
               Exportar
@@ -245,7 +258,9 @@ export function AuditTenantPage() {
               icon={FileText}
               iconColor="var(--tela-info)"
               iconBg="var(--tela-info-fundo)"
-              value={kpis.total}
+              value={noData ? "—" : kpis.total}
+              pressed={kpiTarget === "all"}
+              onClick={noData ? undefined : () => setKpiTarget("all")}
               label="Eventos no período"
               hint={PERIOD_HINT[period]}
               tag={
@@ -258,7 +273,9 @@ export function AuditTenantPage() {
               icon={KeyRound}
               iconColor="var(--tela-ok)"
               iconBg="var(--tela-ok-fundo)"
-              value={kpis.logins}
+              value={noData ? "—" : kpis.logins}
+              pressed={kpiTarget === "logins"}
+              onClick={noData ? undefined : () => setKpiTarget("logins")}
               label="Entradas no sistema"
               hint={`${kpis.loginActors} usuário(s) distinto(s)`}
               tag={
@@ -271,7 +288,9 @@ export function AuditTenantPage() {
               icon={Ban}
               iconColor="var(--tela-aviso)"
               iconBg="var(--tela-aviso-fundo)"
-              value={kpis.ended}
+              value={noData ? "—" : kpis.ended}
+              pressed={kpiTarget === "ended"}
+              onClick={noData ? undefined : () => setKpiTarget("ended")}
               label="Sessões encerradas"
               hint={`${kpis.endedBySystem} pelo sistema`}
               tag={kpis.endedBySystem > 0 ? { label: "revisar", bg: "var(--tela-aviso-fundo-2)", fg: "var(--tela-aviso)" } : undefined}
@@ -280,7 +299,9 @@ export function AuditTenantPage() {
               icon={AlertTriangle}
               iconColor={kpis.denied > 0 ? "var(--tela-perigo-marca)" : "var(--tela-ok)"}
               iconBg={kpis.denied > 0 ? "var(--tela-perigo-fundo)" : "var(--tela-ok-fundo)"}
-              value={kpis.denied}
+              value={noData ? "—" : kpis.denied}
+              pressed={kpiTarget === "denied"}
+              onClick={noData ? undefined : () => setKpiTarget("denied")}
               label={kpis.denied === 1 ? "Tentativa recusada" : "Tentativas recusadas"}
               hint="acessos e renovações negados"
               tag={
@@ -382,18 +403,9 @@ export function AuditTenantPage() {
         />
       ) : (
         <>
-      {source === "fallback" ? (
-        <div role="alert" className="pat-banner pat-banner--warning">
-          <AlertTriangle size={14} aria-hidden="true" />
-          <span>
-            Não foi possível carregar a auditoria. A tela volta a tentar automaticamente — nenhum dado é exibido enquanto isso para não
-            apresentar informação que ainda não existe.
-          </span>
-          <button type="button" className="pat-link" onClick={() => void refresh()}>
-            Tentar novamente
-          </button>
-        </div>
-      ) : null}
+      {kept ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
+      {unavailable ? <StatePanel tone="error" title="Não foi possível carregar a auditoria" detail="Verifique a conexão e tente novamente." actions={<StatePanelAction label="Tentar novamente" onClick={() => void refresh()} />} /> : null}
+      <FilterChip label={targetLabel} onClear={() => setKpiTarget("all")} />
 
       {/* Tabela de eventos agrupada por dia */}
       <div className="pat-table">
@@ -409,13 +421,6 @@ export function AuditTenantPage() {
           </span>
         </div>
 
-        <div className="pat-table__head pat-audit-grid" aria-hidden="true">
-          <div>QUANDO</div>
-          <div>QUEM</div>
-          <div>O QUE ACONTECEU</div>
-          <div style={{ textAlign: "right" }}>AÇÕES</div>
-        </div>
-
         {loading && events.length === 0 ? (
           [0, 1, 2, 3, 4].map((index) => (
             <div key={index} className="pat-table__row pat-audit-grid" aria-hidden="true">
@@ -425,67 +430,31 @@ export function AuditTenantPage() {
               <div className="pat-skel" style={{ height: 12 }} />
             </div>
           ))
-        ) : source !== "fallback" && events.length === 0 ? (
-          <div className="pat-table__empty">
-            <div className="pat-table__empty-title">{hasActiveFilters ? PAGE_TEXT.emptyFiltered : PAGE_TEXT.empty}</div>
-            <div className="pat-table__empty-detail">
-              {hasActiveFilters
-                ? "Nenhum evento de auditoria corresponde aos filtros. Ajuste o tipo, o usuário ou o período."
-                : "Ainda não há registros de auditoria para esta organização. Assim que ações auditáveis acontecerem, elas aparecerão aqui."}
-            </div>
-          </div>
+        ) : !unavailable && shown.length === 0 ? (
+          <StatePanel embedded tone="empty" title={hasActiveFilters || kpiTarget !== "all" ? PAGE_TEXT.emptyFiltered : PAGE_TEXT.empty} detail={hasActiveFilters || kpiTarget !== "all" ? "Nenhum evento de auditoria corresponde aos filtros. Ajuste o tipo, o usuário ou o período." : "Ainda não há registros de auditoria para esta organização. Assim que ações auditáveis acontecerem, elas aparecerão aqui."} />
         ) : (
           groups.map((group) => (
             <div key={group.key}>
               <div className="pat-table__daybar">{group.label}</div>
-              {group.events.map((event) => {
-                const meta = auditActionMeta(event.action);
-                const actor = auditActorPresentation(event.actor);
-                return (
-                  <div key={event.id} className="pat-table__row pat-audit-grid">
-                    {/* QUANDO — hora mono (America/Sao_Paulo) */}
-                    <div className="pat-mono" style={{ fontSize: 12.5, fontWeight: 700, color: "var(--tela-texto)" }}>
-                      {formatEventTime(event.whenIso)}
+              <DenseTable
+                rows={group.events}
+                keyForRow={(event) => event.id}
+                columns={columns}
+                sort={null}
+                onSort={() => undefined}
+                expandedKey={expandedId}
+                onRowClick={(event) => setExpandedId((current) => current === event.id ? null : event.id)}
+                renderDetail={(event) => (
+                  <div className="pat-ab-detail-content">
+                    <div className="pat-ab-detail-grid">
+                      <DetailProp label="Quando">{event.when}</DetailProp>
+                      <DetailProp label="Quem">{auditActorPresentation(event.actor).name}</DetailProp>
+                      <DetailProp label="O que aconteceu">{auditActionMeta(event.action).label}</DetailProp>
                     </div>
-
-                    {/* QUEM — id opaco no DTO → "Usuário" com cor determinística (nunca UUID cru) */}
-                    <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
-                      <InitialsAvatar name={actor.name} size={28} bg={actor.bg} fg={actor.fg} />
-                      <span style={{ minWidth: 0 }}>
-                        <span className="pat-cell-main" style={{ fontSize: 12.5 }}>
-                          {actor.name}
-                        </span>
-                        {actor.isSystem ? <span className="pat-cell-sub" style={{ fontSize: 11 }}>ação automática</span> : null}
-                      </span>
-                    </div>
-
-                    {/* O QUE ACONTECEU — dot semântico + rótulo PT-BR humanizado da action real */}
-                    <div style={{ display: "flex", alignItems: "center", gap: 9, minWidth: 0 }}>
-                      <span style={{ width: 7, height: 7, borderRadius: "50%", background: meta.dot, flexShrink: 0 }} aria-hidden="true" />
-                      <span
-                        style={{ fontSize: 12.5, fontWeight: 600, color: "var(--tela-texto)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
-                      >
-                        {meta.label}
-                      </span>
-                    </div>
-
-                    {/* AÇÕES — filtra pelos eventos deste ator (filtro server-side real) */}
-                    <div style={{ display: "flex", justifyContent: "flex-end" }}>
-                      {!actor.isSystem ? (
-                        <button
-                          type="button"
-                          className="pat-icon-btn"
-                          title="Ver só os eventos deste usuário"
-                          aria-label="Ver só os eventos deste usuário"
-                          onClick={() => setFilter("actorId", event.actor)}
-                        >
-                          <UserRoundSearch size={14} aria-hidden="true" />
-                        </button>
-                      ) : null}
-                    </div>
+                    {!auditActorPresentation(event.actor).isSystem ? <div className="pat-ab-detail-actions"><button type="button" className="pat-btn" onClick={() => setFilter("actorId", event.actor)}><UserRoundSearch size={14} aria-hidden="true" /> Ver só os eventos deste usuário</button></div> : null}
                   </div>
-                );
-              })}
+                )}
+              />
             </div>
           ))
         )}

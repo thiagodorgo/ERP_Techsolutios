@@ -21,8 +21,6 @@ export type TriageEdits = Partial<TriageForm> & {
 type Load = { readonly detail: RemovalDetail; readonly options: RemovalOptions | null; readonly optionsFailed: boolean };
 type Message = { readonly tone: "info" | "warning" | "danger"; readonly title: string; readonly text: string };
 
-const columnsStyle = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "var(--space-12)", alignItems: "start" } as const;
-
 /** O detalhe que abre embaixo da linha: o que chegou, o que foi juntado e a triagem. O que a pessoa digita fica com a lista. */
 export function RequestDetail({
   item,
@@ -178,7 +176,7 @@ export function RequestDetail({
 
   return (
     <div className="pat-ab-detail-content" onClick={(event) => event.stopPropagation()}>
-      <div style={columnsStyle}>
+      <div className="ondas-requestdetail-1">
         <Block title="O que o órgão informou">
           <Field label="Órgão" value={[detail.authorityName, detail.authorityUnitName].filter(Boolean).join(" · ")} />
           <Field label="Agente" value={[detail.requester.agentName, detail.requester.registrationNumber].filter(Boolean).join(" · ")} />
@@ -257,7 +255,7 @@ export function RequestDetail({
               Falta para aceitar: {missing.map((field) => PENDING_LABELS[field]).join(", ")}.
             </p>
           ) : null}
-          <div style={{ ...columnsStyle, gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))" }}>
+          <div className="ondas-requestdetail-2">
             <Select {...fieldProps("yardId", "Pátio", "yard")} onChange={(event) => set("yardId")(event.target.value)}>
               <option value="">Escolha o pátio</option>
               {(options?.yards ?? []).map((yard) => <option key={yard.id} value={yard.id}>{yard.name}</option>)}

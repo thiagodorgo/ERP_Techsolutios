@@ -1,3 +1,4 @@
+import { useCompactOperationalTable } from "../../../hooks/useCompactOperationalTable";
 import { ArrowDownRight, ArrowUpRight, ClipboardList, Clock, HandCoins, RefreshCw, Users, Wallet, type LucideIcon } from "lucide-react";
 import { useState, type CSSProperties } from "react";
 
@@ -135,7 +136,7 @@ function LoadingView() {
     <div style={{ color: "var(--text-strong)" }} aria-busy="true" aria-label="Carregando o Painel do grupo">
       <PageHeader kicker={HEADER.kicker} title={HEADER.title} subtitle="Lendo os pátios do grupo…" />
       <div className="pat-kpi-row pat-kpi-row--4">
-        {Array.from({ length: 8 }).map((_, index) => (
+        {Array.from({ length: 4 }).map((_, index) => (
           <div key={index} className="pat-kpi" aria-hidden="true">
             <div className="pat-skel" style={{ width: 30, height: 30, borderRadius: 9 }} />
             <div className="pat-skel" style={{ width: "70%", height: 22, marginTop: 12 }} />
@@ -174,6 +175,7 @@ function ReadyView({
   readonly onRefresh: () => void;
   readonly shortcut: ReturnType<typeof useGroupPanelShortcut>;
 }) {
+  const compact = useCompactOperationalTable();
   const [selection, setSelection] = useState<GroupPanelSelection>(ALL_ORGANIZATIONS);
   const [sortKey, setSortKey] = useState<GroupPanelIndicatorKey | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -193,6 +195,11 @@ function ReadyView({
     setSortKey((current) => (current === key ? null : key));
     setOpenId(null);
   };
+
+  const allColumns = columnsFor(summary);
+  const compactKeys = new Set(["patio", sortKey ?? "recebido", "chamados", "funcionarios"]);
+  const selectedColumns = compact ? allColumns.filter((column) => compactKeys.has(column.key)) : allColumns;
+  const tableColumns = compact ? selectedColumns.map((column) => ({ ...column, width: column.key === "patio" ? "38%" : `${62 / (selectedColumns.length - 1)}%` })) : selectedColumns;
 
   const header = (
     <PageHeader
@@ -227,7 +234,7 @@ function ReadyView({
   const rows = sortOrganizations(summary, sortKey).filter((organization) => !selected || organization.id === selected.id);
 
   return (
-    <div style={{ color: "var(--text-strong)" }}>
+    <div className="ondas-grupo" style={{ color: "var(--text-strong)" }}>
       {header}
       {stale ? <StaleDataBanner lastUpdatedAt={lastGoodAt} onRetry={onRefresh} /> : null}
       <div data-state="cobertura" style={{ display: "grid", gap: 0 }}>
@@ -292,7 +299,7 @@ function ReadyView({
           </div>
         ) : null}
         <DenseTable<GroupPanelOrganization>
-          columns={columnsFor(summary)}
+          columns={tableColumns}
           rows={rows}
           keyForRow={(organization) => organization.id}
           sort={sortKey ? { key: sortKey, dir: sortKey === "chegada" ? "asc" : "desc" } : null}
@@ -369,16 +376,18 @@ function Indicators({
     }
   };
 
-  return (
-    <div className="pat-kpi-row pat-kpi-row--4" data-scope={selected ? "patio" : "grupo"}>
-      {INDICATOR_STYLE.map((spec) => {
+  const items = INDICATOR_STYLE.map((spec) => {
         const label = spec.key === "recebido" && competencia ? `Recebido em ${mes}` : spec.key === "pago" && competencia ? `Pago em ${mes}` : labelOf(spec.key);
         const value = indicatorValue(summary, selection, spec.key);
         // Lote item 7: sem total publicado, o grupo diz "incompleto" em vez de mostrar um número errado.
         const shown = value === null ? (selected ? "—" : "Incompleto") : formatIndicator(spec.key, value);
         const shownNode = value === null ? <span style={{ color: "var(--tela-texto-4)", fontSize: 20 }}>{shown}</span> : shown;
         const hint = hintFor(spec.key);
-        return (
+        return { spec, label, value, shown, shownNode, hint };
+      });
+  return <>
+    <div className="pat-kpi-row pat-kpi-row--4" data-scope={selected ? "patio" : "grupo"}>
+      {items.slice(0, 4).map(({ spec, label, value, shown, shownNode, hint }) => (
           <KpiStatCard
             key={spec.key}
             icon={spec.icon}
@@ -392,10 +401,16 @@ function Indicators({
             onClick={() => onToggle(spec.key)}
             ariaLabel={`${label}: ${value === null ? "sem número" : shown} — ordenar a lista de pátios por este indicador`}
           />
-        );
-      })}
+      ))}
     </div>
-  );
+    <div className="pat-ab-detail-actions ondas-recortes">
+      {items.slice(4).map(({ spec, label, value, shown, shownNode, hint }) => (
+          <button key={spec.key} type="button" className="pat-btn ondas-grupo-recorte" aria-pressed={sortKey === spec.key} onClick={() => onToggle(spec.key)} aria-label={`${label}: ${value === null ? "sem número" : shown} — ordenar a lista de pátios por este indicador`}>
+            <span>{label}: {shownNode}</span><small>{hint}</small>
+          </button>
+      ))}
+    </div>
+  </>;
 }
 
 function cellContent(summary: GroupPanelSummary, organization: GroupPanelOrganization, key: GroupPanelIndicatorKey) {

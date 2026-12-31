@@ -1,8 +1,9 @@
+import { StatePanel } from "../../../../components/patterns";
 import { Gavel, Recycle, ShieldCheck } from "lucide-react";
 import type { CSSProperties, FormEvent } from "react";
 import { useState } from "react";
 
-import { Alert, Button, Card, EmptyState, Input, Modal, Select } from "../../../../components/ui";
+import { Alert, Button, Card, Input, Modal, Select } from "../../../../components/ui";
 import type { UnrecoverableInput } from "../auction.types";
 
 // ACTIVE_CUSTODY — entrada do rito de leilão: (1) "Marcar elegível a leilão" (o backend resolve as 6 pré-condições
@@ -10,8 +11,8 @@ import type { UnrecoverableInput } from "../auction.types";
 // sem liberação em curso — a UI NÃO as deriva, só as lista como "verificado no servidor"); (2) "Reciclar por
 // inservibilidade" (§§16-18: sucata/inservível + fundamento) — IRREVERSÍVEL → CONFIRMAÇÃO explícita. A (2) só existe
 // com `canRecycle`: a reciclagem direta nasce desativada no servidor.
-const hintRow: CSSProperties = { display: "flex", alignItems: "flex-start", gap: 8, fontSize: 12, color: "var(--tela-texto-3)", padding: "4px 0" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
+
+
 
 const SERVER_PRECONDITIONS = [
   "Pátio sob convênio público (art. 328).",
@@ -76,7 +77,7 @@ export function EligibilityPanel({
       <div style={{ marginBottom: 12 }}>
         <p style={{ fontSize: 12, fontWeight: 700, color: "var(--text-strong)", margin: "0 0 4px" }}>Pré-condições (verificadas no servidor)</p>
         {SERVER_PRECONDITIONS.map((precondition) => (
-          <p key={precondition} style={hintRow}>
+          <p key={precondition} className="ondas-eligibilitypanel-1" >
             <ShieldCheck size={14} aria-hidden color="var(--tela-info)" style={{ flexShrink: 0, marginTop: 1 }} /> {precondition}
           </p>
         ))}
@@ -94,7 +95,7 @@ export function EligibilityPanel({
           ) : null}
         </div>
       ) : (
-        <EmptyState title="Somente leitura" detail="Você não tem permissão para conduzir o leilão deste processo." />
+        <StatePanel tone="empty" title="Somente leitura" detail="Você não tem permissão para conduzir o leilão deste processo." />
       )}
 
       <Modal title="Reciclar por inservibilidade" open={canRecycle && recycleOpen} onClose={() => setRecycleOpen(false)}>
@@ -129,7 +130,7 @@ export function EligibilityPanel({
               placeholder="Fundamento da inservibilidade (ex.: laudo técnico)."
             />
           </label>
-          <footer style={footerStyle}>
+          <footer className="ondas-eligibilitypanel-2" >
             <Button type="button" variant="ghost" onClick={() => setRecycleOpen(false)} disabled={busy}>
               Cancelar
             </Button>

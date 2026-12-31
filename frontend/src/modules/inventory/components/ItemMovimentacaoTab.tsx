@@ -139,13 +139,13 @@ export function ItemMovimentacaoTab({
     <div>
       {feedback ? (
         <div className="pat-inventory-success-banner" role="status" aria-live="polite">
-          <CheckCircle2 size={16} aria-hidden style={{ flexShrink: 0 }} />
-          <span style={{ flex: 1 }}>{feedback}</span>
+          <CheckCircle2 size={16} aria-hidden className="pat-inventory-style-69271fc9" />
+          <span className="pat-inventory-style-126244f1">{feedback}</span>
           <button
             type="button"
             aria-label="Dispensar aviso"
             onClick={() => setFeedback(null)}
-            style={{ border: "none", background: "transparent", cursor: "pointer", color: "var(--tela-ok-forte)", display: "inline-flex" }}
+            className="pat-inventory-style-e5cf48dd"
           >
             <X size={14} aria-hidden />
           </button>

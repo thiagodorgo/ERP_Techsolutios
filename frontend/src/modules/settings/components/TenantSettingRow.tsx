@@ -11,20 +11,6 @@ import type { TenantSettingItem, TenantSettingsApiContext } from "../tenant-sett
 
 type SaveStatus = "idle" | "saved" | "error";
 
-const rowStyle: CSSProperties = {
-  display: "grid",
-  gridTemplateColumns: "minmax(0, 1fr) auto",
-  gap: "var(--space-12)",
-  alignItems: "end",
-  padding: "var(--space-12) 0",
-  borderBottom: "1px solid var(--border-subtle)",
-};
-const helperStyle: CSSProperties = { display: "block", marginTop: "var(--space-4)", color: "var(--text-secondary)", fontSize: "var(--text-xs)" };
-const metaStyle: CSSProperties = { display: "block", marginTop: "var(--space-4)", color: "var(--text-secondary)", fontSize: "var(--text-xs)" };
-const actionColStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", paddingBottom: "var(--space-4)" };
-const okStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: "var(--space-4)", color: "var(--color-status-success)", fontSize: "var(--text-xs)", fontWeight: 700 };
-const errStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: "var(--space-4)", color: "var(--color-status-danger)", fontSize: "var(--text-xs)", fontWeight: 700 };
-
 // Uma linha = um parâmetro. Responsabilidade única: manter o rascunho editável do valor, salvar
 // via PUT /:key e reportar sucesso/erro. Edição só existe quando `canUpdate` (o backend decide).
 export function TenantSettingRow({
@@ -93,7 +79,7 @@ export function TenantSettingRow({
   if (forbidden) return localDraft === null ? null : <Input id={fieldId} label="Texto digitado" value={localDraft} readOnly />;
 
   return (
-    <div className="tenant-setting-row" style={rowStyle}>
+    <div className="tenant-setting-row ondas-tenantsettingrow-1" >
       <div>
         {editor.kind === "select" ? (
           <>
@@ -111,7 +97,7 @@ export function TenantSettingRow({
                 </option>
               ))}
             </Select>
-            {item.description ? <small style={helperStyle}>{item.description}</small> : null}
+            {item.description ? <small className="ondas-tenantsettingrow-2" >{item.description}</small> : null}
           </>
         ) : (
           <Input
@@ -124,21 +110,21 @@ export function TenantSettingRow({
             onChange={(event) => changeDraft(event.target.value)}
           />
         )}
-        <small style={metaStyle}>Atualizado em {formatSettingUpdatedAt(item.updatedAt)}</small>
+        <small className="ondas-tenantsettingrow-2" >Atualizado em {formatSettingUpdatedAt(item.updatedAt)}</small>
       </div>
 
       {canUpdate ? (
-        <div style={actionColStyle}>
+        <div className="ondas-tenantsettingrow-3" >
           <Button type="button" size="sm" onClick={() => void handleSave()} disabled={!dirty || saving}>
             {saving ? "Salvando…" : "Salvar"}
           </Button>
           {status === "saved" ? (
-            <span role="status" style={okStyle}>
+            <span role="status" className="ondas-tenantsettingrow-4" >
               <Check size={14} aria-hidden /> Salvo
             </span>
           ) : null}
           {status === "error" ? (
-            <span role="alert" style={errStyle}>
+            <span role="alert" className="ondas-tenantsettingrow-5" >
               <TriangleAlert size={14} aria-hidden /> {errorMessage}
             </span>
           ) : null}

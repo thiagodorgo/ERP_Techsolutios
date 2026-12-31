@@ -119,6 +119,7 @@ export type YardsData = {
   readonly pagination: YardsPagination;
   readonly source: YardsSource;
   readonly fallbackReason?: string;
+  readonly failureKind?: "forbidden" | "unavailable";
 };
 
 // Situação de cadastro (active) — vocabulário da dense-list ("all"/"active"/"inactive").

@@ -12,10 +12,7 @@ const OPTIONS: readonly { readonly value: ReversalVehicleLocation; readonly labe
   { value: "IN_YARD", label: "Ainda está no pátio", effect: "A saída também é desfeita, e o veículo volta para uma vaga." },
   { value: "OUTSIDE", label: "Já foi embora", effect: "O valor é devolvido e o débito fica em aberto." },
 ];
-const oneColumn: CSSProperties = { gridTemplateColumns: "minmax(0, 1fr)" };
-const optionText: CSSProperties = { display: "grid", gap: "var(--space-2)", minWidth: 0 };
-const effectText: CSSProperties = { fontWeight: 400 };
-const touchable: CSSProperties = { minHeight: 44 };
+
 
 export type FreeSpots =
   | { readonly status: "idle" | "loading" | "error" | "forbidden" | "no_yard" }
@@ -79,13 +76,13 @@ export function OndeEstaOVeiculo({
   return (
     <>
       <h3 id="estorno-local">Onde está o veículo? *</h3>
-      <div className="quitacao__meios" style={oneColumn} role="radiogroup" aria-labelledby="estorno-local" aria-required="true" aria-invalid={missingLocation}>
+      <div className="quitacao__meios ondas-ondeestaoveiculo-1"  role="radiogroup" aria-labelledby="estorno-local" aria-required="true" aria-invalid={missingLocation}>
         {OPTIONS.map(({ value, label, effect }, index) => (
           <label key={value} className="quitacao__meio">
             <input type="radio" name="local" value={value} checked={location === value} disabled={disabled} data-foco={index === 0 ? "" : undefined} onChange={() => onLocation(value)} />
-            <span style={optionText}>
+            <span className="ondas-ondeestaoveiculo-2" >
               <strong>{label}</strong>
-              <span className="quitacao__ajuda" style={effectText}>{effect}</span>
+              <span className="quitacao__ajuda ondas-ondeestaoveiculo-3" >{effect}</span>
             </span>
           </label>
         ))}
@@ -104,7 +101,7 @@ export function OndeEstaOVeiculo({
               </Alert>
             </div>
           ) : (
-            <Select label="Vaga em que o veículo está *" value={spotId} style={touchable} disabled={disabled || items.length === 0} required aria-invalid={missingSpot} onChange={(event) => onSpot(event.target.value)}>
+            <Select label="Vaga em que o veículo está *" value={spotId} className="ui-input ondas-ondeestaoveiculo-4"  disabled={disabled || items.length === 0} required aria-invalid={missingSpot} onChange={(event) => onSpot(event.target.value)}>
               <option value="">{spots.status === "ready" ? "Selecione a vaga…" : "Carregando vagas…"}</option>
               {items.map((spot) => (
                 <option key={spot.id} value={spot.id}>{spot.label}</option>

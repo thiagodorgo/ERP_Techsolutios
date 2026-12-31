@@ -20,9 +20,6 @@ const STATUS_OPTIONS: readonly { value: YardSpotOperationalStatus; label: string
   { value: "BLOCKED", label: "Bloqueada" },
 ];
 
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
-const fieldStackStyle: CSSProperties = { display: "grid", gap: "var(--space-12)" };
-
 export function YardSpotFormModal({
   areaId,
   spot,
@@ -97,7 +94,7 @@ export function YardSpotFormModal({
           </Alert>
         ) : null}
 
-        <div style={fieldStackStyle}>
+        <div className="ondas-yardspotformmodal-1" >
           <div>
             <Input
               id="yard-spot-field-code"
@@ -133,7 +130,7 @@ export function YardSpotFormModal({
           <Checkbox label="Vaga coberta" checked={covered} onChange={(event) => setCovered(event.target.checked)} />
         </div>
 
-        <footer style={footerStyle}>
+        <footer className="ondas-yardspotformmodal-2" >
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>

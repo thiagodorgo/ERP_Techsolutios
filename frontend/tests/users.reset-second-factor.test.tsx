@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
@@ -222,8 +223,11 @@ test("T-10 frontend ResetSecondFactorFlow: confirmar->done com contagens, erro e
   const edit = await mount(React.createElement(UserFormModal, { user: TECH, context: CONTEXT, onClose: () => assert.fail("o formulário não fecha"), onSaved: () => assert.fail("não salvou") }));
   const trigger = button(edit.container, /^Redefinir 2º fator$/);
   assert.equal(trigger.getAttribute("aria-label"), "Redefinir o 2º fator de Carlos Guincheiro", "T-10-rótulo acessível");
-  assert.equal((propsOf(trigger).style as { minHeight?: number }).minHeight, 38, "T-10-alvo de 38 px (D-DONO-2111-BOTAO-38)");
-  assert.equal((propsOf(trigger).style as { marginRight?: string }).marginRight, "auto", "T-10-rodapé: o grupo da esquerda fecha neste botão");
+  const css = readFileSync(new URL("../src/styles/ondas-web.css", import.meta.url), "utf8");
+  assert.equal(hasClass(trigger, "ondas-usuario-reset"), true, "T-10: classe do alvo de toque");
+  assert.match(css, /\.ondas-usuario-reset\s*\{[^}]*min-height:\s*38px/, "T-10-alvo de 38 px (D-DONO-2111-BOTAO-38)");
+  assert.equal(hasClass(trigger, "ondas-usuario-reset--afastado"), true, "T-10: classe da separação do rodapé");
+  assert.match(css, /\.ondas-usuario-reset--afastado\s*\{[^}]*margin-right:\s*auto/, "T-10-rodapé: o grupo da esquerda fecha neste botão");
   assert.equal(hasClass(trigger, "ui-button--secondary"), true, "T-10-variante: a mesma do Redefinir senha (ui-button--secondary)");
   assert.equal(hasClass(button(edit.container, /^Redefinir senha$/), "ui-button--secondary"), true, "T-10-paridade: os dois gatilhos têm a mesma variante");
   assert.equal(hasButton(edit.container, /^Redefinir senha$/), true, "T-10-edição: os dois botões convivem no rodapé");

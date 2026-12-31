@@ -62,14 +62,14 @@ const FIELD_ID: Record<QuoteFormField, string> = {
 const FIELD_ORDER = Object.keys(FIELD_ID) as QuoteFormField[];
 
 // Janela em paisagem: três colunas quando cabem; a tela estreita quebra em duas ou uma.
-const columnsStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 270px), 1fr))", gap: "var(--space-16)", alignItems: "start" };
-const columnStyle: CSSProperties = { display: "grid", gap: "var(--space-8)", alignContent: "start", minWidth: 0 };
-const pairStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-8)", alignItems: "start" };
-const cityStyle: CSSProperties = { display: "grid", gridTemplateColumns: "minmax(0, 5fr) minmax(0, 6fr) minmax(0, 3fr)", gap: "var(--space-8)", alignItems: "start" };
-const titleStyle: CSSProperties = { margin: 0, fontSize: "var(--text-sm)", fontWeight: 800, color: "var(--text-primary)" };
-const notesStyle: CSSProperties = { minHeight: 64, padding: "var(--space-8) var(--space-10)", resize: "vertical" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-12)", paddingTop: "var(--space-8)", position: "sticky", bottom: 0, background: "var(--surface-panel)" };
-const touchTarget: CSSProperties = { minHeight: 44 };
+
+
+
+
+
+
+
+
 
 type OrderYard = { readonly status: "loading" | "ready" | "refused" | "error"; readonly name: string; readonly message: string; readonly reload: () => void };
 
@@ -256,9 +256,9 @@ export function ServiceQuoteFormModal({
     const longitude = `${prefix}Longitude` as const;
     return (
       <>
-        <h3 style={titleStyle}>{title}</h3>
+        <h3 className="ondas-orcamento-formulario-1" >{title}</h3>
         {field(address, addressLabel, { required: true, maxLength: 500 })}
-        <div style={cityStyle}>
+        <div className="ondas-orcamento-formulario-2" >
           <CepField
             id={FIELD_ID[zipCode]}
             context={context}
@@ -274,7 +274,7 @@ export function ServiceQuoteFormModal({
           {field(state, "UF", { maxLength: 2 })}
         </div>
         <Accordion key={pointsOpened ? "aberto" : "livre"} title="Usar ponto no mapa" defaultOpen={pointsOpened || Boolean(base.form[latitude] || base.form[longitude])}>
-          <div style={pairStyle}>
+          <div className="ondas-orcamento-formulario-3" >
             {field(latitude, "Latitude", { inputMode: "decimal" })}
             {field(longitude, "Longitude", { inputMode: "decimal" })}
           </div>
@@ -294,9 +294,9 @@ export function ServiceQuoteFormModal({
           </div>
         ) : null}
 
-        <div style={columnsStyle}>
-          <section style={columnStyle}>
-            <h3 style={titleStyle}>Serviço e valor</h3>
+        <div className="ondas-orcamento-formulario-4" >
+          <section className="ondas-orcamento-formulario-5" >
+            <h3 className="ondas-orcamento-formulario-1" >Serviço e valor</h3>
             {completing ? (
               <>
                 {field("serviceCatalogId", "Serviço", { value: serviceName, readOnly: true })}
@@ -305,7 +305,7 @@ export function ServiceQuoteFormModal({
                   : null}
                 {form.customerId ? field("customerId", "Cliente", { value: customerName ?? base.ownerName ?? "Cliente vinculado", readOnly: true }) : null}
                 {field("priceSource", "Origem do preço", { value: getServiceQuotePriceSourceLabel(form.priceSource), readOnly: true })}
-                <div style={pairStyle}>
+                <div className="ondas-orcamento-formulario-3" >
                   {field("unitPrice", "Valor unitário", { value: formatMoney(quote.frozenUnitPrice, quote.frozenCurrency), readOnly: true })}
                   {field("quantity", "Quantidade", { readOnly: true })}
                 </div>
@@ -328,20 +328,20 @@ export function ServiceQuoteFormModal({
                   <option value="tariff">Tarifa publicada (a vigente)</option>
                   <option value="manual">Manual (informar valor)</option>
                 </RefSelect>
-                <div style={pairStyle}>
+                <div className="ondas-orcamento-formulario-3" >
                   {form.priceSource === "manual" ? field("unitPrice", "Valor unitário (R$)", { required: true, inputMode: "decimal" }) : null}
                   {field("quantity", "Quantidade", { required: true, inputMode: "decimal" })}
                 </div>
                 <label className="ui-field">
                   <span>Observações</span>
-                  <textarea id={FIELD_ID.notes} className="ui-input" style={notesStyle} rows={2} value={form.notes} maxLength={2000} onChange={(event) => update("notes", event.target.value)} />
+                  <textarea id={FIELD_ID.notes} className="ui-input ondas-orcamento-formulario-6"  rows={2} value={form.notes} maxLength={2000} onChange={(event) => update("notes", event.target.value)} />
                 </label>
               </>
             )}
           </section>
 
-          <section style={columnStyle}>
-            <h3 style={titleStyle}>Veículo e pátio</h3>
+          <section className="ondas-orcamento-formulario-5" >
+            <h3 className="ondas-orcamento-formulario-1" >Veículo e pátio</h3>
             {asksVehicle ? (
               <ChoiceField
                 id="quote-field-is-vehicle"
@@ -353,7 +353,7 @@ export function ServiceQuoteFormModal({
                 error={answerError && answer === "" ? VEHICLE_ANSWER_REQUIRED : undefined}
               />
             ) : null}
-            <div style={pairStyle}>
+            <div className="ondas-orcamento-formulario-3" >
               {isVehicle === false ? null : field("vehiclePlate", "Placa", { required: true, maxLength: 10, onChange: (value) => update("vehiclePlate", value.toUpperCase()) })}
               {field("vehicleColor", "Cor", { required: true, maxLength: 40 })}
             </div>
@@ -374,7 +374,7 @@ export function ServiceQuoteFormModal({
                   <div role="alert">
                     <Alert title={orderYard.message} tone="warning">
                       {orderYard.status === "error" ? (
-                        <Button type="button" variant="secondary" style={touchTarget} onClick={orderYard.reload}>
+                        <Button type="button" variant="secondary" className="ui-button ui-button--secondary ui-button--md ondas-orcamento-formulario-7"  onClick={orderYard.reload}>
                           Tentar de novo
                         </Button>
                       ) : (
@@ -390,17 +390,17 @@ export function ServiceQuoteFormModal({
             {field("activationMode", "Modo de acionamento (opcional)", { maxLength: 120 })}
           </section>
 
-          <section style={columnStyle}>
+          <section className="ondas-orcamento-formulario-5" >
             {place("service", "Origem", "Endereço de origem")}
             {place("destination", "Destino", "Endereço de destino")}
           </section>
         </div>
 
-        <footer style={footerStyle}>
-          <Button type="button" variant="ghost" style={touchTarget} onClick={onClose} disabled={saving}>
+        <footer className="ondas-orcamento-formulario-8" >
+          <Button type="button" variant="ghost" className="ui-button ui-button--ghost ui-button--md ondas-orcamento-formulario-7"  onClick={onClose} disabled={saving}>
             Cancelar
           </Button>
-          <Button type="submit" style={touchTarget} disabled={!canSubmit}>
+          <Button type="submit" className="ui-button ui-button--primary ui-button--md ondas-orcamento-formulario-7"  disabled={!canSubmit}>
             {saving ? "Salvando…" : completing ? "Salvar dados" : "Criar orçamento"}
           </Button>
         </footer>

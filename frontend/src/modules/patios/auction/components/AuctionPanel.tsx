@@ -1,11 +1,12 @@
 import { AuctionAccountingPanel } from "./AuctionAccountingPanel";
+import { StatePanel } from "../../../../components/patterns";
 import { Boxes, PackageCheck, Undo2, XCircle } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useMemo, useState } from "react";
 
 import { AUCTION_RETURN_PAUSED } from "../auction-return-paused";
 import { StaleDataBanner } from "../../../../components/patterns";
-import { Alert, Button, Card, EmptyState, Modal, Select, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Modal, Select, Skeleton } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { activeRestrictions } from "../../processes/components/aparencias/processoDossie.shared";
 import type { ActiveHold, ProcessDetail } from "../../processes/processes.types";
@@ -45,9 +46,9 @@ import { ScrapGateChecklist } from "./ScrapGateChecklist";
 // (consumar + inadimplência) → encerrado/reciclagem (terminais). A UI é HINT — o backend é a AUTORIDADE (FSM de
 // leilão, gate I8, sigilo art. 28, hash-chain). §2.8/white-label: sem tenant_id; refs mascaradas; "leilão/edital/
 // lote/arrematante/reciclagem/sucata/proprietário", NUNCA "polícia".
-const introStyle: CSSProperties = { fontSize: 13, color: "var(--tela-texto-2)", margin: "0 0 10px" };
+
 const actionRow: CSSProperties = { display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
+
 
 // B-RECICLAGEM-DIRETA-DESLIGA — veículo parado: duas rodadas ou mais sem lance e nenhum edital de rodada nova. Com a
 // reciclagem desativada, a frase diz o caminho que ESTA pessoa pode seguir e a quem pedir o resto.
@@ -187,7 +188,7 @@ export function AuctionPanel({
   if (denied) {
     return (
       <Card title="Leilão">
-        <EmptyState title="Sem acesso ao leilão" detail="Você não tem permissão para consultar o leilão deste processo de custódia." />
+        <StatePanel tone="forbidden" title="Sem acesso ao leilão" detail="Você não tem permissão para consultar o leilão deste processo de custódia." />
       </Card>
     );
   }
@@ -216,7 +217,7 @@ export function AuctionPanel({
   if (!auction) {
     return (
       <Card title="Leilão">
-        <EmptyState title="Leilão indisponível" detail="Não há informação de leilão disponível para este processo." />
+        <StatePanel tone="empty" title="Leilão indisponível" detail="Não há informação de leilão disponível para este processo." />
       </Card>
     );
   }
@@ -264,12 +265,12 @@ export function AuctionPanel({
                 {pageError}
               </Alert>
             ) : null}
-            <p style={introStyle}>
+            <p className="ondas-auctionpanel-1" >
               Certame em curso: registre o edital de cada rodada, a avaliação sigilosa e as rodadas desertas. Com o bem
               conservado e a avaliação registrada, prepare-o para o leilão.
             </p>
             {canManage || canReclaim ? (
-              <div style={actionRow}>
+              <div className="ondas-auctionpanel-2" >
                 {canManage ? (
                   <>
                     <Button type="button" variant="secondary" onClick={() => openDialog(() => setEditalOpen(true))} disabled={busy}>
@@ -288,7 +289,7 @@ export function AuctionPanel({
                 ) : null}
               </div>
             ) : (
-              <EmptyState title="Somente leitura" detail="Você não tem permissão para conduzir o leilão deste processo." />
+              <StatePanel tone="empty" title="Somente leitura" detail="Você não tem permissão para conduzir o leilão deste processo." />
             )}
           </Card>
 
@@ -330,9 +331,9 @@ export function AuctionPanel({
               {pageError}
             </Alert>
           ) : null}
-          <p style={introStyle}>Processo preparado para o leilão. Lote a rodada para abrir a arrematação.</p>
+          <p className="ondas-auctionpanel-1" >Processo preparado para o leilão. Lote a rodada para abrir a arrematação.</p>
           {canManage || canReclaim ? (
-            <div style={actionRow}>
+            <div className="ondas-auctionpanel-2" >
               {canManage ? (
                 <>
                   {roundSelector}
@@ -348,7 +349,7 @@ export function AuctionPanel({
               ) : null}
             </div>
           ) : (
-            <EmptyState title="Somente leitura" detail="Você não tem permissão para lotear este processo." />
+            <StatePanel tone="empty" title="Somente leitura" detail="Você não tem permissão para lotear este processo." />
           )}
         </Card>
       ) : null}
@@ -363,7 +364,7 @@ export function AuctionPanel({
                   O arrematante não pagou. Para vender de novo, registre o edital e a avaliação da nova rodada e coloque o veículo em lote.
                 </Alert>
                 {canManage ? (
-                  <div style={actionRow}>
+                  <div className="ondas-auctionpanel-2" >
                     <Button type="button" variant="secondary" onClick={() => openDialog(() => setEditalOpen(true))} disabled={busy}>
                       <Boxes size={15} aria-hidden /> Registrar edital
                     </Button>
@@ -372,7 +373,7 @@ export function AuctionPanel({
                       <Boxes size={15} aria-hidden /> {busy ? "Loteando…" : "Colocar em lote para novo leilão"}
                     </Button>
                   </div>
-                ) : <EmptyState title="Somente leitura" detail="Você não tem permissão para preparar a nova rodada." />}
+                ) : <StatePanel tone="empty" title="Somente leitura" detail="Você não tem permissão para preparar a nova rodada." />}
               </Card>
               {canAppraise ? (
                 <AppraisalForm
@@ -389,12 +390,12 @@ export function AuctionPanel({
             <SaleForm defaultRound={defaultRound} busy={busy} error={pageError} onSubmit={handleSale} />
           ) : (
             <Card title="Registrar arremate">
-              <EmptyState title="Somente leitura" detail="Você não tem permissão para registrar o arremate deste processo." />
+              <StatePanel tone="empty" title="Somente leitura" detail="Você não tem permissão para registrar o arremate deste processo." />
             </Card>
           )}
           {canReclaim ? (
             <Card title="Reclamado antes da venda">
-              <p style={introStyle}>O proprietário pode reclamar o veículo antes da consumação da venda (art. 26 §1º). Reabre a liberação.</p>
+              <p className="ondas-auctionpanel-1" >O proprietário pode reclamar o veículo antes da consumação da venda (art. 26 §1º). Reabre a liberação.</p>
               <div style={{ display: "flex", justifyContent: "flex-start" }}>
                 <Button type="button" variant="secondary" onClick={() => setReclaimOpen(true)} disabled={busy} aria-label="Reclamado antes da venda">
                   <Undo2 size={15} aria-hidden /> Reclamado antes da venda
@@ -403,12 +404,12 @@ export function AuctionPanel({
             </Card>
           ) : (
             <Card title="Reclamado antes da venda">
-              <EmptyState title="Somente leitura" detail="Você não tem permissão para resgatar o veículo antes da venda." />
+              <StatePanel tone="empty" title="Somente leitura" detail="Você não tem permissão para resgatar o veículo antes da venda." />
             </Card>
           )}
           {showDesertedAfterLot ? (
             <Card title="Leilão sem lance">
-              <p style={introStyle}>A rodada em lote terminou sem lance? Registre aqui. O veículo volta para o pátio e a diária volta a ser cobrada, até o limite de 180 diárias.</p>
+              <p className="ondas-auctionpanel-1" >A rodada em lote terminou sem lance? Registre aqui. O veículo volta para o pátio e a diária volta a ser cobrada, até o limite de 180 diárias.</p>
               <DesertedAttemptForm defaultRound={defaultRound} busy={busy} error={pageError} onSubmit={setDesertedAfterLotInput} />
             </Card>
           ) : null}
@@ -422,7 +423,7 @@ export function AuctionPanel({
               {pageError}
             </Alert>
           ) : null}
-          <p style={introStyle}>Veículo arrematado. Consume a venda quando o pagamento e a nota estiverem confirmados{AUCTION_RETURN_PAUSED ? "." : ", ou registre a inadimplência do arrematante (art. 42)."}</p>
+          <p className="ondas-auctionpanel-1" >Veículo arrematado. Consume a venda quando o pagamento e a nota estiverem confirmados{AUCTION_RETURN_PAUSED ? "." : ", ou registre a inadimplência do arrematante (art. 42)."}</p>
           {canRecordResult && auction.closeBlockedReason ? (
             <Alert title="Outra pessoa precisa confirmar o pagamento" tone="info">
               {auctionActionErrorMessage(auction.closeBlockedReason)}
@@ -440,14 +441,14 @@ export function AuctionPanel({
               )}
             </div>
           ) : (
-            <EmptyState title="Somente leitura" detail="Você não tem permissão para consumar a venda deste processo." />
+            <StatePanel tone="empty" title="Somente leitura" detail="Você não tem permissão para consumar a venda deste processo." />
           )}
         </Card>
       ) : null}
 
       {stage === "closed" ? (
         <Card title="Leilão encerrado">
-          <p style={introStyle}>
+          <p className="ondas-auctionpanel-1" >
             Venda consumada. A liquidação do valor arrematado em cascata (§6º) é conduzida na seção de liquidação, logo abaixo.
           </p>
         </Card>
@@ -473,13 +474,13 @@ export function AuctionPanel({
 
       {stage === "recycling" ? (
         <Card title="Reciclagem direta">
-          <p style={introStyle}>Veículo reciclado (sucata/inservível). Estado terminal — segue para baixa no Renavam.</p>
+          <p className="ondas-auctionpanel-1" >Veículo reciclado (sucata/inservível). Estado terminal — segue para baixa no Renavam.</p>
         </Card>
       ) : null}
 
       {stage === "unavailable" && !auction.pickup ? (
         <Card title="Leilão">
-          <EmptyState title="Leilão indisponível" detail="Não há ato de leilão disponível a partir do estado atual do processo." />
+          <StatePanel tone="empty" title="Leilão indisponível" detail="Não há ato de leilão disponível a partir do estado atual do processo." />
         </Card>
       ) : null}
 
@@ -555,7 +556,7 @@ export function AuctionPanel({
                 placeholder="Fundamento do resgate (art. 26 §1º)."
               />
             </label>
-            <footer style={footerStyle}>
+            <footer className="ondas-auctionpanel-3" >
               <Button type="button" variant="ghost" onClick={() => setReclaimOpen(false)} disabled={busy}>
                 Cancelar
               </Button>
@@ -579,7 +580,7 @@ export function AuctionPanel({
             <p style={{ fontSize: 14, color: "var(--tela-texto)" }}>
               Confirma que o pagamento e a nota do leilão (art. 34) foram confirmados? A consumação encerra o certame.
             </p>
-            <footer style={footerStyle}>
+            <footer className="ondas-auctionpanel-3" >
               <Button type="button" variant="ghost" onClick={() => setConfirmClose(false)} disabled={busy}>
                 Cancelar
               </Button>
@@ -610,7 +611,7 @@ export function AuctionPanel({
             <p style={{ fontSize: 14, color: "var(--tela-texto)" }}>
               Confirma a inadimplência do arrematante (art. 42)? O veículo é reintegrado ao lote para nova arrematação.
             </p>
-            <footer style={footerStyle}>
+            <footer className="ondas-auctionpanel-3" >
               <Button type="button" variant="ghost" onClick={() => setConfirmDefault(false)} disabled={busy}>
                 Cancelar
               </Button>
@@ -638,7 +639,7 @@ export function AuctionPanel({
               <button type="button" onClick={() => setDesertedAfterLotInput(null)} aria-label="Fechar">×</button>
             </header>
             <p style={{ fontSize: 14, color: "var(--tela-texto)" }}>Confirma que a rodada em lote terminou sem lance? O veículo volta ao pátio e a diária volta a ser cobrada.</p>
-            <footer style={footerStyle}>
+            <footer className="ondas-auctionpanel-3" >
               <Button type="button" variant="ghost" onClick={() => setDesertedAfterLotInput(null)} disabled={busy}>Cancelar</Button>
               <Button type="button" variant="danger" onClick={handleDesertedAfterLot} disabled={busy}>{busy ? "Processando…" : "Confirmar leilão sem lance"}</Button>
             </footer>

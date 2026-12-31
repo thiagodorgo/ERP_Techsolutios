@@ -33,3 +33,4 @@ export { FilterChip } from "./FilterChip";
 export type { FilterChipProps } from "./FilterChip";
 
 export { ActivePill } from "./ActivePill";
+export { AnalyticCard } from "./AnalyticCard";

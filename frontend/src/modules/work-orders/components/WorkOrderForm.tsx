@@ -4,7 +4,7 @@ import { type CSSProperties, type FormEvent, type ReactNode, useState } from "re
 import { AddressSuggestInput } from "../../../components/patterns/AddressSuggestInput";
 import { CepField, useCepFill } from "../../../components/patterns/CepField";
 import { ChoiceField } from "../../../components/patterns/ChoiceField";
-import { Alert, Button, Card, Input, Select } from "../../../components/ui";
+import { Alert, Button, Card, Input, Select, Skeleton } from "../../../components/ui";
 import { CustomerFormModal } from "../../registry/customers/components/CustomerFormModal";
 import { ServiceFormModal } from "../../registry/service-catalog/components/ServiceFormModal";
 import { TeamFormModal } from "../../registry/teams/components/TeamFormModal";
@@ -104,13 +104,11 @@ const initialState: FormState = {
   detailDescription: "",
 };
 
-const linkRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)" };
-
 // Seletor de vínculo + botão "+ Novo" (cadastro rápido). O rótulo visível é "+ Novo";
 // o aria-label descreve a ação completa para leitores de tela (B2 / a11y).
 function QuickCreateField({ children, ariaLabel, onNew, canCreate }: { readonly children: ReactNode; readonly ariaLabel: string; readonly onNew: () => void; readonly canCreate: boolean }) {
   return (
-    <div style={linkRowStyle}>
+    <div className="ondas-workorderform-1" >
       <div style={{ flex: 1, minWidth: 0 }}>{children}</div>
       {canCreate ? (
         <Button type="button" variant="secondary" size="sm" aria-label={ariaLabel} onClick={onNew}>
@@ -378,7 +376,7 @@ export function WorkOrderForm({
                   ))}
                 </Select>
               </QuickCreateField>
-              {vehiclesStatus === "loading" ? <small role="status">{VEHICLE_TEXT.loading}</small> : null}
+              {vehiclesStatus === "loading" ? <div role="status"><Skeleton lines={1} /><small>{VEHICLE_TEXT.loading}</small></div> : null}
               {vehiclesStatus === "denied" ? <small role="status">{VEHICLE_TEXT.denied}</small> : null}
               {vehiclesStatus === "error" ? (
                 <div role="alert">

@@ -1,3 +1,4 @@
+import { STATE_PANEL_LABELS } from "../../../../components/patterns/statePanelLabels";
 import { Printer, QrCode as QrCodeIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
@@ -22,7 +23,7 @@ const PRINT_CLASS = "etiqueta-printing";
 type Failure = "forbidden" | "not-found" | "unavailable";
 
 const FAILURES: Readonly<Record<Failure, { readonly tone: "forbidden" | "empty" | "error"; readonly title: string; readonly detail: string }>> = {
-  forbidden: { tone: "forbidden", title: "Acesso não permitido", detail: "Seu usuário não tem permissão para imprimir esta etiqueta." },
+  forbidden: { tone: "forbidden", title: STATE_PANEL_LABELS.forbidden, detail: "Seu usuário não tem permissão para imprimir esta etiqueta." },
   "not-found": { tone: "empty", title: "Processo não encontrado", detail: "Atualize a lista e confira o processo." },
   unavailable: { tone: "error", title: "Não foi possível preparar a etiqueta", detail: "Confira a conexão e tente de novo." },
 };

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { PageHeader, StatePanel } from "../../../../components/patterns";
 import { DENSE_LIST_FETCH_LIMIT } from "../../../../components/dense-list";
 import { Alert, Button, Checkbox, Modal, Select } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
@@ -45,7 +46,7 @@ function PatiosContent() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
-  const { items, pagination, loading, error, refresh } = useYards(STABLE_FILTERS);
+  const { items, pagination, loading, error, denied, stale, lastUpdatedAt, refresh } = useYards(STABLE_FILTERS);
   const { summary, denied: summaryDenied } = usePatiosDashboardSummary();
   // B-CADASTROS-COMPLETOS (F4) — grupos de pátios: a janela (criar/renomear) e o filtro "Sem grupo" consomem a
   // MESMA lista, carregada UMA vez. Modo mock/erro → lista vazia honesta (useYardGroups).
@@ -61,6 +62,13 @@ function PatiosContent() {
   const [complete, setComplete] = useState<{ items: YardItem[] | null; busy: boolean; error: boolean }>({ items: null, busy: false, error: false });
   // B-LEG-M01-10 (A3) — contagem e itens de "Sem dado fiscal" vêm do FILTRO DO SERVIDOR (?missing_fiscal=true).
   const [missingFiscal, setMissingFiscal] = useState<{ items: YardItem[]; total: number; error: boolean }>({ items: [], total: 0, error: false });
+
+  useEffect(() => {
+    if (!denied) return;
+    setEditing(null); setModalOpen(false); setGroupsOpen(false); setSemGrupoOpen(false); setMissingOnly(false);
+    setComplete({ items: null, busy: false, error: false });
+    setMissingFiscal({ items: [], total: 0, error: true });
+  }, [denied]);
 
   const canCreate = can("yard:create");
   const canUpdate = can("yard:update");
@@ -171,7 +179,9 @@ function PatiosContent() {
     serverTotal,
     partialWindow,
     loading,
-    error,
+    error: stale ? null : error,
+    stale,
+    lastUpdatedAt,
     onRetry: () => void refresh(),
     summary,
     summaryDenied,
@@ -181,6 +191,8 @@ function PatiosContent() {
     onEdit: openEdit,
     apiContext: context,
   };
+
+  if (denied) return <><PageHeader kicker="PÁTIOS" title="Pátios" /><StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode consultar o catálogo de pátios." /></>;
 
   return (
     <>

@@ -1,7 +1,8 @@
 import { Files } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
-import { Alert, Button, Input, Modal, Select, Skeleton } from "../../../components/ui";
+import { Button, Input, Modal, Select, Skeleton } from "../../../components/ui";
+import { StatePanel, StatePanelAction } from "../../../components/patterns";
 import { adaptLegacyMedia, type LegacyMediaCounter } from "../../patios/processes/legacy-media.logic";
 import { legacySourceLabel } from "../legacy-archive.labels";
 import { getLegacyArchiveOriginCounters, legacySummaryFailureSource } from "../legacy-archive.service";
@@ -83,11 +84,9 @@ export function LegacyOriginCountersDialog({ context, onClose }: { readonly cont
         </div>
         <div aria-live="polite">
           {state.status === "loading" ? <div role="status" aria-label="Consultando o sistema antigo"><Skeleton lines={2} /></div> : null}
-          {state.status === "denied" ? <Alert title="Acesso não permitido" tone="warning">Seu perfil não pode consultar esta contagem.</Alert> : null}
+          {state.status === "denied" ? <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode consultar esta contagem." /> : null}
           {state.status === "error" ? (
-            <Alert title="Não foi possível consultar" tone="danger">
-              <Button type="button" size="sm" variant="secondary" onClick={() => void consult()}>Tentar de novo</Button>
-            </Alert>
+            <StatePanel tone="error" title="Não foi possível consultar" detail="Verifique a conexão e tente de novo." actions={<StatePanelAction label="Tentar de novo" onClick={() => void consult()} />} />
           ) : null}
           {state.status === "ready" && state.counters.length === 0 ? <p className="pat-ab-detail-note">Nenhuma contagem de arquivos para este código.</p> : null}
           {state.status === "ready" && state.counters.length > 0 ? (

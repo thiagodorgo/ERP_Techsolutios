@@ -1,19 +1,18 @@
 import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { StatePanel, StatusPill } from "../../../../components/patterns";
+import { DetailProp as Field, StatePanel, StatusPill } from "../../../../components/patterns";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { ApresentacoesView, type ApresentacoesViewModel } from "../components/ApresentacoesView";
 import { PresentationActions } from "../components/PresentationActions";
-import { DETAIL_COLUMNS, PresentationHistory } from "../components/PresentationHistory";
+import { DETAIL_COLUMNS_CLASS, PresentationHistory } from "../components/PresentationHistory";
 import { formatInstantDate, formatInstantDateTime, presentationDueLabel, presentationNotificationDetail, presentationVehicleLabel, readTarget, presentationState, presentationStateTone, STATE_LABELS } from "../presentations.adapter";
 import type { PresentationItem, PresentationTarget } from "../presentations.types";
 import { usePresentations } from "../usePresentations";
 
 const DEFAULT_PAGE_SIZE = 25;
-function Field({ label, children }: { readonly label: string; readonly children: ReactNode }) { return <div className="pat-ab-detail-field"><span className="pat-ab-detail-label">{label}</span><span className="pat-ab-detail-val">{children}</span></div>; }
 
 export function ApresentacoesPage() {
   const { activeContext } = useTenantContext();
@@ -38,7 +37,7 @@ function ApresentacoesContent() {
   const renderDetail = (item: PresentationItem) => {
     const tone = presentationStateTone(item, list.serverNow);
     return <div className="pat-ab-detail-content">
-      <div className="pat-ab-detail-grid" style={DETAIL_COLUMNS}>
+      <div className={`pat-ab-detail-grid ${DETAIL_COLUMNS_CLASS}`}>
         <div className="pat-ab-detail-col"><Field label="Placa">{item.vehicle.plate ?? "sem placa"}</Field><Field label="Veículo">{presentationVehicleLabel(item.vehicle)}</Field><Field label="Situação"><StatusPill sm label={STATE_LABELS[presentationState(item, list.serverNow)]} bg={tone.bg} fg={tone.fg} dot={tone.fg} /></Field></div>
         <div className="pat-ab-detail-col"><Field label="Prazo de apresentação">{`${formatInstantDate(item.dueAt)} · ${presentationDueLabel(item, list.serverNow)}`}</Field>{item.presentedAt ? <Field label="Apresentado em">{formatInstantDateTime(item.presentedAt)}</Field> : null}{item.voidedAt ? <><Field label="Anulada em">{formatInstantDateTime(item.voidedAt)}</Field><Field label="Motivo">{item.voidReason ?? "—"}</Field></> : null}</div>
         <div className="pat-ab-detail-col"><Field label="Notificação">{presentationNotificationDetail(item.notification)}</Field></div>

@@ -14,12 +14,12 @@ const REASON_MIN_LETTERS = 3;
 const DOCUMENT_LABELS: Record<ReleaseDocumentType, string> = { oficio: "Ofício de liberação", mandado: "Mandado judicial" };
 const DOCUMENT_MISSING: Record<ReleaseDocumentType, string> = { oficio: "o ofício de liberação", mandado: "o mandado judicial" };
 
-const column: CSSProperties = { display: "flex", flexDirection: "column", gap: "var(--space-12)" };
-const documentBox: CSSProperties = { border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-8)", padding: "var(--space-12)", margin: 0, minWidth: 0, display: "flex", flexDirection: "column", gap: "var(--space-8)" };
+
+
 const legend: CSSProperties = { fontSize: "var(--text-sm)", fontWeight: 700, padding: "0 var(--space-4)" };
-const option: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", minHeight: 44, fontSize: "var(--text-sm)", cursor: "pointer" };
-const muted: CSSProperties = { fontSize: "var(--text-xs)", color: "var(--text-secondary)", margin: 0 };
-const footer: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "var(--space-12)", flexWrap: "wrap" };
+
+
+
 
 export function DocumentoDaLiberacao({
   processId,
@@ -73,14 +73,14 @@ export function DocumentoDaLiberacao({
   }
 
   return (
-    <div style={column} data-documento-da-liberacao="">
-      <fieldset style={documentBox}>
-        <legend style={legend}>{label}</legend>
+    <div className="ondas-documentodaliberacao-1"  data-documento-da-liberacao="">
+      <fieldset className="ondas-documentodaliberacao-2" >
+        <legend className="ondas-documentodaliberacao-3" >{label}</legend>
         {approval.documents.length === 0 ? (
-          <p style={muted}>Nenhum documento guardado para esta liberação. Anexe o arquivo recebido do órgão.</p>
+          <p className="ondas-documentodaliberacao-4" >Nenhum documento guardado para esta liberação. Anexe o arquivo recebido do órgão.</p>
         ) : (
           approval.documents.map((item) => (
-            <label key={item.id} style={option}>
+            <label key={item.id} className="ondas-documentodaliberacao-5" >
               <input type="radio" name="release-document" checked={item.id === chosen?.id} onChange={() => setSelectedId(item.id)} disabled={busy} />
               <span>
                 {label}, anexado em {formatDateTime(item.uploadedAt)}
@@ -111,7 +111,7 @@ export function DocumentoDaLiberacao({
             </Button>
           </div>
         ) : (
-          <p style={muted}>Você não pode anexar documentos deste veículo. Peça a quem cuida do pátio.</p>
+          <p className="ondas-documentodaliberacao-4" >Você não pode anexar documentos deste veículo. Peça a quem cuida do pátio.</p>
         )}
       </fieldset>
 
@@ -150,8 +150,8 @@ export function DocumentoDaLiberacao({
         <textarea id="release-authority-note" className="ui-input" value={note} onChange={(event) => setNote(event.target.value)} rows={2} maxLength={500} />
       </label>
 
-      <div style={footer}>
-        <p style={muted} role="status">
+      <div className="ondas-documentodaliberacao-6" >
+        <p className="ondas-documentodaliberacao-4"  role="status">
           {missing.length > 0 ? `Falta ${missing.join(", ")}.` : "Tudo pronto para autorizar."}
         </p>
         <Button

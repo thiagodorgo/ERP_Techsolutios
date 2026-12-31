@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Alert, Button, Modal, Select } from "../../../components/ui";
 import { CUSTODY_ORIGIN_OPTIONS, STOCK_EXIT_REASON_OPTIONS, parsePtBrNumber, validateStockExit } from "../inventory.adapter";
 import type { CustodyMovementField, CustodyOption, InventoryItem, StockCustodyType, StockExitPayload, StockExitReason } from "../inventory.types";
-import { CustodyAccent, CustodyField, custodyFooterStyle, custodyFullWidth, custodyGridStyle, focusCustodyField } from "./custody-modal-kit";
+import { CustodyAccent, CustodyField, focusCustodyField } from "./custody-modal-kit";
 
 // Ω4C PR-08 — Saída (EXIT): baixa por VENDA/consumo direto a partir de uma custódia de origem
 // (Base/Profissional/Viatura) + "Tipo de Saída" (allowlist v1: Venda direta). Saldo da origem nunca
@@ -87,7 +87,7 @@ export function StockExitModal({
           </Alert>
         ) : null}
 
-        <div style={custodyGridStyle}>
+        <div className="ondas-custodia-grade">
           <div>
             <Select
               id={FIELD_ID.custodyType}
@@ -170,7 +170,7 @@ export function StockExitModal({
             helper="Opcional. Ex.: 15,00"
           />
 
-          <div style={custodyFullWidth}>
+          <div className="ondas-custodia-inteira">
             <label className="ui-field">
               <span>Nota / Observação</span>
               <textarea
@@ -187,7 +187,7 @@ export function StockExitModal({
           </div>
         </div>
 
-        <footer style={custodyFooterStyle}>
+        <footer className="ondas-custodia-acoes">
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>

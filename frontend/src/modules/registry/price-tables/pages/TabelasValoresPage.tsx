@@ -411,6 +411,7 @@ export function TabelasValoresPage() {
               renderDetail={(table) => (
                 <PriceTableDetail
                   table={table}
+                  inPatios={inPatios}
                   canUpdate={canUpdate}
                   busy={busyId === table.id}
                   onEdit={() => openEdit(table)}
@@ -452,12 +453,14 @@ export function TabelasValoresPage() {
 // O detalhe aberto abaixo da linha: as propriedades e TODAS as ações (a linha não tem botão).
 function PriceTableDetail({
   table,
+  inPatios,
   canUpdate,
   busy,
   onEdit,
   onChangeStatus,
 }: {
   readonly table: PriceTableItem;
+  readonly inPatios: boolean;
   readonly canUpdate: boolean;
   readonly busy: boolean;
   readonly onEdit: () => void;
@@ -485,7 +488,7 @@ function PriceTableDetail({
       </div>
       {canUpdate ? (
         <div className="pat-ab-detail-actions">
-          <Button type="button" size="sm" variant="secondary" className="pat-price-tables-touch-target" aria-label={`Editar ${table.name}`} onClick={onEdit}>
+          <Button type="button" size="sm" variant="secondary" className={inPatios ? "ui-button ui-button--secondary ui-button--sm pat-price-tables-touch-target" : "pat-price-tables-touch-target"} aria-label={`Editar ${table.name}`} onClick={onEdit}>
             <Pencil size={14} aria-hidden /> Editar
           </Button>
           {getPriceTableStatusActions(table.status).map((action) => (
@@ -494,7 +497,7 @@ function PriceTableDetail({
               type="button"
               size="sm"
               variant="ghost"
-              className="pat-price-tables-touch-target"
+              className={inPatios ? "ui-button ui-button--ghost ui-button--sm pat-price-tables-touch-target" : "pat-price-tables-touch-target"}
               disabled={busy}
               aria-label={`${action.label} ${table.name}`}
               onClick={() => onChangeStatus(action.target)}

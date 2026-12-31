@@ -1,9 +1,10 @@
+import { StatePanel } from "../../../../components/patterns";
 import { CircleCheck, FileText, FileX2 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { DenseTable } from "../../../../components/dense-list";
 import { DetailProp, KpiStatCard, StaleDataBanner, StatusPill, FilterChip } from "../../../../components/patterns";
-import { EmptyState, Modal, Skeleton } from "../../../../components/ui";
+import { Modal, Skeleton } from "../../../../components/ui";
 import { formatMoney } from "../../../../lib/format-money";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
@@ -109,9 +110,9 @@ function CteProcessContent({ scope, processId, context, ready, canRead, canCance
         </div>
       )}
       {canConfirm && transport.stale && <StaleDataBanner lastUpdatedAt={transport.lastUpdatedAt} onRetry={() => void transport.refresh()} />}
-      {canConfirm && transport.status === "forbidden" && <EmptyState title="Acesso restrito" detail="Seu perfil não pode confirmar o trajeto." />}
+      {canConfirm && transport.status === "forbidden" && <StatePanel tone="forbidden" title="Acesso restrito" detail="Seu perfil não pode confirmar o trajeto." />}
       {canRead && status === "loading" && <Skeleton lines={3} />}
-      {canRead && status === "forbidden" && <EmptyState title="Acesso restrito" detail="Seu perfil não pode consultar os documentos deste processo." />}
+      {canRead && status === "forbidden" && <StatePanel tone="forbidden" title="Acesso restrito" detail="Seu perfil não pode consultar os documentos deste processo." />}
       {canRead && status === "error" && (
         <div className="pat-banner pat-banner--error" role="alert">
           Não foi possível carregar os conhecimentos de transporte.
@@ -121,9 +122,9 @@ function CteProcessContent({ scope, processId, context, ready, canRead, canCance
       {stale && <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh()} />}
       {notice && <div className="pat-banner pat-banner--info" role="status">{notice}</div>}
       {canRead && status === "ready" && (rows.length === 0
-        ? <EmptyState title="Nenhum conhecimento de transporte" detail="Os documentos deste processo aparecem aqui." />
+        ? <StatePanel tone="empty" title="Nenhum conhecimento de transporte" detail="Os documentos deste processo aparecem aqui." />
         : <>
-            <div className="pat-kpi-row pat-kpi-row--3">
+            <div className="pat-kpi-row pat-kpi-row--auto">
               {indicators.map(({ key, icon, hint }) => (
                 <KpiStatCard key={key} label={filterLabels[key]} icon={icon} hint={hint} pressed={filter === key}
                   iconColor="var(--tela-info)" iconBg="var(--tela-info-fundo)"
@@ -143,7 +144,7 @@ function CteProcessContent({ scope, processId, context, ready, canRead, canCance
             </div>
             <FilterChip label={filter === "all" ? null : filterLabels[filter]}
               onClear={() => changeFilter("all")} />
-            {filtered.length === 0 ? <EmptyState title="Nenhum documento nesta situação" detail="Selecione Todos para ver os documentos." /> : (
+            {filtered.length === 0 ? <StatePanel tone="empty" title="Nenhum documento nesta situação" detail="Selecione Todos para ver os documentos." /> : (
               <DenseTable rows={filtered} columns={columns} keyForRow={(row) => row.id} sort={null} onSort={() => undefined}
                 expandedKey={expanded} onRowClick={(row) => setExpanded(expanded === row.id ? null : row.id)}
                 renderDetail={(row) => (

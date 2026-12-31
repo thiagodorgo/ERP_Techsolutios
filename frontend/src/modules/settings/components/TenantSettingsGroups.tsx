@@ -9,16 +9,9 @@ import {
 } from "../tenant-settings.presentation";
 import type { TenantSettingItem, TenantSettingsApiContext } from "../tenant-settings.types";
 import { TenantSettingRow } from "./TenantSettingRow";
-
 // Apresentação pura dos parâmetros agrupados por categoria. Depende só de props (DIP) — não conhece
 // o hook nem a API — o que a torna testável em SSR sem depender de efeito de carga.
-const groupHeaderStyle: CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  gap: "var(--space-8)",
-  marginBottom: "var(--space-8)",
-};
-const groupTitleStyle: CSSProperties = { fontSize: "var(--text-md, 1rem)", fontWeight: 700, margin: 0 };
+
 
 export function TenantSettingsGroups({
   items,
@@ -46,9 +39,9 @@ export function TenantSettingsGroups({
 
         return (
           <Card key={group.category ?? "__uncategorized__"}>
-            {!forbidden ? <header style={groupHeaderStyle}>
+            {!forbidden ? <header className="ondas-tenantsettingsgroups-1" >
               <Icon size={18} aria-hidden />
-              <h2 style={groupTitleStyle}>{group.title}</h2>
+              <h2 className="ondas-tenantsettingsgroups-2" >{group.title}</h2>
             </header> : null}
             <div>
               {group.items.map((item) => (

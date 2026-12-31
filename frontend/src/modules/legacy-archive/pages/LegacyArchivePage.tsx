@@ -10,7 +10,7 @@ import {
   type DenseColumn,
 } from "../../../components/dense-list";
 import { StatePanel, StatePanelAction, TablePager } from "../../../components/patterns";
-import { EmptyState, Select, Skeleton } from "../../../components/ui";
+import { Select, Skeleton } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
@@ -137,7 +137,7 @@ function OtherScreenList(props: OtherScreenProps) {
       ) : null}
 
       {!loading && !failed && visible.length === 0 ? (
-        <EmptyState title="Nenhum registro neste recorte" detail="A consulta voltou vazia para o tipo de registro e os filtros escolhidos — nenhum dado é inventado." />
+        <StatePanel tone="empty" title="Nenhum registro neste recorte" detail="A consulta voltou vazia para o tipo de registro e os filtros escolhidos — nenhum dado é inventado." />
       ) : null}
 
       {!loading && !failed && visible.length > 0 ? (

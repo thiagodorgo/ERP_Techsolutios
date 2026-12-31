@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DenseListPagination, DenseTable } from "../../../../components/dense-list";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { StatePanel } from "../../../../components/patterns";
-import { Alert, Button, EmptyState, ErrorState, Modal, SearchBar, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Modal, SearchBar, Skeleton } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import { formatDateTime } from "../processes.adapter";
 import type { ProcessesApiContext } from "../processes.types";
@@ -22,14 +22,11 @@ import {
 // (outra pessoa usou a OS) relê a lista e diz o que houve; recusa por processo mudado encerra a escolha.
 const PAGE_SIZES = [10, 25, 50] as const;
 const SEARCH_WAIT_MS = 300;
-const footerStyle: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "flex-end", flexWrap: "wrap", gap: "var(--space-8)", marginTop: "var(--space-12)" };
-const footerNote: CSSProperties = { marginRight: "auto", fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const muted: CSSProperties = { color: "var(--text-secondary)" };
 
 const COLUMNS: readonly DenseColumn<ServiceOrderLinkOption>[] = [
   { key: "code", header: "OS", render: (item) => <strong>{item.code}</strong> },
-  { key: "vehicle", header: "Veículo", render: (item) => item.vehicleLabel ?? <span style={muted}>Não informado</span> },
-  { key: "completedAt", header: "Concluída em", tabular: true, render: (item) => (item.completedAt ? formatDateTime(item.completedAt) : <span style={muted}>Não informado</span>) },
+  { key: "vehicle", header: "Veículo", render: (item) => item.vehicleLabel ?? <span className="ondas-vincularosmodal-1" >Não informado</span> },
+  { key: "completedAt", header: "Concluída em", tabular: true, render: (item) => (item.completedAt ? formatDateTime(item.completedAt) : <span className="ondas-vincularosmodal-1" >Não informado</span>) },
 ];
 
 type Reading = { readonly status: "loading" | "ready" | "error" | "denied" };
@@ -165,15 +162,15 @@ export function VincularOsModal({
             {loading && !data ? <Skeleton lines={5} /> : null}
             {reading.status === "error" ? (
               <div role="alert" className="vincular-os__erro">
-                <ErrorState title="Não foi possível carregar as OS" detail="Confira a conexão e tente de novo." />
+                <StatePanel tone="error" title="Não foi possível carregar as OS" detail="Confira a conexão e tente de novo." />
                 <Button type="button" variant="secondary" onClick={reread}>Tentar novamente</Button>
               </div>
             ) : null}
             {data && total === 0 ? (
               query.search ? (
-                <EmptyState title="Nenhuma OS encontrada" detail={`Nada encontrado para “${query.search}”. Confira o código ou a placa.`} />
+                <StatePanel tone="empty" title="Nenhuma OS encontrada" detail={`Nada encontrado para “${query.search}”. Confira o código ou a placa.`} />
               ) : (
-                <EmptyState title="Nenhuma OS para vincular" detail="Não há remoção concluída disponível para este processo. Ele pode seguir para a recepção sem OS." />
+                <StatePanel tone="empty" title="Nenhuma OS para vincular" detail="Não há remoção concluída disponível para este processo. Ele pode seguir para a recepção sem OS." />
               )
             ) : null}
             {data && total > 0 ? (
@@ -213,8 +210,8 @@ export function VincularOsModal({
             ) : null}
           </>
         )}
-        <footer className="exit-process-footer" style={footerStyle}>
-          {!denied && !closed && total > 0 ? <span style={footerNote} aria-live="polite">{chosen ? `OS escolhida: ${chosen.code}` : "Clique numa linha para escolher a OS."}</span> : null}
+        <footer className="exit-process-footer ondas-vincularosmodal-2" >
+          {!denied && !closed && total > 0 ? <span className="ondas-vincularosmodal-3"  aria-live="polite">{chosen ? `OS escolhida: ${chosen.code}` : "Clique numa linha para escolher a OS."}</span> : null}
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>Fechar</Button>
           {denied || closed ? null : (
             <Button type="button" onClick={() => void link()} disabled={!chosen || saving || loading}>{saving ? "Vinculando…" : "Vincular OS"}</Button>

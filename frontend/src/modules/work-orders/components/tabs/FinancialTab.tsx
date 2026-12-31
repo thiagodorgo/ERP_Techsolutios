@@ -32,7 +32,6 @@ import type { WorkOrderStatus } from "../../work-orders.types";
 import { listServiceCatalogFromApi } from "../../../registry/service-catalog/service-catalog.service";
 import type { ServiceItem } from "../../../registry/service-catalog/service-catalog.types";
 import { InvoiceWorkOrderDialog, type InvoiceShown } from "../InvoiceWorkOrderDialog";
-
 // Ω3F-3b — aba "Financeiro" do Hub da OS (spec §1.3 / §1.1 0:24–1:08): itens da tabela de valores
 // (valor CONGELADO no lançamento, anti-refaturamento) + item avulso ("+", ex.: pedágio) + edição
 // inline + TOTAL automático (somado no BACKEND — o front nunca soma). Estados §7: loading/erro/vazio;
@@ -41,17 +40,12 @@ import { InvoiceWorkOrderDialog, type InvoiceShown } from "../InvoiceWorkOrderDi
 // que zero e OS não cancelada), diálogo de confirmação, aviso com o valor que o SERVIDOR faturou (e a divergência, se houver), chip
 // "Faturado" sem editar nem excluir, e o quadro "Títulos desta OS". A recusa vira a frase da lista fechada do modelo.
 
-const card: CSSProperties = { background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 14 };
 const th: CSSProperties = { fontSize: 11.5, color: "var(--tela-texto-4)", fontWeight: 700, textAlign: "left", padding: "10px 14px", textTransform: "uppercase", letterSpacing: ".3px" };
 const td: CSSProperties = { fontSize: 13, color: "var(--text-strong)", padding: "12px 14px", borderTop: "1px solid var(--tela-neutro-fundo)", verticalAlign: "middle" };
 const input: CSSProperties = { width: "100%", padding: "8px 10px", border: "1px solid var(--tela-fio-forte)", borderRadius: 8, fontSize: 13, fontFamily: "inherit", boxSizing: "border-box" };
-const iconBtn: CSSProperties = { display: "inline-flex", alignItems: "center", justifyContent: "center", width: 32, height: 32, borderRadius: 8, border: "1px solid var(--tela-fio)", background: "var(--surface-panel)", color: "var(--tela-texto-2)", cursor: "pointer" };
-const primaryBtn: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 7, padding: "9px 15px", background: "var(--tela-acao)", border: "none", borderRadius: 10, fontSize: 13, fontWeight: 700, color: "var(--tela-sobre-cor)", cursor: "pointer", fontFamily: "inherit" };
-const pill: CSSProperties = { fontSize: 11, fontWeight: 700, padding: "3px 9px", borderRadius: 99, whiteSpace: "nowrap" };
+
 // O tom do "Pago" do Financeiro, pelo adaptador (J-559, C3-A4: sem o par de cores escrito à mão aqui).
 const paidTone = getTitleStatusTone("paid");
-const invoicedPill: CSSProperties = { ...pill, background: paidTone.bg, color: paidTone.color };
-const errorBox: CSSProperties = { marginTop: 14, padding: "10px 13px", background: "var(--tela-perigo-fundo)", border: "1px solid var(--tela-perigo-borda)", borderRadius: 9, fontSize: 12.5, color: "var(--tela-perigo)" };
 
 type TitleRow =
   | { readonly kind: "loaded"; readonly title: WorkOrderInvoiceTitle }
@@ -300,7 +294,7 @@ export function FinancialTab({
   }, [canReadTitles, context, titleKey]);
 
   return (
-    <div style={{ ...card, padding: 20 }}>
+    <div className="ondas-financialtab-1" >
       <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, marginBottom: 4, flexWrap: "wrap" }}>
         <div>
           <div style={{ fontSize: 15, fontWeight: 800 }}>Itens financeiros</div>
@@ -309,16 +303,16 @@ export function FinancialTab({
         {canCreate || invoiceAction?.visible ? (
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             {invoiceAction?.visible ? (
-              <button type="button" style={primaryBtn} disabled={busy || loading || invoicing} onClick={openInvoice}>
+              <button type="button" className="ondas-financialtab-2"  disabled={busy || loading || invoicing} onClick={openInvoice}>
                 <Receipt size={16} /> Faturar OS
               </button>
             ) : null}
             {canCreate ? (
               <>
-                <button type="button" style={primaryBtn} disabled={busy} onClick={() => void openTariffForm()}>
+                <button type="button" className="ondas-financialtab-2"  disabled={busy} onClick={() => void openTariffForm()}>
                   <Plus size={16} /> Lançar da tabela
                 </button>
-                <button type="button" style={{ ...primaryBtn, background: "var(--surface-panel)", color: "var(--tela-info)", border: "1px solid var(--tela-info-borda)" }} disabled={busy} onClick={() => { setAdding((v) => !v); setAddingTariff(false); }}>
+                <button type="button" className="ondas-financialtab-3"  disabled={busy} onClick={() => { setAdding((v) => !v); setAddingTariff(false); }}>
                   <Plus size={16} /> Item avulso
                 </button>
               </>
@@ -328,7 +322,7 @@ export function FinancialTab({
       </div>
 
       {error ? (
-        <div style={errorBox}>{error}</div>
+        <div className="ondas-financialtab-4" >{error}</div>
       ) : null}
 
       {/* B-SAN3-25 — o desfecho do faturamento. Sucesso: o valor que o SERVIDOR faturou; se ele difere do que a
@@ -340,7 +334,7 @@ export function FinancialTab({
         </div>
       ) : null}
       {invoiceMessage ? (
-        <div role="alert" style={errorBox}>{invoiceMessage}</div>
+        <div role="alert" className="ondas-financialtab-4" >{invoiceMessage}</div>
       ) : null}
 
       {invoicing && invoiceAction ? (
@@ -367,7 +361,7 @@ export function FinancialTab({
             <>
               <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 10 }}>
                 <label style={{ fontSize: 12, color: "var(--tela-texto-2)", fontWeight: 600 }}>Serviço
-                  <select style={input} value={tariff.serviceCatalogId} onChange={(e) => setTariff({ ...tariff, serviceCatalogId: e.target.value })}>
+                  <select className="ondas-financialtab-5"  value={tariff.serviceCatalogId} onChange={(e) => setTariff({ ...tariff, serviceCatalogId: e.target.value })}>
                     <option value="">Selecione um serviço…</option>
                     {services.map((s) => (
                       <option key={s.id} value={s.id}>{s.name}</option>
@@ -375,16 +369,16 @@ export function FinancialTab({
                   </select>
                 </label>
                 <label style={{ fontSize: 12, color: "var(--tela-texto-2)", fontWeight: 600 }}>Quantidade
-                  <input style={input} value={tariff.quantity} inputMode="decimal" onChange={(e) => setTariff({ ...tariff, quantity: e.target.value })} />
+                  <input className="ondas-financialtab-5"  value={tariff.quantity} inputMode="decimal" onChange={(e) => setTariff({ ...tariff, quantity: e.target.value })} />
                 </label>
               </div>
               <label style={{ fontSize: 12, color: "var(--tela-texto-2)", fontWeight: 600, display: "block", marginTop: 10 }}>Observação (opcional)
-                <input style={input} value={tariff.notes} onChange={(e) => setTariff({ ...tariff, notes: e.target.value })} />
+                <input className="ondas-financialtab-5"  value={tariff.notes} onChange={(e) => setTariff({ ...tariff, notes: e.target.value })} />
               </label>
               <div style={{ fontSize: 11.5, color: "var(--tela-texto-4)", marginTop: 8 }}>O valor é congelado a partir da tarifa vigente do cliente no momento do lançamento.</div>
               <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-                <button type="button" style={primaryBtn} disabled={busy} onClick={() => void addTariff()}>Lançar</button>
-                <button type="button" style={{ ...primaryBtn, background: "var(--surface-panel)", color: "var(--tela-texto-2)", border: "1px solid var(--tela-fio)" }} disabled={busy} onClick={() => { setAddingTariff(false); setTariff(EMPTY_TARIFF); }}>Cancelar</button>
+                <button type="button" className="ondas-financialtab-2"  disabled={busy} onClick={() => void addTariff()}>Lançar</button>
+                <button type="button" className="ondas-financialtab-6"  disabled={busy} onClick={() => { setAddingTariff(false); setTariff(EMPTY_TARIFF); }}>Cancelar</button>
               </div>
             </>
           )}
@@ -395,21 +389,21 @@ export function FinancialTab({
         <div style={{ marginTop: 14, padding: 14, border: "1px solid var(--tela-fio)", borderRadius: 12, background: "var(--surface-panel-muted)" }}>
           <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr 1fr", gap: 10 }}>
             <label style={{ fontSize: 12, color: "var(--tela-texto-2)", fontWeight: 600 }}>Descrição
-              <input style={input} value={manual.description} placeholder="Ex.: Pedágio BR-101" onChange={(e) => setManual({ ...manual, description: e.target.value })} />
+              <input className="ondas-financialtab-5"  value={manual.description} placeholder="Ex.: Pedágio BR-101" onChange={(e) => setManual({ ...manual, description: e.target.value })} />
             </label>
             <label style={{ fontSize: 12, color: "var(--tela-texto-2)", fontWeight: 600 }}>Valor unitário
-              <input style={input} value={manual.unitAmount} inputMode="decimal" placeholder="0,00" onChange={(e) => setManual({ ...manual, unitAmount: e.target.value })} />
+              <input className="ondas-financialtab-5"  value={manual.unitAmount} inputMode="decimal" placeholder="0,00" onChange={(e) => setManual({ ...manual, unitAmount: e.target.value })} />
             </label>
             <label style={{ fontSize: 12, color: "var(--tela-texto-2)", fontWeight: 600 }}>Quantidade
-              <input style={input} value={manual.quantity} inputMode="decimal" onChange={(e) => setManual({ ...manual, quantity: e.target.value })} />
+              <input className="ondas-financialtab-5"  value={manual.quantity} inputMode="decimal" onChange={(e) => setManual({ ...manual, quantity: e.target.value })} />
             </label>
           </div>
           <label style={{ fontSize: 12, color: "var(--tela-texto-2)", fontWeight: 600, display: "block", marginTop: 10 }}>Observação (opcional)
-            <input style={input} value={manual.notes} onChange={(e) => setManual({ ...manual, notes: e.target.value })} />
+            <input className="ondas-financialtab-5"  value={manual.notes} onChange={(e) => setManual({ ...manual, notes: e.target.value })} />
           </label>
           <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-            <button type="button" style={primaryBtn} disabled={busy} onClick={() => void addManual()}>Lançar</button>
-            <button type="button" style={{ ...primaryBtn, background: "var(--surface-panel)", color: "var(--tela-texto-2)", border: "1px solid var(--tela-fio)" }} disabled={busy} onClick={() => { setAdding(false); setManual(EMPTY_MANUAL); }}>Cancelar</button>
+            <button type="button" className="ondas-financialtab-2"  disabled={busy} onClick={() => void addManual()}>Lançar</button>
+            <button type="button" className="ondas-financialtab-6"  disabled={busy} onClick={() => { setAdding(false); setManual(EMPTY_MANUAL); }}>Cancelar</button>
           </div>
         </div>
       ) : null}
@@ -426,12 +420,12 @@ export function FinancialTab({
           <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 640 }}>
             <thead>
               <tr>
-                <th style={th}>Descrição</th>
-                <th style={th}>Origem</th>
-                <th style={{ ...th, textAlign: "right" }}>Qtd</th>
-                <th style={{ ...th, textAlign: "right" }}>Valor unit.</th>
-                <th style={{ ...th, textAlign: "right" }}>Total</th>
-                <th style={{ ...th, textAlign: "right", width: 90 }}>Ações</th>
+                <th className="ondas-financialtab-7" >Descrição</th>
+                <th className="ondas-financialtab-7" >Origem</th>
+                <th className="ondas-financialtab-8" >Qtd</th>
+                <th className="ondas-financialtab-8" >Valor unit.</th>
+                <th className="ondas-financialtab-8" >Total</th>
+                <th className="ondas-financialtab-9" >Ações</th>
               </tr>
             </thead>
             <tbody>
@@ -439,49 +433,49 @@ export function FinancialTab({
                 const editing = editingId === item.id;
                 return (
                   <tr key={item.id}>
-                    <td style={td}>
+                    <td className="ondas-financialtab-10" >
                       <div style={{ fontWeight: 600, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                         {item.description}
-                        {item.invoiced ? <span style={invoicedPill}>Faturado</span> : null}
+                        {item.invoiced ? <span className="ondas-financialtab-24" style={{ background: paidTone.bg, color: paidTone.color }}>Faturado</span> : null}
                       </div>
                       {editing ? (
-                        <input style={{ ...input, marginTop: 6 }} value={edit.notes} placeholder="Observação" onChange={(e) => setEdit({ ...edit, notes: e.target.value })} />
+                        <input className="ondas-financialtab-11"  value={edit.notes} placeholder="Observação" onChange={(e) => setEdit({ ...edit, notes: e.target.value })} />
                       ) : item.notes ? (
                         <div style={{ fontSize: 11.5, color: "var(--tela-texto-4)", marginTop: 3 }}>{item.notes}</div>
                       ) : null}
                     </td>
-                    <td style={td}>
+                    <td className="ondas-financialtab-10" >
                       <span style={{ fontSize: 11, fontWeight: 700, padding: "3px 9px", borderRadius: 99, background: item.source === "tariff" ? "var(--tela-info-fundo)" : "var(--tela-neutro-fundo)", color: item.source === "tariff" ? "var(--tela-info)" : "var(--tela-texto-2)" }}>
                         {item.source === "tariff" ? "Tabela" : "Avulso"}
                       </span>
                     </td>
-                    <td style={{ ...td, textAlign: "right" }}>
+                    <td className="ondas-financialtab-12" >
                       {editing ? (
-                        <input style={{ ...input, textAlign: "right", maxWidth: 80 }} value={edit.quantity} inputMode="decimal" onChange={(e) => setEdit({ ...edit, quantity: e.target.value })} />
+                        <input className="ondas-financialtab-13"  value={edit.quantity} inputMode="decimal" onChange={(e) => setEdit({ ...edit, quantity: e.target.value })} />
                       ) : (
                         item.quantity
                       )}
                     </td>
-                    <td style={{ ...td, textAlign: "right" }}>
+                    <td className="ondas-financialtab-12" >
                       {editing && item.source === "manual" ? (
-                        <input style={{ ...input, textAlign: "right", maxWidth: 100 }} value={edit.unitAmount} inputMode="decimal" onChange={(e) => setEdit({ ...edit, unitAmount: e.target.value })} />
+                        <input className="ondas-financialtab-14"  value={edit.unitAmount} inputMode="decimal" onChange={(e) => setEdit({ ...edit, unitAmount: e.target.value })} />
                       ) : (
                         formatMoney(item.unitAmount, item.currency)
                       )}
                     </td>
-                    <td style={{ ...td, textAlign: "right", fontWeight: 700 }}>{formatMoney(item.totalAmount, item.currency)}</td>
-                    <td style={{ ...td, textAlign: "right" }}>
+                    <td className="ondas-financialtab-15" >{formatMoney(item.totalAmount, item.currency)}</td>
+                    <td className="ondas-financialtab-12" >
                       {/* Item faturado não se edita nem se exclui (o servidor recusa com 422 item_invoiced). */}
                       {canUpdate && !item.invoiced ? (
                         editing ? (
                           <div style={{ display: "inline-flex", gap: 6 }}>
-                            <button type="button" style={{ ...iconBtn, borderColor: "var(--tela-info)", color: "var(--tela-info)" }} disabled={busy} onClick={() => void saveEdit(item)} aria-label="Salvar item">✓</button>
-                            <button type="button" style={iconBtn} disabled={busy} onClick={() => setEditingId(null)} aria-label="Cancelar edição">✕</button>
+                            <button type="button" className="ondas-financialtab-16"  disabled={busy} onClick={() => void saveEdit(item)} aria-label="Salvar item">✓</button>
+                            <button type="button" className="ondas-financialtab-17"  disabled={busy} onClick={() => setEditingId(null)} aria-label="Cancelar edição">✕</button>
                           </div>
                         ) : (
                           <div style={{ display: "inline-flex", gap: 6 }}>
-                            <button type="button" style={iconBtn} disabled={busy} onClick={() => startEdit(item)} aria-label="Editar item"><Pencil size={15} /></button>
-                            <button type="button" style={{ ...iconBtn, color: "var(--tela-perigo-marca)" }} disabled={busy} onClick={() => void remove(item)} aria-label="Excluir item"><Trash2 size={15} /></button>
+                            <button type="button" className="ondas-financialtab-17"  disabled={busy} onClick={() => startEdit(item)} aria-label="Editar item"><Pencil size={15} /></button>
+                            <button type="button" className="ondas-financialtab-18"  disabled={busy} onClick={() => void remove(item)} aria-label="Excluir item"><Trash2 size={15} /></button>
                           </div>
                         )
                       ) : (
@@ -494,9 +488,9 @@ export function FinancialTab({
             </tbody>
             <tfoot>
               <tr>
-                <td style={{ ...td, fontWeight: 800 }} colSpan={4}>Total</td>
-                <td style={{ ...td, textAlign: "right", fontWeight: 800, fontSize: 14 }}>{formatMoney(data?.totalAmount ?? 0, currency)}</td>
-                <td style={td} />
+                <td className="ondas-financialtab-19"  colSpan={4}>Total</td>
+                <td className="ondas-financialtab-20" >{formatMoney(data?.totalAmount ?? 0, currency)}</td>
+                <td className="ondas-financialtab-10"  />
               </tr>
             </tfoot>
           </table>
@@ -519,22 +513,22 @@ export function FinancialTab({
               <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 520 }}>
                 <thead>
                   <tr>
-                    <th style={th}>Título</th>
-                    <th style={{ ...th, textAlign: "right" }}>Valor</th>
-                    <th style={th}>Vencimento</th>
-                    <th style={th}>Situação</th>
+                    <th className="ondas-financialtab-7" >Título</th>
+                    <th className="ondas-financialtab-8" >Valor</th>
+                    <th className="ondas-financialtab-7" >Vencimento</th>
+                    <th className="ondas-financialtab-7" >Situação</th>
                   </tr>
                 </thead>
                 <tbody>
                   {titles.map((row) =>
                     row.kind === "loaded" ? (
                       <tr key={row.title.id}>
-                        <td style={td}>{row.title.parentTitleId ? "Complementar" : "Original"}</td>
-                        <td style={{ ...td, textAlign: "right", fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>{formatMoney(row.title.amount, row.title.currency)}</td>
-                        <td style={td}>{formatDueDate(row.title.dueDate)}</td>
-                        <td style={td}>
+                        <td className="ondas-financialtab-10" >{row.title.parentTitleId ? "Complementar" : "Original"}</td>
+                        <td className="ondas-financialtab-21" >{formatMoney(row.title.amount, row.title.currency)}</td>
+                        <td className="ondas-financialtab-10" >{formatDueDate(row.title.dueDate)}</td>
+                        <td className="ondas-financialtab-10" >
                           {row.title.status ? (
-                            <span style={{ ...pill, background: getTitleStatusTone(row.title.status).bg, color: getTitleStatusTone(row.title.status).color }}>
+                            <span className="ondas-financialtab-22" style={{ background: getTitleStatusTone(row.title.status).bg, color: getTitleStatusTone(row.title.status).color }}>
                               {getTitleStatusLabel(row.title.status)}
                             </span>
                           ) : (
@@ -544,7 +538,7 @@ export function FinancialTab({
                       </tr>
                     ) : (
                       <tr key={row.id}>
-                        <td style={{ ...td, color: "var(--tela-texto-3)" }} colSpan={4}>
+                        <td className="ondas-financialtab-23"  colSpan={4}>
                           {row.kind === "removed" ? "Título removido" : "Não foi possível carregar este título."}
                         </td>
                       </tr>

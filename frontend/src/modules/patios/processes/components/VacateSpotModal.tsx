@@ -4,10 +4,9 @@ import { Alert, Button, Modal } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import { vacateSpot } from "../processes.service";
 import type { ProcessesApiContext } from "../processes.types";
-
 // Liberação da vaga (impound:allocate) — ação destrutiva → CONFIRMAÇÃO (§11). DELETE /:id/spot. Mantém o
 // processo; só desocupa a vaga (a custódia segue). Delega o estado válido ao backend (409/422).
-const footerStyle = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" } as const;
+
 
 export function VacateSpotModal({
   processId,
@@ -53,7 +52,7 @@ export function VacateSpotModal({
         desocupada. A ação é registrada na cadeia de eventos.
       </p>
 
-      <footer style={footerStyle}>
+      <footer className="ondas-vacatespotmodal-1" >
         <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
           Cancelar
         </Button>

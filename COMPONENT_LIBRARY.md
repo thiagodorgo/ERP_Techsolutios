@@ -158,3 +158,5 @@ Initial shared component library for React and Flutter, aligned with the ERP Tec
 
 ## Follow-up
 This library is the baseline. Detailed per-module page/component mapping should be extended by the React and Flutter specialized skills and later decomposed into project documentation when module-level definition matures.
+
+- `AnalyticCard` (`frontend/src/components/patterns/AnalyticCard.tsx`): cartão analítico com título, universo opcional e conteúdo. Extraído da lista de OS; usado por OS e Acervo. Classes `pat-an-card` existentes.

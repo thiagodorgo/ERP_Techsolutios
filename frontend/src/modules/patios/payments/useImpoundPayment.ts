@@ -1,3 +1,4 @@
+import { STATE_PANEL_LABELS } from "../../../components/patterns/statePanelLabels";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "../../../providers/AuthProvider";
@@ -23,7 +24,7 @@ const INITIAL_STATE: PaymentState = { payment: null, history: [], loading: false
 
 export function impoundPaymentReadError(error: unknown): ImpoundPaymentReadError {
   if (error instanceof ApiError && error.status === 403) {
-    return { title: "Acesso não permitido", message: "Você não tem acesso a esta informação.", retryable: false, denied: true };
+    return { title: STATE_PANEL_LABELS.forbidden, message: "Você não tem acesso a esta informação.", retryable: false, denied: true };
   }
   if (error instanceof ApiError && error.status === 404 && error.reason === "process_not_found") {
     return { title: "Processo não encontrado", message: "Este processo não está disponível.", retryable: false, denied: false };

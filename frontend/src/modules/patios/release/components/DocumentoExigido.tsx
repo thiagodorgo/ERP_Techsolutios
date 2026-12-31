@@ -20,10 +20,10 @@ const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // o padrão do servidor; quem valida
 const ACCEPTED_FILE = /\.(pdf|jpe?g|png|webp)$/i;
 const WRONG_TYPE = "Envie o documento em PDF, JPG, PNG ou WEBP.";
 
-const area: CSSProperties = { display: "flex", flexDirection: "column", alignItems: "flex-start", gap: "var(--space-8)", marginTop: "var(--space-4)", minWidth: 0 };
-const actions: CSSProperties = { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "var(--space-8)" };
-const attached: CSSProperties = { fontSize: "var(--text-sm)", fontWeight: 700, color: "var(--text-primary)" };
-const muted: CSSProperties = { fontSize: "var(--text-xs)", color: "var(--text-secondary)", margin: 0, overflowWrap: "anywhere" };
+
+
+
+
 
 /** Cada arquivo escolhido tem a sua chave: o reenvio a repete, e a resposta perdida não guarda duas vezes. */
 type Attempt = { readonly file: File; readonly key: string };
@@ -86,7 +86,7 @@ export function DocumentoExigido({
   }
 
   return (
-    <div style={area} data-documento-exigido="">
+    <div className="ondas-documentoexigido-1"  data-documento-exigido="">
       {error ? (
         <div role="alert">
           <Alert title="O documento não foi guardado" tone="danger">
@@ -94,9 +94,9 @@ export function DocumentoExigido({
           </Alert>
         </div>
       ) : null}
-      {attempt ? <p style={muted}>Arquivo escolhido: {attempt.file.name}</p> : null}
-      <div style={actions}>
-        {satisfied ? <span style={attached}>Documento anexado</span> : null}
+      {attempt ? <p className="ondas-documentoexigido-2" >Arquivo escolhido: {attempt.file.name}</p> : null}
+      <div className="ondas-documentoexigido-3" >
+        {satisfied ? <span className="ondas-documentoexigido-4" >Documento anexado</span> : null}
         {canAttach ? (
           <>
             <input
@@ -125,7 +125,7 @@ export function DocumentoExigido({
           </>
         ) : null}
       </div>
-      {!canAttach && !satisfied ? <p style={muted}>Você não pode anexar documentos deste veículo. Peça a quem cuida do pátio.</p> : null}
+      {!canAttach && !satisfied ? <p className="ondas-documentoexigido-2" >Você não pode anexar documentos deste veículo. Peça a quem cuida do pátio.</p> : null}
     </div>
   );
 }

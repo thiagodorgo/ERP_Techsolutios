@@ -23,22 +23,14 @@ const LAUNCHED_LABEL = "Lançado em contas a pagar";
 const REMOVE_LABEL = "Retirar";
 const CREATE_CHECKBOX_LABEL = "Gerar lançamento em contas a pagar";
 
-const wrapStyle: CSSProperties = {
-  border: "1px solid var(--border-subtle)",
-  borderRadius: "var(--radius-8)",
-  background: "var(--surface-panel)",
-  padding: "var(--space-12)",
-  display: "flex",
-  flexDirection: "column",
-  gap: "var(--space-8)",
-};
-const titleRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-6)" };
-const titleStyle: CSSProperties = { fontSize: "var(--text-sm)", fontWeight: 700, margin: 0 };
-const hintStyle: CSSProperties = { fontSize: "var(--text-xs)", color: "var(--text-secondary)", margin: 0 };
-const launchedRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap", justifyContent: "space-between" };
-const detailStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const formGridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: "var(--space-10)" };
-const formActionsStyle: CSSProperties = { display: "flex", gap: "var(--space-8)", justifyContent: "flex-end", flexWrap: "wrap" };
+
+
+
+
+
+
+
+
 
 // Rótulo PT-BR do status do título (§3/§11.2: nunca o enum cru como texto principal).
 const STATUS_LABEL: Record<string, string> = {
@@ -96,13 +88,13 @@ export function PayableCreateToggle({
   readonly disabled?: boolean;
 }) {
   return (
-    <div style={wrapStyle}>
-      <div style={titleRowStyle}>
+    <div className="ondas-contas-pagar-1" >
+      <div className="ondas-contas-pagar-2" >
         <Banknote size={15} aria-hidden style={{ color: "var(--text-secondary)" }} />
-        <h4 style={titleStyle}>Financeiro</h4>
+        <h4 className="ondas-contas-pagar-3" >Financeiro</h4>
       </div>
       <Checkbox label={CREATE_CHECKBOX_LABEL} checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
-      <p style={hintStyle}>Ao salvar, este registro também gera um título a pagar no Financeiro.</p>
+      <p className="ondas-contas-pagar-4" >Ao salvar, este registro também gera um título a pagar no Financeiro.</p>
     </div>
   );
 }
@@ -251,10 +243,10 @@ export function PayableToggleView({
   readonly onRemove: () => void;
 }) {
   return (
-    <section style={wrapStyle} aria-label="Contas a pagar">
-      <div style={titleRowStyle}>
+    <section className="ondas-contas-pagar-1"  aria-label="Contas a pagar">
+      <div className="ondas-contas-pagar-2" >
         <Banknote size={15} aria-hidden style={{ color: "var(--text-secondary)" }} />
-        <h4 style={titleStyle}>Contas a pagar</h4>
+        <h4 className="ondas-contas-pagar-3" >Contas a pagar</h4>
       </div>
 
       {feedback ? (
@@ -264,19 +256,19 @@ export function PayableToggleView({
       ) : null}
 
       {forbidden ? (
-        <p style={detailStyle} role="status">
+        <p className="ondas-contas-pagar-5"  role="status">
           Acesso não permitido: você não tem permissão para ver o lançamento financeiro deste registro.
         </p>
       ) : loading && !title ? (
         <Skeleton lines={2} />
       ) : title ? (
         // LANÇADO — badge derivado do backend (title != null). D-007.
-        <div style={launchedRowStyle}>
+        <div className="ondas-contas-pagar-6" >
           <span style={{ display: "inline-flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap" }}>
             <Badge tone="success">
               <Check size={12} aria-hidden /> {LAUNCHED_LABEL}
             </Badge>
-            <span style={detailStyle}>
+            <span className="ondas-contas-pagar-5" >
               {formatAmount(title.amount, title.currency)} · vence {formatDueDate(title.dueDate)} · {payableStatusLabel(title.status)}
             </span>
           </span>
@@ -294,12 +286,12 @@ export function PayableToggleView({
               {formError}
             </Alert>
           ) : null}
-          <div style={formGridStyle}>
+          <div className="ondas-contas-pagar-7" >
             <Input label="Fornecedor *" value={partyName} maxLength={160} autoComplete="off" onChange={(event) => onPartyNameChange(event.target.value)} />
             <Input label="Valor (R$) *" value={amount} inputMode="decimal" maxLength={16} helper="Ex.: 312,90" onChange={(event) => onAmountChange(event.target.value)} />
             <Input label="Vencimento *" type="date" value={dueDate} onChange={(event) => onDueDateChange(event.target.value)} />
           </div>
-          <div style={formActionsStyle}>
+          <div className="ondas-contas-pagar-8" >
             <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onCancelForm}>
               Cancelar
             </Button>
@@ -310,8 +302,8 @@ export function PayableToggleView({
         </div>
       ) : (
         // NÃO lançado — CTA para lançar (gated financial_titles:create pelo parent).
-        <div style={launchedRowStyle}>
-          <span style={detailStyle}>Este registro ainda não gerou título em contas a pagar.</span>
+        <div className="ondas-contas-pagar-6" >
+          <span className="ondas-contas-pagar-5" >Este registro ainda não gerou título em contas a pagar.</span>
           {canLaunch ? (
             <Button type="button" size="sm" disabled={busy} onClick={onOpenForm} aria-label={LAUNCH_LABEL}>
               <Banknote size={14} aria-hidden /> {LAUNCH_LABEL}

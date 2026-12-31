@@ -1,7 +1,7 @@
 import { ArrowUpRight, ClipboardList, Users } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { ClickableKpiCard } from "../../../components/kpi";
+import { DetailProp as Field } from "../../../components/patterns";
 import type { GroupPanelCoverage, GroupPanelOrganization } from "../group-panel.types";
 import { blockStatusLabel, formatCount, formatMinutes, formatMoney, isOrganizationFailed, monthName, profileLabel, variationText } from "../group-panel.state";
 
@@ -10,15 +10,6 @@ import { blockStatusLabel, formatCount, formatMinutes, formatMoney, isOrganizati
 // Só mostra campos do servidor. Pátio em erro sai SEM número nenhum (K1); bloco sem acesso diz o porquê.
 
 export type GroupPanelShortcut = "finance" | "work-orders" | "users";
-
-function Field({ label, children }: { readonly label: string; readonly children: ReactNode }) {
-  return (
-    <div className="pat-ab-detail-field">
-      <span className="pat-ab-detail-label">{label}</span>
-      <span className="pat-ab-detail-val">{children}</span>
-    </div>
-  );
-}
 
 function ColumnTitle({ children }: { readonly children: ReactNode }) {
   return <h4 style={{ fontSize: 11, fontWeight: 800, color: "var(--tela-texto-3)", letterSpacing: ".06em", textTransform: "uppercase", margin: 0 }}>{children}</h4>;
@@ -88,11 +79,13 @@ export function GroupPanelOrganizationDetail({
 
   return (
     <div className="pat-ab-detail-content">
-      <div className="pat-ab-detail-grid" style={{ gridTemplateColumns: "1.2fr 1fr 1fr 1fr" }}>
+      <div className="pat-ab-detail-grid ondas-grupo-detalhe">
         <div className="pat-ab-detail-col">
           <ColumnTitle>Financeiro</ColumnTitle>
           {finance ? (
             <>
+              <Field label="A receber">{formatMoney(finance.receivable.openAmount)}</Field>
+              <Field label="A pagar">{formatMoney(finance.payable.openAmount)}</Field>
               <Field label="Vencidos a receber">
                 <b style={{ color: finance.receivable.overdueAmount > 0 ? "var(--tela-perigo)" : "var(--text-strong)" }}>{formatMoney(finance.receivable.overdueAmount)}</b>
                 {` · ${formatCount(finance.receivable.overdueCount)} ${finance.receivable.overdueCount === 1 ? "título" : "títulos"}`}
@@ -141,23 +134,12 @@ export function GroupPanelOrganizationDetail({
           <ColumnTitle>Funcionários</ColumnTitle>
           {staff ? (
             <>
-              <ClickableKpiCard
-                detail={{
-                  title: `Funcionários de ${organization.name}`,
-                  value: `${formatCount(staff.activeUsers)} ${staff.activeUsers === 1 ? "ativo" : "ativos"}`,
-                  caption: "Quem tem dois perfis conta em cada perfil; o total de ativos conta a pessoa uma vez.",
-                  source: "api",
-                  body: {
-                    kind: "breakdown",
-                    parts: staff.byProfile.map((item) => ({ label: profileLabel(item.profile), value: formatCount(item.count) })),
-                  },
-                }}
-                style={{ borderRadius: 8, padding: "2px 0" }}
-              >
-                <Field label="Ativos">
-                  <span className="pat-link" style={{ fontWeight: 700 }}>{`${formatCount(staff.activeUsers)} · ver por perfil`}</span>
-                </Field>
-              </ClickableKpiCard>
+              <Field label="Ativos">{formatCount(staff.activeUsers)}</Field>
+              <details>
+                <summary className="pat-link">Ver por perfil</summary>
+                <p className="pat-ab-detail-note">Quem tem dois perfis conta em cada perfil; o total de ativos conta a pessoa uma vez.</p>
+                {staff.byProfile.map((item) => <Field key={item.profile} label={profileLabel(item.profile)}>{formatCount(item.count)}</Field>)}
+              </details>
               <Field label="Em atendimento agora">{formatCount(staff.inServiceNow)}</Field>
             </>
           ) : (

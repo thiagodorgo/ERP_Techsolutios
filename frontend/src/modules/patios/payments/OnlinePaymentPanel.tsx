@@ -1,7 +1,8 @@
+import { STATE_PANEL_LABELS } from "../../../components/patterns/statePanelLabels";
 import { Check, Clipboard, ExternalLink, RefreshCw, Search } from "lucide-react";
 import { useState, type CSSProperties, type ReactNode } from "react";
 
-import { StatusPill } from "../../../components/patterns";
+import { StatePanel, StatusPill } from "../../../components/patterns";
 import { Alert, Button, Card, Skeleton } from "../../../components/ui";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { formatDateTime } from "../processes/processes.adapter";
@@ -20,18 +21,9 @@ export const REQUERY_NOTICE = {
   confirmed: { title: "Pagamento confirmado", tone: "info", message: "O pagamento foi confirmado. Confira abaixo se ele já foi aplicado." },
   pending_reconciliation: { title: "Pagamento ainda pendente", tone: "info", message: "O banco ainda não confirmou o pagamento. Consulte de novo em alguns minutos." },
   unavailable: { title: "Consulta indisponível", tone: "warning", message: "Não foi possível consultar o pagamento agora. Nada foi alterado." },
-  access_denied: { title: "Acesso não permitido", tone: "warning", message: "Seu perfil não pode consultar este pagamento." },
+  access_denied: { title: STATE_PANEL_LABELS.forbidden, tone: "warning", message: "Seu perfil não pode consultar este pagamento." },
   unknown_response: { title: "Consulta sem resposta", tone: "warning", message: "A resposta da consulta não chegou." },
 } as const;
-
-const detailGrid: CSSProperties = {
-  display: "grid",
-  gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, max(150px, calc((100% - 24px) / 3))), 1fr))",
-  gap: 12,
-  margin: "12px 0",
-};
-const detail: CSSProperties = { margin: 0, padding: 10, borderRadius: 8, background: "var(--surface-panel-muted)" };
-const term: CSSProperties = { color: "var(--text-secondary)", fontSize: 12, marginBottom: 4 };
 const value: CSSProperties = { color: "var(--text-strong)", fontSize: 14, fontWeight: 700, margin: 0, overflowWrap: "anywhere" };
 
 function statusTone(status: ImpoundPaymentStatus): "default" | "success" | "warning" | "danger" | "info" | "pending" {
@@ -65,35 +57,35 @@ function PaymentDetails({ payment }: { readonly payment: ImpoundPayment }) {
         </Alert>
       ) : null}
 
-      <dl style={detailGrid}>
-        <div style={detail}>
-          <dt style={term}>Valor da cobrança</dt>
-          <dd data-testid="pix-valor" style={value}>{payment.amountLabel}</dd>
+      <dl className="ondas-onlinepaymentpanel-1" >
+        <div className="ondas-onlinepaymentpanel-2" >
+          <dt className="ondas-onlinepaymentpanel-3" >Valor da cobrança</dt>
+          <dd data-testid="pix-valor" className="ondas-onlinepaymentpanel-4" >{payment.amountLabel}</dd>
         </div>
-        <div style={detail}>
-          <dt style={term}>Pago</dt>
-          <dd data-testid="pix-pago" style={value}>{formatCents(payment.paidCents)}</dd>
+        <div className="ondas-onlinepaymentpanel-2" >
+          <dt className="ondas-onlinepaymentpanel-3" >Pago</dt>
+          <dd data-testid="pix-pago" className="ondas-onlinepaymentpanel-4" >{formatCents(payment.paidCents)}</dd>
         </div>
-        <div style={detail}>
-          <dt style={term}>Aplicado</dt>
-          <dd style={value}>{formatCents(payment.appliedCents)}</dd>
+        <div className="ondas-onlinepaymentpanel-2" >
+          <dt className="ondas-onlinepaymentpanel-3" >Aplicado</dt>
+          <dd className="ondas-onlinepaymentpanel-4" >{formatCents(payment.appliedCents)}</dd>
         </div>
-        <div style={detail}>
-          <dt style={term}>Retido</dt>
-          <dd style={value}>{formatCents(payment.heldCents)}</dd>
+        <div className="ondas-onlinepaymentpanel-2" >
+          <dt className="ondas-onlinepaymentpanel-3" >Retido</dt>
+          <dd className="ondas-onlinepaymentpanel-4" >{formatCents(payment.heldCents)}</dd>
           {heldReason ? <small style={{ color: "var(--color-status-warning)" }}>{heldReason}</small> : null}
         </div>
-        <div style={detail}>
-          <dt style={term}>Devolvido</dt>
-          <dd style={value}>{formatCents(payment.refundedCents)}</dd>
+        <div className="ondas-onlinepaymentpanel-2" >
+          <dt className="ondas-onlinepaymentpanel-3" >Devolvido</dt>
+          <dd className="ondas-onlinepaymentpanel-4" >{formatCents(payment.refundedCents)}</dd>
         </div>
-        <div style={detail}>
-          <dt style={term}>Pagador</dt>
-          <dd style={value}>{payment.payerName || "Não informado"}</dd>
+        <div className="ondas-onlinepaymentpanel-2" >
+          <dt className="ondas-onlinepaymentpanel-3" >Pagador</dt>
+          <dd className="ondas-onlinepaymentpanel-4" >{payment.payerName || "Não informado"}</dd>
           {payment.payerDocument ? <small style={{ color: "var(--text-secondary)" }}>{payment.payerDocument}</small> : null}
         </div>
       </dl>
-      <p style={term}>Formas de pagamento: {payment.methods.length > 0 ? payment.methods.join(" · ") : "Não informadas"}</p>
+      <p className="ondas-onlinepaymentpanel-3" >Formas de pagamento: {payment.methods.length > 0 ? payment.methods.join(" · ") : "Não informadas"}</p>
 
       {payment.pixCopyPaste ? <PixCode value={payment.pixCopyPaste} /> : null}
       {payment.payUrl ? (
@@ -113,8 +105,8 @@ function PixCode({ value: pixCode }: { readonly value: string }) {
     setCopied(true);
   }
   return (
-    <div style={{ ...detail, marginBottom: 12 }}>
-      <div style={{ ...term, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+    <div className="ondas-onlinepaymentpanel-5" >
+      <div className="ondas-onlinepaymentpanel-6" >
         <span>PIX copia e cola</span>
         <Button type="button" variant="secondary" size="sm" style={{ minHeight: 44 }} onClick={() => void copy()} aria-label="Copiar código PIX">
           {copied ? <Check size={15} aria-hidden /> : <Clipboard size={15} aria-hidden />} {copied ? "Copiado" : "Copiar"}
@@ -170,14 +162,14 @@ export function OnlinePaymentView({
     >
       {loading && !loaded ? <Skeleton lines={4} /> : null}
       {error ? (
-        <Alert title={error.title} tone={error.denied ? "warning" : "danger"}>
+        <StatePanel embedded title={error.title} tone={error.denied ? "forbidden" : "error"} detail={<>
           {error.message}{" "}
           {error.retryable && !payment ? (
             <Button type="button" size="sm" variant="secondary" style={{ minHeight: 44 }} onClick={() => void reload()}>
               Tentar de novo
             </Button>
           ) : null}
-        </Alert>
+        </>} />
       ) : null}
       {requery?.outcome ? (
         <Alert title={REQUERY_NOTICE[requery.outcome].title} tone={REQUERY_NOTICE[requery.outcome].tone}>

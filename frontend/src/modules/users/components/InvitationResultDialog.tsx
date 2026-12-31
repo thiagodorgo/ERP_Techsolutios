@@ -1,10 +1,8 @@
 import { Alert, Button, Modal } from "../../../components/ui";
 import type { InvitationOutcome } from "../users.adapter";
-
-if (typeof window !== "undefined" && import.meta.env?.MODE) void import("./user-credential-dialog.css");
-
 // B-SENHA-CONVITE (F4) — o resultado do convite por e-mail depois de criar um usuário (Usuários) ou um administrador
 // (console). Molde: `TemporaryPasswordDialog` (mesmo modal e mesmo rodapé). "Reenviar convite" só quando há quem trate.
+
 
 export function InvitationResultDialog({
   outcome,
@@ -27,7 +25,7 @@ export function InvitationResultDialog({
       ) : (
         <p role="status">{outcome.message}</p>
       )}
-      <footer className="user-credential-dialog__footer">
+      <footer className="ondas-invitationresultdialog-1" >
         <Button type="button" variant={canResend ? "ghost" : "primary"} onClick={onClose}>
           Fechar
         </Button>

@@ -10,9 +10,9 @@ import type { AuctionClassification, EdictInput } from "../auction.types";
 const MIN_BUSINESS_DAYS = 15;
 const MAX_BUSINESS_DAYS = 3650;
 
-const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "var(--space-8) var(--space-16)", alignItems: "start" };
-const errorStyle: CSSProperties = { display: "block", marginTop: 4, fontSize: 12, color: "var(--color-status-danger)" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
+
+
+
 
 type EdictField = "round" | "classification" | "reference" | "publishedAt" | "businessDays";
 type FieldErrors = Partial<Record<EdictField, string>>;
@@ -35,7 +35,7 @@ function Field({ error, children }: { readonly error?: string; readonly children
     <div style={{ minWidth: 0 }}>
       {children}
       {error ? (
-        <span role="alert" style={errorStyle}>
+        <span role="alert" className="ondas-editalmodal-1" >
           {error}
         </span>
       ) : null}
@@ -129,7 +129,7 @@ export function EditalModal({
           </Alert>
         ) : null}
 
-        <div style={gridStyle}>
+        <div className="ondas-editalmodal-2" >
           <Field error={fieldError("round")}>
             <Input label="Rodada *" value={round} onChange={(event) => setRound(event.target.value)} inputMode="numeric" required autoFocus aria-invalid={Boolean(fieldError("round"))} />
           </Field>
@@ -184,7 +184,7 @@ export function EditalModal({
           </label>
         </div>
 
-        <footer style={footerStyle}>
+        <footer className="ondas-editalmodal-3" >
           <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
             Cancelar
           </Button>

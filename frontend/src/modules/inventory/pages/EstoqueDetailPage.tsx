@@ -1,3 +1,4 @@
+import { STATE_PANEL_LABELS } from "../../../components/patterns/statePanelLabels";
 import { AlertTriangle, ArrowLeft, ArrowLeftRight, Package, Pencil, Plus, Receipt } from "lucide-react";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -234,7 +235,7 @@ function EstoqueDetailPageForContext() {
   const janela = cortadas ? `nas primeiras ${movements.length}` : null;
   const cartoes = [
     { filtro: null, icon: Package, label: "Saldo atual", value: formatQuantity(item.saldo, item.unit), hint: `mínimo ${formatQuantity(item.minQuantity, item.unit)}`, alerta: item.belowMin },
-    { filtro: { kind: "custo" }, icon: Receipt, label: "Custo médio un.", value: formatValor(costsVisible ? item.avgCost : null), hint: itemStale ? "dados desatualizados" : costsVisible ? "ver movimentações com custo" : "sem acesso ao custo", alerta: false },
+    { filtro: { kind: "custo" }, icon: Receipt, label: "Custo médio un.", value: formatValor(costsVisible ? item.avgCost : null), hint: itemStale ? STATE_PANEL_LABELS.staleHint : costsVisible ? "ver movimentações com custo" : "sem acesso ao custo", alerta: false },
     { filtro: { kind: "30d" }, icon: ArrowLeftRight, label: "Movimentações 30d", value: semMovimentos ? "—" : movements30d.toLocaleString("pt-BR"), hint: semMovimentos ? "sem dado agora" : janela ?? "últimos 30 dias", alerta: false },
   ] as const;
 
@@ -272,7 +273,7 @@ function EstoqueDetailPageForContext() {
         </Alert>
       ) : null}
 
-      <div className="pat-kpi-row pat-kpi-row--3" aria-busy={state.loading || movementsLoading || undefined}>
+      <div className="pat-kpi-row pat-kpi-row--auto" aria-busy={state.loading || movementsLoading || undefined}>
         {cartoes.map((cartao) => {
           const pressed = cartao.filtro === null ? filtro === null : filtro?.kind === cartao.filtro.kind;
           const marcado = pressed && cartao.filtro !== null;

@@ -1,3 +1,4 @@
+import { StatePanel, StatePanelAction } from "../../../components/patterns";
 import { CheckCircle2, CircleSlash, Lock, SlidersHorizontal } from "lucide-react";
 import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
 import { FilterChip, KpiStatCard, StatusPill } from "../../../components/patterns";
@@ -64,12 +65,10 @@ export function UserScreenAccessDialog({ user, context, canAdjust, onClose }: {
       <div className="acessos-tela">
         {state.status === "loading" ? <p role="status">Consultando os acessos…</p> : null}
         {state.status === "denied" ? (
-          <Alert title="Acesso não permitido" tone="warning">Só o administrador da empresa consulta os acessos por tela.</Alert>
+          <StatePanel tone="forbidden" title="Acesso não permitido" detail="Só o administrador da empresa consulta os acessos por tela." />
         ) : null}
         {state.status === "error" ? (
-          <Alert title="Não foi possível consultar os acessos" tone="danger">
-            <Button type="button" variant="secondary" onClick={() => setRevision((value) => value + 1)}>Tentar de novo</Button>
-          </Alert>
+          <StatePanel tone="error" title="Não foi possível consultar os acessos" detail="Verifique a conexão e tente de novo." actions={<StatePanelAction label="Tentar de novo" onClick={() => setRevision((value) => value + 1)} />} />
         ) : null}
         {state.status === "ready" ? (
           <>

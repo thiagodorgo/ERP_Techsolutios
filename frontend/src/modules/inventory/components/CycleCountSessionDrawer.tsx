@@ -1,8 +1,9 @@
+import { StatePanel } from "../../../components/patterns";
 import { AlertTriangle, CheckCircle2, Info, RefreshCw } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import { Alert, Button, Chip, Drawer, EmptyState, Skeleton } from "../../../components/ui";
+import { Alert, Button, Chip, Drawer, Skeleton } from "../../../components/ui";
 import {
   computeVariance,
   getCycleCountClassLabel,
@@ -22,13 +23,6 @@ import type { InventoryApiContext, InventoryItem } from "../inventory.types";
 // a Contagem autocontida na aba, reaproveitando o overlay do design system.
 const POSITIVE_QTY_COLOR = "var(--tela-ok-marca)";
 const NEGATIVE_QTY_COLOR = "var(--tela-perigo-marca)";
-const mono = "'JetBrains Mono', monospace";
-
-const mutedStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-
-const valueStyle: CSSProperties = { fontSize: 13.5, fontWeight: 700, fontVariantNumeric: "tabular-nums" };
-const inputStyle: CSSProperties = { width: "100%", boxSizing: "border-box" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: 14, flexWrap: "wrap" };
 
 type SessionState = {
   readonly cycleCount: CycleCount | null;
@@ -171,13 +165,13 @@ export function CycleCountSessionDrawer({
           <div className="pat-inventory-summary-row">
             <Chip tone={getCycleCountStatusTone(cycleCount.status)}>{getCycleCountStatusLabel(cycleCount.status)}</Chip>
             <Chip tone="default">Classe {getCycleCountClassLabel(cycleCount.abcClass)}</Chip>
-            <span style={mutedStyle}>
+            <span className="ondas-cyclecountsessiondrawer-1" >
               {countedTotal}/{entries.length} contados
             </span>
           </div>
 
           {!editable && !report ? (
-            <p style={{ ...mutedStyle, display: "flex", alignItems: "center", gap: 6 }}>
+            <p className="ondas-cyclecountsessiondrawer-2" >
               <Info size={14} aria-hidden /> Contagem {getCycleCountStatusLabel(cycleCount.status).toLowerCase()} — somente leitura.
             </p>
           ) : null}
@@ -196,7 +190,7 @@ export function CycleCountSessionDrawer({
                 <strong style={{ fontSize: 14 }}>Relatório de variância</strong>
               </div>
               {report.lines.length === 0 ? (
-                <p style={mutedStyle}>Nenhuma variância — os saldos contados conferem com o sistema.</p>
+                <p className="ondas-cyclecountsessiondrawer-1" >Nenhuma variância — os saldos contados conferem com o sistema.</p>
               ) : (
                 <div>
                   {report.lines.map((line) => {
@@ -204,7 +198,7 @@ export function CycleCountSessionDrawer({
                     return (
                       <div key={line.entryId} style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "4px 0", fontSize: 13 }}>
                         <span>{item ? `${item.sku} — ${item.name}` : "Item fora desta lista"}</span>
-                        <strong style={{ color: line.variance >= 0 ? POSITIVE_QTY_COLOR : NEGATIVE_QTY_COLOR, fontVariantNumeric: "tabular-nums" }}>
+                        <strong className="ondas-cyclecountsessiondrawer-3" style={{ color: line.variance >= 0 ? POSITIVE_QTY_COLOR : NEGATIVE_QTY_COLOR }}>
                           {formatSignedQuantity(line.variance, item?.unit)}
                         </strong>
                       </div>
@@ -216,13 +210,13 @@ export function CycleCountSessionDrawer({
                 <span style={{ fontWeight: 700 }}>Variância total</span>
                 <strong style={{ fontVariantNumeric: "tabular-nums" }}>{formatSignedQuantity(report.totalVariance)}</strong>
               </div>
-              <p style={{ ...mutedStyle, marginTop: 4 }}>{report.adjustmentsGenerated.toLocaleString("pt-BR")} ajuste(s) gerado(s).</p>
+              <p className="ondas-cyclecountsessiondrawer-4" >{report.adjustmentsGenerated.toLocaleString("pt-BR")} ajuste(s) gerado(s).</p>
             </div>
           ) : null}
 
           {/* estado: vazio (sem itens na sessão) */}
           {!state.loading && entries.length === 0 ? (
-            <EmptyState title="Sessão sem itens" detail="Nenhum item foi fotografado para esta classe. Cancele a contagem e abra outra." />
+            <StatePanel tone="empty" title="Sessão sem itens" detail="Nenhum item foi fotografado para esta classe. Cancele a contagem e abra outra." />
           ) : null}
 
           {/* entradas da sessão */}
@@ -235,12 +229,12 @@ export function CycleCountSessionDrawer({
                   <div key={entry.id} className="pat-inventory-entry-row">
                     <div style={{ fontSize: 13, fontWeight: 700, color: "var(--text-strong)" }}>
                       {item?.name ?? "Item fora desta lista"}
-                      {item ? <span style={{ ...mutedStyle, fontFamily: mono, marginLeft: 6 }}>{item.sku}</span> : null}
+                      {item ? <span className="ondas-cyclecountsessiondrawer-5" >{item.sku}</span> : null}
                     </div>
                     <div className="pat-inventory-entry-grid">
                       <div>
                         <div className="pat-inventory-small-label">Sistema</div>
-                        <div style={valueStyle}>{formatQuantity(entry.systemQuantity, item?.unit)}</div>
+                        <div className="ondas-cyclecountsessiondrawer-6" >{formatQuantity(entry.systemQuantity, item?.unit)}</div>
                       </div>
                       <div>
                         <label htmlFor={`cc-entry-${entry.id}`} className="pat-inventory-small-label">
@@ -249,8 +243,8 @@ export function CycleCountSessionDrawer({
                         {canEdit ? (
                           <input
                             id={`cc-entry-${entry.id}`}
-                            className="ui-input"
-                            style={inputStyle}
+                            className="ui-input ondas-cyclecountsessiondrawer-7"
+
                             inputMode="decimal"
                             maxLength={16}
                             defaultValue={drafts[entry.id] ?? ""}
@@ -260,16 +254,13 @@ export function CycleCountSessionDrawer({
                             onBlur={() => void commitEntry(entry)}
                           />
                         ) : (
-                          <div style={valueStyle}>{entry.countedQuantity !== null ? formatQuantity(entry.countedQuantity, item?.unit) : "—"}</div>
+                          <div className="ondas-cyclecountsessiondrawer-6" >{entry.countedQuantity !== null ? formatQuantity(entry.countedQuantity, item?.unit) : "—"}</div>
                         )}
                       </div>
                       <div>
                         <div className="pat-inventory-small-label">Variância</div>
                         <div
-                          style={{
-                            ...valueStyle,
-                            color: variance === null ? "var(--tela-texto-4)" : variance >= 0 ? POSITIVE_QTY_COLOR : NEGATIVE_QTY_COLOR,
-                          }}
+                          className="ondas-cyclecountsessiondrawer-6" style={{ color: variance === null ? "var(--tela-texto-4)" : variance >= 0 ? POSITIVE_QTY_COLOR : NEGATIVE_QTY_COLOR }}
                         >
                           {variance === null ? "—" : formatSignedQuantity(variance, item?.unit)}
                         </div>
@@ -284,8 +275,8 @@ export function CycleCountSessionDrawer({
           {/* ações (só quando editável e com permissão) */}
           {canEdit ? (
             pendingAction ? (
-              <div style={{ ...footerStyle, alignItems: "center", justifyContent: "space-between" }}>
-                <span style={{ ...mutedStyle, display: "flex", alignItems: "center", gap: 6 }}>
+              <div className="ondas-cyclecountsessiondrawer-8" >
+                <span className="ondas-cyclecountsessiondrawer-2" >
                   <AlertTriangle size={14} aria-hidden />
                   {pendingAction === "close"
                     ? "Fechar gera os ajustes das variâncias. Confirmar?"
@@ -307,7 +298,7 @@ export function CycleCountSessionDrawer({
                 </span>
               </div>
             ) : (
-              <div style={footerStyle}>
+              <div className="ondas-cyclecountsessiondrawer-9" >
                 <Button type="button" variant="ghost" onClick={() => setPendingAction("cancel")}>
                   Cancelar contagem
                 </Button>

@@ -20,11 +20,11 @@ type RunAction = (action: () => Promise<void>) => void;
 
 const WINNER_HIMSELF = "winner";
 const MODALITY_LABELS: Record<AuctionPickupModality, string> = { DRIVEN: "Rodando", TOWED: "Rebocado", CARRIER: "Em caminhão ou cegonha" };
-const introStyle: CSSProperties = { margin: 0, fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const stackStyle: CSSProperties = { display: "grid", gap: "var(--space-12)" };
-const actionsStyle: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-8)" };
-const targetStyle: CSSProperties = { minHeight: 44 };
-const searchStyle: CSSProperties = { display: "flex", gap: "var(--space-8)", alignItems: "flex-end" };
+
+
+
+
+
 
 function describeProblem(error: unknown): Problem {
   if (error instanceof AuctionActionError) {
@@ -187,7 +187,7 @@ function WinnerCorrectionWindow({ processId, context, currentPartyId, busy, prob
     <Select label="Arrematante correto *" data-foco="" value={partyId} onChange={(event) => setPartyId(event.target.value)} required>
       <option value="">Escolha a pessoa</option><PersonOptions process={processPeopleOptions(people.items)} registry={registry} />
     </Select>
-    {can("parties:read") ? <div style={searchStyle} className="rp-janela__largo"><Input label="Buscar no cadastro" value={search} onChange={(event) => setSearch(event.target.value)} /><Button type="button" variant="secondary" disabled={searching || busy} onClick={() => void findPeople()}><Search size={15} aria-hidden />{searching ? "Buscando…" : "Buscar"}</Button></div> : null}
+    {can("parties:read") ? <div className="rp-janela__largo ondas-auctionpickuppanel-1"><Input label="Buscar no cadastro" value={search} onChange={(event) => setSearch(event.target.value)} /><Button type="button" variant="secondary" disabled={searching || busy} onClick={() => void findPeople()}><Search size={15} aria-hidden />{searching ? "Buscando…" : "Buscar"}</Button></div> : null}
     {searchNote ? <p role="status">{searchNote}</p> : null}
     <TextArea label="Motivo da correção *" value={reason} onChange={(event) => setReason(event.target.value)} required maxLength={1000} />
   </PickupWindow>;
@@ -331,7 +331,7 @@ function AuthorizationWindow({ current, people, canSearch, needsOwnReason, busy,
         {(Object.keys(MODALITY_LABELS) as AuctionPickupModality[]).map((key) => <option key={key} value={key}>{MODALITY_LABELS[key]}</option>)}
       </Select>
       {canSearch ? (
-        <div className="rp-janela__largo" style={searchStyle}>
+        <div className="rp-janela__largo ondas-auctionpickuppanel-1" >
           <div style={{ flex: 1 }}>
             <Input
               label="Pessoa fora das listas? Busque no cadastro"
@@ -345,7 +345,7 @@ function AuthorizationWindow({ current, people, canSearch, needsOwnReason, busy,
               }}
             />
           </div>
-          <Button type="button" variant="secondary" style={targetStyle} onClick={() => void findPeople()} disabled={searching}>
+          <Button type="button" variant="secondary" className="ui-button ui-button--secondary ui-button--md ondas-auctionpickuppanel-6"  onClick={() => void findPeople()} disabled={searching}>
             <Search size={15} aria-hidden /> {searching ? "Buscando…" : "Buscar"}
           </Button>
         </div>
@@ -392,7 +392,7 @@ function RecordWindow({ needsOwnReason, summary, busy, problem, onClose, onSubmi
           Antes de confirmar, veja se a liquidação do valor arrematado já foi distribuída. Depois da saída, ela não pode mais ser feita.
         </Alert>
       </div>
-      <label className="ui-checkbox rp-janela__largo" style={targetStyle}>
+      <label className="ui-checkbox rp-janela__largo ondas-auctionpickuppanel-2" >
         <input type="checkbox" data-foco="" checked={checked} onChange={(event) => setChecked(event.target.checked)} />
         <span>Conferi o documento de quem está retirando o veículo.</span>
       </label>
@@ -520,13 +520,13 @@ export function AuctionPickupPanel({ process, auction, activeHold, context, onCh
   return (
     <div ref={panelRef} tabIndex={-1} data-painel="retirada-arrematante">
       <Card title="Retirada pelo arrematante">
-        <div style={stackStyle}>
+        <div className="ondas-auctionpickuppanel-3" >
           {notice ? <div role="status"><Alert title={notice} tone="info">{pickup ? "O veículo saiu do pátio." : "A situação abaixo já está atualizada."}</Alert></div> : null}
 
           {pickup ? (
             <Alert title="Retirado pelo arrematante" tone="info">Saída registrada em {formatDateTime(pickup.pickedUpAt)}.</Alert>
           ) : (
-            <p style={introStyle}>
+            <p className="ondas-auctionpickuppanel-4" >
               <Gavel size={14} aria-hidden style={{ verticalAlign: "-2px", marginRight: 4 }} />
               {authorization ? "Retirada autorizada. " : "Venda consumada. "}
               {canOperate
@@ -552,24 +552,24 @@ export function AuctionPickupPanel({ process, auction, activeHold, context, onCh
           {!pickup && auction.saleWinner?.blockedForReader ? <Alert title="Outra pessoa deve autorizar a retirada" tone="info">Você registrou o arrematante vigente. Peça a outra pessoa para conferir a autorização e registrar a saída.</Alert> : null}
 
           {!pickup && (canOperate || canHold) ? (
-            <div style={actionsStyle}>
+            <div className="ondas-auctionpickuppanel-5" >
               {canOperate && !authorization ? (
-                <Button type="button" style={targetStyle} disabled={busy} onClick={(event) => openDialog(event, "authorize")}>
+                <Button type="button" className="ui-button ui-button--primary ui-button--md ondas-auctionpickuppanel-6"  disabled={busy} onClick={(event) => openDialog(event, "authorize")}>
                   <ShieldCheck size={15} aria-hidden /> Autorizar retirada
                 </Button>
               ) : null}
               {canOperate && authorization ? (
-                <Button type="button" style={targetStyle} disabled={!canPickup || busy} onClick={(event) => openDialog(event, "record")}>
+                <Button type="button" className="ui-button ui-button--primary ui-button--md ondas-auctionpickuppanel-6"  disabled={!canPickup || busy} onClick={(event) => openDialog(event, "record")}>
                   <LogOut size={15} aria-hidden /> Registrar retirada
                 </Button>
               ) : null}
               {canReplace && authorization ? (
-                <Button type="button" variant="secondary" style={targetStyle} disabled={busy} onClick={(event) => openDialog(event, "replace")}>
+                <Button type="button" variant="secondary" className="ui-button ui-button--secondary ui-button--md ondas-auctionpickuppanel-6"  disabled={busy} onClick={(event) => openDialog(event, "replace")}>
                   <PencilLine size={15} aria-hidden /> Corrigir autorização
                 </Button>
               ) : null}
               {canHold ? (
-                <Button type="button" variant="secondary" style={targetStyle} disabled={busy} onClick={(event) => openDialog(event, blockedByCourt ? "release" : "hold")}>
+                <Button type="button" variant="secondary" className="ui-button ui-button--secondary ui-button--md ondas-auctionpickuppanel-6"  disabled={busy} onClick={(event) => openDialog(event, blockedByCourt ? "release" : "hold")}>
                   <Scale size={15} aria-hidden /> {blockedByCourt ? "Levantar ordem judicial" : "Registrar ordem judicial"}
                 </Button>
               ) : null}

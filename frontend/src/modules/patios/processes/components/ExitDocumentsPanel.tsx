@@ -1,8 +1,9 @@
+import { StatePanel } from "../../../../components/patterns/StatePanel";
 import { FileText, Printer, RefreshCw } from "lucide-react";
 import { useState } from "react";
 
 import { DenseTable } from "../../../../components/dense-list/DenseTable";
-import { Alert, Button, Card, EmptyState, Skeleton } from "../../../../components/ui";
+import { Button, Card, Skeleton } from "../../../../components/ui";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { EXIT_DOCUMENT_LABELS, EXIT_DOCUMENT_TYPES, exitDocumentIssueKey, exitDocumentOffered, type TermHistoryItem } from "../exit-documents.adapter";
@@ -165,20 +166,20 @@ function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDo
             </div>
           ) : null}
           {load.status === "forbidden" ? (
-            <Alert title="Acesso não permitido" tone="warning">
+            <StatePanel embedded tone="forbidden" title="Acesso não permitido" detail={<>
               O seu perfil não pode ver as impressões registradas deste veículo.
-            </Alert>
+            </>} />
           ) : null}
           {load.status === "error" ? (
-            <Alert title="Não foi possível carregar as impressões registradas" tone="danger">
+            <StatePanel embedded tone="error" title="Não foi possível carregar as impressões registradas" detail={<>
               <span>As impressões não chegaram. </span>
               <Button type="button" variant="secondary" size="sm" onClick={reload}>
                 <RefreshCw size={14} aria-hidden /> Tentar de novo
               </Button>
-            </Alert>
+            </>} />
           ) : null}
           {load.status === "ready" && load.items.length === 0 ? (
-            <EmptyState title="Nenhuma impressão registrada" detail="As vias impressas aparecem aqui com a versão do termo, a data e quem imprimiu." />
+            <StatePanel embedded tone="empty" title="Nenhuma impressão registrada" detail="As vias impressas aparecem aqui com a versão do termo, a data e quem imprimiu." />
           ) : null}
           {load.status === "ready" && load.items.length > 0 ? (
             <section aria-label="Histórico de impressões">

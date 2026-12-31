@@ -129,6 +129,8 @@ export type PatiosViewProps = {
   readonly completing?: { readonly items: readonly YardItem[]; readonly onClear: () => void } | null;
   readonly serverTotal: number;
   readonly partialWindow: boolean;
+  readonly stale?: boolean;
+  readonly lastUpdatedAt?: Date | null;
   readonly loading: boolean;
   readonly error: string | null;
   readonly onRetry: () => void;

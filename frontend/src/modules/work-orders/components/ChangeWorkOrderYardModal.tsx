@@ -8,14 +8,10 @@ import { WORK_ORDER_YARD_REQUIRED_MESSAGE, workOrderYardLabel, workOrderYardRefu
 import { changeWorkOrderYard } from "../work-orders.service";
 import type { WorkOrderDetail, WorkOrdersApiContext } from "../work-orders.types";
 import { WorkOrderYardField } from "./WorkOrderForm";
-
 // B-REQUISITOS-DE-CRIACAO (F3) — completar ou trocar o pátio responsável da OS. O servidor é a autoridade; a tela só
 // esconde o que ele recusaria. A sugestão da unidade aparece como texto e nunca vem marcada. No conflito, o pátio atual é
 // relido e o que foi digitado fica.
 
-const columnsStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 250px), 1fr))", gap: "var(--space-16)", alignItems: "start" };
-const noteStyle: CSSProperties = { margin: 0, padding: "10px 13px", background: "var(--surface-panel-muted)", border: "1px solid var(--border-subtle)", borderRadius: 9, fontSize: 12.5 };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 10, paddingTop: 8, position: "sticky", bottom: 0, background: "var(--surface-panel)" };
 
 const CHANGE_MESSAGES: Readonly<Record<string, string>> = {
   yard_changed: "O pátio desta ordem de serviço mudou enquanto você editava. Confira o pátio atual e salve de novo.",
@@ -86,7 +82,7 @@ export function ChangeWorkOrderYardModal({
           </Alert>
         ) : null}
 
-        <div style={columnsStyle}>
+        <div className="ondas-changeworkorderyardmodal-1" >
           <div>
             <p style={{ margin: "0 0 10px", fontSize: 13 }}>
               {workOrder.code} · Pátio atual: <strong>{completing ? "Sem pátio" : (workOrderYardLabel(workOrder) ?? "Não informado")}</strong>
@@ -104,10 +100,10 @@ export function ChangeWorkOrderYardModal({
             </label>
           )}
 
-          <p style={noteStyle}>O veículo não muda de lugar. Só muda o pátio que responde por esta ordem de serviço.</p>
+          <p className="ondas-changeworkorderyardmodal-2" >O veículo não muda de lugar. Só muda o pátio que responde por esta ordem de serviço.</p>
         </div>
 
-        <footer style={footerStyle}>
+        <footer className="ondas-changeworkorderyardmodal-3" >
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Voltar
           </Button>

@@ -2,6 +2,9 @@ import { AlertTriangle, Scale, Wallet, Warehouse } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 
+import { canAccessYardCash } from "../../../../layouts/appSidebarNav";
+import { usePaletteSource } from "../../../../components/command-palette/sources";
+import { normalizePlate } from "../../../stock-custody/stock-custody.service";
 import { PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
 import { Skeleton, Tabs } from "../../../../components/ui";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -15,7 +18,7 @@ import { ReciboQuitacao } from "../../release/components/ReciboQuitacao";
 import type { ReleaseApiContext } from "../../release/release.types";
 import { attemptsKey, readAttempts, type CashAttempt } from "../cash-attempts";
 import { cashToday, isSamePerson, pastCashDay } from "../cash-page.adapter";
-import { cashFiltersFromSearch, searchFromCashFilters } from "../cash-page.service";
+import { fetchCashDay, cashFiltersFromSearch, searchFromCashFilters } from "../cash-page.service";
 import type { CashDayReport, CashDayTotals, CashFilters, CashHistory, CashHistoryFilters, CashMovement, CashSource, CashToReview, DrawerKind, PendingCashOuts } from "../cash-page.types";
 import { CaixaAcoes } from "../components/CaixaAcoes";
 import { CaixasAnteriores, DEFAULT_CASH_HISTORY } from "../components/CaixasAnteriores";
@@ -93,6 +96,17 @@ function CaixaViva({ context }: { readonly context: ReleaseApiContext }) {
     if (nextTab !== "hoje") search.set("aba", nextTab);
     setParams(search, { replace: true });
   }, [filters.yardId, setParams, tab]);
+  const paletteSource = useCallback(async (term: string) => {
+    const plate = normalizePlate(term);
+    if (!plate) return [];
+    const found = await fetchCashDay(context, { ...filters, plate, offset: 0 });
+    return found.items.slice(0, 8).map((row) => ({
+      id: row.id, label: `${row.vehicle?.plate ?? "Sem placa"} · ${formatMoney(row.amount)}`,
+      open: () => { go({ ...filters, plate, offset: 0 }, "hoje"); setExpandedId(row.id); },
+    }));
+  }, [context, filters, go]);
+  usePaletteSource(canAccessYardCash(context.permissions ?? []) && tab === "hoje" && board.data !== null && day.data !== null && !board.forbidden && !day.forbidden ? paletteSource : null);
+
   // O pátio do endereço saiu do alcance (link antigo, outra organização): volta a todos.
   const unknownYard = board.data !== null && filters.yardId !== undefined && !board.data.some((line) => line.yardId === filters.yardId);
   useEffect(() => { if (unknownYard) go({ ...filters, yardId: undefined, offset: 0 }); }, [unknownYard, filters, go]);
