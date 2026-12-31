@@ -249,8 +249,11 @@ export type M04SourceProof = {
   /** Dados homologados pelo extrator. Campos estruturalmente vazios de bancos continuam sujeitos à regra de acervo. */
   readonly bankAccount?: { readonly institutionSourceKey: string; readonly agency: string; readonly accountNumber: string }
     | M04SheetBankAccount;
-  /** O que a ficha completou na pessoa. Nunca troca o que o retrato já traz: valor diferente é conflito de cadastro. */
-  readonly partyCompletion?: { readonly document?: string; readonly phone?: string; readonly email?: string };
+  /**
+   * O que a ficha completou na pessoa. Não troca o que o retrato traz: valor diferente é conflito de cadastro. Só o documento que
+   * não se lê aceita troca confirmada, e `replacedDocument` leva o valor antigo para ficar guardado.
+   */
+  readonly partyCompletion?: { readonly document?: string; readonly replacedDocument?: string; readonly phone?: string; readonly email?: string };
   /** Pátios antigos do fornecedor, provados pelas contas dele ou escolhidos na ficha. Sem pátio nem filial ele não nasce (D-DONO-2312). */
   readonly supplierYards?: readonly string[];
   /** Filiais do de-para aprovado para as empresas antigas das contas dele (D-M02-7). Só valem quando não há pátio. */
@@ -275,7 +278,8 @@ export type M04AccountPartyDecision =
   | { readonly motive: M04CatalogHoldMotive }
   | { readonly kind: "FinancialAccount"; readonly name: string; readonly bank: NonNullable<M04SourceProof["bankAccount"]> }
   | { readonly kind: "Customer" | "Supplier"; readonly name: string; readonly document: string;
-      readonly documentInput: string; readonly phone?: string; readonly email?: string; readonly yards: readonly string[]; readonly branches: readonly string[] };
+      readonly documentInput: string; readonly phone?: string; readonly email?: string; readonly yards: readonly string[]; readonly branches: readonly string[];
+      readonly replacedDocument?: string };
 
 function m04Text(value: unknown, limit: number): string | undefined {
   const trimmed = typeof value === "string" ? value.trim() : "";
@@ -321,6 +325,9 @@ export function m04PartyFacts(table: "pessoas" | "auto_socorro", row: M04SourceR
   };
 }
 
+/** O valor antigo só se troca quando dá para guardá-lo inteiro no de-para da carga. */
+export const isKeepableM04Document = (value: string | undefined): boolean => m04Text(value, 512) !== undefined;
+
 function planM04AccountParty(
   origin: M04Origin,
   row: M04SourceRow["row"],
@@ -353,8 +360,9 @@ function planM04AccountParty(
   if (kind !== "Customer" && kind !== "Supplier") return held;
   const own = m04PartyFacts(table, row);
   const filled = proof.partyCompletion ?? {};
-  // A ficha completa o que falta. O retrato nunca é trocado: preenchimento diferente dele é conflito, não correção.
-  if (own.documentText && filled.document && own.document !== filled.document
+  // A ficha completa o que falta. Preenchimento diferente do retrato é conflito, não correção, salvo a troca confirmada do ilegível.
+  const replacedDocument = !own.document && own.documentText === filled.replacedDocument ? filled.replacedDocument : undefined;
+  if (own.documentText && filled.document && own.document !== filled.document && !replacedDocument
     || own.phoneText && filled.phone && own.phoneText.replace(/\D/g, "") !== filled.phone.replace(/\D/g, "")
     || own.emailText && filled.email && own.emailText.toLowerCase() !== filled.email.toLowerCase()) return { motive: "conflito_de_cadastro" };
   const document = own.document ?? filled.document;
@@ -366,7 +374,7 @@ function planM04AccountParty(
   const yards = kind === "Supplier" ? proof.supplierYards ?? [] : [];
   const branches = kind === "Supplier" && !yards.length ? proof.supplierBranches ?? [] : [];
   if (!phone && !email || kind === "Supplier" && !yards.length && !branches.length) return held;
-  return { kind, name, document, documentInput, phone, email, yards, branches };
+  return { kind, name, document, documentInput, phone, email, yards, branches, ...(replacedDocument && { replacedDocument }) };
 }
 
 /** Pré-arquivo da origem lido pelo executor: primeira carga encerrada que ficou histórica no acervo privado. */

@@ -115,12 +115,48 @@ test("texto do retrato que não cabe no cadastro continua informado: a ficha nã
   for (const [coluna, valor] of [...Object.entries(longos), ["pe_cpfcnpj", "1\0"], ["pe_fone", "\0"], ["pe_email", "x\0"]] as const) {
     const request = pedido({ pessoas: [pessoa("81", { [coluna]: valor })] });
     assert.deepEqual(entra(request, CONTA_CHEIA, cheia), { pessoa_em_conflito: "1/10000" }, JSON.stringify([coluna, valor]));
-    assert.equal(measureM04Registry(request, ficha({}, { 81: cheia })).refusals.filter(({ reason }) => reason === "differs_from_snapshot").length, 1, coluna);
+    assert.equal(measureM04Registry(request, ficha({}, { 81: cheia })).refusals.filter(({ reason }) => reason === (coluna === "pe_cpfcnpj" && valor !== "1\0" ? "change_not_confirmed" : "differs_from_snapshot")).length, 1, coluna);
   }
   for (const vazio of [null, "", "   "]) {
     assert.deepEqual(entra(pedido({ pessoas: [pessoa("81", { pe_cpfcnpj: vazio, pe_fone: vazio, pe_email: vazio })] }), CONTA_CHEIA, cheia), ENTRA, "em branco é ausente");
   }
   assert.deepEqual(entra(pedido({ pessoas: [pessoa("81", { pe_fone: "(11)   98765   -   4321" })] })), ENTRA, "o mesmo número, só espaçado, não é conflito");
+});
+
+test("documento ilegível: a ficha mostra o valor antigo e só troca com confirmação, guardando o que havia", () => {
+  const ilegivel = "529.982.247-2X";
+  const cheia = { pe_fone: "(11) 98765-4321" };
+  const pede = (pe_cpfcnpj: string | null, change: Row = {}, papeis = [papel("81", "S", "N")]) => pedido({ pessoas: [pessoa("81", { ...cheia, pe_cpfcnpj, ...change })], papeis });
+  const mede = (request: Pedido, fill: Row) => measureM04Registry(request, ficha({ 7: CONTA_CHEIA }, { 81: fill }));
+  const recusas = (request: Pedido, fill: Row) => mede(request, fill).refusals.map(({ field, reason }) => [field, reason]);
+  const troca = { document: CPF, confirmDocumentChange: "sim" };
+
+  const [linha] = measureM04Registry(pede(` ${ilegivel} `)).sheet.people;
+  assert.deepEqual([linha!.missing, linha!.snapshotDocument, linha!.fill.confirmDocumentChange], [["document"], ilegivel, null]);
+  assert.equal("snapshotDocument" in measureM04Registry(pede(null)).sheet.people[0]!, false, "sem valor antigo não há o que trocar");
+  assert.deepEqual(measureM04Registry(pede(CPF)).sheet.people, [], "o legível não aparece para ser trocado");
+
+  for (const confirmDocumentChange of ["sim", " Sim "]) assert.deepEqual(entra(pede(ilegivel), CONTA_CHEIA, { document: CPF, confirmDocumentChange }), ENTRA);
+  const pessoaDe = (request: Pedido, fill: Row) => mede(request, fill).prepared.units.flat().find(({ origin }) => origin.table === "pessoas")!.accountParty as { document?: string; replacedDocument?: string };
+  assert.deepEqual([pessoaDe(pede(` ${ilegivel} `), troca).document, pessoaDe(pede(` ${ilegivel} `), troca).replacedDocument], ["52998224725", ilegivel]);
+  assert.equal(pessoaDe(pede(null), troca).replacedDocument, undefined, "completar o que faltava não é troca");
+
+  for (const confirmDocumentChange of [null, "", "não", "nao"]) {
+    assert.deepEqual(recusas(pede(ilegivel), { document: CPF, confirmDocumentChange }), [["document", "change_not_confirmed"]]);
+    assert.deepEqual(entra(pede(ilegivel), CONTA_CHEIA, { document: CPF, confirmDocumentChange }), { pessoa_em_conflito: "1/10000" });
+  }
+  assert.deepEqual(recusas(pede(ilegivel), { document: CPF, confirmDocumentChange: "talvez" })[0], ["confirmDocumentChange", "invalid"]);
+  assert.deepEqual([recusas(pede(ilegivel), { ...troca, document: "111.111.111-11" }), entra(pede(ilegivel), CONTA_CHEIA, { ...troca, document: "111.111.111-11" })],
+    [[["document", "invalid"]], { pessoa_incompleta: "1/10000" }], "a troca também passa pelo dígito");
+  assert.deepEqual(entra(pede(ilegivel), CONTA_CHEIA, { confirmDocumentChange: "sim" }), { pessoa_incompleta: "1/10000" }, "confirmar sem documento não troca nada");
+  assert.deepEqual([recusas(pede(CNPJ), troca), entra(pede(CNPJ), CONTA_CHEIA, troca)], [[["document", "differs_from_snapshot"]], { pessoa_em_conflito: "1/10000" }], "o legível não se troca nem confirmado");
+  for (const semGuarda of ["1\0", "9".repeat(513)]) {
+    assert.deepEqual([recusas(pede(semGuarda), troca), entra(pede(semGuarda), CONTA_CHEIA, troca)], [[["document", "differs_from_snapshot"]], { pessoa_em_conflito: "1/10000" }], "o valor antigo que não dá para guardar não se troca");
+  }
+  const apagada = pede(ilegivel, { pe_apagado: "S" });
+  assert.deepEqual([measureM04Registry(apagada).sheet.people, entra(apagada, CONTA_CHEIA, troca)], [[], { pessoa_incompleta: "1/10000" }], "pessoa apagada fica de fora");
+  const dono = pedido({ pessoas: [pessoa("81", { ...cheia, pe_cpfcnpj: ilegivel }), pessoa("82", { pe_cpfcnpj: CPF, pe_email: "x@example.invalid" })] });
+  assert.deepEqual(entra(dono, CONTA_CHEIA, troca), { pessoa_em_conflito: "1/10000" }, "o documento corrigido que já é de outra pessoa não escolhe ninguém");
 });
 
 test("fornecedor só nasce com pátio: das contas dele quando o retrato prova, senão da ficha", () => {

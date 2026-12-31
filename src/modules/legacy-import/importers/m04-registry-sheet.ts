@@ -8,13 +8,17 @@ import {
 import type { RunLegacyImportInput } from "../import-batch.runner.js";
 import { createLegacyM04SourceProver } from "./m04-source-proof.js";
 import {
-  isM04PartyActive, m04PartyFacts, prepareM04Archive, type M04ArchivePlan, type M04SheetBankAccount, type M04SourceProof,
+  isKeepableM04Document, isM04PartyActive, m04PartyFacts, prepareM04Archive, type M04ArchivePlan, type M04SheetBankAccount, type M04SourceProof,
 } from "./m04.import.js";
 
 type LegacyRow = Readonly<Record<string, unknown>>;
 type Fill = Readonly<Record<string, string | null>>;
 export type M04PartyRole = "Customer" | "Supplier";
-export type M04SheetEntry = { readonly legacyKey: string; readonly name: string; readonly missing: readonly string[]; readonly fill: Fill };
+export type M04SheetEntry = {
+  readonly legacyKey: string; readonly name: string; readonly missing: readonly string[]; readonly fill: Fill;
+  /** Documento do retrato que não se lê, ao lado do campo que o corrige. Só vai ao arquivo privado da ficha. */
+  readonly snapshotDocument?: string;
+};
 /** Ficha de complemento da virada (D-DONO-2312). Tem dado pessoal: nunca entra no repositório nem em relatório. */
 export type M04RegistrySheet = {
   readonly version: 1;
@@ -36,10 +40,10 @@ export type M04SheetSource = {
   /** De-para aprovado da empresa antiga para a filial (D-M02-7). Ausente enquanto não houver versão aprovada. */
   readonly branches?: Readonly<Record<string, string>>;
 };
-export type M04SheetRefusal = { readonly table: "bancos" | "pessoas"; readonly legacyKey: string; readonly field: string; readonly reason: "invalid" | "differs_from_snapshot" };
+export type M04SheetRefusal = { readonly table: "bancos" | "pessoas"; readonly legacyKey: string; readonly field: string; readonly reason: "invalid" | "differs_from_snapshot" | "change_not_confirmed" };
 
 const ACCOUNT_FIELDS = ["kind", "bankName", "agency", "accountNumber"] as const;
-const PERSON_FIELDS = ["document", "phone", "email", "role", "yards"] as const;
+const PERSON_FIELDS = ["document", "confirmDocumentChange", "phone", "email", "role", "yards"] as const;
 const ROLES: Readonly<Record<string, M04PartyRole>> = { cliente: "Customer", fornecedor: "Supplier" };
 const text = (value: unknown): string => value === null || value === undefined ? "" : String(value).trim();
 const mark = (value: unknown): string => text(value).toUpperCase();
@@ -108,7 +112,9 @@ export function buildM04RegistrySheet(source: M04SheetSource, used: { readonly a
         ...(facts.document ? [] : ["document"]), ...(facts.phone || facts.email ? [] : ["contact"]),
         ...(role ? [] : ["role"]), ...(role === "Customer" || yardsOf.has(text(row.pe_id)) || branchesOf.has(text(row.pe_id)) ? [] : ["yards"]),
       ];
-      return missing.length ? [{ legacyKey: text(row.pe_id), name: text(row.pe_razao), missing, fill: empty(PERSON_FIELDS) }] : [];
+      const snapshotDocument = facts.document ? undefined : facts.documentText;
+      return missing.length
+        ? [{ legacyKey: text(row.pe_id), name: text(row.pe_razao), missing, fill: empty(PERSON_FIELDS), ...(snapshotDocument && { snapshotDocument }) }] : [];
     });
   const yards = liveYards(source).map((row) => ({ legacyKey: text(row.pa_id), name: text(row.pa_descricao) }));
   return { version: 1, sourceSnapshot: source.sourceSnapshot, accounts: accounts.sort(byKey), people: people.sort(byKey), yards: yards.sort(byKey) };
@@ -145,7 +151,8 @@ function accept<T>(parse: (value: string) => T | undefined, value: string | null
 
 /**
  * Lê a ficha preenchida e a transforma em prova. Ela tem de ser do mesmo retrato e só falar de cadastro que existe nele.
- * O retrato vale sempre: preenchimento diferente dele não o troca, vira conflito, e as contas daquele cadastro esperam.
+ * O retrato vale: preenchimento diferente dele não o troca, vira conflito, e as contas daquele cadastro esperam. A exceção é o
+ * documento que não se lê: com a troca confirmada, o da ficha entra e o antigo fica guardado como procedência.
  */
 export function readM04RegistrySheet(source: M04SheetSource, sheet?: unknown) {
   const refusals: M04SheetRefusal[] = [];
@@ -188,6 +195,8 @@ export function readM04RegistrySheet(source: M04SheetSource, sheet?: unknown) {
     const email = accept(parseOptionalEmail, fill.email, refuse("email"));
     const role = text(fill.role) ? ROLES[text(fill.role).toLowerCase()] : undefined;
     if (text(fill.role) && !role) refuse("role")();
+    const confirmation = text(fill.confirmDocumentChange).toLowerCase();
+    if (!["", "sim", "não", "nao"].includes(confirmation)) refuse("confirmDocumentChange")();
     const chosen = [...new Set(text(fill.yards).split(",").map(text).filter(Boolean))];
     // Cliente não tem vínculo de pátio; código que não é de pátio vivo do retrato também não serve.
     if (text(fill.yards) && (!chosen.length || chosen.some((yard) => !knownYards.has(yard))
@@ -195,7 +204,11 @@ export function readM04RegistrySheet(source: M04SheetSource, sheet?: unknown) {
     const invalid = refusals.length !== before;
     const marked = legacyPartyRole(roles.get(legacyKey));
     const own = m04PartyFacts("pessoas", row);
-    if (document && own.documentText && own.document !== document) refuse("document", "differs_from_snapshot")();
+    const correctable = !own.document && isKeepableM04Document(own.documentText);
+    const replacedDocument = document && correctable && confirmation === "sim" ? own.documentText : undefined;
+    if (document && own.documentText && own.document !== document && !replacedDocument) {
+      refuse("document", correctable ? "change_not_confirmed" : "differs_from_snapshot")();
+    }
     if (phone && own.phoneText && own.phoneText.replace(/\D/g, "") !== phone.replace(/\D/g, "")) refuse("phone", "differs_from_snapshot")();
     if (email && own.emailText && own.emailText.toLowerCase() !== email.toLowerCase()) refuse("email", "differs_from_snapshot")();
     if (role && marked && role !== marked) refuse("role", "differs_from_snapshot")();
@@ -212,7 +225,7 @@ export function readM04RegistrySheet(source: M04SheetSource, sheet?: unknown) {
       ...(financialPartyRole && { financialPartyRole }),
       ...(financialPartyRole === "Supplier" && supplierYards.length > 0 && { supplierYards }),
       ...(financialPartyRole === "Supplier" && supplierBranches.length > 0 && { supplierBranches }),
-      ...((document || phone || email) && { partyCompletion: { ...(document && { document }), ...(phone && { phone }), ...(email && { email }) } }),
+      ...((document || phone || email) && { partyCompletion: { ...(document && { document }), ...(replacedDocument && { replacedDocument }), ...(phone && { phone }), ...(email && { email }) } }),
     });
   }
   return { refusals, proofOf: (table: string, legacyKey: string) => proofs.get(JSON.stringify([table, legacyKey])) };

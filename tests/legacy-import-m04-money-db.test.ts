@@ -1283,6 +1283,41 @@ test("ficha de complemento: a conta bancária e a pessoa nascem antes do dinheir
   assert.deepEqual(await links(), linked, "nem vínculo");
 });
 
+test("documento ilegível corrigido na ficha: a pessoa nasce com o novo, e o antigo fica como procedência só no de-para da carga", async (t) => {
+  const { admin, role, where, operator, input, rows, actor, snapshot } = await createMoneyFixture(t);
+  const antigo = "529.982.247-2X";
+  const contas = [{ sourceKey: "1", row: {
+    ct_id: "1", ct_empresa: "1", ct_banco: "7", ct_cliente_forn: "81", ct_receber_pagar: "R", ct_valor: "125,12", ct_emissao: "2020-01-01", ct_vencto: "2020-02-01",
+    ct_quitado: "N", ct_canc: "N", ct_apagado: "N", ct_tipdoc: "55",
+  } }];
+  const bancos = [{ sourceKey: "7", row: { bc_id: "7", bc_empresa: "1", bc_apagado: "N", bc_descricao: "Caixa sintético" } }];
+  const pessoas = [{ sourceKey: "81", row: { pe_id: "81", pe_empresa: "1", pe_razao: "Cliente corrigido", pe_ativo: "", pe_apagado: "N", pe_cpfcnpj: antigo, pe_email: "p81@example.invalid" } }];
+  const load = (sourceSnapshot: string, fill: object) => loadLegacyFinance(role.client, actor(operator.id), {
+    ...input, sourceSnapshot, m04Projection: {
+      ...input.m04Projection, rows: { ...rows, bancos, pessoas, contas, patio_split: [] },
+      manifest: { ...input.m04Projection.manifest, bancos: 1, pessoas: 1, contas: 1, patio_split: 0 },
+    },
+  }, { sourceSnapshot, rows: [{ dc_id: "55", dc_descricao: "PIX", dc_apagado: "N" }] }, {
+    partyRoles: { sourceSnapshot, rows: [{ pe_id: "81", pe_cliente: "S", pe_fornecedor: "N" }] }, yards: { sourceSnapshot, rows: [] },
+    sheet: { version: 1, sourceSnapshot, people: [{ legacyKey: "81", fill }], accounts: [{ legacyKey: "7", fill: { kind: "cash" } }] },
+  });
+  const pessoasNovas = () => admin.customer.findMany({ where: { ...where, name: "Cliente corrigido" } });
+  const procedencia = () => admin.legacyRecordMap.findMany({ where: { ...where, source_table: "pessoas.pe_cpfcnpj" } });
+  const document = "529.982.247-25";
+  await assert.rejects(load("sem-confirmar", { document }), /legacy_import_blocking_issues_open/);
+  assert.deepEqual([await pessoasNovas(), await procedencia()], [[], []], "sem confirmação nada se troca");
+  await assert.rejects(load("confirmada", { document, confirmDocumentChange: "sim" }), /legacy_import_blocking_issues_open/, "a pendência anterior espera a decisão");
+  const [nova, ...outras] = await pessoasNovas();
+  assert.deepEqual([nova?.document, outras.length, (await snapshot())[1].length], ["52998224725", 0, 1]);
+  const guardada = await procedencia();
+  assert.deepEqual(guardada.map(({ source_key, target_model, target_id, relation_type, created_by }) => [source_key, target_model, target_id, relation_type, created_by]),
+    [[antigo, "Customer", nova!.id, "1:1", operator.id]]);
+  await assert.rejects(load("confirmada-2", { document, confirmDocumentChange: "sim" }), /legacy_import_blocking_issues_open/);
+  assert.deepEqual([await pessoasNovas(), await procedencia(), (await snapshot())[1].length], [[nova], guardada, 1], "a recarga não duplica");
+  const espalhado = JSON.stringify([await admin.historicalRecord.findMany({ where }), await admin.legacyImportIssue.findMany({ where }), await admin.auditLog.findMany({ where }), nova]);
+  assert.equal(espalhado.includes(antigo), false, "o valor antigo não vai a acervo, lista, auditoria nem cadastro");
+});
+
 test("fornecedor sem pátio provado nasce na filial do de-para aprovado; sem de-para espera, e repetir não duplica", async (t) => {
   const { admin, role, where, operator, input, rows, actor, snapshot } = await createMoneyFixture(t);
   const centro = await insertFilialSql(admin, input.tenantId);

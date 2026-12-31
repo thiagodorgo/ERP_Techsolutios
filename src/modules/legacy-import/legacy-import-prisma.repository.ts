@@ -466,12 +466,19 @@ async function commitM04AccountParty(
       await linkNewSupplierScopes(tx, { tenantId, userId: actor }, targetId, scopes);
     }
   }
-  await tx.legacyRecordMap.create({
-    data: {
-      ...origin, source_key_normalized: normalizeLegacySourceKey(source.sourceKey), target_model: kind,
-      target_id: targetId, relation_type: "1:1", import_batch_id: input.importBatchId, created_by: actor, updated_by: actor,
-    },
-  });
+  // O documento ilegível trocado na ficha fica no de-para, pela coluna de origem: é a procedência, e não vai a cadastro nem a acervo.
+  const replaced = "replacedDocument" in decision ? decision.replacedDocument : undefined;
+  for (const { source_table, source_key } of [
+    { source_table: source.table, source_key: source.sourceKey },
+    ...(replaced ? [{ source_table: "pessoas.pe_cpfcnpj", source_key: replaced }] : []),
+  ]) {
+    await tx.legacyRecordMap.create({
+      data: {
+        ...origin, source_table, source_key, source_key_normalized: normalizeLegacySourceKey(source_key), target_model: kind,
+        target_id: targetId, relation_type: "1:1", import_batch_id: input.importBatchId, created_by: actor, updated_by: actor,
+      },
+    });
+  }
   return "created";
 }
 
