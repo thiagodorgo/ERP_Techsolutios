@@ -238,9 +238,19 @@ const SERVER_ERROR_MESSAGES: Record<string, string> = {
   transporter_choice_required: "Há mais de um transportador autorizado ativo. É preciso selecionar um transportador para emitir.",
 };
 
-/** Emissão NOVA: com o veículo liberado, só a autorização de transporte (os termos são de antes da saída). O já emitido se reimprime sempre. */
+// Espelho de `src/modules/parties/process-document.ts` (o servidor recusa estas situações); paridade presa por teste.
+const NEVER_ISSUED_IN: readonly string[] = [
+  "IN_REMOVAL", "RECEPTION", "JUDICIAL_HOLD", "DIRECT_RECYCLING", "TRANSFERRED_OUT", "CLOSED", "RELEASED_BY_COURT", "CANCELLED",
+];
+const NOT_ISSUED_IN: Record<ExitDocumentType, readonly string[]> = {
+  TRANSPORT_AUTHORIZATION: ["RELEASED_FOR_REPAIR"],
+  DRIVER_TERM: ["RELEASED_FOR_REPAIR", "RELEASED", "AUCTIONED", "AUCTION_CLOSED"],
+  REPAIR_SHOP_TERM: ["RELEASED", "AUCTIONED", "AUCTION_CLOSED"],
+};
+
+/** Emissão NOVA: só o que o servidor aceita na situação do processo. O já emitido se reimprime sempre. */
 export function exitDocumentOffered(type: ExitDocumentType, processStatus: string): boolean {
-  return processStatus !== "RELEASED" || type === "TRANSPORT_AUTHORIZATION";
+  return !NEVER_ISSUED_IN.includes(processStatus) && !NOT_ISSUED_IN[type].includes(processStatus);
 }
 
 /** Mensagem PT-BR para a falha de leitura ou de registro (nunca o corpo cru do servidor). */
@@ -253,7 +263,7 @@ export function exitDocumentErrorMessage(reason: string | null, status: number):
 }
 
 export type TermHistoryItem = Pick<ExitDocumentIssue, "documentId" | "version" | "issuedAt"> & {
-  readonly documentType: VersionedExitDocumentType | "EXIT_INSPECTION_TERM";
+  readonly documentType: VersionedExitDocumentType | "EXIT_INSPECTION_TERM" | "JUDICIAL_RELEASE_TERM";
   readonly withPersonalData: boolean | null;
 };
 
@@ -263,7 +273,7 @@ export function adaptTermHistory(response: unknown): readonly TermHistoryItem[] 
   if (!Array.isArray(items)) return null;
   const terms: TermHistoryItem[] = [];
   for (const row of items.map(readRecord)) {
-    const documentType = row?.documentType === "EXIT_INSPECTION_TERM"
+    const documentType = row?.documentType === "EXIT_INSPECTION_TERM" || row?.documentType === "JUDICIAL_RELEASE_TERM"
       ? row.documentType : EXIT_DOCUMENT_TYPES.find((type) => type === row?.documentType);
     if (!row || !documentType) continue;
     const metadata = readIssueMetadata(row, documentType);

@@ -1,5 +1,6 @@
-import { CheckCircle2 } from "lucide-react";
+import { CheckCircle2, Printer } from "lucide-react";
 
+import { Button } from "../../../../components/ui";
 import { formatMoney } from "../../charges/charges.adapter";
 import type { ProcessExitAct } from "../processes.types";
 
@@ -14,7 +15,7 @@ function formatDateTime(value: string): string {
   return date.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
-export function ProcessExitDetail({ act, currency = "BRL", onClose }: { readonly act: ProcessExitAct; readonly currency?: string; readonly onClose?: () => void }) {
+export function ProcessExitDetail({ act, currency = "BRL", onClose, onOpenTerm }: { readonly act: ProcessExitAct; readonly currency?: string; readonly onClose?: () => void; readonly onOpenTerm?: () => void }) {
   const judicial = act.kind === "JUDICIAL";
   const documentText = act.document
     ? `${act.document.fileName ?? "Arquivo sem nome"} · ${act.document.documentType === "mandado" ? "Mandado" : "Ofício"} · Guardado em ${formatDateTime(act.document.uploadedAt)}${act.document.uploadedByName ? ` · por ${act.document.uploadedByName}` : ""}`
@@ -54,7 +55,13 @@ export function ProcessExitDetail({ act, currency = "BRL", onClose }: { readonly
             </div>
           ))}
         </dl>
-        {judicial ? <small>O termo de liberação fica pronto para imprimir na ficha.</small> : null}
+        {judicial && onOpenTerm ? (
+          <div>
+            <Button type="button" size="sm" onClick={onOpenTerm}>
+              <Printer size={14} aria-hidden /> Imprimir termo de liberação
+            </Button>
+          </div>
+        ) : null}
       </div>
       {onClose ? (
         <button type="button" className="ui-button ui-button--ghost" onClick={onClose} aria-label="Fechar o aviso da saída">

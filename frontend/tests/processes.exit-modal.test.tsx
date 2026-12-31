@@ -540,6 +540,14 @@ test("T-15e Ordem judicial: trava sem débito calculado e em bloqueio; o débito
     const debt = elements(detailContainer, (el) => el.getAttribute("data-campo-saida") === "Débito na saída")[0];
     assert.ok(debt);
     assert.equal(text(debt!), `${formatMoney(SERVER_DEBT_ON_EXIT, "BRL")} · em aberto`);
+    // O aviso da saída judicial leva ao termo guardado; a saída para outro destino não tem esse termo.
+    let opened = 0;
+    const termButton = () => elements(detailContainer, (el) => el.localName === "button" && /Imprimir termo de liberação/.test(text(el)))[0];
+    await act(async () => { root.render(h(ProcessExitDetail, { act: adaptProcessExitActResponse(actBody("OTHER_DESTINATION"))!, onOpenTerm: () => { opened += 1; } })); });
+    assert.equal(termButton(), undefined);
+    await act(async () => { root.render(h(ProcessExitDetail, { act: adaptProcessExitActResponse(actBody("JUDICIAL"))!, currency: "BRL", onOpenTerm: () => { opened += 1; } })); });
+    await act(async () => (propsOf(termButton()!).onClick as () => void)());
+    assert.equal(opened, 1);
     assert.doesNotMatch(text(detailContainer), new RegExp(formatMoney(STATEMENT_BALANCE, "BRL").replace(/[.$]/g, "\\$&")), "o saldo antigo não aparece no lugar do débito do ato");
   } finally {
     await act(async () => root.unmount());
