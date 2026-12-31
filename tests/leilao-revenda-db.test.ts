@@ -1327,6 +1327,7 @@ if (!connectionString) {
       "directRecyclingEnabled",
       "financialInstitutionId",
       "financialInstitutionName",
+      "internalConductEnabled",
       "maxAttempts",
       "resalePending",
       "samePersonExceptionAvailable",

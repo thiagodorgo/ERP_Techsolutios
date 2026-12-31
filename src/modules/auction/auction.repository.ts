@@ -1421,7 +1421,7 @@ export class InMemoryAuctionRepository implements AuctionRepository, AuctionResu
     return profile;
   }
 
-  async checkAuctionDate(tenantId: string, processId: string, auctionOn: string, allowPast = true) {
+  async checkAuctionDate(tenantId: string, processId: string, auctionOn: string, recordingSale = true) {
     const { createMemoryNotificationService, getMemoryNotificationRepositoryForTests } = await import("../impound/impound.notifications.service.js");
     const { getMemoryYardRepositoryForTests } = await import("../yard/yard.service.js");
     const process = await this.impound.findProcessById(tenantId, processId);
@@ -1432,7 +1432,7 @@ export class InMemoryAuctionRepository implements AuctionRepository, AuctionResu
     return { process_id: processId, plate: process?.vehiclePlate ?? null, reasons: auctionDateReasons({
       enteredAt: process?.enteredAt, ownerArAt: ar.deliveryOrAttemptAt,
       registeredNotice: hasRegisteredOwnerNotice(notices), auctionEligibleDay: profile?.auctionEligibleDay ?? Number.NaN,
-    }, auctionOn, yard?.timezone ?? "America/Sao_Paulo", new Date(), allowPast) };
+    }, auctionOn, yard?.timezone ?? "America/Sao_Paulo", new Date(), recordingSale) };
   }
 
   setAuctionProfileForTests(tenantId: string, profileId: string, profile: AuctionProfile): void {

@@ -22,6 +22,14 @@ test("D8: prazo na data do leilão respeita AR, entrada, piso federal e perfil m
   assert.deepEqual(auctionDateReasons({ ...base, enteredAt: undefined }, "2027-03-01", "UTC", now), ["deadline_not_reached"]);
 });
 
+test("D8: registrar venda sem AR no cadastro não é barrado pelo prazo; mudar a data sem AR continua recusado", () => {
+  const semAr = { enteredAt: new Date("2026-12-01T12:00:00Z"), auctionEligibleDay: 60 };
+  const now = new Date("2026-12-31T12:00:00Z");
+  assert.deepEqual(auctionDateReasons(semAr, "2026-12-30", "UTC", now), []);
+  assert.deepEqual(auctionDateReasons(semAr, "2027-03-01", "UTC", now, false), ["owner_notice_missing"]);
+  assert.deepEqual(auctionDateReasons({ ...semAr, ownerArAt: new Date("2026-12-20T12:00:00Z") }, "2026-12-30", "UTC", now), ["deadline_not_reached"]);
+});
+
 test("D8: mudança inválida recusa 409, preserva data, versão, histórico e todos os lotes", async () => {
   const tenantId = randomUUID(), actorId = randomUUID();
   const processId = await seedEligibleProcess(tenantId);
