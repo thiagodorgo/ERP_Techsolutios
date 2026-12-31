@@ -30,7 +30,7 @@ const { adaptStatement } = await import("../src/modules/patios/charges/charges.a
 const { useChargeComments } = await import("../src/modules/patios/charges/useChargeComments");
 const { EntryCompositionPanel } = await import("../src/modules/patios/charges/components/EntryCompositionPanel");
 const { parseEntryDecimalInput, adaptEntryCompositionResult, adaptEntryCompositionReceipt } = await import("../src/modules/patios/charges/charges.adapter");
-const { newEntryClientActionId, useEntryComposition } = await import("../src/modules/patios/charges/useEntryComposition");
+const { canLaunchMissingRemoval, newEntryClientActionId, useEntryComposition } = await import("../src/modules/patios/charges/useEntryComposition");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
@@ -435,6 +435,41 @@ async function mountEntry(permissions: readonly string[], receiptBody: unknown, 
   });
   return mount(h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(EntryHarness, { required })))));
 }
+
+test("Book 06 D5: recebido sem a remoção, a ficha lança só a remoção, pelo preço da tarifa e uma vez", async () => {
+  const AMOUNT_OPTION = { ...ENTRY_OPTION, billingMode: "AMOUNT" as const };
+  const sent: unknown[] = [];
+  const entry = entryState({ options: [AMOUNT_OPTION], submit: async (body: unknown) => { sent.push(body); return true; } });
+  const view = await mount(h(EntryCompositionPanel, { entry, required: false, removalOnly: true }));
+  try {
+    const screen = text(view.container);
+    assert.match(screen, /Remoção ainda não lançada/);
+    assert.doesNotMatch(screen, /Registrar isenção|Adicionar item|Tipo/, "só a remoção, sem isenção nem outro item");
+    const price = elements(view.container, (el) => el.localName === "input")[0]!;
+    assert.equal(propsOf(price).disabled, true, "nem quem lança cobrança digita o preço aqui");
+    await click(elements(view.container, (el) => el.localName === "button" && text(el).includes("Lançar remoção"))[0]);
+    assert.deepEqual(sent, [{ items: [{ serviceCatalogId: AMOUNT_OPTION.serviceCatalogId, kind: "REMOVAL" }] }]);
+  } finally { await view.unmount(); }
+
+  for (const patch of [{ canCreate: false }, { receipt: { registered: true, exempt: false, exemptionReason: null } }]) {
+    const hidden = await mount(h(EntryCompositionPanel, { entry: entryState(patch), required: false, removalOnly: true }));
+    try { assert.equal(text(hidden.container), ""); } finally { await hidden.unmount(); }
+  }
+});
+
+test("Book 06 D5: a remoção só é oferecida com o veículo no pátio e sem remoção na guia nem no sistema antigo", () => {
+  const statement = (kinds: readonly string[], legacyRemovalState?: string) => ({ lines: kinds.map((kind) => ({ kind })), legacyRemovalState }) as never;
+  for (const status of ["ACTIVE_CUSTODY", "RELEASE_IN_PROGRESS", "JUDICIAL_HOLD"]) assert.equal(canLaunchMissingRemoval(status, statement(["DAILY"])), true, status);
+  for (const status of [undefined, "IN_REMOVAL", "RECEPTION", "RELEASED", "TRANSFERRED_OUT", "AUCTIONED", "CLOSED", "CANCELLED"]) {
+    assert.equal(canLaunchMissingRemoval(status, statement([])), false, String(status));
+  }
+  assert.equal(canLaunchMissingRemoval("ACTIVE_CUSTODY", null), false, "sem a guia lida não se oferece");
+  assert.equal(canLaunchMissingRemoval("ACTIVE_CUSTODY", statement(["DAILY", "REMOVAL"])), false);
+  for (const state of ["settled_in_legacy", "unconfirmed", "needs_correction", "already_charged"]) {
+    assert.equal(canLaunchMissingRemoval("ACTIVE_CUSTODY", statement([], state)), false, state);
+  }
+  assert.equal(canLaunchMissingRemoval("ACTIVE_CUSTODY", statement([], "not_applicable")), true);
+});
 
 test("T-E13 recibo ausente pelo hook real: formulário, isenção e aviso F-4", async () => {
   const view = await mountEntry(WRITE, ENTRY_NONE, true);

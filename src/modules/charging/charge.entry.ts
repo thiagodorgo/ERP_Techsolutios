@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 
+import { OPEN_PROCESS_STATUSES, type ImpoundStatus } from "../impound/impound.types.js";
 import type { ItemBillingMode } from "./charge.item-terms.js";
 import { ChargeError } from "./charge.types.js";
 
@@ -48,6 +49,12 @@ export class ChargeEntryItemError extends ChargeEntryError {
     super(statusCode, reason, message);
     this.name = "ChargeEntryItemError";
   }
+}
+
+/** Itens da entrada só entram na guia enquanto o veículo está sob a guarda; depois da saída a conta já foi fechada. */
+export function assertEntryStillInCustody(status: string): void {
+  if (OPEN_PROCESS_STATUSES.has(status as ImpoundStatus)) return;
+  throw new ChargeError(409, "CHARGE_CONFLICT", "process_left_custody", "O veículo já saiu do pátio. Não é possível lançar itens da entrada neste processo.");
 }
 
 class ExactDecimal {

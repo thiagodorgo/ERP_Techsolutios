@@ -11,6 +11,7 @@ import { InMemoryOnlineIngressStore } from "../impound-payments/impound-payment.
 import { createDefaultFinancialUnitOfWork } from "../financial-uow/index.js";
 import { entryCorrectedNotice } from "../impound/impound-billing-entry.js";
 import type { CanonicalValue, CustodyEventType, ProcessRegime } from "../impound/impound.types.js";
+import { assertEntryStillInCustody } from "./charge.entry.js";
 import type { ImpoundRepository, InMemoryImpoundRepository, MemoryImpoundAuctionDep } from "../impound/impound.repository.js";
 import type { YardRepository } from "../yard/yard.repository.js";
 import type { DailyCap, DailyModel, ProfileScope } from "../jurisdiction/jurisdiction.types.js";
@@ -680,6 +681,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
     if (await this.getEntryComposition(input.tenantId, input.processId)) {
       throw new ChargeError(409, "CHARGE_CONFLICT", "entry_composition_already_registered", "Entry composition was already registered.");
     }
+    assertEntryStillInCustody(process.status);
     if (input.charges.filter((charge) => charge.kind === "REMOVAL").length > 1) {
       throw new ChargeError(409, "CHARGE_CONFLICT", "removal_already_charged", "Only one removal charge is allowed in an entry composition.");
     }

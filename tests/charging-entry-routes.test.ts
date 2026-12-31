@@ -131,6 +131,31 @@ test("B-J5-PERM: valor digitado exige lançar cobrança; sem ela vale o preço d
   assert.equal(typed.body.data.charges[0].totalAmount, "80.00");
 }));
 
+test("remoção que faltou na recepção: preço da tarifa, uma vez só, e nunca depois da saída", async () => withApi(async (api) => {
+  const processId = await api.open(api.a);
+  const serviceCatalogId = await api.item(api.a, "AMOUNT", 180);
+  const removal = () => ({ clientActionId: randomUUID(), items: [{ serviceCatalogId, kind: "REMOVAL" }] });
+
+  for (const status of ["RELEASED", "TRANSFERRED_OUT", "CLOSED"]) {
+    const gone = await api.open(api.a);
+    await api.setStatus(api.a, gone, status);
+    const refused = await api.post(api.a, gone, removal());
+    assert.deepEqual([refused.status, refused.body.error.reason], [409, "process_left_custody"], status);
+    assert.deepEqual(await api.counts(api.a, gone), { charges: 0, receipts: 0, events: 0 });
+  }
+
+  await api.setStatus(api.a, processId, "ACTIVE_CUSTODY");
+  const first = removal();
+  const created = await api.post(api.a, processId, first);
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  assert.deepEqual(created.body.data.charges.map((line: any) => [line.kind, line.totalAmount]), [["REMOVAL", "180.00"]]);
+  assert.equal((await api.post(api.a, processId, removal())).status, 409);
+  // A repetição do MESMO envio devolve o recibo, mesmo que o veículo já tenha saído.
+  await api.setStatus(api.a, processId, "RELEASED");
+  assert.equal((await api.post(api.a, processId, first)).body.data.idempotentReplay, true);
+  assert.equal((await api.counts(api.a, processId)).charges, 1);
+}));
+
 test("charging-entry-routes — replay usa o corpo canônico do cliente", async () => withApi(async (api) => {
   const processId = await api.open(api.a);
   const serviceCatalogId = await api.item(api.a, "UNIT", 10);
@@ -208,6 +233,7 @@ type Api = {
   a: Tenant; b: Tenant;
   open(tenant: Tenant): Promise<string>;
   item(tenant: Tenant, mode: "DAILY" | "DISTANCE" | "HOURLY" | "UNIT" | "AMOUNT", price: number, allowance?: number): Promise<string>;
+  setStatus(tenant: Tenant, processId: string, status: string): Promise<void>;
   catalog(tenant: Tenant): Promise<string>;
   addTariff(tenant: Tenant, serviceCatalogId: string, mode: "DAILY" | "DISTANCE" | "HOURLY" | "UNIT" | "AMOUNT" | undefined, price: number): Promise<void>;
   reprice(tenant: Tenant, serviceCatalogId: string, price: number): Promise<void>;
@@ -249,6 +275,12 @@ async function withApi(run: (api: Api) => Promise<void>): Promise<void> {
       const opened = await impound.getMemoryImpoundRepositoryForTests().openFromRemovalAtomic({ tenantId: tenant.id, serviceOrderId: randomUUID(), profileId, originAuthority: "Autoridade", unidentifiedReason: "Aguardando vistoria", completedAt: now });
       charge.getMemoryChargeRepositoryForTests().setProfileForTests(tenant.id, profileId, { scope: "PUBLIC_AGREEMENT", model: "ROLLING_24H", cap: "SIX_MONTHS" });
       return opened.id;
+    },
+    async setStatus(tenant, processId, status) {
+      const { processes } = impound.getMemoryImpoundRepositoryForTests() as unknown as { processes: Map<string, { status: string }> };
+      const stored = await impound.getMemoryImpoundRepositoryForTests().findProcessById(tenant.id, processId);
+      assert.ok(stored && processes.has(processId));
+      processes.set(processId, { ...stored, status });
     },
     async catalog(tenant) {
       const item = await catalog.getMemoryServiceCatalogRepositoryForTests().create({ tenantId: tenant.id, name: `Item ${randomUUID()}`, requiresDestination: false, status: "active" });

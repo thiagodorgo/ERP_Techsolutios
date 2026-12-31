@@ -20,7 +20,7 @@ import { ChargeCommentsPanel } from "../../charges/components/ChargeCommentsPane
 import { LancamentoChargeModal } from "../../charges/components/LancamentoChargeModal";
 import { useStatement } from "../../charges/useStatement";
 import { useChargeComments } from "../../charges/useChargeComments";
-import { useEntryComposition } from "../../charges/useEntryComposition";
+import { canLaunchMissingRemoval, useEntryComposition } from "../../charges/useEntryComposition";
 import { LiberacaoPanel } from "../../release/components/LiberacaoPanel";
 import { ExitDocumentsPanel } from "../components/ExitDocumentsPanel";
 import { EvaluationSheet } from "../components/EvaluationSheet";
@@ -238,7 +238,8 @@ function ProcessoDossiePageContent({ processId }: { readonly processId: string |
     lastUpdatedAt: statementLastUpdatedAt,
   } = useStatement(needsStatement ? processId : undefined);
   const chargeComments = useChargeComments(openedFinancial ? processId : undefined);
-  const entryComposition = useEntryComposition(context, openedFinancial && process?.status === "RECEPTION" ? processId : undefined, reloadStatement);
+  const missingRemoval = canReadCharges && canLaunchMissingRemoval(process?.status, statement);
+  const entryComposition = useEntryComposition(context, openedFinancial && (process?.status === "RECEPTION" || missingRemoval) ? processId : undefined, reloadStatement);
 
   // P-DOSSIE-PAGE-TABS — a página fallback passa a refletir as mesmas seções do modal (PR-08/09): Checklist do Guincho
   // (gate duplo impound:read + checklist_runs:read) e Histórico de Custódias. Reusa os MESMOS painéis puros e hooks.
@@ -510,6 +511,8 @@ function ProcessoDossiePageContent({ processId }: { readonly processId: string |
       ),
       entryComposition: process.status === "RECEPTION" && entryComposition.canRead ? (
         <EntryCompositionPanel entry={entryComposition} required={process.regimeEntryCompositionRequired} />
+      ) : missingRemoval ? (
+        <EntryCompositionPanel entry={entryComposition} required={false} removalOnly />
       ) : null,
       debts: canReadCharges ? (
         <>

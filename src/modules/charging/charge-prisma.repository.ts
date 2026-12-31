@@ -34,7 +34,7 @@ import { PrismaAttachmentRepository } from "../attachments/attachment-prisma.rep
 import { PrismaBranchRepository } from "../branches/branch-prisma.repository.js";
 import { PrismaProcessPartyRoleRepository } from "../parties/process-party-prisma.repository.js";
 import { readLegacyAuctionFacts, readLegacyChargeBasisTx, readLegacyRemovalStateTx } from "../release/release-legacy-billed-period.js";
-import { validateEntryComposition } from "./charge.entry.js";
+import { assertEntryStillInCustody, validateEntryComposition } from "./charge.entry.js";
 import {
   assertManualAdjustment,
   assertSystemDailyReversalText,
@@ -320,6 +320,10 @@ export class PrismaChargeRepository implements ChargeRepository {
     }
     if (await this.getEntryComposition(input.tenantId, input.processId)) {
       throw new ChargeError(409, "CHARGE_CONFLICT", "entry_composition_already_registered", "Entry composition was already registered.");
+    }
+    assertEntryStillInCustody(locked.status);
+    if (input.charges.some((charge) => charge.kind === "REMOVAL")) {
+      await assertLegacyRemovalAllowedTx(this.client as Prisma.TransactionClient, input.tenantId, input.processId);
     }
     const revalidated: CreateChargeWithItemInput[] = [];
     const tariffDate = locked.entered_at ?? new Date();
