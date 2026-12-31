@@ -1,6 +1,6 @@
 import { StatePanel } from "../../../../components/patterns/StatePanel";
 import { FileText, Printer, RefreshCw } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { DenseTable } from "../../../../components/dense-list/DenseTable";
 import { Button, Card, Skeleton } from "../../../../components/ui";
@@ -10,6 +10,7 @@ import { EXIT_DOCUMENT_LABELS, EXIT_DOCUMENT_TYPES, exitDocumentIssueKey, exitDo
 import type { ExitDocumentPrintRecord, ExitDocumentType, ExitDocumentsApiContext } from "../exit-documents.types";
 import { formatDateTime } from "../processes.adapter";
 import { useExitDocumentPrints, useTermHistory } from "../useExitDocuments";
+import { getYardExitComparison, PROOF_LABELS } from "../yard-exit-comparison";
 import { ExitDocumentPrint } from "./documents/ExitDocumentPrint";
 import { ExitInspectionTermModal } from "./documents/ExitInspectionTermModal";
 import { JudicialReleaseTermModal } from "./documents/JudicialReleaseTermModal";
@@ -27,6 +28,8 @@ const termLabel = ({ documentType }: TermHistoryItem) =>
 type ExitDocumentsPanelProps = {
   readonly processId: string;
   readonly processStatus: string;
+  /** `null` = entrada ainda não confirmada. */
+  readonly enteredAt?: string | null;
   readonly context: ExitDocumentsApiContext | undefined;
 };
 
@@ -34,7 +37,24 @@ export function ExitDocumentsPanel(props: ExitDocumentsPanelProps) {
   return <ProcessExitDocumentsPanel key={JSON.stringify([props.context?.tenantId, props.processId])} {...props} />;
 }
 
-function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDocumentsPanelProps) {
+/** O que falta para o termo de vistoria de saída (a mesma prova que o servidor exige); `null` = nada a avisar. Sem
+ * conseguir ler, o botão continua: quem decide é o servidor. `undefined` = ainda lendo. */
+function useExitInspectionBlock(context: ExitDocumentsApiContext | undefined, processId: string, enabled: boolean) {
+  const [block, setBlock] = useState<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (!enabled || !context) return;
+    let current = true;
+    getYardExitComparison(context, processId).then(
+      (comparison) => { if (current) setBlock(comparison && comparison.proof !== "satisfied" ? PROOF_LABELS[comparison.proof] : null); },
+      () => { if (current) setBlock(null); },
+    );
+    return () => { current = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- o contexto é recriado a cada render; o que o identifica é organização e filial.
+  }, [context?.tenantId, context?.branchId, processId, enabled]);
+  return block;
+}
+
+function ProcessExitDocumentsPanel({ processId, processStatus, enteredAt, context }: ExitDocumentsPanelProps) {
   const { permissions } = usePermissions();
   const { session } = useAuth();
   const canIssue = permissions.includes("release:process");
@@ -46,6 +66,7 @@ function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDo
   const [judicial, setJudicial] = useState<{ documentId?: string; version?: number } | null>(null);
   const canReadPersonal = permissions.includes("parties:read_personal");
   const [open, setOpen] = useState(false);
+  const inspectionBlock = useExitInspectionBlock(context, processId, open && canIssueInspection);
   const [printing, setPrinting] = useState<ExitDocumentType | null>(null);
   const [openPrintId, setOpenPrintId] = useState<string | null>(null);
   const { load, reload } = useExitDocumentPrints(context, processId, open);
@@ -89,14 +110,20 @@ function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDo
         <p className="exit-documents-hint">Autorização de transporte e termos do condutor, da oficina e da vistoria de saída.</p>
       ) : (
         <div className="page-stack" data-exit-documents-panel="">
+          {canIssue && enteredAt === null ? (
+            <p className="exit-documents-hint">A entrada do veículo ainda não foi confirmada. Confirme a entrada para emitir os documentos de saída.</p>
+          ) : null}
+          {canIssueInspection && inspectionBlock ? (
+            <p className="exit-documents-hint">Termo de vistoria de saída indisponível: {inspectionBlock.toLowerCase()}.</p>
+          ) : null}
           {canIssue ? (
             <div className="work-orders-actions" data-acoes="documentos-de-saida">
-              {EXIT_DOCUMENT_TYPES.filter((type) => exitDocumentOffered(type, processStatus)).map((type) => (
+              {EXIT_DOCUMENT_TYPES.filter((type) => exitDocumentOffered(type, processStatus, enteredAt)).map((type) => (
                 <Button key={type} type="button" variant="secondary" size="sm" onClick={() => openPrint(type)} aria-label={`Emitir ${EXIT_DOCUMENT_LABELS[type].toLowerCase()}`}>
                   <Printer size={14} aria-hidden /> {EXIT_DOCUMENT_LABELS[type]}
                 </Button>
               ))}
-              {canIssueInspection ? (
+              {canIssueInspection && inspectionBlock === null ? (
                 <Button type="button" variant="secondary" size="sm" onClick={() => setInspection("new")}>
                   <Printer size={14} aria-hidden /> Termo de vistoria de saída
                 </Button>
@@ -269,7 +296,7 @@ function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDo
         />
       ) : null}
       {judicial && canReadJudicial && context ? (
-        <JudicialReleaseTermModal context={context} processId={processId} documentId={judicial.documentId} version={judicial.version} onClose={() => setJudicial(null)} />
+        <JudicialReleaseTermModal key={`${judicial.documentId ?? ""}:${judicial.version ?? ""}`} context={context} processId={processId} documentId={judicial.documentId} version={judicial.version} onClose={() => setJudicial(null)} />
       ) : null}
       {printing && canIssue ? (
         <ExitDocumentPrint
@@ -280,7 +307,7 @@ function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDo
           processId={processId}
           documentType={printing}
           canVersionTransport={canVersionTransport}
-          canIssueNew={exitDocumentOffered(printing, processStatus)}
+          canIssueNew={exitDocumentOffered(printing, processStatus, enteredAt)}
           context={context}
           onClose={() => setPrinting(null)}
           onPrinted={() => { reload(); if (showTerms) terms.reload(); }}

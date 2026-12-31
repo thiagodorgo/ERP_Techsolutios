@@ -249,7 +249,9 @@ const NOT_ISSUED_IN: Record<ExitDocumentType, readonly string[]> = {
 };
 
 /** Emissão NOVA: só o que o servidor aceita na situação do processo. O já emitido se reimprime sempre. */
-export function exitDocumentOffered(type: ExitDocumentType, processStatus: string): boolean {
+export function exitDocumentOffered(type: ExitDocumentType, processStatus: string, enteredAt?: string | null): boolean {
+  // Sem entrada confirmada o servidor não emite nenhum (`entry_not_confirmed`).
+  if (enteredAt === null) return false;
   return !NEVER_ISSUED_IN.includes(processStatus) && !NOT_ISSUED_IN[type].includes(processStatus);
 }
 
