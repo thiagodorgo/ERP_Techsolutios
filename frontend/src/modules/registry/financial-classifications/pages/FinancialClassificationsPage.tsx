@@ -5,6 +5,7 @@ import { useNavigate } from "react-router-dom";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseTable } from "../../../../components/dense-list";
 import { FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
+import { kpiRowClass } from "../../../../components/patterns/kpiRow";
 import { Alert, Button, Card, Chip, Skeleton } from "../../../../components/ui";
 import { usePaletteSource } from "../../../../components/command-palette/sources";
 import { canAccessFinancialClassifications } from "../../../../layouts/appSidebarNav";
@@ -108,13 +109,13 @@ export function FinancialClassificationsContent(props: {
       {(props.stale || (props.error && props.items.length > 0)) ? <StaleDataBanner lastUpdatedAt={null} onRetry={props.onRetry} /> : null}
       {props.refreshing ? <span role="status">Atualizando dados…</span> : null}
 
-      <div className="pat-kpi-row pat-kpi-row--4">
+      <div className={kpiRowClass(props.type === "origin" ? 5 : props.type === "costCenter" ? 4 : 3)}>
         <SummaryCard label="Ativos" value={counts.active} filter="active" current={props.filter} onSelect={props.onFilterChange} icon={Activity} />
         <SummaryCard label="Inativos" value={counts.inactive} filter="inactive" current={props.filter} onSelect={props.onFilterChange} icon={CirclePause} />
+        {props.type !== "costCenter" ? <SummaryCard label="Comuns a todas" value={counts.global} filter="global" current={props.filter} onSelect={props.onFilterChange} icon={LockKeyhole} /> : null}
         {props.type !== "history" ? <SummaryCard label="Em uso em contas abertas" value={counts.inUse} filter="inUse" current={props.filter} onSelect={props.onFilterChange} icon={ReceiptText} /> : null}
         {props.type !== "history" ? <SummaryCard label="Sem uso há 90 dias" value={counts.unused90} filter="unused90" current={props.filter} onSelect={props.onFilterChange} icon={Layers3} /> : null}
       </div>
-      {props.type !== "costCenter" ? <button type="button" className="pat-btn" aria-pressed={props.filter === "global"} onClick={() => props.onFilterChange(props.filter === "global" ? "all" : "global")}><LockKeyhole size={15} aria-hidden /> Comuns a todas: {counts.global}</button> : null}
       {props.filter !== "all" ? <Chip tone="info">Filtro: {filterLabel(props.filter)} <button type="button" aria-label="Remover filtro" onClick={() => props.onFilterChange("all")}>×</button></Chip> : null}
 
       <div className="pat-financial-classifications-style-b72c98ef">

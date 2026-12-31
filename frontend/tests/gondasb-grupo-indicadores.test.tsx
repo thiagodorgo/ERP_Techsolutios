@@ -33,10 +33,10 @@ async function montar(path = "/group") {
 }
 
 
-test("grupo: quatro cartões e todos os outros recortes continuam ordenando a lista", async () => {
+test("grupo: os oito indicadores são cartões e continuam ordenando a lista", async () => {
   const view = await montar();
   try {
-    assert.equal(elements(view.container, (e) => (e.getAttribute("class") ?? "").includes("pat-kpi--clickable")).length, 4);
+    assert.equal(elements(view.container, (e) => (e.getAttribute("class") ?? "").includes("pat-kpi--clickable")).length, 8);
     const staff = elements(view.container, (e) => e.localName === "button" && (e.getAttribute("aria-label") ?? "").startsWith("Funcionários:"))[0]!;
     assert.ok(staff);
     await act(async () => staff.click()); await view.settle();

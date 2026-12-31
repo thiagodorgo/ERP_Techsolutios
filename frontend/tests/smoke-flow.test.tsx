@@ -6,6 +6,7 @@ import { renderToString } from "react-dom/server";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 import { mockSession } from "../src/mocks/auth/context";
+import { setStoredSessionPermissions } from "./helpers/session-permissions";
 
 type FetchCall = {
   readonly url: string;
@@ -1297,6 +1298,20 @@ test("smoke renderiza /login, W02A, W03, runtime e Platform Console", async () =
       </AuthProvider>
     </MemoryRouter>,
   );
+  // Sem `work_orders:create` na sessão a tela diz que não pode; com a permissão, abre o cadastro.
+  setStoredSessionPermissions(mockSession, ["work_orders:create"]);
+  const workOrderCreateHtml = renderToString(
+    <MemoryRouter>
+      <AuthProvider>
+        <TenantProvider>
+          <PermissionProvider>
+            <WorkOrderCreatePage />
+          </PermissionProvider>
+        </TenantProvider>
+      </AuthProvider>
+    </MemoryRouter>,
+  );
+  setStoredAuthSession(mockSession);
   const operationsMapContextHtml = renderToString(
     <MemoryRouter initialEntries={["/operations/map?workOrderId=11111111-1111-4111-8111-000000000003"]}>
       <AuthProvider>
@@ -1342,7 +1357,9 @@ test("smoke renderiza /login, W02A, W03, runtime e Platform Console", async () =
   assert.match(loginHtml, /Acesse sua organização/);
   assert.match(protectedHtml, /<h1 class="pat-page-header__title">Checklists<\/h1>[\s\S]*As vistorias da equipe de campo/);
   assert.match(protectedHtml, /Ordens de Serviço/);
-  assert.match(protectedHtml, /Inserir chamado/);
+  assert.match(protectedHtml, /Acesso não permitido[\s\S]*Seu perfil não pode criar ordens de serviço\./);
+  assert.doesNotMatch(protectedHtml, /<h1 class="pat-page-header__title">Inserir chamado</);
+  assert.match(workOrderCreateHtml, /<h1 class="pat-page-header__title">Inserir chamado<\/h1>/);
   assert.match(protectedHtml, /Mapa Operacional/);
   // Diretiva do dono (2026-08-06): os chips passivos do topo-esquerdo SAÍRAM ("é para sair/excluir").
   // O rótulo de tempo real vivia neles; a tela agora só mostra aviso quando há estado REAL (erro

@@ -882,7 +882,7 @@ function UsersContent({ appearance }: { readonly appearance: Appearance }) {
 
       {appearance === "A" ? (
         kpiSkeleton ? (
-          <UsersKpiSkeleton count={4} />
+          <UsersKpiSkeleton count={5} />
         ) : (
           <>
             <UsersKpisA {...panelProps} tenantHint={tenantHint} />
@@ -893,7 +893,7 @@ function UsersContent({ appearance }: { readonly appearance: Appearance }) {
 
       {appearance === "B" ? (
         kpiSkeleton ? (
-          <UsersKpiSkeleton count={4} />
+          <UsersKpiSkeleton count={5} />
         ) : (
           <>
             <UsersKpisB {...panelProps} />

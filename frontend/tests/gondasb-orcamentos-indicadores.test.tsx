@@ -51,12 +51,12 @@ async function montar(permissions: string[]) {
   return { container, settle, close: async () => { await act(async () => root.unmount()); dom.doc.body.removeChild(container); } };
 }
 
-test("orçamentos: quatro cartões e o recorte de anulados continua filtrando e pode ser retirado", async () => {
+test("orçamentos: cinco cartões e o recorte de anulados continua filtrando e pode ser retirado", async () => {
   const { container, settle, close } = await montar(["service_quotes:read"]);
   const cards = () => elements(container, (el) => el.localName === "button" && (el.getAttribute("class") ?? "").includes("pat-kpi--clickable"));
   const canceled = () => elements(container, (el) => el.localName === "button" && serialize(el).includes("Anulados"))[0];
   try {
-    assert.equal(cards().length, 4, serialize(container));
+    assert.equal(cards().length, 5, serialize(container));
     assert.ok(canceled());
     assert.equal(propsOf(canceled()!).type, "button");
     await act(async () => canceled()!.click()); await settle();

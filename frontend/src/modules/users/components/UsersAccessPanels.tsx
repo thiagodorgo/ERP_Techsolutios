@@ -2,6 +2,7 @@ import { Activity, Clock, Lock, LogIn, MailWarning, MonitorSmartphone, ShieldChe
 import type { ReactNode } from "react";
 
 import { KpiStatCard } from "../../../components/patterns";
+import { kpiRowClass, type KpiRowColumns } from "../../../components/patterns/kpiRow";
 import {
   ACCESS_LEVEL_LABEL,
   ACCESS_MODULES,
@@ -55,13 +56,28 @@ function kpiPress(props: AlvoProps, key: string | null, label: string, value: nu
 function InvitesKpi(props: PanelProps) {
   const { model } = props;
   if (model.invites === 0) return null;
-  return <button type="button" className="pat-btn" aria-pressed={props.alvo === "convites"} onClick={() => props.onAlvo("convites")} aria-label={`Convites a resolver: ${model.invites} — filtrar a lista`}>Convites a resolver: {model.invites}{model.invitesExpired ? ` · ${model.invitesExpired} vencidos` : ""}</button>;
+  return (
+    <KpiStatCard
+      icon={MailWarning}
+      iconColor="var(--tela-aviso)"
+      iconBg="var(--tela-aviso-fundo)"
+      value={model.invites}
+      label="Convites a resolver"
+      hint="ainda sem senha criada"
+      tag={
+        model.invitesExpired
+          ? { label: `${model.invitesExpired} ${model.invitesExpired === 1 ? "vencido" : "vencidos"}`, ...TAG.warn }
+          : { label: "aguardando", ...TAG.roxo }
+      }
+      {...kpiPress(props, "convites", "Convites a resolver", model.invites)}
+    />
+  );
 }
 
-export function UsersKpiSkeleton({ count }: { readonly count: number }) {
+export function UsersKpiSkeleton({ count }: { readonly count: KpiRowColumns }) {
   return (
-    <div className="pat-kpi-row pat-kpi-row--4" aria-busy="true">
-      {Array.from({ length: Math.min(4, count) }).map((_, index) => (
+    <div className={kpiRowClass(count)} aria-busy="true">
+      {Array.from({ length: count }).map((_, index) => (
         <div key={index} className="pat-kpi" aria-hidden="true">
           <div className="pat-skel" style={{ width: 30, height: 30, borderRadius: 9 }} />
           <div className="pat-skel" style={{ width: 54, height: 24, marginTop: 12 }} />
@@ -93,8 +109,7 @@ function GrowthSpark({ values, color }: { readonly values: readonly number[]; re
 export function UsersKpisA(props: PanelProps & { readonly tenantHint: string }) {
   const { model } = props;
   return (
-    <>
-    <div className="pat-kpi-row users-kpis pat-kpi-row--4"
+    <div className="pat-kpi-row users-kpis pat-kpi-row--5"
       aria-live="polite">
       <KpiStatCard
         icon={Users}
@@ -140,10 +155,17 @@ export function UsersKpisA(props: PanelProps & { readonly tenantHint: string }) 
           {...kpiPress(props, "nunca", "Nunca acessaram", model.never)}
         />
       )}
-
+      <KpiStatCard
+        icon={ShieldCheck}
+        iconColor="var(--tela-roxo)"
+        iconBg="var(--tela-roxo-fundo)"
+        value={model.admins}
+        label="Com acesso total"
+        hint={model.adminDormant ? `${model.adminDormant} sem uso há 30+ dias` : "perfis administrativos"}
+        tag={model.adminDormant ? { label: "Revisar", ...TAG.crit } : undefined}
+        {...kpiPress(props, "admins", "Com acesso total", model.admins)}
+      />
     </div>
-    <div className="pat-ab-detail-actions"><button type="button" className="pat-btn" aria-pressed={props.alvo === "admins"} onClick={() => props.onAlvo("admins")} title={model.adminDormant ? `${model.adminDormant} sem uso há 30+ dias` : "Perfis administrativos"}>Com acesso total: {model.admins}</button></div>
-    </>
   );
 }
 
@@ -235,8 +257,7 @@ function LockedKpi({ label, note }: { readonly label: string; readonly note: str
 export function UsersKpisB(props: PanelProps) {
   const { model } = props;
   return (
-    <>
-    <div className="pat-kpi-row users-kpis pat-kpi-row--4" aria-live="polite">
+    <div className={`${kpiRowClass(model.invites > 0 ? 6 : 5)} users-kpis`} aria-live="polite">
       {model.today === null ? (
         <LockedKpi label="Acessaram hoje" note={props.accessNote} />
       ) : (
@@ -299,13 +320,22 @@ export function UsersKpisB(props: PanelProps) {
           {...kpiPress(props, "nunca", "Nunca acessaram", model.never)}
         />
       )}
-
-    </div>
-    <div className="pat-ab-detail-actions ondas-recortes">
-      {model.openSessions === null ? <span className="pat-ab-detail-note">Sessões abertas agora: — · {props.sessionsNote}</span> : <button type="button" className="pat-btn" aria-pressed={props.alvo === "comsessao"} onClick={() => props.onAlvo("comsessao")} aria-label={`Sessões abertas agora: ${model.openSessions} — filtrar a lista`}>Sessões abertas agora: {model.openSessions}{model.inactiveWithSession ? ` · ${model.inactiveWithSession} de inativo` : ""}</button>}
+      {model.openSessions === null ? (
+        <LockedKpi label="Sessões abertas agora" note={props.sessionsNote} />
+      ) : (
+        <KpiStatCard
+          icon={MonitorSmartphone}
+          iconColor="var(--tela-ceu)"
+          iconBg="var(--tela-ceu-fundo)"
+          value={model.openSessions}
+          label="Sessões abertas agora"
+          hint={`${model.usersWithSession ?? 0} usuários conectados`}
+          tag={model.inactiveWithSession ? { label: `${model.inactiveWithSession} de inativo`, ...TAG.crit } : { label: "em ordem", ...TAG.ok }}
+          {...kpiPress(props, "comsessao", "Sessões abertas agora", model.openSessions)}
+        />
+      )}
       <InvitesKpi {...props} />
     </div>
-    </>
   );
 }
 

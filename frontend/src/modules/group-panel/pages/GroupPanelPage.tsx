@@ -136,7 +136,7 @@ function LoadingView() {
     <div style={{ color: "var(--text-strong)" }} aria-busy="true" aria-label="Carregando o Painel do grupo">
       <PageHeader kicker={HEADER.kicker} title={HEADER.title} subtitle="Lendo os pátios do grupo…" />
       <div className="pat-kpi-row pat-kpi-row--4">
-        {Array.from({ length: 4 }).map((_, index) => (
+        {Array.from({ length: 8 }).map((_, index) => (
           <div key={index} className="pat-kpi" aria-hidden="true">
             <div className="pat-skel" style={{ width: 30, height: 30, borderRadius: 9 }} />
             <div className="pat-skel" style={{ width: "70%", height: 22, marginTop: 12 }} />
@@ -376,18 +376,16 @@ function Indicators({
     }
   };
 
-  const items = INDICATOR_STYLE.map((spec) => {
+  return (
+    <div className="pat-kpi-row pat-kpi-row--4" data-scope={selected ? "patio" : "grupo"}>
+      {INDICATOR_STYLE.map((spec) => {
         const label = spec.key === "recebido" && competencia ? `Recebido em ${mes}` : spec.key === "pago" && competencia ? `Pago em ${mes}` : labelOf(spec.key);
         const value = indicatorValue(summary, selection, spec.key);
         // Lote item 7: sem total publicado, o grupo diz "incompleto" em vez de mostrar um número errado.
         const shown = value === null ? (selected ? "—" : "Incompleto") : formatIndicator(spec.key, value);
         const shownNode = value === null ? <span style={{ color: "var(--tela-texto-4)", fontSize: 20 }}>{shown}</span> : shown;
         const hint = hintFor(spec.key);
-        return { spec, label, value, shown, shownNode, hint };
-      });
-  return <>
-    <div className="pat-kpi-row pat-kpi-row--4" data-scope={selected ? "patio" : "grupo"}>
-      {items.slice(0, 4).map(({ spec, label, value, shown, shownNode, hint }) => (
+        return (
           <KpiStatCard
             key={spec.key}
             icon={spec.icon}
@@ -401,16 +399,10 @@ function Indicators({
             onClick={() => onToggle(spec.key)}
             ariaLabel={`${label}: ${value === null ? "sem número" : shown} — ordenar a lista de pátios por este indicador`}
           />
-      ))}
+        );
+      })}
     </div>
-    <div className="pat-ab-detail-actions ondas-recortes">
-      {items.slice(4).map(({ spec, label, value, shown, shownNode, hint }) => (
-          <button key={spec.key} type="button" className="pat-btn ondas-grupo-recorte" aria-pressed={sortKey === spec.key} onClick={() => onToggle(spec.key)} aria-label={`${label}: ${value === null ? "sem número" : shown} — ordenar a lista de pátios por este indicador`}>
-            <span>{label}: {shownNode}</span><small>{hint}</small>
-          </button>
-      ))}
-    </div>
-  </>;
+  );
 }
 
 function cellContent(summary: GroupPanelSummary, organization: GroupPanelOrganization, key: GroupPanelIndicatorKey) {

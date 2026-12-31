@@ -21,9 +21,9 @@ test("grupo: perfis ficam no detalhe e os atalhos conservam o alcance informado"
   assert.doesNotMatch(html, /Abrir o Financeiro deste pátio|Ver os chamados/);
 });
 import { WorkOrdersKpiGrid } from "../src/modules/work-orders/pages/views/work-orders.shared";
-test("OS: até quatro indicadores e o recorte de conclusão continua disponível", () => {
+test("OS: cinco indicadores na B, com SLA vencido e Concluídas", () => {
   const html = renderToString(<WorkOrdersKpiGrid kpis={{ abertas: 4, andamento: 2, atrasadas: 1, concluidas: 3, semTecnico: 1, atrasadasEmCampo: 1, slaVencido: 1, sla1h: 1 }} skeleton={false} degraded={false} extra onFilter={() => undefined} />);
-  assert.equal((html.match(/class="pat-kpi pat-kpi--clickable"/g) ?? []).length, 4);
+  assert.equal((html.match(/class="pat-kpi pat-kpi--clickable"/g) ?? []).length, 5);
   assert.match(html, /SLA vencido/);
   assert.match(html, /aria-label="Concluídas: 3 — filtrar a lista"/);
 });

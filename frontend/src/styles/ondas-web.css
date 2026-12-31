@@ -3753,8 +3753,6 @@
   .cx-pagina .cx-blocos { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-.ondas-grupo-recorte { display: flex; flex-direction: column; align-items: flex-start; text-align: left; white-space: normal; min-width: 0; max-width: 100%; }
-.ondas-grupo-recorte small { font-weight: 400; color: var(--text-secondary); }
 @media (max-width: 1180px) {
   .ondas-grupo > .pat-kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ondas-grupo .pat-table > .pat-ab-table { min-width: 0; width: 100%; table-layout: fixed; }
@@ -4092,9 +4090,6 @@
 .ondas-orcamento-acao { min-height: 44px; }
 
 /* Recortes complementares usam o intervalo entre blocos do sistema. */
-.ondas-recortes { margin-bottom: var(--space-16); }
-.ondas-dashboard-concluidas { display: flex; align-items: center; gap: var(--space-12); }
-.ondas-dashboard-concluidas .apardash-spark { position: static; display: block; width: 120px; flex: 0 0 120px; }
 
 /* Estilos locais das telas aproveitadas da onda encerrada. */
 

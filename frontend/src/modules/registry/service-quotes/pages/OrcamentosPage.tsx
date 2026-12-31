@@ -404,8 +404,8 @@ export function OrcamentosPage() {
         </Alert>
       ) : null}
 
-      <div className="pat-kpi-row pat-kpi-row--4" aria-busy={loading || undefined}>
-        {kpiCards.slice(0, 4).map((card) => {
+      <div className="pat-kpi-row pat-kpi-row--5" aria-busy={loading || undefined}>
+        {kpiCards.map((card) => {
           const pressed = card.key === "all" ? noFilter : statusFilter === card.key;
           const marked = pressed && card.key !== "all";
           return (
@@ -424,16 +424,6 @@ export function OrcamentosPage() {
             />
           );
         })}
-      </div>
-
-      <div className="pat-ab-detail-actions">
-        {kpiCards.slice(4).map((card) => (
-          <button key={card.key} type="button" className="pat-btn"
-            aria-pressed={card.key === "all" ? noFilter : statusFilter === card.key}
-            onClick={() => applyFilter(card.key === "all" || statusFilter === card.key ? {} : { status: card.key })}>
-            {card.label}: {noData ? "—" : card.value.toLocaleString("pt-BR")}
-          </button>
-        ))}
       </div>
 
       {byService.length > 0 ? (

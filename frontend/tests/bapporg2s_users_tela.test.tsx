@@ -4,7 +4,7 @@ import path from "node:path";
 import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { elements, installMiniDom, propsOf, text, type MiniDomElement } from "./helpers/mini-dom";
+import { elements, hasClass, installMiniDom, propsOf, text, type MiniDomElement } from "./helpers/mini-dom";
 
 // B-APP-ORG-2S (S3) · a tela Usuários na web: dar acesso a um login do grupo (W1–W4, plano 1.8 §3.1, 1.8.1 §3 e §7.1,
 // 1.7.2 §2.4) e redefinir senha com o diálogo da provisória (W5–W7, plano 1.8.3 §2.3 e §5.1). Mini-DOM do repositório;
@@ -463,7 +463,9 @@ test("W-BTN: no modo de edição o botão aparece e abre o fluxo; no modo de cri
   const edit = await mount(React.createElement(UserFormModal, { user: TECH, context: CONTEXT, onClose: () => assert.fail("o formulário não fecha"), onSaved: () => assert.fail("não salvou") }));
   const trigger = button(edit.container, /^Redefinir senha$/);
   assert.equal(trigger.getAttribute("aria-label"), "Redefinir a senha de Carlos Guincheiro", "W-BTN-rótulo");
-  assert.equal((propsOf(trigger).style as { minHeight?: number }).minHeight, 38, "W-BTN-alvo de 38 px");
+  const css = readFileSync(new URL("../src/styles/ondas-web.css", import.meta.url), "utf8");
+  assert.ok(hasClass(trigger, "ondas-usuario-reset"), "W-BTN-alvo: a classe do botão");
+  assert.match(css, /\.ondas-usuario-reset \{ min-height: 38px; \}/, "W-BTN-alvo de 38 px");
   assert.equal(calls.length, 0, "W-BTN: mostrar o botão não chama o servidor");
   await click(trigger);
   assert.match(text(edit.container), /Redefinir a senha de Carlos Guincheiro\?/, "W-BTN-abre: o clique abre o fluxo (a confirmação)");

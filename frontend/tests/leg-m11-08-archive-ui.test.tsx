@@ -343,10 +343,8 @@ test("T-T1 indicadores mostram o número do servidor", () => {
   assert.equal(people.records.length, 3);
   for (const letter of ["B"] as const) {
     const html = renderView(letter);
-    for (const value of [214, 61, 139, 9]) assert.match(html, new RegExp(`pat-kpi__value">${value}<`), `${letter}: indicador ${value}`);
+    for (const value of [214, 61, 139, 9, 18]) assert.match(html, new RegExp(`pat-kpi__value">${value}<`), `${letter}: indicador ${value}`);
     assert.doesNotMatch(html, /pat-kpi__value">3</, `${letter}: nenhum indicador conta as linhas carregadas`);
-    assert.equal((html.match(/class="pat-kpi pat-kpi--clickable"/g) ?? []).length, 4);
-    assert.match(html, /aria-label="Perfis antigos: 18 — abrir a lista de perfis antigos"/);
   }
 });
 

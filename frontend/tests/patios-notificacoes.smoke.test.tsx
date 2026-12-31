@@ -167,7 +167,7 @@ test("tela: título, os 6 blocos clicáveis, a fila numa linha por item e nenhum
   for (const label of ["Prazo vencido", "Vencem em 7 dias", "A notificar", "Emitidas", "Aguardando retorno", "Cartas devolvidas"]) {
     assert.ok(html.includes(label), `bloco ${label}`);
   }
-  assert.equal((html.match(/pat-kpi pat-kpi--clickable/g) ?? []).length, 4, "até quatro indicadores no topo; os recortes de retorno ficam nos botões");
+  assert.equal((html.match(/pat-kpi pat-kpi--clickable/g) ?? []).length, 6, "os 6 blocos são botões que filtram");
   assert.match(html, /TST1A23/);
   assert.match(html, /Vencida há 2 dias/);
   assert.match(html, /Prazos nas próximas semanas/);

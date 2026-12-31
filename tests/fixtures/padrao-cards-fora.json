@@ -76,7 +76,6 @@
     "frontend/src/modules/users/components/UserScreenAccessDialog.tsx#fora-da-linha:KpiStatCard@acessos-tela__indicadores (4)",
     "frontend/src/modules/work-orders/pages/WorkOrdersPage.tsx#em-variavel:billingPendingBlock",
     "frontend/src/modules/work-orders/pages/WorkOrdersPage.tsx#em-variavel:yardPendingBlock",
-    "frontend/src/modules/work-orders/pages/views/work-orders.shared.tsx#forma:pat-kpi-row pat-kpi-row--",
     "frontend/src/styles/app.css#css-vizinho:.aparos .pat-kpi-row--4 {grid-template-columns} @media (max-width: 760px)",
     "frontend/src/styles/app.css#css-vizinho:.aparos .pat-kpi-row--5 {grid-template-columns} @media (max-width: 760px)",
     "frontend/src/styles/app.css#css-vizinho:.dossie-ficha .m03-guia-debitos .pat-kpi-row--6 {grid-template-columns} @media (max-width: 760px)",

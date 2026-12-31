@@ -60,8 +60,6 @@ test("C1/C2: estilo calculado das células convertidas vence o padrão ui-table"
             return failures;
         }, rules);
         assert.deepEqual(failures, []);
-        await page.locator("body").evaluate((body) => { const strip = document.createElement("div"); strip.className = "pat-ab-detail-actions ondas-recortes"; body.append(strip); });
-        assert.equal(await page.locator(".ondas-recortes").evaluate((el) => getComputedStyle(el).marginBottom), "16px");
     }
     finally {
         await browser.close();
