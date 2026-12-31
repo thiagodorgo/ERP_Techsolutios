@@ -19,6 +19,7 @@ import { useHeldPaymentsAccess } from "../../payments/useHeldPayments";
 import { getVehicleLabel } from "../../processes/processes.adapter";
 import type { ImpoundStatus } from "../../processes/processes.types";
 import { listYardsFromApi } from "../../yards/yards.service";
+import { readAllPages } from "../../../../services/api/read-all-pages";
 import type { YardItem } from "../../yards/yards.types";
 import { ReleaseQueueOutputActions } from "../ReleaseQueueOutputActions";
 import type { ReleaseQueueOutputFilters } from "../release-queue-output.service";
@@ -91,7 +92,7 @@ function LiberacoesPageContent() {
   useEffect(() => {
     if (!activeContext) return;
     let active = true;
-    void listYardsFromApi(context, { limit: 100 })
+    void readAllPages((page) => listYardsFromApi(context, page))
       .then((data) => { if (active) setYards(data.items); })
       .catch(() => undefined);
     return () => { active = false; };

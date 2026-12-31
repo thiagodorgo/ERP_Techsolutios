@@ -99,3 +99,40 @@ test("Book 02 D01: sem UOP de filial, a abertura diz de onde a lista vem em vez 
   assert.doesNotMatch(source, /Este pátio não tem UOP/);
   assert.match(source, /só as UOPs do cadastro de Filiais\. As unidades de Órgãos e unidades não aparecem aqui/);
 });
+
+test("Book 11 O3: as telas que escolhem ou nomeiam pátio leem a lista até o fim", async () => {
+  const { useYardOptions } = await import("../src/modules/account/useYardOptions");
+  const offsets: number[] = [];
+  globalThis.fetch = (async (url: RequestInfo | URL) => {
+    const query = new URL(String(url), "http://local").searchParams;
+    const offset = Number(query.get("offset") ?? 0);
+    offsets.push(offset);
+    const items = Array.from({ length: Math.max(0, Math.min(100, 130 - offset)) }, (_, index) => ({ id: `yard-${offset + index}`, name: `Pátio ${offset + index}` }));
+    return new Response(JSON.stringify({ items, pagination: { total: 130, limit: 100, offset } }), { status: 200, headers: { "Content-Type": "application/json" } });
+  }) as typeof fetch;
+  let read: ReturnType<typeof useYardOptions> | undefined;
+  const context = { tenantId: "org-1", token: "tok" } as Parameters<typeof useYardOptions>[0];
+  const access = { organizationWide: true, yards: [] } as unknown as Parameters<typeof useYardOptions>[1];
+  function Probe() {
+    read = useYardOptions(context, access, true);
+    return null;
+  }
+  const root = createRoot(dom.doc.createElement("div") as unknown as Element);
+  await act(() => root.render(React.createElement(Probe)));
+  await settle();
+  await act(() => root.unmount());
+  assert.equal(read?.items.length, 130);
+  assert.deepEqual(offsets, [0, 100]);
+
+  const modules = fileURLToPath(new URL("../src/modules/", import.meta.url));
+  for (const file of [
+    "account/useYardOptions.ts", "checklists/components/ApplicabilitySection.tsx", "finance/commissions/components/PolicyFormModal.tsx",
+    "finance/pages/InvoicesPage.tsx", "finance/settlement-batch/BaixaAgrupadaModal.tsx", "patios/auction/useAuctionPickups.ts",
+    "patios/processes/pages/ExitQueueScreen.tsx", "patios/processes/pages/ProcessosPage.tsx", "patios/release/pages/LiberacoesPage.tsx",
+  ]) {
+    const source = readFileSync(join(modules, file), "utf8");
+    const reads = source.match(/listYardsFromApi\(/g)?.length;
+    assert.ok(reads, file);
+    assert.equal(source.match(/readAllPages\(\(page\) => listYardsFromApi\(/g)?.length, reads, file);
+  }
+});
