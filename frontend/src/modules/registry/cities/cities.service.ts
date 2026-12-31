@@ -55,7 +55,7 @@ export async function updateCity(context: CitiesApiContext, id: string, patch: C
 function buildQuery(params: Partial<CitiesFilters>): string {
   const query = new URLSearchParams();
   // A tela de cidades é a lista de cidades atendidas da organização.
-  query.set("attended_only", "true");
+  if (!params.wholeCatalog) query.set("attended_only", "true");
   const search = params.search?.trim();
   if (search) query.set("search", search);
   if (params.kind && params.kind !== "all") query.set("kind", params.kind);

@@ -40,6 +40,8 @@ export type CitiesFilters = {
   readonly kind: CityKindFilter;
   // Janela de busca (parâmetro `limit` do backend); ordenação/paginação são client-side.
   readonly limit?: number;
+  // Procura em todo o catálogo de municípios, e não só nas cidades atendidas (nome de cidade fora da tela de Cidades).
+  readonly wholeCatalog?: boolean;
 };
 
 export type CitiesApiContext = {
