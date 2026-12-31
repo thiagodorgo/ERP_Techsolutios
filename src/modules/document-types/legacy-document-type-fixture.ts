@@ -3,12 +3,12 @@ import type { LegacyDocumentTypeInput } from "./legacy-document-type-map.js";
 // Fixture INVENTADA (os valores reais só entram na virada — D-MIG-BANCO-SO-NA-VIRADA). 14 entradas,
 // na contagem do insumo (tipo_docto.dc_id = 14 linhas), com as MESMAS siglas medidas no DIC — a sigla
 // é a chave do mapa aprovado, não é dado pessoal. As DESCRIÇÕES aqui são sintéticas (não são as
-// dc_descricao reais do dump): 7 com correspondência confirmada (PX/CH + 2 boletos + 3 cartões) e 7
+// dc_descricao reais do dump): 6 com correspondência confirmada (PX/CH + boleto + 3 cartões) e 8
 // sem correspondência (área de espera).
 const SEED: ReadonlyArray<readonly [string, string, number]> = [
   ["PX", "Pagamento instantâneo", 1],
   ["BL", "Boleto bancário", 2],
-  ["BN", "Boleto parcelado", 3],
+  ["BN", "Forma sem correspondência 8", 3],
   ["CC", "Cartão de crédito", 4],
   ["CD", "Cartão de débito", 5],
   ["CF", "Cartão da frota", 6],

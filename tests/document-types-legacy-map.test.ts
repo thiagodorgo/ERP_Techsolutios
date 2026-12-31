@@ -18,10 +18,9 @@ test("fixture inventada tem exatamente 14 formas (a contagem do insumo tipo_doct
   assert.equal(ids.size, 14, "legacyId único para cada linha da fixture");
 });
 
-test("mapLegacyDocumentTypeShortName: siglas aprovadas → meio fixo (PX pix, BL/BN boleto, CC/CD/CF card, CH check)", () => {
+test("mapLegacyDocumentTypeShortName: siglas aprovadas → meio fixo (PX pix, BL boleto, CC/CD/CF card, CH check)", () => {
   assert.equal(mapLegacyDocumentTypeShortName("PX"), "pix");
   assert.equal(mapLegacyDocumentTypeShortName("BL"), "boleto");
-  assert.equal(mapLegacyDocumentTypeShortName("BN"), "boleto");
   assert.equal(mapLegacyDocumentTypeShortName("CC"), "card");
   assert.equal(mapLegacyDocumentTypeShortName("CD"), "card");
   assert.equal(mapLegacyDocumentTypeShortName("CF"), "card");
@@ -29,6 +28,7 @@ test("mapLegacyDocumentTypeShortName: siglas aprovadas → meio fixo (PX pix, BL
 });
 
 test("mapLegacyDocumentTypeShortName: sem correspondência → null (área de espera, nunca chuta meio)", () => {
+  assert.equal(mapLegacyDocumentTypeShortName("BN"), null, "BN é Bonificação no cadastro medido, não boleto");
   assert.equal(mapLegacyDocumentTypeShortName("CN"), null);
   assert.equal(mapLegacyDocumentTypeShortName("DC"), null);
   assert.equal(mapLegacyDocumentTypeShortName("DN"), null);
@@ -56,11 +56,11 @@ test("mapLegacyDocumentType: apagado SEM correspondência vai para a área de es
   assert.deepEqual(mapLegacyDocumentType(deletedUnknown), { input: deletedUnknown, paymentMethod: null, status: "unmatched" });
 });
 
-test("a fixture inteira mapeia: 7 matched, 7 unmatched (área de espera), 0 deleted", () => {
+test("a fixture inteira mapeia: 6 matched, 8 unmatched (área de espera), 0 deleted", () => {
   const mappings = mapLegacyDocumentTypes(LEGACY_DOCUMENT_TYPES);
   const { matched, unmatched, deleted } = partitionLegacyDocumentTypes(mappings);
-  assert.equal(matched.length, 7);
-  assert.equal(unmatched.length, 7);
+  assert.equal(matched.length, 6);
+  assert.equal(unmatched.length, 8);
   assert.equal(deleted.length, 0);
   assert.equal(matched.length + unmatched.length + deleted.length, 14);
 });

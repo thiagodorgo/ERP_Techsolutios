@@ -118,14 +118,14 @@ test("conta aberta e conta paga viram obrigação e pagamento em reais, cada um 
 });
 
 test("conta sem documento e pagamento menor que a conta seguem no retrato, com o estado que a carga grava", async () => {
-  const { snapshot, holds, report } = await withBill({ ct_docto: null, ct_valorpago: "40.00", ct_receber_pagar: "P" });
+  const { snapshot, holds, report } = await withBill({ ct_docto: null, ct_quitado: "N", ct_valorpago: "40.00", ct_receber_pagar: "P" });
   assert.deepEqual([holds, report.status], [[], "ready"]);
   const last = snapshot.m03Money!.target.at(-1)!;
   assert.deepEqual([last.process, last.state, last.amounts.paidCents], ["sem documento", "payable:partially_paid", "4000"]);
 });
 
 test("valor trocado no acervo aparece e bloqueia, na conta e no pagamento", async () => {
-  for (const [index, change] of [[0, { pag_pago: "9.99" }], [3, { ct_valor: "100.01" }], [4, { ct_valorpago: "99.99" }]] as const) {
+  for (const [index, change] of [[0, { pag_pago: "9.99" }], [3, { ct_valor: "100.01" }], [4, { ct_quitado: "N", ct_valorpago: "99.99" }]] as const) {
     const rows = archive();
     rows[index]!.payload = { ...(rows[index]!.payload as object), ...change };
     const { report, holds } = await compose(rows);
@@ -139,6 +139,7 @@ test("cada motivo de espera é o da carga, dos dois lados, e bloqueia", async ()
     ["valor_invalido", { ct_valor: "0.00" }],
     ["valor_invalido", { ct_cliente_forn: null }],
     ["sobrepagamento", { ct_valorpago: "100.01" }],
+    ["quitada_a_menor", { ct_valorpago: "99.99" }],
     ["caixa_ja_efetivado", { ct_taxa: "1.00" }],
     ["autor_baixa_ausente", { ct_baixado_por: null }],
     ["autor_baixa_ausente", {}, proof],

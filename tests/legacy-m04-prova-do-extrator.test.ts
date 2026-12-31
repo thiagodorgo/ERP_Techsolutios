@@ -48,7 +48,7 @@ const forma_de = (change: Row) => provaDe({ ...PAGA, ...change })?.settlementPro
 test("a forma antiga se traduz pelo nome gravado no cadastro do retrato, e só quando a tradução é certa", () => {
   const esperado: Record<string, string | null> = {
     51: "cash", 53: "boleto", 54: "card", 55: "pix", 56: "card", 57: "transfer",
-    52: null, 58: null, 59: null, 60: null, 61: null, 62: null, 63: null, 64: null, 0: null, 99: null, "": null,
+    59: "transfer", 52: null, 58: null, 60: null, 61: null, 62: null, 63: null, 64: null, 0: null, 99: null, "": null,
   };
   for (const [codigo, meio] of Object.entries(esperado)) {
     assert.equal(forma_de({ ct_tipdoc: codigo }), meio, `forma ${codigo}`);
@@ -56,6 +56,25 @@ test("a forma antiga se traduz pelo nome gravado no cadastro do retrato, e só q
     assert.equal(destino({ ...PAGA, ct_tipdoc: codigo, ct_baixado_por: null }), meio ? "ready" : "forma_pagamento_a_confirmar");
   }
   assert.equal(forma_de({ ct_tipdoc: null }), null, "sem forma nunca vira dinheiro");
+});
+
+test("D-DONO-3012: Débito em Conta entra como transferência pelo nome do cadastro, com ou sem acento, e nenhum outro débito vai junto", () => {
+  const formaDe = (nome: string) => createLegacyM04SourceProver({ accounts, documentTypes: [forma("70", nome, "XX")] })({
+    tenantId: "org", sourceSystem: "legacy", origin: { table: "contas", sourceKey: "1" }, row: conta({ ...PAGA, ct_tipdoc: "70" }),
+    batch: { sourceSnapshot: "s", extractorVersion: "1", transformerVersion: "1", dictionaryVersion: "1", scope: "finance" },
+  })?.settlementProof?.paymentMethod ?? null;
+  for (const nome of ["Débito em Conta", "DEBITO EM CONTA", " débito em conta "]) assert.equal(formaDe(nome), "transfer", nome);
+  for (const nome of ["Débito", "Débito Automático", "Débito em Conta Garantida"]) assert.equal(formaDe(nome), null, nome);
+});
+
+test("quitada com valor pago menor espera com motivo próprio; a aberta paga em parte não muda", () => {
+  assert.equal(destino({ ...PAGA, ct_valorpago: "99.99" }), "quitada_a_menor");
+  assert.equal(destino({ ...PAGA, ct_quitado: " s ", ct_valorpago: "40.00" }), "quitada_a_menor");
+  assert.equal(destino(PAGA), "ready");
+  assert.equal(destino({ ...PAGA, ct_quitado: "N", ct_valorpago: "40.00" }), "ready", "aberta com pagamento parcial");
+  assert.equal(destino({ ...PAGA, ct_valorpago: "40.00", ct_tipdoc: "58" }), "forma_pagamento_a_confirmar", "a forma pendente vem antes");
+  assert.equal(destino({ ...PAGA, ct_valorpago: "40.00", ct_banco: "9" }), "conta_bancaria_a_confirmar", "o banco pendente também");
+  assert.equal(destino({ ...PAGA, ct_valorpago: "100.01" }), "sobrepagamento");
 });
 
 test("o autor da baixa é o que está escrito na conta; sem ele, a paga entra sem autor", () => {
