@@ -51,6 +51,7 @@ import {
   createMemorySettlementUnitRunner,
   chargePaidCents,
   chargeUnpaidCents,
+  dailiesLeavingQueue,
   dailyNetCents,
   dailyQueue,
   dailyUncoveredPeriodSeqs,
@@ -1355,10 +1356,11 @@ export class ChargeService {
     const queue = dailyQueue(lines, dueRefDates(ctx, asOf)); // CAP_QUEUE_BY_DAY
     const excess = queue.length - (capCount - legacyCoveredCount); // CAP_COUNTS_LEGACY
     if (excess <= 0) return 0;
-    const unpaid = queue.filter((line) => line.settledAt === undefined && chargePaidCents(line, lines) === 0);
-    if (refusePaidExcess && unpaid.length < excess) throw entryCorrectionPaidExcessError(); // CAP_NEVER_REVERSES_PAID
+    // A MESMA escolha da quitação (dailiesLeavingQueue): a paga que sobra cobre um dia sem ajuste e não tira desconto de ninguém.
+    const leaving = dailiesLeavingQueue(queue, capCount - legacyCoveredCount, lines, (line) => line.settledAt !== undefined || chargePaidCents(line, lines) !== 0);
+    if (refusePaidExcess && leaving.length < excess) throw entryCorrectionPaidExcessError(); // CAP_NEVER_REVERSES_PAID
     if (ctx.frozenAt !== undefined && ctx.processStatus === "RELEASE_IN_PROGRESS") return 0; // OPEN_RELEASE_SETTLES_EXCESS
-    return this.reverseCorrectedDailies(ctx, unpaid.slice(-excess), actorId, now);
+    return this.reverseCorrectedDailies(ctx, leaving, actorId, now);
   }
 
   private reverseCorrectedDailies(ctx: AccrualContext, dailies: readonly ProcessCharge[], actorId: string | undefined, now: Date): Promise<number> {

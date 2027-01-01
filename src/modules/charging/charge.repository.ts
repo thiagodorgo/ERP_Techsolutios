@@ -406,6 +406,27 @@ export function dailyQueue(lines: readonly ProcessCharge[], dueDates: ReadonlySe
   return [...head, ...rest];
 }
 
+// P-TETO-181 — o que SAI da fila quando ela tem mais diárias do que vagas: a decisão única do livro (correção da entrada e
+// varredura) e da quitação. Sai o fim da fila, menos a diária já paga, que não se estorna. A paga que sobra cobre um dia
+// (a mesma regra de dailyUncoveredPeriodSeqs: primeiro um dia sem ajuste de pessoa, senão o dia com desconto seria pago
+// cheio), e quem sai no lugar dela é a última não paga com valor que ficou nas vagas: sem ajuste primeiro, com ajuste depois.
+export function dailiesLeavingQueue(
+  queue: readonly ProcessCharge[],
+  vacancies: number,
+  lines: readonly ProcessCharge[],
+  isPaid: (line: ProcessCharge) => boolean = (line) => line.settledAt !== undefined,
+): readonly ProcessCharge[] {
+  const kept = queue.slice(0, Math.max(0, vacancies));
+  const beyond = queue.slice(Math.max(0, vacancies));
+  const leaving = beyond.filter((line) => !isPaid(line));
+  const paidBeyond = beyond.length - leaving.length;
+  if (paidBeyond === 0) return leaving;
+  const replaceable = kept.filter((line) => !isPaid(line) && dailyNetCents(line.id, lines) > 0);
+  const plain = replaceable.filter((line) => personAdjustmentCents(line, lines) === 0); // PAID_BEYOND_COVERS_PLAIN_DAY_FIRST
+  const adjusted = replaceable.filter((line) => personAdjustmentCents(line, lines) !== 0);
+  return [...[...adjusted, ...plain].slice(-paidBeyond), ...leaving]; // PAID_BEYOND_COVERS_A_DAY
+}
+
 // B-LEG-M03-CONFERENCIA-PERIODO — o veículo do sistema antigo está em conferência: a diária não nasce sob a trava.
 export function legacyHoldUnderLockError(): ChargeError {
   return new ChargeError(409, "CHARGE_CONFLICT", "legacy_billed_period_unconfirmed", "The legacy billed period must be confirmed before daily charges are posted.");
