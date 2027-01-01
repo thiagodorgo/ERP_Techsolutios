@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { toChargeStatementDto } from "../src/modules/charging/charge.dto.js";
 import { setProcessYardAccount } from "./helpers/grv-patio-conta-fixture.js";
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
@@ -180,6 +181,8 @@ test("T-01: isento registrado sai com zero, guia e evento preservam motivo e aut
   assert.ok(!JSON.stringify(event?.payload).includes(receipt.exemptionReason!));
   const statement = await createMemoryChargeService().getStatement(who, processId);
   assert.deepEqual((statement as any).exemption, exemption);
+  const dto = toChargeStatementDto(statement, new Map([[receipt.actorUserId, "Operador do pátio"]]));
+  assert.deepEqual((dto as any).exemption, { reason: receipt.exemptionReason, authorName: "Operador do pátio", registeredAt: receipt.createdAt.toISOString() });
   assert.equal(statement.total, "0.00");
   assert.equal(statement.paidTotal, "0.00");
   assert.equal(statement.balance, "0.00");
@@ -242,10 +245,8 @@ test("T-07: ajuste positivo em aberto impede saída de isento", async () => {
   await quitFull(charge, tenantId, processId, who);
   const { release } = await ready(tenantId, processId);
   const repository = getMemoryChargeRepositoryForTests();
-  const [removal] = await repository.listCharges({ tenantId, processId });
-  await repository.createManualCharge({ tenantId, processId, kind: "ADJUSTMENT",
-    adjustmentOfChargeId: removal.id, quantity: "1.00", unitAmount: "10.00", totalAmount: "10.00",
-    currency: "BRL", occurredAt: new Date(), manualActionId: randomUUID(), manualRequestHash: "b".repeat(64),
-  });
+  const view = await getMemoryReleaseRepositoryForTests().getActiveReleaseView(tenantId, processId);
+  await repository.reconcileRemovalExit({ tenantId, processId, releaseId: view!.release.id, occurredAt: new Date(), actorId: who.userId },
+    async () => ({ amount: "160.00", currency: "BRL", tariffId: randomUUID() }));
   await expectReason(release.consume(who, processId), "release_debts_unsettled");
 });

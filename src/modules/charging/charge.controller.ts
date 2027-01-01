@@ -30,8 +30,8 @@ export class ChargeController {
     private readonly resolveUserName?: UserNameResolver,
   ) {}
 
-  private resolveAuthorNames(tenantId: string, charges: readonly ProcessCharge[]) {
-    return resolveUserNames(this.resolveUserName, tenantId, charges.map((charge) => charge.createdBy));
+  private resolveAuthorNames(tenantId: string, charges: readonly ProcessCharge[], extraUserIds: readonly string[] = []) {
+    return resolveUserNames(this.resolveUserName, tenantId, [...charges.map((charge) => charge.createdBy), ...extraUserIds]);
   }
 
   async entryOptions(request: Request) {
@@ -130,7 +130,7 @@ export class ChargeController {
         metadata: { asOfDate: asOf },
       });
     }
-    return { body: toChargeStatementDto(statement, await this.resolveAuthorNames(actor.tenantId, statement.lines)) };
+    return { body: toChargeStatementDto(statement, await this.resolveAuthorNames(actor.tenantId, statement.lines, statement.exemption ? [statement.exemption.actorUserId] : [])) };
   }
 
   async create(request: Request) {

@@ -377,7 +377,7 @@ export function deriveReleaseGate(
 ): ReleaseGatePrecondition[] {
   // Sem acesso aos valores não se sabe se há pendência: a linha diz isso, em vez de acusar uma.
   const hidden = amountsHidden && statement == null;
-  const chargesPosted = statement != null && (statement.lines.some((line) => line.kind !== "ADJUSTMENT") || release.legacyPaidInFull === true);
+  const chargesPosted = statement != null && (statement.lines.some((line) => line.kind !== "ADJUSTMENT") || release.legacyPaidInFull === true || statement.exemption !== undefined);
   const reconciliationConsistent = statement != null && !statement.reconciliationPending && statement.overAccruedDailies <= 0;
   // Débito exigível = qualquer linha que NÃO seja ADJUSTMENT ainda sem settledAt (espelha o ledger do backend).
   const debtsSettled = statement != null && !statement.lines.some((line) => line.kind !== "ADJUSTMENT" && !line.settledAt);
@@ -404,9 +404,9 @@ export function deriveReleaseGate(
     ...(release.kind === "FOR_REPAIR" ? [] : [{
       key: "no_charges_posted" as const,
       section: "quitacao" as const,
-      label: "Cobrança lançada",
+      label: statement?.exemption ? "Isenção registrada" : "Cobrança lançada",
       detail: chargesPosted
-        ? release.legacyPaidInFull === true ? "Pagamento integral no sistema antigo conferido." : "Há cobrança lançada para este veículo."
+        ? statement?.exemption ? "Veículo isento, sem cobrança em aberto. Valor zero." : release.legacyPaidInFull === true ? "Pagamento integral no sistema antigo conferido." : "Há cobrança lançada para este veículo."
         : hidden
           ? `${AMOUNT_NOT_AVAILABLE_MESSAGE}.`
           : statement == null
