@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -12,6 +13,8 @@ import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_repo
 import 'package:erp_techsolutions_mobile/features/checklists/domain/checklist_comparison.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/domain/checklist_models.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/domain/yard_process_models.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/data/yard_entry_photo_upload.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/domain/yard_entry_photo.dart';
 import 'package:erp_techsolutions_mobile/features/yard_operation/yard_operation_backend.dart';
 import 'package:erp_techsolutions_mobile/features/yard_operation/yard_operation_backend_native.dart';
 import 'package:erp_techsolutions_mobile/features/yard_operation/yard_operation_http.dart';
@@ -31,6 +34,10 @@ class _Remote extends PendingBackendChecklistRemoteApi
     implements YardChecklistRemoteApi {
   ApiError? failure;
   int prefetched = 0;
+
+  /// Segura a descida do modelo; os veículos vêm de [ids].
+  Completer<void>? gate;
+  List<String> ids = ['process'];
   @override
   Future<YardProcessPage> fetchYardProcesses({
     String? status,
@@ -40,15 +47,16 @@ class _Remote extends PendingBackendChecklistRemoteApi
     int offset = 0,
   }) async {
     if (failure != null) throw failure!;
-    return const YardProcessPage(
+    return YardProcessPage(
       items: [
-        YardProcessItem(
-          processId: 'process',
-          vehiclePlate: 'ABC1D23',
-          status: 'RECEPTION',
-        ),
+        for (final id in ids)
+          YardProcessItem(
+            processId: id,
+            vehiclePlate: 'ABC1D23',
+            status: 'RECEPTION',
+          ),
       ],
-      total: 1,
+      total: ids.length,
       limit: 20,
       offset: 0,
     );
@@ -60,9 +68,10 @@ class _Remote extends PendingBackendChecklistRemoteApi
   ) async {
     if (failure != null) throw failure!;
     prefetched++;
-    return const YardChecklistAvailability(
-      processId: 'process',
-      template: MobileChecklistTemplate(
+    await gate?.future;
+    return YardChecklistAvailability(
+      processId: processId,
+      template: const MobileChecklistTemplate(
         id: 'template',
         tenantId: '',
         title: 'Chegada',
@@ -70,7 +79,7 @@ class _Remote extends PendingBackendChecklistRemoteApi
         schemaVersion: '1',
         status: 'active',
       ),
-      schema: MobileChecklistSchema(
+      schema: const MobileChecklistSchema(
         id: 'schema',
         checklistId: 'template',
         version: '1',
@@ -122,6 +131,32 @@ class _Remote extends PendingBackendChecklistRemoteApi
       throw UnimplementedError();
 }
 
+class _Plan implements YardEntryPhotoService {
+  ApiError? failure;
+  @override
+  Future<void> refreshPlan(String processId) async {
+    if (failure != null) throw failure!;
+  }
+
+  @override
+  Future<YardEntryPhotoPlan?> loadPlan(String processId) async =>
+      YardEntryPhotoPlan(
+        requirements: const [
+          YardPhotoRequirement(
+            position: 'front',
+            label: 'Frente',
+            required: true,
+          ),
+        ],
+        storedPositions: const {},
+        fetchedAt: DateTime.utc(2027),
+      );
+  @override
+  Future<List<YardEntryPhotoDraft>> loadDrafts(String processId) async => [];
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
   late _Remote remote;
   late _Cache cache;
@@ -171,6 +206,81 @@ void main() {
           devBootstrapSession.activeTenant.tenantId,
         )).single.type,
         'checklist.yard_run_create',
+      );
+    },
+  );
+  test(
+    'a lista aparece antes dos modelos, e abrir espera o que desce',
+    () async {
+      remote
+        ..gate = Completer<void>()
+        ..ids = ['process', 'outro'];
+      final page = await backend
+          .list(online: true)
+          .timeout(const Duration(seconds: 1));
+      expect(page.items.length, 2);
+      expect(remote.prefetched, 1);
+
+      final opening = backend.inspection('process');
+      await pumpEventQueue();
+      expect(remote.prefetched, 1, reason: 'uma descida por veículo');
+      remote.gate!.complete();
+      await opening;
+      await pumpEventQueue();
+      expect((await repository.getRunsForWorkOrder('process')).length, 1);
+      expect((await repository.getRunsForWorkOrder('outro')).length, 1);
+    },
+  );
+  test('uma lista nova interrompe a descida da anterior', () async {
+    remote
+      ..gate = Completer<void>()
+      ..ids = ['a', 'b', 'c'];
+    await backend.list(online: true).timeout(const Duration(seconds: 1));
+    remote.ids = [];
+    await backend.list(online: true);
+    remote.gate!.complete();
+    await pumpEventQueue();
+    expect(remote.prefetched, 1);
+  });
+  test(
+    'servidor fora usa as posições já baixadas; acesso negado não',
+    () async {
+      final plan = _Plan();
+      final dio = Dio()
+        ..interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (o, h) => h.reject(
+              DioException(
+                requestOptions: o,
+                type: DioExceptionType.badResponse,
+                response: Response(requestOptions: o, statusCode: 503),
+              ),
+            ),
+          ),
+        );
+      final photos = NativeYardOperationBackend(
+        repository,
+        DioYardOperationBackend(
+          dio,
+          permissions: {'impound:read', 'impound:record_entry_inspection'},
+          isOnline: () => true,
+        ),
+        cache,
+        photos: plan,
+      );
+      for (final failure in const [
+        ApiServerError(statusCode: 503),
+        ApiNetworkError(),
+        ApiTimeoutError(),
+      ]) {
+        plan.failure = failure;
+        final result = await photos.arrivalPhotos('process', online: true);
+        expect(result.requirements.single.position, 'front');
+      }
+      plan.failure = const ApiForbiddenError();
+      await expectLater(
+        photos.arrivalPhotos('process', online: true),
+        throwsA(isA<ApiForbiddenError>()),
       );
     },
   );

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../theme/ps_cores.dart';
 import 'pending_work_browser_stub.dart'
     if (dart.library.js_interop) 'pending_work_browser.dart';
 
@@ -30,12 +31,13 @@ class PendingWork {
         title: const Text('Descartar trabalho não enviado?'),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Continuar'),
-          ),
-          TextButton(
             onPressed: () => Navigator.pop(context, true),
+            style: TextButton.styleFrom(foregroundColor: context.psCores.erro),
             child: const Text('Descartar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Ficar aqui'),
           ),
         ],
       ),

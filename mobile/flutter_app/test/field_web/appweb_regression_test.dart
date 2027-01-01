@@ -98,7 +98,7 @@ void main() {
     await tester.tap(find.byTooltip('Sair'));
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsOneWidget);
-    await tester.tap(find.text('Continuar'));
+    await tester.tap(find.text('Ficar aqui'));
     await tester.pumpAndSettle();
     expect(find.text('RASCUNHO'), findsOneWidget);
     await tester.tap(find.byTooltip('Sair'));

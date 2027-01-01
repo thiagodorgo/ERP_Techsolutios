@@ -1,7 +1,6 @@
-import 'dart:typed_data';
-
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -40,9 +39,12 @@ abstract class EvidencePickerService {
 }
 
 class ImagePickerEvidenceService implements EvidencePickerService {
-  const ImagePickerEvidenceService({this.pick = _pick});
+  const ImagePickerEvidenceService({this.pick = _pick, this.onCameraBlocked});
 
   final Future<XFile?> Function(ImageSource source) pick;
+
+  /// O aparelho recusou a câmera; para quem pediu a foto, é como desistir.
+  final VoidCallback? onCameraBlocked;
 
   static Future<XFile?> _pick(ImageSource source) => ImagePicker().pickImage(
     source: source,
@@ -60,6 +62,9 @@ class ImagePickerEvidenceService implements EvidencePickerService {
     XFile? file;
     try {
       file = await pick(imageSource);
+    } on PlatformException catch (error) {
+      if (error.code.startsWith('camera_access_')) onCameraBlocked?.call();
+      return null;
     } catch (_) {
       return null;
     }
@@ -86,7 +91,20 @@ class ImagePickerEvidenceService implements EvidencePickerService {
 }
 
 final evidencePickerProvider = Provider<EvidencePickerService>(
-  (ref) => const ImagePickerEvidenceService(),
+  (ref) => ImagePickerEvidenceService(
+    onCameraBlocked: () => ref.read(cameraBlockedProvider.notifier).report(),
+  ),
+);
+
+/// Cada recusa da câmera pelo aparelho soma um; o app mostra o aviso.
+class CameraBlocked extends Notifier<int> {
+  @override
+  int build() => 0;
+  void report() => state++;
+}
+
+final cameraBlockedProvider = NotifierProvider<CameraBlocked, int>(
+  CameraBlocked.new,
 );
 
 Future<EvidenceCaptureSource?> showEvidenceSourcePicker(BuildContext context) =>

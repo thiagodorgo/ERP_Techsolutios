@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:dio/dio.dart';
@@ -25,7 +26,7 @@ import 'yard_operation_http.dart';
 
 YardOperationBackend createYardOperationBackend(Ref ref) {
   final session = ref.watch(bootstrapSessionProvider).requireValue;
-  return NativeYardOperationBackend(
+  final backend = NativeYardOperationBackend(
     ref.watch(checklistRepositoryProvider),
     DioYardOperationBackend(
       sessionHttpClient(ref, const ApiConfig()),
@@ -44,6 +45,8 @@ YardOperationBackend createYardOperationBackend(Ref ref) {
     photos: ref.watch(yardEntryPhotoServiceProvider),
     blobs: ref.watch(evidenceBlobStoreProvider),
   );
+  ref.onDispose(backend.stop);
+  return backend;
 }
 
 class NativeYardOperationBackend extends YardOperationBackend {
@@ -59,6 +62,8 @@ class NativeYardOperationBackend extends YardOperationBackend {
   final YardOperationListCache cache;
   final YardEntryPhotoService? photos;
   final EvidenceBlobStore? blobs;
+  final _downloads = <String, Completer<void>>{};
+  int _round = 0;
 
   @override
   bool get supportsArrivalPhotos =>
@@ -86,10 +91,10 @@ class NativeYardOperationBackend extends YardOperationBackend {
     if (online) {
       try {
         await service.refreshPlan(processId);
-      } on ApiNetworkError {
-        /* Usa o plano já baixado. */
-      } on ApiTimeoutError {
-        /* Usa o plano já baixado. */
+      } on ApiUnauthorizedError {
+        rethrow;
+      } on ApiError {
+        // Sem rede ou servidor fora: usa o plano já baixado.
       }
     }
     final plan = await service.loadPlan(processId);
@@ -101,7 +106,8 @@ class NativeYardOperationBackend extends YardOperationBackend {
       try {
         stored = await remote.storedArrivalPhotos(processId);
       } on DioException catch (error) {
-        if (error.response != null) rethrow;
+        final status = error.response?.statusCode;
+        if (status != null && status < 500) rethrow;
       }
     }
     return YardArrivalPhotos(
@@ -186,14 +192,7 @@ class NativeYardOperationBackend extends YardOperationBackend {
             'more': offset + rows.length < page.total,
           }),
         });
-        for (final item in page.items) {
-          try {
-            await repository.cacheYardAvailability(item.processId);
-          } on ApiError {
-            // A lista pode ser lida sem haver modelo publicado para um item.
-            // Sem modelo baixado, a tela recusa abrir offline, sem inventar um.
-          }
-        }
+        unawaited(_downloadModels(page.items));
         return YardOperationPage(
           page.items,
           hasMore: offset + rows.length < page.total,
@@ -247,12 +246,53 @@ class NativeYardOperationBackend extends YardOperationBackend {
     );
   }
 
+  /// Os modelos descem depois de a lista aparecer, um de cada vez. Uma lista
+  /// nova interrompe a descida da anterior.
+  Future<void> _downloadModels(List<YardProcessItem> items) async {
+    final round = ++_round;
+    for (final item in items) {
+      if (round != _round) return;
+      // A vistoria deste veículo já está baixando o mesmo modelo.
+      if (_downloads.containsKey(item.processId)) continue;
+      try {
+        await _exclusive(
+          item.processId,
+          () => repository.cacheYardAvailability(item.processId),
+        );
+      } catch (_) {
+        // A lista pode ser lida sem haver modelo publicado para um item.
+        // Sem modelo baixado, a tela recusa abrir offline, sem inventar um.
+      }
+    }
+  }
+
+  /// Uma descida por veículo: duas ao mesmo tempo criariam duas vistorias.
+  Future<T> _exclusive<T>(String processId, Future<T> Function() run) async {
+    while (_downloads[processId] != null) {
+      await _downloads[processId]!.future;
+    }
+    final done = Completer<void>();
+    _downloads[processId] = done;
+    try {
+      return await run();
+    } finally {
+      _downloads.remove(processId);
+      done.complete();
+    }
+  }
+
+  /// A sessão acabou: nenhum outro modelo desce.
+  void stop() => _round++;
+
   @override
   Future<Widget> inspection(String processId) async {
     // O motor local cria a vistoria; quem só consulta lê a do servidor.
     if (!canCreateInspection) return remote.inspection(processId);
     // O motor existente guarda respostas, imagens e assinatura na fila local.
-    final run = await repository.prepareYardEntryRun(processId);
+    final run = await _exclusive(
+      processId,
+      () => repository.prepareYardEntryRun(processId),
+    );
     return ChecklistRunScreen(
       checklistId: run.checklistId,
       workOrderId: processId,
