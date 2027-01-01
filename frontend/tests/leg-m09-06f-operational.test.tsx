@@ -28,16 +28,17 @@ const rows = [
   { id: "inactive", plate: "INA4D44", isActive: false, authorizedUntil: null, authorizationStatus: "NONE" },
 ].map((row) => ({ ...row, kind: "RAMPA", supplierId: "supplier", yardId: "yard", createdAt: "2026-12-01T12:00:00Z" }));
 
-type RequestLog = { path: string; method: string };
-function server(options: { detailFails?: () => boolean; missingDetail?: boolean } = {}) {
+type RequestLog = { path: string; method: string; body?: Record<string, unknown> };
+function server(options: { detailFails?: () => boolean; missingDetail?: boolean; rejectWrites?: boolean } = {}) {
   const calls: RequestLog[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const menu = fixtureMenuResponse(input, init?.method);
     if (menu) return menu;
     const url = new URL(String(input), "http://local");
-    calls.push({ path: url.pathname, method: init?.method ?? "GET" });
+    calls.push({ path: url.pathname, method: init?.method ?? "GET", ...(init?.body ? { body: JSON.parse(String(init.body)) as Record<string, unknown> } : {}) });
     const json = (body: unknown, status = 200) => Response.json(body, { status });
     const list = (items: unknown[]) => json({ items, pagination: { limit: 100, offset: 0, total: items.length } });
+    if (options.rejectWrites && init?.method === "PATCH") return json({ error: { code: "PROVIDER_VEHICLE_UNPROCESSABLE" } }, 422);
     if (url.pathname === "/api/v1/suppliers") return list([{ id: "supplier", name: "Prestador Central", isActive: true }]);
     if (url.pathname === "/api/v1/yards") return list([{ id: "yard", name: "Pátio Central", isActive: true }]);
     if (url.pathname === "/api/v1/provider-vehicles") {
@@ -199,4 +200,23 @@ test("T-F02b: edição comum não renova; Renovar envia somente intenção expl�
   await renewReboqueAuthorization(context, "expired");
   assert.deepEqual(calls, [{ plate: "NOV6F66" }, { isActive: false }, { renewAuthorization: true }]);
   assert.equal(updated?.authorizedUntil, rows[0].authorizedUntil, "data exibida continua vindo da resposta");
+});
+
+test("T-F07: edição recusada mantém formulário, mensagem e validade anterior", async () => {
+  const calls = server({ rejectWrites: true });
+  const page = await mount();
+  try {
+    await openRow(page.container, "EXP1A11");
+    await click(button(page.container, /^Editar$/));
+    const input = elements(dom.doc.body, (el) => el.getAttribute("id") === "reboque-plate")[0];
+    assert.ok(input, "formulário de edição aberto");
+    await act(async () => { (propsOf(input).onChange as (event: unknown) => void)({ target: { value: "NOV6F66" } }); });
+    const form = elements(dom.doc.body, (el) => el.localName === "form")[0];
+    assert.ok(form);
+    await act(async () => { await (propsOf(form).onSubmit as (event: unknown) => Promise<void>)({ preventDefault() {} }); });
+    assert.match(text(dom.doc.body), /Não foi possível salvar/);
+    assert.ok(elements(dom.doc.body, (el) => el.getAttribute("id") === "reboque-plate").length, "recusa não fecha formulário");
+    assert.ok(text(page.container).includes(rows[0].authorizedUntil!.split("-").reverse().join("/")));
+    assert.deepEqual(calls.filter((call) => call.method === "PATCH").map((call) => call.body), [{ plate: "NOV6F66" }]);
+  } finally { await page.close(); }
 });
