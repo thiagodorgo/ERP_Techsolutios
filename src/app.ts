@@ -51,6 +51,7 @@ import { createInsurancePolicyRouter } from "./modules/insurance-policies/index.
 import { createDamageRouter } from "./modules/damages/index.js";
 import { createCycleCountRouter, createInventoryItemRouter, createStockMovementRouter } from "./modules/inventory/index.js";
 import { createMobileRouter } from "./modules/mobile/index.js";
+import { createMobileYardFleetRouter } from "./modules/mobile-yard-fleet/yard-fleet.routes.js";
 import { createNotificationRouter } from "./modules/notifications/index.js";
 import { createNavigationRouter } from "./modules/navigation/index.js";
 import { createModuleGate } from "./modules/navigation/module-gate.middleware.js";
@@ -289,6 +290,9 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // A classe de cada rota está em src/modules/navigation/route-modules.ts. git add src/app.ts.
   // A identidade de plataforma é recusada por esta superfície antes do gate de módulo.
   app.use("/api/v1/payouts/yards/:yardId", attachAuthenticatedActor(), rejectPlatformIdentities);
+  // Exact read-only surface: its router checks patios, both permissions and persisted yard reach.
+  // Mounted here because the navigation inventory belongs to a separate delivery.
+  app.use("/api/v1/mobile/yard-fleet", attachAuthenticatedActor(), createMobileYardFleetRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createModuleGate(service));
   app.use("/api/v1", createCutoverHttpGuard());
   // B-DEPLOY-ACESSOS-INICIAIS (F6) — quem não vê a empresa inteira não entra em área que ainda não separa por pátio. A
