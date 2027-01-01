@@ -1786,6 +1786,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     order: 630,
     status: "implemented",
     requiredPermissions: ["inventory_items:read"],
+    actionPermissions: [],
     requiredModules: ["inventory"],
     tenantOnly: true,
     relatedEndpoints: [
@@ -1918,6 +1919,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     order: 133,
     status: "implemented",
     requiredPermissions: ["sessions:read"],
+    actionPermissions: [],
     tenantOnly: true,
     relatedEndpoints: [
       "GET /api/v1/sessions",
