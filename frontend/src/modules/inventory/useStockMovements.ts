@@ -32,7 +32,7 @@ export function useStockMovements(filters: StockMovementsFilters) {
     if (background) setIsRefreshing(true);
     else setLoading(true);
     setError(null);
-    const nextData = await listStockMovementsFromApi(context, filters);
+    const nextData = await listStockMovementsFromApi(context, filters, { allPages: true });
     // Depois de uma recusa, uma queda não traz os dados de volta: só uma leitura boa.
     setData((previous) => (nextData.source === "fallback" && previous.refused ? { ...nextData, refused: true } : nextData));
     if (nextData.source === "fallback") setError(nextData.fallbackReason ?? "Fallback local ativo.");

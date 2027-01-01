@@ -109,6 +109,7 @@ export type ListNotificationFilters = {
   readonly type?: string;
   readonly sourceType?: string;
   readonly limit?: number;
+  readonly offset?: number;
   readonly muted?: NotificationMutedFilter;
 };
 

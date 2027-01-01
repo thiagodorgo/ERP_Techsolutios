@@ -1,3 +1,4 @@
+import { readAllApiPages } from "../../../services/api/read-all-api-pages";
 import { isMockMode, readFrontendEnv } from "../../../config/env";
 import { apiRequest } from "../../../services/api/client";
 import { readAllPages } from "../../../services/api/read-all-pages";
@@ -129,7 +130,7 @@ async function listReadableWorkOrdersForMap(
   context: OperationsMapApiContext,
 ): Promise<{ items: WorkOrderListItem[]; total: number }> {
   try {
-    const response = await apiRequest<unknown>(`/work-orders?limit=${WORK_ORDERS_MAP_FETCH_LIMIT}`, context);
+    const response = await readAllApiPages<unknown>(`/work-orders?limit=${WORK_ORDERS_MAP_FETCH_LIMIT}`, context);
     const adapted = adaptWorkOrdersResponse(response, "api");
     return { items: adapted.items, total: adapted.pagination.total };
   } catch {
@@ -158,7 +159,7 @@ async function enrichOperationsMapWithDispatches(
 
 async function listReadableDispatchesForMap(context: OperationsMapApiContext): Promise<DispatchListItem[]> {
   try {
-    const response = await apiRequest<unknown>("/operations/dispatches", context);
+    const response = await readAllApiPages<unknown>("/operations/dispatches", context);
     return adaptDispatchesResponse(response, "api").items;
   } catch {
     return [];

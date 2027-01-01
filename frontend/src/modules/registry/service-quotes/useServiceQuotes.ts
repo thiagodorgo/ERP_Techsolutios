@@ -5,7 +5,7 @@ import { useTenantContext } from "../../../providers/TenantProvider";
 import { listServiceQuotesFromApi } from "./service-quotes.service";
 import type { ServiceQuotesData, ServiceQuotesFilters } from "./service-quotes.types";
 
-// Hook de listagem de Orçamentos. Carrega a janela (limit) uma vez; busca/situação/status/
+// Hook de listagem de Orçamentos. Carrega todas as páginas; busca/situação/status/
 // ordenação/paginação são client-side na dense-list (mesmo padrão dos Cadastros irmãos).
 export function useServiceQuotes(filters: ServiceQuotesFilters) {
   const { session } = useAuth();
@@ -34,7 +34,7 @@ export function useServiceQuotes(filters: ServiceQuotesFilters) {
     if (background) setIsRefreshing(true);
     else setLoading(true);
     setError(null);
-    const nextData = await listServiceQuotesFromApi(context, filters);
+    const nextData = await listServiceQuotesFromApi(context, filters, { allPages: true });
     // A recusa vale até uma leitura boa: a queda que vier depois dela não devolve a lista antiga à tela.
     setData((previous) => (nextData.source === "fallback" && previous.refused ? { ...nextData, refused: true } : nextData));
     if (nextData.source === "fallback") setError(nextData.fallbackReason ?? "Fallback local ativo.");

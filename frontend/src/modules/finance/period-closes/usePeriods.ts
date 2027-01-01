@@ -39,7 +39,7 @@ export function usePeriods(options: { readonly enabled: boolean }) {
         return;
       }
       if (!background) setLoading(true);
-      const result = await listPeriods(context, { limit: 100 });
+      const result = await listPeriods(context, { limit: 100 }, { allPages: true });
       if (result.source !== "fallback") {
         setRows(periodRowsFor(result.items, currentKey));
         setFailure(null);

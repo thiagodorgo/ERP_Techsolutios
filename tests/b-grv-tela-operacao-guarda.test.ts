@@ -27,7 +27,7 @@ import test, { before } from "node:test";
 import { instalarRegistroDeCaminhos, percorrerApp } from "./helpers/route-walk.js";
 import ts from "typescript";
 import { SCREEN_ACCESS_CATALOG, SCREEN_ROUTE_ALIASES, screenMatchesPath, screensForOperation } from "../src/modules/navigation/screen-access.registry.js";
-import { collectWebCallsForEntries } from "./helpers/web-calls.js";
+import { collectWebCalls, collectWebCallsForEntries } from "./helpers/web-calls.js";
 import {
   screenOperationPairErrors,
   type ResolvedScreenOperationCall,
@@ -379,6 +379,20 @@ function resolveCatalogTemplate(method: string, path: string): string | undefine
 test("resolve o molde literal no registro montado do servidor", () => {
   assert.equal(resolveCatalogTemplate("GET", "/api/v1/impound-processes/:p/inspection"), "/api/v1/impound-processes/:processId/inspection");
   assert.equal(resolveCatalogTemplate("GET", "/api/v1/rota-inexistente-para-controle"), undefined);
+});
+
+test("paginação continua reprovando caminho inexistente no registro montado", () => {
+  const page = "frontend/src/PaginationControl.ts";
+  for (const [path, expected] of [["/vehicles", "/api/v1/vehicles"], ["/rota-inexistente-para-controle", undefined]] as const) {
+    const result = collectWebCalls({
+      files: { ...files, [page]: `import { readAllApiPages } from './services/api/read-all-api-pages';
+export const load = () => readAllApiPages('${path}');` },
+      page: { file: page, exportName: "load" }, httpClient: CLIENT_FILE,
+    });
+    assert.equal(result.unresolved.length, 0);
+    assert.equal(result.calls.length, 1, "paginação deve chegar ao resolvedor de rotas");
+    assert.equal(resolveCatalogTemplate(result.calls[0].method, result.calls[0].path), expected);
+  }
 });
 
 const operationScreensPadrao = (method: string, routeTemplate: string) => screensForOperation(method, routeTemplate, { routeTemplate: true });

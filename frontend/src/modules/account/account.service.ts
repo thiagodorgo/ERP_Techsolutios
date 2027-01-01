@@ -1,3 +1,4 @@
+import { readAllApiPages } from "../../services/api/read-all-api-pages";
 // B-CONFIGURACOES-USUARIO (F4) — as rotas da própria pessoa (`/api/v1/me/...`). Nenhuma leva id de pessoa nem de
 // organização: o servidor tira os dois da sessão.
 import { apiBlobRequest, apiData, apiFormDataRequest, apiRequest, ApiError } from "../../services/api/client";
@@ -186,5 +187,5 @@ export async function createSecondFactorRecoveryCodes(context: AccountContext, c
 export type FaqEntry = { readonly id: string; readonly subject: string; readonly answer: string };
 
 export async function listAccountFaq(context: AccountContext): Promise<readonly FaqEntry[]> {
-  return (await apiRequest<{ items: FaqEntry[] }>("/faq?is_active=true&limit=100", context)).items;
+  return (await readAllApiPages<{ items: FaqEntry[] }>("/faq?is_active=true&limit=100", context)).items;
 }

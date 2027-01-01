@@ -38,7 +38,7 @@ export function useDamages(filters: DamageFilters) {
     if (background) setIsRefreshing(true);
     else setLoading(true);
     setError(null);
-    const nextData = await listDamagesFromApi(context, filters);
+    const nextData = await listDamagesFromApi(context, filters, { allPages: true });
     if (nextData.source === "fallback") {
       setForbidden(nextData.forbidden === true);
       setError(nextData.forbidden ? null : nextData.fallbackReason ?? "Fallback local ativo.");

@@ -98,7 +98,7 @@ export function PrintWorkOrderModal({
     }
 
     if (offers("orcamento")) {
-      void listServiceQuotesFromApi(context, { workOrderId: workOrder.id })
+      void listServiceQuotesFromApi(context, { workOrderId: workOrder.id }, { allPages: true })
         .then(async (data) =>
           Promise.all(
             data.items.map(async (quote) => {

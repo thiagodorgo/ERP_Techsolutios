@@ -57,7 +57,8 @@ function createProgram(files: Readonly<Record<string, string>>) {
 
 function unwrap(expression: ts.Expression): ts.Expression {
   while (ts.isParenthesizedExpression(expression) || ts.isAsExpression(expression)
-    || ts.isSatisfiesExpression(expression) || ts.isNonNullExpression(expression)) {
+    || ts.isSatisfiesExpression(expression) || ts.isNonNullExpression(expression)
+    || ts.isExpressionWithTypeArguments(expression)) {
     expression = expression.expression;
   }
   return expression;
@@ -96,6 +97,7 @@ export function collectWebCalls({ files, page, topBar, httpClient = "src/service
   const checker = program.getTypeChecker();
   const displayNames = new Map(Object.keys(files).map((name) => [virtualName(name), name.replaceAll("\\", "/")]));
   const clientName = virtualName(httpClient);
+  const paginatedClientName = path.join(path.dirname(clientName), "read-all-api-pages.ts");
   const calls = new Map<string, Call>();
   const unresolved = new Map<string, Unresolved>();
   const active = new Set<ts.Node>();
@@ -254,8 +256,27 @@ export function collectWebCalls({ files, page, topBar, httpClient = "src/service
     }
   }
 
+  // A reader can be selected inline or assigned to a local alias. Keep both
+  // branches reachable, including generic instantiation expressions.
+  function callTargets(expression: ts.Expression, bindings: Bindings, stack = new Set<ts.Node>()): ts.Declaration[] {
+    const node = unwrap(expression);
+    if (stack.has(node)) return [];
+    stack.add(node);
+    try {
+      if (ts.isConditionalExpression(node)) {
+        return [...callTargets(node.whenTrue, bindings, stack), ...callTargets(node.whenFalse, bindings, stack)];
+      }
+      const target = runtimeDeclaration(node);
+      if (target && functionBody(target)) return [target];
+      const value = argumentValue(node, bindings);
+      return value ? callTargets(value.expression, value.bindings, stack) : target ? [target] : [];
+    } finally {
+      stack.delete(node);
+    }
+  }
+
   function visit(node: ts.Node, bindings: Bindings): void {
-    if (node.getSourceFile().fileName === clientName || active.has(node)
+    if (node.getSourceFile().fileName === clientName || node.getSourceFile().fileName === paginatedClientName || active.has(node)
       || (!bindings.size && visitedWithoutArguments.has(node))) return;
     if (!bindings.size) visitedWithoutArguments.add(node);
     active.add(node);
@@ -264,16 +285,25 @@ export function collectWebCalls({ files, page, topBar, httpClient = "src/service
       function walk(child: ts.Node): void {
         if (ts.isTypeNode(child) || ts.isImportDeclaration(child) || ts.isExportDeclaration(child)) return;
         if (ts.isCallExpression(child)) {
-          const target = runtimeDeclaration(child.expression);
-          const targetName = target && ts.getNameOfDeclaration(target)?.getText();
-          if (target?.getSourceFile().fileName === clientName && targetName && HTTP_HELPERS.has(targetName)) {
-            record(child, bindings);
-            child.arguments.forEach(walk);
-            return;
+          let handled = false;
+          for (const target of callTargets(child.expression, bindings)) {
+            const targetName = ts.getNameOfDeclaration(target)?.getText();
+            const sourceName = target.getSourceFile().fileName;
+            // Pagination only changes the query. Record the original path and
+            // options at the caller, with the same strict checks as apiRequest.
+            if ((sourceName === clientName && targetName && HTTP_HELPERS.has(targetName))
+              || (sourceName === paginatedClientName && targetName === "readAllApiPages")) {
+              record(child, bindings);
+              handled = true;
+            } else {
+              const fn = functionBody(target);
+              if (fn?.body) {
+                dependencies.push({ node: fn.body, bindings: bindArguments(fn, child.arguments, bindings) });
+                handled = true;
+              }
+            }
           }
-          const fn = functionBody(target);
-          if (fn?.body) {
-            dependencies.push({ node: fn.body, bindings: bindArguments(fn, child.arguments, bindings) });
+          if (handled) {
             child.arguments.forEach(walk);
             return;
           }

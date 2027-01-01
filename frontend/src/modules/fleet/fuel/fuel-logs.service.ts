@@ -1,3 +1,4 @@
+import { readAllApiPages } from "../../../services/api/read-all-api-pages";
 import { isMockMode } from "../../../config/env";
 import { apiRequest } from "../../../services/api/client";
 import { listInventoryItemsFromApi } from "../../inventory/inventory.service";
@@ -14,13 +15,13 @@ import type {
 const EMPTY_PAGINATION = { limit: 20, offset: 0, total: 0 } as const;
 
 // D-007: nunca fabricar linhas. Modo mock → dataset vazio; erro real → fallback vazio.
-export async function listFuelLogsFromApi(context: FuelLogsApiContext, params: Partial<FuelLogsFilters> = {}): Promise<FuelLogsData> {
+export async function listFuelLogsFromApi(context: FuelLogsApiContext, params: Partial<FuelLogsFilters> = {}, options: { readonly allPages?: boolean } = {}): Promise<FuelLogsData> {
   if (isMockMode()) {
     return { items: [], pagination: { ...EMPTY_PAGINATION }, source: "mock" };
   }
 
   try {
-    const response = await apiRequest<unknown>(`/fuel-logs${buildQuery(params)}`, context);
+    const response = await (options.allPages ? readAllApiPages<unknown> : apiRequest<unknown>)(`/fuel-logs${buildQuery(params)}`, context);
     return adaptFuelLogsResponse(response, "api");
   } catch {
     return {

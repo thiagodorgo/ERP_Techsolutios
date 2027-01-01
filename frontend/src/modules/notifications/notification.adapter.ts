@@ -1,3 +1,4 @@
+import { readAllApiPages } from "../../services/api/read-all-api-pages";
 import { apiRequest } from "../../services/api/client";
 import type {
   FleetAlertsRunResult,
@@ -80,7 +81,8 @@ export function listNotificationsFromApi(
   filters: NotificationListFilters = {},
 ): Promise<NotificationItem[]> {
   const query = toQueryString(filters);
-  return apiRequest<ApiResponse<NotificationApiItem[]>>(`/notifications${query}`, toRequestOptions(context)).then((response) =>
+  const read = filters.limit === undefined ? readAllApiPages<ApiResponse<NotificationApiItem[]>> : apiRequest<ApiResponse<NotificationApiItem[]>>;
+  return read(`/notifications${query}`, toRequestOptions(context)).then((response) =>
     response.data.map(mapNotification),
   );
 }

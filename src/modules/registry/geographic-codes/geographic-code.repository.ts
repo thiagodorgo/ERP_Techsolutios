@@ -128,7 +128,8 @@ export class InMemoryGeographicCodeRepository implements GeographicCodeRepositor
   }
 
   private sorted(): GeographicCode[] {
-    return [...this.codes.values()].sort((left, right) => left.name.localeCompare(right.name));
+    return [...this.codes.values()].sort((left, right) =>
+      left.name.localeCompare(right.name) || left.code.localeCompare(right.code) || left.version.localeCompare(right.version) || left.id.localeCompare(right.id));
   }
 }
 
