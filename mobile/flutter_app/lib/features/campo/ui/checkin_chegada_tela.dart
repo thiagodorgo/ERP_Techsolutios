@@ -125,6 +125,11 @@ class CheckinChegadaTela extends StatelessWidget {
 
   Widget? _cartaoEtapa() {
     if (situacao.noAparelho) return null;
+    if (etapa == CheckinEtapa.rota &&
+        horaSaida == null &&
+        previsaoChegada == null) {
+      return null;
+    }
     return switch (etapa) {
       CheckinEtapa.rota => CampoCartaoSituacao(
         tom: CampoTom.pendente,
@@ -137,24 +142,16 @@ class CheckinChegadaTela extends StatelessWidget {
       CheckinEtapa.noEndereco => CampoCartaoSituacao(
         tom: CampoTom.sucesso,
         icone: Icons.gps_fixed,
-        titulo: 'Você está no endereço',
-        texto:
-            '${distancia ?? 'Perto'} de ${os.endereco}. Confirme a chegada para abrir o checklist de coleta.',
+        titulo: 'Perto do endereço',
+        texto: distancia,
       ),
       CheckinEtapa.longe => CampoCartaoSituacao(
         tom: CampoTom.atencao,
         icone: Icons.warning_amber_outlined,
-        titulo: 'Você ainda está ${distancia ?? 'longe'} do endereço',
-        texto:
-            'Se já chegou (por exemplo, numa entrada de fundos), confirme assim mesmo: a central vê a distância registrada.',
+        titulo: 'Você está ${distancia ?? 'longe do endereço'}',
+        texto: 'Se já chegou, confirme: a central vê a distância.',
       ),
-      CheckinEtapa.semLocalizacao => const CampoCartaoSituacao(
-        tom: CampoTom.erro,
-        icone: Icons.gps_off,
-        titulo: 'A localização do aparelho está desligada',
-        texto:
-            'Sem ela não dá para confirmar a chegada. Ative nas configurações do aparelho.',
-      ),
+      CheckinEtapa.semLocalizacao => null,
       CheckinEtapa.iniciar => null,
       CheckinEtapa.noLocal => CampoCartaoSituacao(
         tom: CampoTom.sucesso,
@@ -169,14 +166,9 @@ class CheckinChegadaTela extends StatelessWidget {
   VoidCallback? _toque(VoidCallback? acao) => ocupado ? null : (acao ?? () {});
 
   Widget _rodape(BuildContext context) {
-    final offline = situacao == CampoSituacao.offline;
-    final nota = offline
-        ? 'Sem conexão: a etapa fica guardada no aparelho e vai quando a internet voltar.'
-        : null;
     switch (etapa) {
       case CheckinEtapa.iniciar:
         return CampoRodape(
-          nota: nota,
           botao: CampoBotaoPrincipal(
             key: const Key('checkin-start-route'),
             rotulo: 'Iniciar atendimento',
@@ -186,7 +178,6 @@ class CheckinChegadaTela extends StatelessWidget {
         );
       case CheckinEtapa.rota:
         return CampoRodape(
-          nota: nota,
           botao: CampoBotaoPrincipal(
             key: const Key('checkin-arrived'),
             rotulo: 'Cheguei no local',
@@ -196,7 +187,6 @@ class CheckinChegadaTela extends StatelessWidget {
         );
       case CheckinEtapa.noEndereco:
         return CampoRodape(
-          nota: nota,
           botao: CampoBotaoPrincipal(
             rotulo: 'Confirmar chegada',
             icone: Icons.check,
@@ -205,7 +195,6 @@ class CheckinChegadaTela extends StatelessWidget {
         );
       case CheckinEtapa.longe:
         return CampoRodape(
-          nota: nota,
           botao: Row(
             children: [
               SizedBox(
@@ -229,7 +218,6 @@ class CheckinChegadaTela extends StatelessWidget {
         );
       case CheckinEtapa.noLocal:
         return CampoRodape(
-          nota: nota,
           botao: CampoBotaoPrincipal(
             key: const Key('checkin-start-service'),
             rotulo: _rotuloComecar,
@@ -239,36 +227,13 @@ class CheckinChegadaTela extends StatelessWidget {
         );
       case CheckinEtapa.semLocalizacao:
         return CampoRodape(
-          nota: nota,
           botao: CampoBotaoPrincipal(
-            rotulo: 'Ativar a localização',
+            rotulo: 'Ativar localização',
             icone: Icons.gps_fixed,
             onPressed: onAtivarLocalizacao ?? () {},
           ),
         );
     }
-  }
-
-  void _maisAcoes(BuildContext context) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (folha) => CampoFolha(
-        titulo: 'Mais ações',
-        children: [
-          CampoBotaoPrincipal(
-            key: const Key('checkin-block'),
-            rotulo: 'Não foi possível iniciar',
-            icone: Icons.cancel_outlined,
-            perigo: true,
-            onPressed: () {
-              Navigator.of(folha).pop();
-              onNaoFoiPossivel!();
-            },
-          ),
-        ],
-      ),
-    );
   }
 
   @override
@@ -277,16 +242,6 @@ class CheckinChegadaTela extends StatelessWidget {
         seloEnvio(situacao) ??
         (seloTexto == null ? _selo : CampoSelo(seloTexto!, _selo.tom));
     final noLocal = etapa == CheckinEtapa.noLocal;
-    final semDistancia = distancia == null;
-    final distTxt = situacao == CampoSituacao.offline && botaoGps == null
-        ? 'Sem conexão'
-        : etapa == CheckinEtapa.semLocalizacao
-        ? 'Localização desligada'
-        : (distancia ?? 'Veja no GPS do aparelho');
-    final ajudaGps =
-        etapa == CheckinEtapa.iniciar ||
-        etapa == CheckinEtapa.rota ||
-        situacao.noAparelho;
     final cartaoEtapa = _cartaoEtapa();
     final mostraTopo =
         situacao != CampoSituacao.normal || minutosAtualizado != null;
@@ -329,11 +284,10 @@ class CheckinChegadaTela extends StatelessWidget {
             situacao: situacao,
             minutos: minutosAtualizado ?? 0,
             onAtualizar: onAtualizar,
-            textoSemRede:
-                'Sem conexão. Você pode seguir: o início e a chegada ficam guardados no aparelho e vão quando a internet voltar.',
+            textoSemRede: 'Sem conexão · fica guardado no aparelho',
           ),
         CampoCartaoEnvio(situacao: situacao, oQue: '"Iniciar atendimento"'),
-        if (envioPendente != null)
+        if (envioPendente != null && situacao != CampoSituacao.offline)
           CampoFaixa(
             key: const ValueKey('checkin-pendente'),
             tom: CampoTom.pendente,
@@ -344,34 +298,33 @@ class CheckinChegadaTela extends StatelessWidget {
           ),
         if (!noLocal)
           CampoCartaoGps(
-            rotulo: semDistancia
-                ? 'Caminho até o endereço'
-                : 'Distância até o endereço',
-            distancia: distTxt,
-            mostrarAjuda: ajudaGps,
+            rotulo: os.endereco,
+            distancia: distancia ?? '',
+            mostrarAjuda: false,
             onAbrirGps: onAbrirGps,
             botao: botaoGps,
           ),
-        if (localizacaoDesligada && etapa == CheckinEtapa.rota)
-          const CampoCartaoSituacao(
+        if (localizacaoDesligada || etapa == CheckinEtapa.semLocalizacao)
+          CampoFaixa(
             tom: CampoTom.erro,
             icone: Icons.gps_off,
-            titulo: 'A localização do aparelho está desligada',
-            texto:
-                'Sem ela não dá para confirmar a chegada. Ative nas configurações do aparelho.',
+            texto: 'Localização desligada',
+            acao: etapa == CheckinEtapa.semLocalizacao
+                ? null
+                : 'Ativar localização',
+            onAcao: onAtivarLocalizacao,
           ),
         ?cartaoEtapa,
         CampoCartao(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              CampoTopoOs(os: os, selo: selo),
+              CampoTopoOs(os: os),
               if (!os.veiculo.vazio) ...[
                 const Divider(height: 24),
                 CampoGradeVeiculo(os.veiculo),
               ],
               const Divider(height: 24),
-              CampoInfoLinha(icone: Icons.place_outlined, valor: os.endereco),
               if (os.janela.isNotEmpty)
                 CampoInfoLinha(icone: Icons.schedule, valor: os.janela),
               if (contato != null)
@@ -386,11 +339,11 @@ class CheckinChegadaTela extends StatelessWidget {
         if (onNaoFoiPossivel != null)
           Center(
             child: TextButton.icon(
-              key: const Key('checkin-mais-acoes'),
+              key: const Key('checkin-block'),
               style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-              onPressed: () => _maisAcoes(context),
-              icon: const Icon(Icons.more_horiz),
-              label: const Text('Mais ações'),
+              onPressed: _toque(onNaoFoiPossivel),
+              icon: const Icon(Icons.cancel_outlined),
+              label: const Text('Não foi possível iniciar'),
             ),
           ),
       ],

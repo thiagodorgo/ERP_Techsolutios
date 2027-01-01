@@ -18,29 +18,11 @@ class CampoTopoOs extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.psCores;
     final t = Theme.of(context).textTheme;
-    final s =
-        selo ??
-        (os.prioridade == null
-            ? null
-            : CampoSelo(os.prioridade!, CampoTom.erro));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                os.codigo,
-                overflow: TextOverflow.ellipsis,
-                style: t.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w800,
-                  fontFamily: 'monospace',
-                ),
-              ),
-            ),
-            if (s != null) Flexible(child: CampoChip(s.texto, tom: s.tom)),
-          ],
-        ),
+        if (os.prioridade != null)
+          CampoChip(os.prioridade!, tom: CampoTom.erro),
         const SizedBox(height: 6),
         Row(
           children: [
@@ -59,7 +41,6 @@ class CampoTopoOs extends StatelessWidget {
           os.cliente,
           style: t.titleMedium?.copyWith(fontWeight: FontWeight.w700),
         ),
-        Text(os.solicitante, style: t.bodySmall?.copyWith(color: c.textoMudo)),
       ],
     );
   }
@@ -87,30 +68,16 @@ class CampoCartaoGps extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = context.psCores;
     return CampoCartao(
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          CampoInfoLinha(
-            icone: Icons.navigation_outlined,
-            tom: CampoTom.sucesso,
-            rotulo: rotulo,
-            valor: distancia,
-          ),
-          // O botão que abre o navegador vai embaixo: ao lado ele espreme o
-          // texto em telas de 360 dp ou com letra grande.
+          Text(rotulo, style: Theme.of(context).textTheme.titleLarge),
+          if (distancia.isNotEmpty) Text(distancia),
           Align(
             alignment: Alignment.centerRight,
             child: botao ?? BotaoAbrirGps(onPressed: onAbrirGps),
           ),
-          if (mostrarAjuda)
-            Text(
-              'O GPS do aparelho abre com o endereço. Ao chegar, volte ao app e toque em Cheguei no local.',
-              style: Theme.of(
-                context,
-              ).textTheme.bodySmall?.copyWith(color: c.textoMudo),
-            ),
         ],
       ),
     );
