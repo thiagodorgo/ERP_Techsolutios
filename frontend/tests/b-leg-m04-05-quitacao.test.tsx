@@ -348,7 +348,7 @@ test("T-B-05: contas loading, empty, error, stale e sem acesso não permitem con
     assert.equal(sent.length, 0, "o botão que sobrou só relê");
     assert.equal(reads, 2, "dois cliques, uma leitura");
     assert.match(said(root), /Valor atualizado.*continua em R\$ 300,00/);
-    assert.equal(propsOf(field(root, "meio")[0]!).checked, true, "o que já estava preenchido fica");
+    assert.equal(propsOf(field(root, "meio").find((element) => propsOf(element).value === "counter_received")!).checked, true, "o que já estava preenchido fica");
     await submit(root);
     assert.equal(sent.length, 1);
     assert.match(said(root), /Quitação registrada/);
