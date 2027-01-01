@@ -45,6 +45,7 @@ test("T-28 / CA-28 -db: sessão real, quatro papéis e concessão por tela", asy
   const planIds: string[] = [];
   let server: import("node:http").Server | undefined;
   const { createOrgWithUser, cleanupIdentityFixture, getBaseUrl, closeServer } = await import("./helpers/auth-identity-fixture.js");
+  const { completarSegundoFator } = await import("./helpers/users-seg-desativado-sessao.js");
   t.after(async () => {
     try {
       if (server) await closeServer(server);
@@ -106,8 +107,13 @@ test("T-28 / CA-28 -db: sessão real, quatro papéis e concessão por tela", asy
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ tenantId: org.tenantId, email: org.email, password: org.password }),
     });
-    assert.equal(login.status, 200, `${role}: login real`);
-    const session = await login.json();
+    let status = login.status;
+    let session = await login.json();
+    // O perfil que administra a organização é obrigado ao segundo fator: o teste faz o cadastro e o código, como a pessoa faria.
+    if (status === 401 && session.error?.code === "MFA_ENROLLMENT_REQUIRED") {
+      ({ status, body: session } = await completarSegundoFator(base, org.email, session.error));
+    }
+    assert.equal(status, 200, `${role}: login real`);
     assert.equal(typeof session.data.access_token, "string");
     const headers = { authorization: `Bearer ${session.data.access_token}` };
     for (const { path, key } of screens) {
