@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { Prisma } from "@prisma/client";
 
 import type {
   IngestResult,
@@ -10,6 +11,7 @@ import type {
 } from "./telemetry.types.js";
 
 export interface TelemetryRepository {
+  inReadTransaction<T>(tenantId: string, work: TelemetryReadWork<T>): Promise<T>;
   // Idempotência persistente: UNIQUE (tenant, profissional, client_action_id) → 2ª vez = already_applied,
   // sem duplicar (D-Ω4C-TELE-IDEMP).
   insert(input: IngestTelemetryEventInput): Promise<IngestResult>;
@@ -23,8 +25,14 @@ export interface TelemetryRepository {
   reset?(): void;
 }
 
+export type TelemetryReadWork<T> = (repository: TelemetryRepository, transaction?: Prisma.TransactionClient) => Promise<T>;
+
 export class InMemoryTelemetryRepository implements TelemetryRepository {
   private readonly events: TelemetryEvent[] = [];
+
+  inReadTransaction<T>(_tenantId: string, work: TelemetryReadWork<T>): Promise<T> {
+    return work(this);
+  }
 
   async insert(input: IngestTelemetryEventInput): Promise<IngestResult> {
     const existing = this.events.find(

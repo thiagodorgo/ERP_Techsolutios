@@ -60,8 +60,9 @@ test("T-05 pátio: veículos disponíveis, telas sem recorte fechadas mesmo para
   for (const role of ["tenant_admin", "legacy_yard_operator"] as const) {
     const result = await resolve(role, false);
     assert.ok(result.permissions.includes(screens.vehicles as never));
-    for (const key of [screens.statement, screens.tracking, screens.mileage])
+    for (const key of [screens.statement, screens.mileage])
       assert.ok(!result.permissions.includes(key as never), `${role}: ${key}`);
+    assert.equal(result.permissions.includes(screens.tracking as never), role === "tenant_admin");
   }
 });
 
@@ -105,9 +106,9 @@ test("T-08 sidebar de produção: Frota aberta após Visão geral, Veículos e l
 
 test("T-09 pátio: áreas do veículo abertas; projeções sem recorte continuam fechadas", async () => {
   const result = await resolve("tenant_admin", false);
-  for (const key of [screens.statement, screens.detail, screens.mileage, screens.tracking, "professional_statements:read"])
+  for (const key of [screens.statement, screens.detail, screens.mileage, "professional_statements:read"])
     assert.ok(!result.permissions.includes(key as never), key);
-  for (const key of [screens.fuel, screens.maintenance, screens.fines, screens.insurance, screens.damages,
+  for (const key of [screens.fuel, screens.maintenance, screens.fines, screens.insurance, screens.damages, screens.tracking,
     "fuel_logs:create", "maintenance_orders:create", "fines:create", "insurance_policies:create", "damages:create"])
     assert.ok(result.permissions.includes(key as never), key);
 });

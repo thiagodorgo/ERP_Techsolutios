@@ -2023,11 +2023,17 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /telemetry/devices",
     "GET /telemetry/km",
     "GET /telemetry/refusals",
+    "POST /mobile/telemetry",
+    "POST /mobile/field-locations",
+  ]),
+  ...area({
+    area: "rastreamento-por-alcance", class: "SEPARA", owner: null,
+    reach: ["telemetry:read", "screen:telemetry.rastreamento"],
+    evidence: "tests/d01-frotarast-db.test.ts",
+  }, [
     "GET /telemetry/track",
     "GET /telemetry/vehicle-track",
     "GET /telemetry/vehicle-options",
-    "POST /mobile/telemetry",
-    "POST /mobile/field-locations",
   ]),
 
   // ---- SEPARA (B-SEG-OS-PATIO): ler e mexer na OS e no despacho, e os números delas ----
