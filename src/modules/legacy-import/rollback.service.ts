@@ -328,6 +328,51 @@ function rollbackDigest(value: unknown): string {
   return createHash("sha256").update(stableRollbackEvent(value)).digest("hex");
 }
 
+const reentryInstructions: Record<RollbackFactDecision, string> = {
+  REENTER_OLD: "Reentrar no sistema antigo e apresentar a referência da prova para confirmação pelo servidor.",
+  KEEP_ERP_CONFIRMED: "Preservar o efeito confirmado no ERP. Não repetir pagamento, documento fiscal ou envio. Usar a referência do fato como destino.",
+  FIX_FORWARD_ERP: "Tratar a correção no ERP pelo fluxo autorizado do domínio e confirmar o destino. Não executar reentrada automática.",
+};
+
+/** Manifesto somente leitura, formado exclusivamente pelos fatos e destinos do ledger.
+ * Exportar não confirma reentrada nem produz efeito no sistema antigo. */
+export function buildRollbackReentryPackage(
+  scope: RollbackScope, phase: CutoverPhase, events: readonly RollbackLedgerEvent[], ledgerDigest: string | undefined,
+) {
+  if (phase !== "AFTER_OPEN") return null;
+  const stored = readStoredAfterOpenCapture(scope, events);
+  if (!stored) return null;
+  const state = foldRollbackState(phase, events, stored.capture,
+    readStoredAfterOpenReconciliation(scope, stored.capture, events));
+  if (!ledgerDigest || !/^[a-f0-9]{64}$/.test(ledgerDigest)) invalidTransition();
+  const destinations = new Map<string, string>();
+  for (const event of events) {
+    if (event.eventType !== "REENTRY_CONFIRMED") continue;
+    const data = validateCutoverEventMetadata(event.eventType, event.metadata);
+    destinations.set(String(data.factRef), String(data.destinationRef));
+  }
+  const facts = events.flatMap((event) => {
+    if (event.eventType !== "REENTRY_PENDING") return [];
+    const data = validateCutoverEventMetadata(event.eventType, event.metadata);
+    const factRef = String(data.factRef);
+    const decision = data.decisionCode as RollbackFactDecision;
+    return [{ factRef, decision, instruction: reentryInstructions[decision], destinationRef: destinations.get(factRef) ?? null }];
+  });
+  const unsigned = {
+    version: "legacy_rollback_reentry@1" as const,
+    batchId: scope.importBatchId,
+    rollbackId: scope.rollbackId,
+    captureRef: stored.capture.captureRef,
+    captureDigest: stored.capture.captureDigest,
+    ledgerDigest,
+    totalCents: stored.capture.totalCents,
+    eventCount: state.captured,
+    confirmedCount: state.confirmed,
+    facts,
+  };
+  return { ...unsigned, integritySha256: rollbackDigest(unsigned) };
+}
+
 export type AfterOpenAction =
   | { readonly eventType: "WRITES_FROZEN" | "EVENTS_CAPTURED" | "FINALIZED" }
   | { readonly eventType: "REENTRY_CONFIRMED"; readonly factRef: string; readonly destinationRef: string };

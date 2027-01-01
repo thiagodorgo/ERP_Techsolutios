@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import type { AddressInfo } from "node:net";
 import test from "node:test";
+import express from "express";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
@@ -9,6 +12,9 @@ import {
   createPrismaLegacyRollbackService,
 } from "../src/modules/legacy-import/rollback-prisma.repository.js";
 import { computeRollbackEventIntegrity } from "../src/modules/legacy-import/rollback.repository.js";
+import { createLegacyRollbackRouter } from "../src/modules/legacy-import/rollback.routes.js";
+import { attachAuthenticatedActor } from "../src/modules/auth/middleware/authenticated-actor.middleware.js";
+import { signAccessToken } from "../src/modules/auth/services/jwt.service.js";
 
 const identity = {
   batch_ref: "fixture-batch-ref",
@@ -27,9 +33,9 @@ const APPROVAL_SEQUENCE = [
   ["PREOPEN_READY", { rehearsalRef: "rehearsal_1" }],
 ] as const;
 
-test("T-04/T-05: executor Prisma da volta preserva o ledger e a política se o lote não puder mudar", {
+test("T-04/T-05: erro HTTP na volta preserva ledger, lote e política no PostgreSQL", {
   timeout: 900_000,
-}, async () => {
+}, async (t) => {
   assert.ok(process.env.DATABASE_URL, "DATABASE_URL é necessária no backend-postgres");
   const client = createPrismaClient(process.env.DATABASE_URL);
   const tenantId = randomUUID();
@@ -93,6 +99,47 @@ test("T-04/T-05: executor Prisma da volta preserva o ledger e a política se o l
     });
     await assert.rejects(invalidBatch.executeBeforeOpen(tenantId, batchId, rollbackId, context),
       { reason: "legacy_rollback_batch_conflict" });
+
+    // A mesma falha também precisa chegar pela rota e responder erro sem estado parcial.
+    const actorUserId = randomUUID();
+    await client.user.create({ data: {
+      id: actorUserId, tenant_id: tenantId, name: "Pessoa de ensaio",
+      email: `fixture-${actorUserId}@example.invalid`, status: "active",
+    } });
+    const session = await client.authSession.create({ data: {
+      tenant_id: tenantId, user_id: actorUserId, refresh_token_hash: randomUUID(),
+      expires_at: new Date(Date.now() + 3_600_000),
+    } });
+    let selectedService = invalidBatch;
+    const app = express();
+    app.use(express.json(), attachAuthenticatedActor(), createLegacyRollbackRouter(async () => selectedService, {
+      async resolveAuthorization() {
+        return { roles: ["platform_admin"], permissions: ["platform:legacy-import:run"], source: "persistent_rbac" };
+      },
+    }));
+    const server = app.listen(0, "127.0.0.1");
+    t.after(() => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())));
+    await once(server, "listening");
+    const token = await signAccessToken({
+      user_id: actorUserId, tenant_id: tenantId, email: "fixture@example.invalid",
+      roles: ["platform_admin"], session_id: session.id,
+    });
+    const post = () => fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/legacy-import/batches/${batchId}/rollback/${rollbackId}/execute-before-open`, {
+      method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ reasonCode: context.reasonCode, reasonNote: context.reasonNote, clientActionId: "http-execute" }),
+    });
+    const snapshot = () => withTenantRls(client, tenantId, async (tx) => ({
+      events: await tx.legacyCutoverEvent.findMany({
+        where: { tenant_id: tenantId, import_batch_id: batchId, rollback_id: rollbackId }, orderBy: { sequence_no: "asc" },
+      }),
+      batch: await tx.legacyImportBatch.findFirstOrThrow({ where: { tenant_id: tenantId, id: batchId } }),
+      policy: await tx.legacyCutoverState.findFirstOrThrow({ where: { tenant_id: tenantId, import_batch_id: batchId } }),
+    }));
+    const beforeHttp = await snapshot();
+    const interrupted = await post();
+    assert.equal(interrupted.status, 409);
+    assert.equal(((await interrupted.json()) as { error: { reason: string } }).error.reason, "legacy_rollback_batch_conflict");
+    assert.deepEqual(await snapshot(), beforeHttp, "resposta de erro não deixa evento, lote ou política alterados");
     await withTenantRls(client, tenantId, async (tx) => {
       const events = await tx.legacyCutoverEvent.count({ where: { tenant_id: tenantId, import_batch_id: batchId, rollback_id: rollbackId } });
       assert.equal(events, APPROVAL_SEQUENCE.length);
@@ -102,6 +149,17 @@ test("T-04/T-05: executor Prisma da volta preserva o ledger e a política se o l
       assert.ok(batch);
       assert.notEqual(batch.state, "rolled_back");
     });
+    selectedService = service;
+    const applied = await post();
+    assert.equal(applied.status, 200);
+    assert.equal(((await applied.json()) as { data: { status: string } }).data.status, "executed");
+    const httpState = await snapshot();
+    assert.equal(httpState.batch.state, "rolled_back");
+    assert.equal(httpState.policy.operational_mode, "FROZEN_FOR_ROLLBACK");
+    assert.equal(httpState.events.length, APPROVAL_SEQUENCE.length + 1);
+    // A repetição direta usa a mesma identidade e a mesma ação já confirmadas pela rota.
+    context.actorUserId = actorUserId;
+    context.clientActionId = "http-execute";
     const result = await service.executeBeforeOpen(tenantId, batchId, rollbackId, context);
     assert.equal(result.status, "executed");
     assert.deepEqual(await service.executeBeforeOpen(tenantId, batchId, rollbackId, context), result);
