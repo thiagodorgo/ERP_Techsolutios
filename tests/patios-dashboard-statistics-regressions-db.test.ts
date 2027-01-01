@@ -20,8 +20,8 @@ test("T-01/T-23-Prisma-db: fronteiras, Liberados e rótulo Pendências Financeir
       const profile = await tx.jurisdictionProfile.create({ data: { tenant_id: tenant.id, name: "Perfil fictício", scope: "PUBLIC_AGREEMENT" } });
       const branchId = await insertFilialSql(tx, tenant.id);
       const yard = await tx.yard.create({ data: { tenant_id: tenant.id, branch_id: branchId, name: "Pátio fictício", address: "Rua fictícia, 1" } });
-      const start = new Date("2026-11-01T00:00:00.000Z");
-      const endExclusive = new Date("2026-12-01T00:00:00.000Z");
+      const start = new Date("2026-11-01T03:00:00.000Z"); // meia-noite de São Paulo, como o serviço monta a janela
+      const endExclusive = new Date("2026-12-01T03:00:00.000Z");
       const processes: string[] = [];
       for (const at of [new Date(start.getTime() - 1), start, endExclusive]) {
         const process = await tx.impoundProcess.create({ data: {
