@@ -28,6 +28,7 @@ class FieldDispatchExecutionGate extends ConsumerStatefulWidget {
 class _GateState extends ConsumerState<FieldDispatchExecutionGate> {
   Future<String?>? _check;
   Object? _scope;
+  bool _waitingForAcceptance = false;
   StreamSubscription<void>? _changes;
 
   @override
@@ -57,12 +58,15 @@ class _GateState extends ConsumerState<FieldDispatchExecutionGate> {
     final scope = (orders, dispatches, widget.workOrderId);
     if (_scope != scope) {
       _scope = scope;
+      _waitingForAcceptance = false;
       _check = null;
       _changes?.cancel();
       final queue = ref.read(syncQueueRepositoryProvider);
       if (queue is ObservableSyncQueue) {
         _changes = (queue as ObservableSyncQueue).changes.listen((_) {
-          if (mounted) setState(() => _check = null);
+          if (mounted && _waitingForAcceptance) {
+            setState(() => _check = null);
+          }
         });
       }
     }
@@ -93,6 +97,7 @@ class _GateState extends ConsumerState<FieldDispatchExecutionGate> {
           );
         }
         final dispatchId = snapshot.data;
+        _waitingForAcceptance = dispatchId != null;
         if (dispatchId != null) {
           return FieldDispatchDecisionScreen(dispatchId: dispatchId);
         }

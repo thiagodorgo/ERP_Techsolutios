@@ -301,6 +301,42 @@ Future<void> _markQueued(_Arnes a, SyncStatus status, {String? code}) async {
 }
 
 void main() {
+  testWidgets(
+    'p01 b aceite confirmado preserva edição quando outra ação entra na fila',
+    (t) async {
+      final a = _Arnes(
+        remote: _Remote(one: _summary(status: 'accepted')),
+      );
+      await t.pumpWidget(
+        a.app(
+          const FieldDispatchExecutionGate(
+            workOrderId: 'wo-local-aceite',
+            child: Scaffold(body: TextField(key: Key('edicao-em-andamento'))),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      await t.enterText(
+        find.byKey(const Key('edicao-em-andamento')),
+        'Anotação em andamento',
+      );
+      await a.queue.enqueue(
+        SyncAction(
+          clientActionId: 'outra-acao',
+          tenantId: _tenant,
+          userId: _eu,
+          type: 'work_order.status_update',
+          payload: const {'local_id': 'outra-os'},
+          status: SyncStatus.pending,
+          createdAt: DateTime.utc(2027),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(find.text('Anotação em andamento'), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+    },
+  );
+
   testWidgets('p01 b aceite na fila bloqueia e recibo libera a execução', (
     t,
   ) async {
