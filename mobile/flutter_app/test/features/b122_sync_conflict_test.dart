@@ -1,3 +1,5 @@
+import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_conflict_resolution_service.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_action_store.dart';
@@ -25,7 +27,7 @@ SyncAction _conflict(String id, {String type = 'work_order.status_update'}) =>
       tenantId: 'tenant-demo',
       userId: 'u-b122',
       type: type,
-      payload: const {'local_id': 'wo-x'},
+      payload: const {'local_id': 'wo-x', 'server_id': 'server-x'},
       status: SyncStatus.conflict,
       createdAt: DateTime.utc(2026, 7, 1),
       retryCount: 2,
@@ -34,6 +36,21 @@ SyncAction _conflict(String id, {String type = 'work_order.status_update'}) =>
     );
 
 Widget _wrap(InMemorySyncActionStore store) {
+  final order = WorkOrder(
+    localId: 'wo-x',
+    serverId: 'server-x',
+    tenantId: 'tenant-demo',
+    code: 'OS-X',
+    title: 'Atendimento',
+    customerName: 'Cliente',
+    serviceAddress: 'Rua Um',
+    status: WorkOrderStatus.arrived,
+    priority: WorkOrderPriority.normal,
+    syncStatus: SyncStatus.conflict,
+    createdAt: DateTime.utc(2026, 7, 1),
+  );
+  final orders = InMemoryWorkOrderLocalStore([order]);
+
   final router = GoRouter(
     initialLocation: '/sync',
     routes: [
@@ -49,8 +66,14 @@ Widget _wrap(InMemorySyncActionStore store) {
       syncActionStoreProvider.overrideWithValue(store),
       currentSyncUserIdProvider.overrideWithValue('u-b122'),
       expenseLocalStoreProvider.overrideWithValue(InMemoryExpenseLocalStore()),
-      workOrderLocalStoreProvider.overrideWithValue(
-        InMemoryWorkOrderLocalStore(),
+      workOrderLocalStoreProvider.overrideWithValue(orders),
+      workOrderConflictResolutionServiceProvider.overrideWithValue(
+        WorkOrderConflictResolutionService(
+          queue: PersistentSyncQueueRepository(store),
+          store: orders,
+          fetchServerOrder: (_) async =>
+              order.copyWith(tenantId: '', status: WorkOrderStatus.dispatched),
+        ),
       ),
       bootstrapSessionProvider.overrideWith((_) async => devBootstrapSession),
     ],
@@ -59,6 +82,27 @@ Widget _wrap(InMemorySyncActionStore store) {
 }
 
 void main() {
+  testWidgets(
+    'aceite3 N1 Da central seleciona segundo conflito sem encerrar primeiro',
+    (t) async {
+      final first = _conflict('first');
+      final second = _conflict('second');
+      final store = InMemorySyncActionStore([first, second]);
+      await t.pumpWidget(_wrap(store));
+      await t.pumpAndSettle();
+      final choice = find.byKey(const Key('conflict-use-server-second'));
+      await t.ensureVisible(choice);
+      await t.tap(choice);
+      await t.pumpAndSettle();
+      final actions = {for (final a in await store.load()) a.clientActionId: a};
+      expect(actions['first'], first);
+      expect(actions['second']!.status, SyncStatus.synced);
+      expect(actions['second']!.lastErrorCode, syncServerVersionKeptErrorCode);
+      expect(find.byKey(const Key('conflict-card-first')), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+    },
+  );
+
   testWidgets('L5 Envios aberto como raiz volta ao início', (t) async {
     await t.pumpWidget(_wrap(InMemorySyncActionStore()));
     await t.pumpAndSettle();

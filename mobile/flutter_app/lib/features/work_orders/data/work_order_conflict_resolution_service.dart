@@ -1,5 +1,7 @@
 import '../../../core/network/api_contracts.dart';
 import '../../../core/sync/sync_models.dart';
+import '../../../core/sync/sync_user_scope.dart';
+import '../../../core/sync/sync_conflict_resolver.dart';
 import '../../../core/sync/sync_queue_repository.dart';
 import '../domain/work_order_models.dart';
 import 'work_order_local_store.dart';
@@ -91,11 +93,15 @@ class WorkOrderConflictResolutionService {
   const WorkOrderConflictResolutionService({
     required SyncQueueRepository queue,
     required WorkOrderLocalStore store,
+    this.fetchServerOrder,
+    this.isCurrentTenant,
   }) : _queue = queue,
        _store = store;
 
   final SyncQueueRepository _queue;
   final WorkOrderLocalStore _store;
+  final Future<WorkOrder> Function(String)? fetchServerOrder;
+  final bool Function(String)? isCurrentTenant;
 
   Future<List<SyncAction>> conflictsForWorkOrder({
     required String tenantId,
@@ -113,6 +119,7 @@ class WorkOrderConflictResolutionService {
     required String tenantId,
     required String localId,
     required WorkOrderConflictResolution resolution,
+    String? clientActionId,
   }) async {
     if (resolution == WorkOrderConflictResolution.redoCheckin) {
       await undoRefusedCheckin(tenantId: tenantId, localId: localId);
@@ -141,25 +148,77 @@ class WorkOrderConflictResolutionService {
         return;
 
       case WorkOrderConflictResolution.acceptServer:
-        final serverId = _serverIdFrom(conflicts);
+        final selected = clientActionId == null
+            ? conflicts.first
+            : conflicts.firstWhere((a) => a.clientActionId == clientActionId);
+        final queue = _queue;
+        if (queue is UserScopedSyncQueueRepository) {
+          final owned = await queue.ownedActionsForTenant(tenantId);
+          if (!owned.any((a) => a.clientActionId == selected.clientActionId)) {
+            throw SyncOwnershipError(
+              'Ação pertence a outro usuário e não pode ser alterada nesta sessão.',
+            );
+          }
+        }
+        final selectedConflicts = [selected];
+        final serverId = _serverIdFrom(selectedConflicts);
         if (serverId == null) {
           throw StateError(
             'Estado remoto insuficiente para aceitar com seguranca.',
           );
         }
-        for (final action in conflicts) {
+        final orders = await _store.loadWorkOrders();
+        final current = orders.firstWhere(
+          (o) => o.localId == localId && o.tenantId == tenantId,
+        );
+        void checkScope(WorkOrder? remote) {
+          if (selected.tenantId != current.tenantId ||
+              (current.serverId != null && current.serverId != serverId) ||
+              isCurrentTenant?.call(tenantId) == false ||
+              (remote != null &&
+                  (remote.serverId != serverId ||
+                      (remote.tenantId.isNotEmpty &&
+                          remote.tenantId != tenantId)))) {
+            throw StateError(
+              'Não foi possível atualizar a OS. Tente novamente.',
+            );
+          }
+        }
+        checkScope(null);
+        final remote = await fetchServerOrder?.call(serverId);
+        checkScope(remote);
+        if (remote != null) {
+          await _store.saveWorkOrder(
+            current.copyWith(
+              status: remote.status,
+              arrivedAt: remote.arrivedAt,
+              startedAt: remote.startedAt,
+              clearArrivedAt: remote.arrivedAt == null,
+              clearStartedAt: remote.startedAt == null,
+            ),
+          );
+        }
+        for (final action in selectedConflicts) {
           await _queue.update(
             action.copyWith(
               status: SyncStatus.synced,
               processedAt: DateTime.now().toUtc(),
-              clearLastErrorCode: true,
+              lastErrorCode: syncServerVersionKeptErrorCode,
               clearLastSafeError: true,
             ),
           );
         }
+        final remaining = (await _queue.actionsForTenant(tenantId)).where(
+          (a) =>
+              a.payload['local_id'] == localId && a.status != SyncStatus.synced,
+        );
         await _updateOrder(
           localId,
-          syncStatus: SyncStatus.synced,
+          syncStatus: remaining.any((a) => a.status == SyncStatus.conflict)
+              ? SyncStatus.conflict
+              : remaining.isNotEmpty
+              ? SyncStatus.pending
+              : SyncStatus.synced,
           serverId: serverId,
         );
         return;

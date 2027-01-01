@@ -302,7 +302,7 @@ void main() {
       expect(find.textContaining('não podem ser descartadas'), findsOneWidget);
     });
 
-    testWidgets('w8. conflito ecoa o lastSafeError dentro do cartão', (
+    testWidgets('w8. conflito antigo orienta a decisão dentro do cartão', (
       t,
     ) async {
       final store = InMemorySyncActionStore([
@@ -330,7 +330,7 @@ void main() {
         find.descendant(
           of: c1,
           matching: find.textContaining(
-            'Conflito remoto exige decisão manual.',
+            'Escolha Minha versão para reenviar ou Da central para atualizar a OS.',
           ),
         ),
         findsOneWidget,

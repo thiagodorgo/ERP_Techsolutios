@@ -131,6 +131,191 @@ WorkOrderSyncReplayService _replay(
 }
 
 void main() {
+  for (final error in [
+    const ApiForbiddenError(),
+    const ApiServerError(statusCode: 404),
+  ]) {
+    testWidgets(
+      'aceite3 N2 detalhe mostra falha HTTP ${error.runtimeType} e preserva ação',
+      (t) async {
+        final q = InMemorySyncQueueRepository();
+        final order = _order(
+          serverId: 'server-ui',
+          syncStatus: SyncStatus.conflict,
+        );
+        final store = InMemoryWorkOrderLocalStore([order]);
+        final action = _statusAction(
+          status: SyncStatus.conflict,
+          serverId: 'server-ui',
+          userId: 'u-b107',
+        );
+        await q.enqueue(action);
+        final repo = WorkOrderRepository(
+          session: _session,
+          syncQueue: q,
+          actionFactory: SyncActionFactory(),
+          localStore: store,
+        );
+        await t.pumpWidget(
+          ProviderScope(
+            overrides: [
+              workOrderConflictResolutionServiceProvider.overrideWithValue(
+                WorkOrderConflictResolutionService(
+                  queue: q,
+                  store: store,
+                  fetchServerOrder: (_) async => throw error,
+                ),
+              ),
+            ],
+            child: MaterialApp(
+              home: Scaffold(
+                body: WorkOrderConflictResolutionPanel(
+                  workOrder: order,
+                  repository: repo,
+                ),
+              ),
+            ),
+          ),
+        );
+        await t.pumpAndSettle();
+        final button = find.byKey(
+          const Key('work-order-conflict-accept-server'),
+        );
+        await t.ensureVisible(button);
+        await t.tap(button);
+        await t.pumpAndSettle();
+        expect(t.takeException(), isNull);
+        expect(find.text(error.safeMessage), findsOneWidget);
+        expect((await q.actionsForTenant(_tenantId)).single, action);
+        expect((await store.loadWorkOrders()).single, order);
+        await t.pumpWidget(const SizedBox());
+      },
+    );
+  }
+
+  testWidgets('p01 d botão Da central atualiza situação sem puxar lista', (
+    t,
+  ) async {
+    final queue = InMemorySyncQueueRepository();
+    final store = InMemoryWorkOrderLocalStore([
+      _order(
+        serverId: 'server-ui',
+        syncStatus: SyncStatus.conflict,
+      ).copyWith(status: WorkOrderStatus.arrived),
+    ]);
+    final repo = WorkOrderRepository(
+      session: _session,
+      syncQueue: queue,
+      actionFactory: SyncActionFactory(),
+      localStore: store,
+    );
+    await repo.load();
+    await queue.enqueue(
+      _statusAction(
+        status: SyncStatus.conflict,
+        serverId: 'server-ui',
+        userId: 'u-b107',
+      ),
+    );
+    final router = GoRouter(
+      routes: [GoRoute(path: '/', builder: (_, _) => const SyncScreen())],
+    );
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [
+          bootstrapSessionProvider.overrideWith((_) async => _session),
+          syncQueueRepositoryProvider.overrideWithValue(queue),
+          currentSyncUserIdProvider.overrideWithValue('u-b107'),
+          workOrderRepositoryProvider.overrideWithValue(repo),
+          workOrderConflictResolutionServiceProvider.overrideWithValue(
+            WorkOrderConflictResolutionService(
+              queue: queue,
+              store: store,
+              fetchServerOrder: (_) async => _order(
+                serverId: 'server-ui',
+                syncStatus: SyncStatus.synced,
+              ).copyWith(tenantId: '', status: WorkOrderStatus.dispatched),
+            ),
+          ),
+        ],
+        child: MaterialApp.router(routerConfig: router),
+      ),
+    );
+    await t.pumpAndSettle();
+    final button = find.byKey(const Key('conflict-use-server-status-b107'));
+    await t.ensureVisible(button);
+    await t.tap(button);
+    await t.pumpAndSettle();
+    expect(repo.findById(_localId)!.status, WorkOrderStatus.dispatched);
+    expect(
+      (await store.loadWorkOrders()).single.status,
+      WorkOrderStatus.dispatched,
+    );
+    expect(
+      (await queue.actionsForTenant(_tenantId)).single.status,
+      SyncStatus.synced,
+    );
+  });
+
+  test('p01 c conflito de situação orienta abrir OS e escolher', () async {
+    final queue = InMemorySyncQueueRepository();
+    await queue.enqueue(_statusAction(serverId: 'server-c'));
+    final api = _RecordingApi(
+      (actions) => [
+        SyncActionResult(
+          clientActionId: actions.single.clientActionId,
+          status: 'conflict',
+        ),
+      ],
+    );
+    await _replay(
+      queue,
+      api,
+      InMemoryWorkOrderLocalStore(),
+    ).replayTenant(_tenantId);
+    expect(
+      (await queue.actionsForTenant(_tenantId)).single.lastSafeError,
+      'Escolha qual versão manter.',
+    );
+  });
+
+  test(
+    'p01 Da central restaura situação antes de concluir a decisão',
+    () async {
+      final store = InMemoryWorkOrderLocalStore();
+      await store.saveWorkOrder(
+        _order(
+          serverId: 'server-1',
+          syncStatus: SyncStatus.conflict,
+        ).copyWith(status: WorkOrderStatus.arrived),
+      );
+      final queue = InMemorySyncQueueRepository();
+      await queue.enqueue(
+        _createAction(
+          status: SyncStatus.conflict,
+          extra: {'server_id': 'server-1'},
+        ),
+      );
+      final service = WorkOrderConflictResolutionService(
+        queue: queue,
+        store: store,
+        fetchServerOrder: (_) async => _order(
+          serverId: 'server-1',
+          syncStatus: SyncStatus.synced,
+        ).copyWith(tenantId: '', status: WorkOrderStatus.dispatched),
+      );
+      await service.resolve(
+        tenantId: _tenantId,
+        localId: _localId,
+        resolution: WorkOrderConflictResolution.acceptServer,
+      );
+      expect(
+        (await store.loadWorkOrders()).single.status,
+        WorkOrderStatus.dispatched,
+      );
+    },
+  );
+
   group('B-107 remote create codec and repository', () {
     test('OS local-only gera action work_order.create', () async {
       final queue = InMemorySyncQueueRepository();
