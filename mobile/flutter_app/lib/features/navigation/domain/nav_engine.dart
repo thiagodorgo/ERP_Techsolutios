@@ -105,14 +105,22 @@ class _NavEngine implements NavEngine {
         moved <= math.max(10.0, fix.accuracyMeters * 2);
     // Janela ao longo da linha, não uma busca global pelo segmento mais perto.
     // Após túnel/lacuna não há orçamento acumulado para saltar quarteirões.
-    final budget = stationary
+    final motionBudget = stationary
         ? 0.0
         : lastAt == null
         ? 80.0
         : math.max(30.0, speed * math.min(elapsed, 5.0) * 1.5 + 15);
+    // Uma velocidade/rumo espúrios sem deslocamento não autorizam cruzar para
+    // a pista de retorno próxima. Tolerância cobre a incerteza entre leituras.
+    final budget = _lastGoodPoint == null
+        ? motionBudget
+        : math.min(
+            motionBudget,
+            moved + math.max(10.0, fix.accuracyMeters * 2),
+          );
     final match = _match(fix, budget);
     final tooFar = match.distance > math.max(25.0, fix.accuracyMeters * 2);
-    final wrongWay = speed >= 2.5 && match.headingDifference > 100;
+    final wrongWay = speed >= 2.5 && match.headingDifference > 70;
     if (tooFar || wrongWay) {
       _badReadings++;
       // Manter o encaixe anterior: GPS fora da rota não consome manobras.

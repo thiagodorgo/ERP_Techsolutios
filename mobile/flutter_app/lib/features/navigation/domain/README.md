@@ -15,7 +15,9 @@ sem substituir a rota ativa. As listas recebidas são copiadas.
 
 O encaixe projeta a leitura numa janela **ao longo** da linha, começando no
 progresso já aceito. A escolha pondera distância, continuidade e rumo; o progresso
-nunca diminui. Leituras com velocidade abaixo de 1 m/s e deslocamento dentro da
+nunca diminui. O deslocamento observado também limita a janela, para que uma
+velocidade ou um rumo espúrios não antecipem a pista paralela depois do retorno.
+Leituras com velocidade abaixo de 1 m/s e deslocamento dentro da
 incerteza mantêm o encaixe parado. Distância e tempo restantes são estimativas
 proporcionais ao progresso geométrico, usando os totais do fornecedor. O tempo
 não é uma nova previsão de trânsito. Distância até a próxima manobra segue a
@@ -27,7 +29,7 @@ Parâmetros técnicos (metros e segundos):
 | --- | --- |
 | Precisão utilizável | 0 a 35 m; coordenadas, rumo e velocidade finitos |
 | Sinal fraco | Precisão inválida/ruim ou intervalo entre leituras acima de 15 s |
-| Fora da rota | 3 leituras válidas consecutivas além de `max(25, precisão × 2)` ou rumo oposto em movimento |
+| Fora da rota | 3 leituras válidas consecutivas além de `max(25, precisão × 2)` ou diferença de rumo acima de 70° em movimento (≥ 2,5 m/s) |
 | Recuperação | Uma leitura válida encaixada interrompe a sequência de desvio |
 | Avisos | `max(300, velocidade × 20)`, `max(100, velocidade × 8)`, `max(15, velocidade × 2)` |
 | Exemplo a 90 km/h | 500 m, 200 m e agora |

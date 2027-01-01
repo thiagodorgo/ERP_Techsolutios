@@ -17,8 +17,12 @@ String navInstruction(NavStep step, {double meters = 0}) {
   final action = switch (step.type) {
     'depart' => 'Siga $direction$via',
     'continue' => 'Continue $direction$via',
-    'turn' => 'Vire $direction$via',
-    'keep' => 'Mantenha-se $direction$via',
+    'turn' =>
+      direction == 'em frente' ? 'Siga em frente$via' : 'Vire $direction$via',
+    'keep' =>
+      direction == 'em frente'
+          ? 'Siga em frente$via'
+          : 'Mantenha-se $direction$via',
     'ramp' => 'Pegue a rampa $direction$via',
     'enter_highway' => 'Entre na rodovia$via',
     'exit_highway' => 'Saia da rodovia $direction$via',
