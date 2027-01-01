@@ -14,6 +14,9 @@ import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_loca
 import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_repository.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/domain/checklist_models.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/ui/checklist_damage_map_screen.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/ui/checklist_comparison_screen.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/ui/checklist_available_screen.dart';
+import 'package:erp_techsolutions_mobile/features/campo/ui/evidencia_assinatura_telas.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/domain/checklist_signature_answer.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/ui/checklist_partes.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/ui/checklist_run_screen.dart';
@@ -200,6 +203,7 @@ Widget _app(
   ThemeData? tema,
   double escala = 1,
   bool empilhada = false,
+  Widget? tela,
 }) {
   final router = GoRouter(
     initialLocation: mapa ?? (empilhada ? '/base/run' : '/run'),
@@ -220,11 +224,13 @@ Widget _app(
       ),
       GoRoute(
         path: '/run',
-        builder: (_, _) => ChecklistRunScreen(
-          checklistId: 'cl-av',
-          workOrderId: 'wo-av',
-          kind: kind,
-        ),
+        builder: (_, _) =>
+            tela ??
+            ChecklistRunScreen(
+              checklistId: 'cl-av',
+              workOrderId: 'wo-av',
+              kind: kind,
+            ),
       ),
       GoRoute(
         path: '/checklists/:checklistId/run/damage-map',
@@ -988,6 +994,108 @@ void main() {
           });
         }
 
+        for (final n in [0, 1, 2]) {
+          testWidgets('comparacao-$n-${tema.name}-fonte-$escala', skip: skip, (
+            tester,
+          ) async {
+            final campos = [
+              _campo('f-a', MobileChecklistFieldType.text, 'Lacre', 0),
+              _campo('f-b', MobileChecklistFieldType.text, 'Condição', 1),
+            ];
+            await _abrir(
+              tester,
+              _app(
+                _store(
+                  campos: campos,
+                  runs: [
+                    _run(
+                      MobileChecklistRunKind.collection,
+                      respostas: {'f-a': '123', 'f-b': 'Sem avarias'},
+                    ),
+                    _run(
+                      MobileChecklistRunKind.delivery,
+                      respostas: {
+                        'f-a': n > 0 ? '456' : '123',
+                        'f-b': n > 1 ? 'Com risco' : 'Sem avarias',
+                      },
+                    ),
+                  ],
+                ),
+                tema: _comRoboto(temaDe(tema)),
+                escala: escala,
+                tela: const ChecklistComparisonScreen(
+                  checklistId: 'cl-av',
+                  workOrderId: 'wo-av',
+                ),
+              ),
+            );
+            await capturar(
+              tester,
+              'comparacao-$n-${tema.name}-390-fonte-$escala',
+              pixelRatio: 1,
+            );
+          });
+        }
+        testWidgets('lista-${tema.name}-fonte-$escala', skip: skip, (
+          tester,
+        ) async {
+          await _abrir(
+            tester,
+            _app(
+              _store(),
+              tema: _comRoboto(temaDe(tema)),
+              escala: escala,
+              tela: const ChecklistAvailableScreen(workOrderId: 'wo-av'),
+            ),
+          );
+          await capturar(
+            tester,
+            'lista-${tema.name}-390-fonte-$escala',
+            pixelRatio: 1,
+          );
+        });
+        for (final vazio in [true, false]) {
+          testWidgets('anexos-$vazio-${tema.name}-fonte-$escala', skip: skip, (
+            tester,
+          ) async {
+            await _abrir(
+              tester,
+              _app(
+                _store(),
+                tema: _comRoboto(temaDe(tema)),
+                escala: escala,
+                tela: RegistroEvidenciaTela(
+                  codigoOs: 'OS-2891',
+                  minutosDesdeAtualizacao: 2,
+                  arquivos: vazio
+                      ? const []
+                      : const [
+                          ArquivoEvidencia(
+                            id: 'foto',
+                            titulo: 'Foto da placa',
+                            descricao: 'Placa na coleta',
+                            envio: EnvioEvidencia.falha,
+                          ),
+                          ArquivoEvidencia(
+                            id: 'termo',
+                            titulo: 'Documento.pdf',
+                            documento: true,
+                            envio: EnvioEvidencia.armazenado,
+                          ),
+                        ],
+                  onAnexar: () {},
+                  onReenviar: (_) {},
+                  onVoltar: () {},
+                ),
+              ),
+            );
+            await capturar(
+              tester,
+              'anexos-$vazio-${tema.name}-390-fonte-$escala',
+              pixelRatio: 1,
+            );
+          });
+        }
         testWidgets('marcar-${tema.name}-fonte-$escala', skip: skip, (
           tester,
         ) async {
