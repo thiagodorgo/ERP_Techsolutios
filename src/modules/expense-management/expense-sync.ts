@@ -417,6 +417,7 @@ export const EXPENSE_SYNC_CONFLICT_CODES = [
   "receipt_unverifiable",
   "receipt_ambiguous",
   "action_owned_by_other_actor",
+  "invalid_vehicle_reference",
 ] as const;
 export type ExpenseSyncConflictCode = (typeof EXPENSE_SYNC_CONFLICT_CODES)[number];
 

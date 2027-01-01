@@ -359,7 +359,7 @@ export type SyncExpenseActionResult = {
   readonly status: SyncExpenseActionStatus;
   readonly resultRef?: string;
   readonly replayed: boolean;
-  /** `null` no sucesso; no conflito, um dos `EXPENSE_SYNC_CONFLICT_CODES` de `expense-sync.ts`. */
+  /** `null` no sucesso; senão, um dos `EXPENSE_SYNC_CONFLICT_CODES` de `expense-sync.ts`. */
   readonly errorCode: string | null;
 };
 
@@ -377,5 +377,12 @@ export class ExpenseManagementError extends Error {
   ) {
     super(message);
     this.name = "ExpenseManagementError";
+  }
+}
+
+/** Viatura de outro pátio: para quem pede, igual a inexistente. No sync, a recusa fica na ação e não derruba o lote. */
+export class ExpenseVehicleOutOfReachError extends ExpenseManagementError {
+  constructor() {
+    super(404, "EXPENSE_NOT_FOUND", "not_found", "Expense resource was not found.");
   }
 }

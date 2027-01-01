@@ -8,6 +8,7 @@ import { resolveUsersReach, type UsersReach } from "../core-saas/access-scope/us
 import { financialYardSlice, NO_FINANCIAL_REACH, UUID_RE } from "../financial-entries/financial-yard-scope.js";
 import { createFinancialUowContextForTx } from "../financial-uow/financial-uow-prisma.js";
 import { normalizeModuleKeys } from "../platform/platform-modules.service.js";
+import { PrismaVehicleRepository } from "../vehicles/vehicle-prisma.repository.js";
 import { PrismaFuelLogRepository } from "../fuel-logs/fuel-log-prisma.repository.js";
 import { FuelLogService } from "../fuel-logs/fuel-log.service.js";
 import { FuelLogError } from "../fuel-logs/fuel-log.types.js";
@@ -52,7 +53,7 @@ import type {
   UpdateExpenseReportInput,
   WithdrawExpenseItemInput,
 } from "./expense-management.types.js";
-import { ExpenseManagementError, expenseReportBalance, fieldExpenseCategory, FIELD_EXPENSE_ORIGINS, FIELD_EXPENSE_REVIEW_STATUSES } from "./expense-management.types.js";
+import { ExpenseManagementError, ExpenseVehicleOutOfReachError, expenseReportBalance, fieldExpenseCategory, FIELD_EXPENSE_ORIGINS, FIELD_EXPENSE_REVIEW_STATUSES } from "./expense-management.types.js";
 import { undoExpenseFleetEffectInTx } from "./expense-fleet-undo.js";
 import { findExpenseReimbursementInUnit, launchExpenseReimbursementInUnit } from "./expense-reimbursement.js";
 import { expenseAmountInWholeCents, sumExpenseItemAmounts } from "./expense-management.validators.js";
@@ -830,6 +831,7 @@ async function routeExpenseDestination(
   if (!report) {
     throw new ExpenseManagementError(404, "EXPENSE_NOT_FOUND", "not_found", "Expense resource was not found.");
   }
+  let workOrderVehicleId: string | null | undefined;
   if (report.work_order_id) {
     // Alcance do ator sobre a OS do RDV (pátio, filial, equipe), pelo predicado fail-closed compartilhado.
     // O MESMO resolvedor canônico do restante (readEffectiveReachInTx): a filial legada e o grupo materializam
@@ -837,7 +839,7 @@ async function routeExpenseDestination(
     const [workOrder, process, scope] = await Promise.all([
       tx.workOrder.findFirst({
         where: { tenant_id: input.tenantId, id: report.work_order_id },
-        select: { team_id: true },
+        select: { team_id: true, vehicle_id: true },
       }),
       tx.impoundProcess.findFirst({
         where: { tenant_id: input.tenantId, service_order_id: report.work_order_id },
@@ -845,6 +847,7 @@ async function routeExpenseDestination(
       }),
       readEffectiveReachInTx(tx, { tenantId: input.tenantId, userId: input.actorUserId }),
     ]);
+    workOrderVehicleId = workOrder?.vehicle_id;
     const allowed = canAccessScopedResource(scope, {
       yardId: process?.yard_id ?? null,
       branchId: process?.branch_id ?? null,
@@ -864,6 +867,12 @@ async function routeExpenseDestination(
     const odometer = Number(input.odometerKm);
     if (!Number.isSafeInteger(odometer)) {
       throw new ExpenseManagementError(422, "EXPENSE_INVALID", "invalid_odometer", "odometerKm must be a whole number supported by Fleet.");
+    }
+    // A regra do abastecimento lançado na Frota: viatura do alcance de quem registra, ou a emprestada, pela OS em que rodou
+    // (o alcance da OS foi conferido acima).
+    const reader = { tenantId: input.tenantId, userId: input.actorUserId };
+    if (!(await new PrismaVehicleRepository(tx).findVisibleById(reader, vehicleId)) && workOrderVehicleId !== vehicleId) {
+      throw new ExpenseVehicleOutOfReachError();
     }
     // EMENDA A-970-02 — o abastecimento passa pelo serviço de Frota, com o repositório preso à MESMA transação do
     // sync: herda a RN-ABA-05 (odômetro regressivo → 422 `odometer_regressive`, o mesmo código da Frota) e tudo

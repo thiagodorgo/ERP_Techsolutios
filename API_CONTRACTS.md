@@ -2186,8 +2186,9 @@ Resposta `200 {data:{results:[...]}}`; cada item traz `clientActionId` (o id ext
 | Recibo ou prova incompletos/contraditórios | `conflict` | `true` | `receipt_unverifiable` | `null` |
 | Recibo antigo e novo do mesmo ator para a mesma ação | `conflict` | `true` | `receipt_ambiguous` | `null` |
 | A ação pertence a outro usuário | `conflict` | `true` | `action_owned_by_other_actor` | `null` |
+| Abastecimento em viatura de outro pátio, sem a OS em que ela rodou | `conflict` | `false` | `invalid_vehicle_reference` | `null` |
 
-Conflito não aborta o lote, não grava nada e não altera o recibo original — é a resposta da TENTATIVA. Ação
+Conflito não aborta o lote, não grava nada e não altera o recibo original — é a resposta da TENTATIVA. Em `invalid_vehicle_reference` a chave segue livre: a mesma ação reenviada entra quando a viatura passa a estar no alcance. Em `POST /expense-reports/:reportId/items`, a mesma recusa é o `404 not_found` de viatura inexistente. Ação
 legada sem prova do payload exige resolução manual (B-O6R-03b), nunca troca de id para lançar de novo.
 
 Erros do lote: `400 EXPENSE_SYNC_INVALID` (`invalid_actions`/`invalid_action`/`unsupported_action`) · `400

@@ -126,6 +126,7 @@ export function createInsurancePolicyRouter(
       resolveOwnership: async (actor, sourceId) => {
         await (await resolveService()).get(actor, sourceId);
       },
+      beforeLaunch: async (actor, sourceId) => (await resolveService()).assertPayableLaunch(actor, sourceId),
       readPayable: async (_service, actor, sourceId) => (await resolveService()).findPayable(actor, sourceId),
       removePayable: async (actor, sourceId) => (await resolveService()).removePayableSchedule(actor, sourceId),
     }),
