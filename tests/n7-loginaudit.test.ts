@@ -26,7 +26,8 @@ const user = {
   name: "Audit user",
   status: "active",
 };
-const role = { id: "operator-role", key: "operator", name: "Operator" };
+// O operador recebe no caixa desde D-DONO-0101 e exige MFA. Este cenário cobre um papel sem ato sensível.
+const role = { id: "dispatcher-role", key: "field_dispatcher", name: "Dispatcher" };
 const password = "AuditFixturePassword!";
 const recoveryCode = "AAAABBBBCCCCDDDDEEEE";
 const root = "test-root-secret-with-at-least-32-characters";
@@ -34,6 +35,18 @@ const successAction = "auth.login.success";
 const requiredAction = "auth.login.second_factor_required";
 
 for (const loginMode of ["with_org", "without_org"] as const) {
+  test(`T-N7-OPERATOR ${loginMode}: operador do caixa precisa cadastrar MFA antes de entrar`, async (t) => {
+    const harness = await startHarness(t, false, false, false, true, {
+      id: "operator-role", key: "operator", name: "Operator",
+    });
+    const login = await harness.login(loginMode);
+    assert.equal(login.status, 401);
+    assert.equal(login.body.error.code, "MFA_ENROLLMENT_REQUIRED");
+    assert.ok(login.body.error.challenge_token);
+    assert.equal(harness.sessions(), 0);
+    assert.equal(harness.events.filter((event) => event.action === successAction).length, 0);
+  });
+
   test(`T-N7-NONE ${loginMode}: senha sem MFA grava um sucesso`, async (t) => {
     const harness = await startHarness(t, false);
     const login = await harness.login(loginMode);
@@ -149,7 +162,7 @@ function assertSuccess(events: AuditEntry[], loginMode: "with_org" | "without_or
   assert.equal(metadata.userAgent, "initial-browser");
 }
 
-async function startHarness(t: TestContext, mfa: boolean, failAudit = false, failSession = false, withSecurity = true) {
+async function startHarness(t: TestContext, mfa: boolean, failAudit = false, failSession = false, withSecurity = true, loginRole = role) {
   const events: AuditEntry[] = [];
   let passwordClears = 0;
   let sessions = 0;
@@ -160,7 +173,7 @@ async function startHarness(t: TestContext, mfa: boolean, failAudit = false, fai
   });
   let challenge: (StoredMfaLoginChallenge & { tokenHash: string }) | undefined;
   const { password_hash } = await hashPassword(password);
-  const pair = { user, tenant, roles: [role], mustChangePassword: false };
+  const pair = { user, tenant, roles: [loginRole], mustChangePassword: false };
   const auditLogs: AuditLogWriter = {
     create: async (event) => {
       if (failAudit && event.action === successAction) throw new Error("audit unavailable");
@@ -181,7 +194,7 @@ async function startHarness(t: TestContext, mfa: boolean, failAudit = false, fai
     },
     { findById: async () => tenant },
     { findByIdForTenant: async () => user },
-    { listByUserForTenant: async () => [{ role }] },
+    { listByUserForTenant: async () => [{ role: loginRole }] },
     auditLogs,
   );
   const repository: Partial<AccountSecurityRepository> = {
