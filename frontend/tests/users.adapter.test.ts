@@ -115,7 +115,7 @@ test("F-PAPEIS-CAMPO — o formulário oferece Técnico de Campo e Estoque", asy
 test("F-FORM-PRESERVA — o administrador edita só o nome de quem tem a visão → o PATCH leva só o nome; ao mexer nos perfis, organization_view segue junto", async () => {
   const React = await import("react");
   const { createRoot } = await import("react-dom/client");
-  const { adaptUserResponse, preserveOrganizationViewRole } = await import("../src/modules/users/users.adapter");
+  const { adaptUserResponse, preserveOrganizationViewRole, USER_ROLE_OPTIONS } = await import("../src/modules/users/users.adapter");
   const { UserFormModal } = await import("../src/modules/users/components/UserFormModal");
   type ActFn = (callback: () => Promise<void> | void) => Promise<void>;
   const act = (React as unknown as { act: ActFn }).act;
@@ -140,7 +140,7 @@ test("F-FORM-PRESERVA — o administrador edita só o nome de quem tem a visão 
     const root = createRoot(container as unknown as Element);
     await act(async () => {
       root.render(
-        React.createElement(UserFormModal, { user, context: { tenantId: "org-1" }, onClose: () => {}, onSaved: (value?: User) => void saved.push(value) }),
+        React.createElement(UserFormModal, { user, context: { tenantId: "org-1" }, assignableRoles: USER_ROLE_OPTIONS.map(({ value }) => value), onClose: () => {}, onSaved: (value?: User) => void saved.push(value) }),
       );
     });
     try {
