@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { invoiceLineOf, toInvoiceBasisLine } from "../charging/charge.invoice-basis.js";
 import type { ProcessPartyRole } from "../parties/process-party.types.js";
 import { PrismaCteTransportRouteRepository } from "./cte-transport-route.repository.js";
 import { resolveLatestCteTransportRoute } from "./cte-transport-route.js";
@@ -37,7 +38,10 @@ function failure(status: number, reason: string, message: string): FiscalDocumen
   return new FiscalDocumentError(status, reason.toUpperCase(), reason, message);
 }
 
-type CteLedgerRow = { id: string; total_amount: Prisma.Decimal; currency: string; settled_at: Date | null };
+type CteLedgerRow = {
+  id: string; kind: string; total_amount: Prisma.Decimal; currency: string; settled_at: Date | null;
+  client_action_id: string | null; adjustment_of_charge_id: string | null; created_at: Date; updated_at: Date;
+};
 
 export async function readSettledCteLedgerInTx(
   tx: Pick<Prisma.TransactionClient, "$queryRaw">,
@@ -47,26 +51,35 @@ export async function readSettledCteLedgerInTx(
   if (!chargeIds.length || new Set(chargeIds).size !== chargeIds.length) {
     throw failure(422, "cte_without_billable_transport", "Informe os encargos distintos de transporte para emissão.");
   }
-  const ids = Prisma.join(chargeIds.map((id) => Prisma.sql`${id}::uuid`));
+  // O livro completo inclui descontos/acréscimos ligados aos itens selecionados.
+  // Ler sob a mesma trava mantém o snapshot fiscal coerente com a quitação.
   const rows = await tx.$queryRaw<CteLedgerRow[]>`
-    SELECT id, total_amount, currency, settled_at FROM process_charges
-    WHERE tenant_id = ${scope.tenantId}::uuid AND process_id = ${scope.processId}::uuid AND id IN (${ids})
+    SELECT id, kind, total_amount, currency, settled_at, client_action_id,
+      adjustment_of_charge_id, created_at, updated_at FROM process_charges
+    WHERE tenant_id = ${scope.tenantId}::uuid AND process_id = ${scope.processId}::uuid
     ORDER BY id FOR UPDATE
   `;
-  if (rows.length !== chargeIds.length || rows.some((row) => !row.total_amount.gt(0))) {
+  const book = rows.map(toInvoiceBasisLine);
+  const selectedIds = new Set(chargeIds);
+  const selected = book.filter((line) => selectedIds.has(line.id));
+  const invoices = selected.map((line) => {
+    const { settledAt, totalAmount, absorbed } = invoiceLineOf(line, book);
+    return { id: line.id, currency: line.currency, settledAt, absorbed, amount: new Prisma.Decimal(totalAmount) };
+  });
+  if (invoices.length !== chargeIds.length || invoices.some((row) => row.absorbed || row.amount.lte(0))) {
     throw failure(422, "cte_without_billable_transport", "O CT-e exige encargos de transporte com valor positivo.");
   }
-  if (rows.some((row) => !row.settled_at)) {
+  if (invoices.some((row) => !row.settledAt)) {
     throw failure(422, "charge_not_settled", "Liquide todos os encargos de transporte antes de emitir.");
   }
-  const currency = rows[0]!.currency;
-  if (rows.some((row) => row.currency !== currency)) {
+  const currency = invoices[0]!.currency;
+  if (invoices.some((row) => row.currency !== currency)) {
     throw failure(422, "cte_mixed_currency", "Os encargos do CT-e devem ter a mesma moeda.");
   }
   return {
     currency,
-    amounts: new Map(rows.map((row) => [row.id, row.total_amount])),
-    total: rows.reduce((total, row) => total.plus(row.total_amount), new Prisma.Decimal(0)),
+    amounts: new Map(invoices.map((row) => [row.id, row.amount])),
+    total: invoices.reduce((total, row) => total.plus(row.amount), new Prisma.Decimal(0)),
   };
 }
 
