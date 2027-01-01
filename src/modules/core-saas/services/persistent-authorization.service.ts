@@ -10,6 +10,7 @@ import {
   isAdminPermissionAllowedForRole,
   isAdminRole,
   isPlatformRole,
+  canonicalizePermission,
   isValidPermission,
   isValidRole,
   orgRoleSourceOnlyViolations,
@@ -102,6 +103,11 @@ function passesAdminSourceGate(role: Role, permission: Permission): boolean {
   return !isAdminRole(role) || isAdminPermissionAllowedForRole(role, permission);
 }
 
+// Uma grafia persistida divergente não ganha poder por normalização nem chega ao ator como chave inerte.
+function isCanonicalPersistedPermission(permission: string): permission is Permission {
+  return canonicalizePermission(permission) === permission;
+}
+
 const ADMIN_UNGATED_SETS: Readonly<Record<keyof typeof ADMIN_ROLE_PERMISSIONS_UNGATED, ReadonlySet<string>>> = {
   super_admin: new Set(ADMIN_ROLE_PERMISSIONS_UNGATED.super_admin),
   tenant_admin: new Set(ADMIN_ROLE_PERMISSIONS_UNGATED.tenant_admin),
@@ -183,7 +189,7 @@ export class PersistentAuthorizationService {
         .flatMap(({ role, records }) =>
           records
             .map((entry) => entry.permission.key)
-            .filter(isValidPermission)
+            .filter(isCanonicalPersistedPermission)
             .map(
               (key): { role: Role; key: Permission } => ({
                 role: role as Role,
@@ -214,7 +220,7 @@ export class PersistentAuthorizationService {
           grant.revoked_at !== null ||
           grant.starts_at > now ||
           (grant.expires_at !== null && grant.expires_at <= now) ||
-          !isValidPermission(grant.permission.key)
+          !isCanonicalPersistedPermission(grant.permission.key)
         ) {
           continue;
         }

@@ -52,6 +52,28 @@ function recusado(): ProvisionamentoPatioRelatorio {
   };
 }
 
+function montarRelatorio(
+  resultado: Omit<ProvisionamentoPatioRelatorio, "linhas" | "codigoDeSaida">,
+  aplicar: boolean,
+  falhaIds: readonly string[],
+): ProvisionamentoPatioRelatorio {
+  const codigoDeSaida = resultado.falhas > 0 || resultado.incompletas_depois > 0 ? 1 : 0;
+  const linhas = [
+    `modo=${aplicar ? "aplicar" : "simulacao"}`,
+    `organizacoes=${resultado.organizacoes}`,
+    `com_patio=${resultado.com_patio}`,
+    `a_provisionar=${resultado.a_provisionar}`,
+    `provisionadas=${resultado.provisionadas}`,
+    `modelos_criados=${resultado.modelos_criados}`,
+    `regras_criadas=${resultado.regras_criadas}`,
+    `falhas=${resultado.falhas}`,
+    `incompletas_depois=${resultado.incompletas_depois}`,
+  ];
+  for (const fid of falhaIds) linhas.push(`falha=${fid}`);
+  if (codigoDeSaida !== 0) linhas.push("FALHOU");
+  return { ...resultado, linhas, codigoDeSaida };
+}
+
 export async function provisionarModelosDePatio(
   client: PrismaClient,
   opcoes: ProvisionamentoPatioOpcoes,
@@ -141,11 +163,7 @@ export async function provisionarModelosDePatio(
       });
     } catch (erro) {
       if (erro instanceof SimulacaoDesfeita) {
-        return {
-          linhas: [],
-          codigoDeSaida: 0,
-          ...erro.resultado,
-        };
+        return montarRelatorio(erro.resultado, false, falhaIds);
       }
       throw erro;
     }
@@ -171,26 +189,7 @@ export async function provisionarModelosDePatio(
     }
   }
 
-  const codigoDeSaida = falhas > 0 || incompletasDepois > 0 ? 1 : 0;
-  const linhas = [
-    `modo=${opcoes.aplicar ? "aplicar" : "simulacao"}`,
-    `organizacoes=${orgs.length}`,
-    `com_patio=${alvos.length}`,
-    `a_provisionar=${provisionadas}`,
-    `provisionadas=${opcoes.aplicar ? provisionadas : 0}`,
-    `modelos_criados=${modelosCriados}`,
-    `regras_criadas=${regrasCriadas}`,
-    `falhas=${falhas}`,
-    `incompletas_depois=${incompletasDepois}`,
-  ];
-  for (const fid of falhaIds) {
-    linhas.push(`falha=${fid}`);
-  }
-  if (codigoDeSaida !== 0) linhas.push("FALHOU");
-
-  return {
-    linhas,
-    codigoDeSaida,
+  return montarRelatorio({
     organizacoes: orgs.length,
     com_patio: alvos.length,
     a_provisionar: provisionadas,
@@ -199,7 +198,7 @@ export async function provisionarModelosDePatio(
     regras_criadas: regrasCriadas,
     falhas,
     incompletas_depois: incompletasDepois,
-  };
+  }, opcoes.aplicar, falhaIds);
 }
 
 async function main(): Promise<void> {
