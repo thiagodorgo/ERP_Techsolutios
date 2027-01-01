@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { createPrismaClient } from "../../src/database/pg-connection.js";
 import { withTenantRls } from "../../src/database/rls.js";
 import { isCutoverIdentity } from "../../src/modules/legacy-import/cutover-gates.js";
-import { checkCutoverAuthorization, verifyCutoverPackageForScope } from "../../src/modules/legacy-import/cutover-package.js";
+import { checkCutoverAuthorization, sealCutoverPackage, verifyCutoverPackageForScope } from "../../src/modules/legacy-import/cutover-package.js";
 import { isCutoverStage } from "../../src/modules/legacy-import/cutover-origins.js";
 import { OperationalEvidenceError, recordFinalDryRun } from "../../src/modules/legacy-import/operational-evidence.js";
 import { runPrismaCutoverDryRun, type PrismaCutoverDryRunPorts } from "../../src/modules/legacy-import/cutover-state-prisma.repository.js";
@@ -83,6 +83,21 @@ async function main(args: readonly string[]): Promise<number> {
     console.log(JSON.stringify(await recordEvidence(args.slice(1))));
     return 0;
   }
+  if (args[0] === "--seal-package" && args.length === 3 && args.slice(1).every((path) => !path.startsWith("-"))) {
+    if (process.env.NODE_ENV === "production") throw new OperationalEvidenceError("evidence_production_forbidden");
+    const destination = await resolveReceiptDestination(args[2]!);
+    const input = await readPrivateJson(args[1]!);
+    if (typeof input !== "object" || input === null || Array.isArray(input) || !("identity" in input)) {
+      throw new OperationalEvidenceError("cutover_package_input_invalid");
+    }
+    const pkg = sealCutoverPackage(input);
+    await writeReceipt(destination, pkg);
+    console.log(JSON.stringify({
+      status: pkg.status, opening: "blocked", integrity_sha256: pkg.integrity_sha256,
+      content_sha256: pkg.content_sha256, blocker_codes: pkg.blocker_codes, missing_evidence: pkg.missing_evidence,
+    }));
+    return pkg.status === "ready" ? 0 : 1;
+  }
   const verifyPackage = args[0] === "--verify-package" && args.length === 3;
   const verifyAuthorization = args[0] === "--verify-authorization" && args.length === 4;
   if ((verifyPackage || verifyAuthorization) && args.slice(1).every((path) => !path.startsWith("-"))) {
@@ -103,7 +118,7 @@ async function main(args: readonly string[]): Promise<number> {
   }
   const command = readDryRunArguments(args);
   if (!command) {
-    console.error("Uso: cutover.sh --dry-run <solicitacao.json> [--origins <indice.json>] [--record <pacote.json> <aprovacao.json> <recibo-novo.json>], --record-evidence technical_rehearsal|measured_restore <pedido.json> <recibo-novo.json>, --record-evidence acceptance_rehearsal <pedido.json> <recibo-novo.json> <recibo-tecnico.json>, --verify-package <pacote.json> <aprovacao.json> ou --verify-authorization <pacote.json> <aprovacao.json> <recibo.json>");
+    console.error("Uso: cutover.sh --seal-package <entrada.json> <pacote-novo.json>, --dry-run <solicitacao.json> [--origins <indice.json>] [--record <pacote.json> <aprovacao.json> <recibo-novo.json>], --record-evidence technical_rehearsal|measured_restore <pedido.json> <recibo-novo.json>, --record-evidence acceptance_rehearsal <pedido.json> <recibo-novo.json> <recibo-tecnico.json>, --verify-package <pacote.json> <aprovacao.json> ou --verify-authorization <pacote.json> <aprovacao.json> <recibo.json>");
     return 2;
   }
   let request: ReturnType<typeof parseRequest>;
