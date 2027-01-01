@@ -3,7 +3,7 @@ import "dotenv/config";
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import test, { after, before } from "node:test";
+import test, { after, before, beforeEach } from "node:test";
 
 import type { PrismaClient } from "@prisma/client";
 
@@ -67,6 +67,11 @@ if (!connectionString) {
   let role: EphemeralRole;
   let m: Mods;
   const tenants: string[] = [];
+
+  // A declaração, a autorização e a recepção pertencem ao mesmo instante do cenário.
+  beforeEach((t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date() });
+  });
 
   before(async () => {
     const { createPrismaClient } = await import("../src/database/pg-connection.js");
@@ -226,14 +231,14 @@ if (!connectionString) {
     // têm de cobrar a da DATA DECLARADA, não a de hoje.
     await seedDailyTariff(org, "40.00", { validTo: new Date(declared.getTime() + DAY_MS) });
     await seedDailyTariff(org, "55.00", { validFrom: new Date(declared.getTime() + DAY_MS + MINUTE_MS) });
-    for (const offset of [0, 1]) await admin.impoundLateEntryGrant.create({
+    await admin.impoundLateEntryGrant.create({
       data: {
         tenant_id: org.tenantId,
         requester_user_id: org.actor.userId,
         approver_user_id: org.approverId,
         scope: "impound_entry",
         reason: "Lançamento atrasado autorizado",
-        valid_on: new Date(new Date(`${m.deriveBusinessDate(now)}T00:00:00.000Z`).getTime() + offset * DAY_MS),
+        valid_on: new Date(`${m.deriveBusinessDate(now)}T00:00:00.000Z`),
       },
     });
 
@@ -260,14 +265,14 @@ if (!connectionString) {
       if (yardHasBranch) await admin.yard.update({ where: { id: org.yardId }, data: { branch_id: sector.id } });
       await seedDailyTariff(org, "40.00");
       await seedDailyTariff(org, "60.00", { branchId: sector.id });
-      for (const offset of [0, 1]) await admin.impoundLateEntryGrant.create({
+      await admin.impoundLateEntryGrant.create({
         data: {
           tenant_id: org.tenantId,
           requester_user_id: org.actor.userId,
           approver_user_id: org.approverId,
           scope: "impound_entry",
           reason: "Lançamento atrasado autorizado",
-          valid_on: new Date(new Date(`${m.deriveBusinessDate(now)}T00:00:00.000Z`).getTime() + offset * DAY_MS),
+          valid_on: new Date(`${m.deriveBusinessDate(now)}T00:00:00.000Z`),
         },
       });
 
