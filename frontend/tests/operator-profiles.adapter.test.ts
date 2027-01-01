@@ -117,7 +117,7 @@ test("Ω2-c (veto B1): a partir do payload REAL do list DTO (sem cnhNumber, com 
   assert.equal(data.items[0].hasCnh, true);
   assert.equal(data.items[0].cnhNumber, null);
   assert.deepEqual(formatCnhStatus(data.items[0].hasCnh, data.items[0].cnhExpiresAt, now), { label: "Válida até 01/05/2030", tone: "success" });
-  assert.deepEqual(formatConsentStatus(data.items[0].trackingConsent, data.items[0].trackingConsentAt), { label: "Consentido em 01/07/2026", tone: "success" });
+  assert.deepEqual(formatConsentStatus(data.items[0].trackingConsent, data.items[0].trackingConsentAt), { label: "Ciência registrada em 01/07/2026", tone: "success" });
   // p2: sem CNH.
   assert.equal(data.items[1].hasCnh, false);
   assert.deepEqual(formatCnhStatus(data.items[1].hasCnh, data.items[1].cnhExpiresAt, now), { label: "Sem CNH", tone: "default" });
@@ -128,14 +128,14 @@ test("operator-profiles formata o selo de rastreamento LGPD (consentido em dd/mm
 
   const consentido = formatConsentStatus(true, "2026-06-01T10:00:00.000Z");
   assert.equal(consentido.tone, "success");
-  assert.equal(consentido.label, "Consentido em 01/06/2026");
+  assert.equal(consentido.label, "Ciência registrada em 01/06/2026");
 
-  // Consentiu mas sem data registrada → "Consentido" (ainda verde).
-  assert.deepEqual(formatConsentStatus(true, null), { label: "Consentido", tone: "success" });
+  // Consentiu mas sem data registrada → "Ciência registrada" (ainda verde).
+  assert.deepEqual(formatConsentStatus(true, null), { label: "Ciência registrada", tone: "success" });
 
-  // Não consentiu → cinza "Sem consentimento".
-  assert.deepEqual(formatConsentStatus(false, null), { label: "Sem consentimento", tone: "default" });
-  assert.deepEqual(formatConsentStatus(false, "2026-06-01T10:00:00.000Z"), { label: "Sem consentimento", tone: "default" });
+  // Não consentiu → cinza "Sem ciência registrada".
+  assert.deepEqual(formatConsentStatus(false, null), { label: "Sem ciência registrada", tone: "default" });
+  assert.deepEqual(formatConsentStatus(false, "2026-06-01T10:00:00.000Z"), { label: "Sem ciência registrada", tone: "default" });
 });
 
 test("operator-profiles valida userId obrigatório, validade de CNH, telefone e limites de campos", async () => {

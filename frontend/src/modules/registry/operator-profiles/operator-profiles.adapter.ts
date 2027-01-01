@@ -141,15 +141,15 @@ export function formatCnhStatus(
   return { label: `Válida até ${formatProfileDate(cnhExpiresAt)}`, tone: "success" };
 }
 
-// Selo de rastreamento (LGPD): verde "Consentido em dd/mm/aaaa" quando o operador consentiu ·
-// cinza "Sem consentimento" caso contrário. O consentimento é um REGISTRO do operador, não presunção.
+// Selo de rastreamento (LGPD): verde "Ciência registrada em dd/mm/aaaa" quando o operador consentiu ·
+// cinza "Sem ciência registrada" caso contrário. O consentimento é um REGISTRO do operador, não presunção.
 export function formatConsentStatus(
   trackingConsent: boolean,
   trackingConsentAt: string | null | undefined,
 ): { label: string; tone: ProfileChipTone } {
-  if (!trackingConsent) return { label: "Sem consentimento", tone: "default" };
+  if (!trackingConsent) return { label: "Sem ciência registrada", tone: "default" };
   const when = formatProfileDate(trackingConsentAt);
-  return { label: when !== "—" ? `Consentido em ${when}` : "Consentido", tone: "success" };
+  return { label: when !== "—" ? `Ciência registrada em ${when}` : "Ciência registrada", tone: "success" };
 }
 
 // Formata datas de domínio (validade/consentimento) sem hora, em UTC (não desloca o dia pelo fuso).

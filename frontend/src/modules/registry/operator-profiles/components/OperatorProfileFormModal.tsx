@@ -139,15 +139,13 @@ export function OperatorProfileFormModal({
 
           <div className="pat-form-span">
             <Checkbox
-              label="Operador consentiu com o rastreamento de localização"
+              label="Ciência do aviso de localização registrada pelo profissional"
               checked={trackingConsent}
               onChange={(event) => setTrackingConsent(event.target.checked)}
               disabled={!isEdit}
             />
             <small style={{ display: "block", marginTop: "var(--space-4)", color: "var(--text-secondary)" }}>
-              {isEdit
-                ? "Registro do consentimento do próprio operador (LGPD). Marque apenas quando houver consentimento efetivo."
-                : "Só o profissional liga, pelo app."}
+              Registro feito pelo próprio profissional, no app.
             </small>
           </div>
 

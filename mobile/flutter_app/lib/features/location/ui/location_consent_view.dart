@@ -206,10 +206,8 @@ class LocationConsentUsageLabel extends StatelessWidget {
     padding: const EdgeInsets.fromLTRB(2, 14, 2, 6),
     child: Text(
       'Como usamos sua localização',
-      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-        fontWeight: FontWeight.w800,
-        color: context.psCores.texto,
-      ),
+      style: Theme.of(context).textTheme.titleSmall
+          ?.copyWith(fontWeight: FontWeight.w800, color: context.psCores.texto),
     ),
   );
 }
@@ -368,55 +366,6 @@ class LocationConsentButtonSpinner extends StatelessWidget {
   );
 }
 
-/// "Permitir durante o uso do app".
-class LocationConsentPermitButton extends StatelessWidget {
-  const LocationConsentPermitButton({required this.props, super.key});
-
-  final LocationConsentViewProps props;
-
-  @override
-  Widget build(BuildContext context) => FilledButton.icon(
-    key: const Key('consent-accept'),
-    onPressed: props.onAccept,
-    style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-    icon: props.busy == 'accept'
-        ? const LocationConsentButtonSpinner(onPrimary: true)
-        : const Icon(Icons.check_circle_outline),
-    label: const Text('Permitir durante o uso do app'),
-  );
-}
-
-/// "Agora não".
-class LocationConsentDeclineButton extends StatelessWidget {
-  const LocationConsentDeclineButton({
-    required this.props,
-    this.neutral = false,
-    super.key,
-  });
-
-  final LocationConsentViewProps props;
-
-  /// O "Agora não" neutro (texto do tema, borda do tema).
-  final bool neutral;
-
-  @override
-  Widget build(BuildContext context) => OutlinedButton(
-    key: const Key('consent-decline'),
-    onPressed: props.onDecline,
-    style: neutral
-        ? OutlinedButton.styleFrom(
-            minimumSize: const Size.fromHeight(48),
-            foregroundColor: context.psCores.texto,
-            side: BorderSide(color: context.psCores.borda),
-            textStyle: Theme.of(
-              context,
-            ).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700),
-          )
-        : OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-    child: const Text('Agora não'),
-  );
-}
-
 /// A nota de "Agora não".
 const locationConsentLaterNote =
     'Você pode mudar isso depois em Perfil › Privacidade.';
@@ -546,8 +495,7 @@ class LocationConsentView extends StatelessWidget {
       key: Key('consent-b-intro'),
       icon: Icons.location_on_outlined,
       title: 'Localização em campo',
-      message:
-          'Sua organização usa a sua localização para o mapa do despacho, o trajeto e a quilometragem do dia.',
+      message: 'Sua organização usa a sua localização para o mapa do despacho, o trajeto e a quilometragem do dia.',
     );
     final statusBlocks = Padding(
       padding: const EdgeInsets.only(top: 12),

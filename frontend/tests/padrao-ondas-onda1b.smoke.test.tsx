@@ -262,7 +262,7 @@ test("viaturas: o detalhe traz as propriedades e as ações seguem com a mesma p
 test("profissionais: cartões (vence hoje não é vencida), chip e barra da categoria", async () => {
   const tela = await montar("profissionais");
   assert.deepEqual(
-    ["Ativos", "Sem habilitação", "Habilitação vencida", "Sem consentimento de rastreamento"].map(tela.cardValue),
+    ["Ativos", "Sem habilitação", "Habilitação vencida", "Sem ciência registrada"].map(tela.cardValue),
     ["2", "1", "1", "1"],
   );
   await tela.clicar(tela.card("Habilitação vencida"));
@@ -279,7 +279,7 @@ test("profissionais: cartões (vence hoje não é vencida), chip e barra da cate
   assert.equal(tela.rows().length, 3);
 
   // O filtro de consentimento continua consultando o servidor.
-  await tela.clicar(tela.botao("Consentiram")!);
+  await tela.clicar(tela.botao("Ciência registrada")!);
   assert.ok(tela.pedidos.some((pedido) => pedido.includes("has_consent=true")));
   await tela.fechar();
 });

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isTransientDbError } from "../../database/transient-db-error.js";
 
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
 import { createDefaultFieldLocationService } from "../field-location/field-location.service.js";
@@ -503,6 +504,9 @@ function findUnsafePayloadKey(value: unknown): string | undefined {
 }
 
 function actionErrorResult(action: MobileEvidenceAction, error: unknown): MobileEvidenceActionResult {
+  if (isTransientDbError(error)) {
+    throw routeError(503, "SERVICE_UNAVAILABLE", "sync_busy", "O sistema está ocupado. Tente de novo em instantes.");
+  }
   // B-O6R-07c-b1 (`D2-07c` = (d)) — o ex-técnico da OS: conflito à espera de um superior (`B-O6R-07c-b2`). Antes
   // deste bloco este lote não tinha ramo de conflito nenhum (emenda, M6).
   if (isPreviouslyAssignedRefusal(error) && isRouteLikeError(error)) {

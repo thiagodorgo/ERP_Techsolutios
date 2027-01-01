@@ -92,14 +92,15 @@ test("profissionais renderiza cabecalho, filtros de situacao e rastreamento, aca
   const html = await renderProfissionais(["operator_profiles:read", "operator_profiles:create", "operator_profiles:update"]);
 
   assert.match(html, /Profissionais/);
-  assert.match(html, /consentimento de rastreamento/);
+  assert.doesNotMatch(html, /consentimento|consentiu|consentiram|consentido/i);
+  assert.match(html, /ciência do aviso de localização/);
   assert.match(html, /Novo profissional/);
   assert.match(html, /Nenhum profissional cadastrado/);
   // Situação MASCULINO + filtro de rastreamento (linguagem de negócio PT-BR; nunca "tenant").
   assert.match(html, /Ativos/);
   assert.match(html, /Inativos/);
   assert.match(html, /Rastreamento/);
-  assert.match(html, /Consentiram/);
+  assert.match(html, /Ciência registrada/);
   assert.doesNotMatch(html, /\btenant\b/i);
   // D-007: modo mock nao fabrica linhas.
   assert.doesNotMatch(html, /op-1|João da Silva/);
@@ -157,9 +158,9 @@ test("modal de criacao mantem o campo Usuario editavel, exibe o consentimento LG
   assert.match(html, /Categoria da CNH/);
   assert.match(html, /Validade da CNH/);
   // Consentimento LGPD explícito (registro do próprio operador).
-  assert.match(html, /Operador consentiu com o rastreamento de localização/);
+  assert.match(html, /Ciência do aviso de localização registrada pelo profissional/);
   // O texto de apoio da criação ensina: só o titular liga, pelo app.
-  assert.match(html, /Só o profissional liga, pelo app\./);
+  assert.match(html, /Registro feito pelo próprio profissional, no app\./);
   // Criação nasce ativa no backend — o toggle de situação só existe na edição.
   assert.doesNotMatch(html, /Profissional ativo/);
   assert.doesNotMatch(html, /\btenant\b/i);
@@ -175,5 +176,5 @@ test("modal de criacao deixa o consentimento desabilitado e desmarcado, userId e
   assert.match(disabled[0]!, /type="checkbox"/);
   // Desmarcado na criação — o backend recusa true, e a tela não oferece a ação.
   assert.doesNotMatch(disabled[0]!, /checked/);
-  assert.match(html, /Só o profissional liga, pelo app\./);
+  assert.match(html, /Registro feito pelo próprio profissional, no app\./);
 });
