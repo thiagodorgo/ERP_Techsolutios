@@ -85,14 +85,23 @@ export async function readLegacyReceiptProofsTx(
   processIds: readonly string[],
 ): Promise<ReadonlyMap<string, LegacyReceiptProof>> {
   if (processIds.length === 0) return new Map();
-  const rows = await tx.$queryRaw<LegacyReceiptProofRow[]>(legacyReceiptProofRowsSql(tenantId, processIds));
+  const rows = await legacyReceiptProofRows(tenantId, processIds,
+    (strings, ...values) => tx.$queryRaw<LegacyReceiptProofRow[]>(strings, ...values));
   return foldLegacyReceiptProofs(rows);
 }
 
 // Fragmento compartilhado: o estoque incorpora a mesma prova na consulta em lote.
 export function legacyReceiptProofRowsSql(tenantId: string, processIds: readonly string[] | Prisma.Sql): Prisma.Sql {
+  return legacyReceiptProofRows(tenantId, processIds, Prisma.sql);
+}
+
+function legacyReceiptProofRows<Result>(
+  tenantId: string,
+  processIds: readonly string[] | Prisma.Sql,
+  query: (strings: TemplateStringsArray, ...values: unknown[]) => Result,
+): Result {
   const ids = Array.isArray(processIds) ? [...processIds] : processIds;
-  return Prisma.sql`
+  return query`
     WITH evidence AS (
       SELECT ip.id AS process_id, ip.tenant_id, hr.id AS record_id, hr.payload -> 'batchReceipt' AS receipt, latest.seen
       FROM impound_processes ip
