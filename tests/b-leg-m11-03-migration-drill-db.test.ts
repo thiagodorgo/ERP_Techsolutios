@@ -256,14 +256,14 @@ test("B-LEG-M11-03/M03-01 migration drill: catálogo runtime e migrações seque
 
   for (const role of LEGACY_ACCESS_ROLE_KEYS) {
     assert.deepEqual(
-      [
+      [...new Set([
         ...LEGACY_ACCESS_ROLE_PERMISSIONS[role].filter((key) => role !== "legacy_yard_operator" || !["screen:registry.providerVehicles", "screen:registry.guincheiros"].includes(key)),
         // O pacote da Frota acrescentou Veículos e a vistoria ao operador de pátio.
         ...(role === "legacy_yard_operator" ? ["vehicles:read", "screen:registry.vehicles", "impound:yard_checklist_create", "checklist_runs:acknowledge", "checklist_runs:update", "checklist_runs:complete"] : []),
         // Triagem e a tela Órgãos e unidades são suplemento M09 no catálogo final, não na base dos perfis fixos.
         // A vistoria de coleta pela web (D-DONO-2912-VISTORIA-COLETA-WEB-TRES-REGRAS) também entra como suplemento.
         ...ROLE_PERMISSIONS[role].filter((key) => ["authority_removals:read", "authority_removals:receive", "screen:registry.authorityUnits", "checklist_runs:execute_collection_exception"].includes(key)),
-      ].sort(),
+      ])].sort(),
       [...(migrated.get(role) ?? [])].sort(),
       `perfil divergente: ${role}`,
     );
