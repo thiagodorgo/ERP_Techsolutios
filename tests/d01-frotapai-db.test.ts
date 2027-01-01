@@ -26,8 +26,8 @@ if (!connectionString) {
       const branch = await h.admin.branch.create({ data: { tenant_id: tenantId, name: "Filial sintética", code: "FROTA" } });
       const yard = await h.admin.yard.create({ data: { tenant_id: tenantId, branch_id: branch.id, name: "Pátio sintético", address: "Endereço sintético" } });
       await h.admin.userAccessScope.createMany({ data: [
-        { tenant_id: tenantId, user_id: admin.userId, scope_type: "ORGANIZATION" },
-        { tenant_id: tenantId, user_id: reader.userId, scope_type: "YARD", yard_id: yard.id },
+        { tenant_id: tenantId, user_id: admin.userId, scope_type: "ORGANIZATION", created_by: admin.userId, updated_by: admin.userId },
+        { tenant_id: tenantId, user_id: reader.userId, scope_type: "YARD", yard_id: yard.id, created_by: admin.userId, updated_by: admin.userId },
       ] });
 
       // Papel próprio da fixture: representa uma organização anterior à decisão de 01/01.
