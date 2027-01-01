@@ -475,27 +475,30 @@ class _TowTextDialogState extends State<_TowTextDialog>
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    constraints: const BoxConstraints(maxWidth: 600),
-    title: Text(widget.title),
-    content: SizedBox(
-      width: 520,
-      child: TextField(
-        controller: _controller,
-        autofocus: true,
-        maxLength: widget.maxLength,
-        decoration: InputDecoration(labelText: widget.label),
+  Widget build(BuildContext context) => protectPendingWork(
+    AlertDialog(
+      constraints: const BoxConstraints(maxWidth: 600),
+      title: Text(widget.title),
+      content: SizedBox(
+        width: 520,
+        child: TextField(
+          controller: _controller,
+          autofocus: true,
+          maxLength: widget.maxLength,
+          decoration: InputDecoration(labelText: widget.label),
+        ),
       ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.maybePop(context),
+          child: const Text('Voltar'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _controller.text.trim()),
+          child: const Text('Confirmar'),
+        ),
+      ],
     ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Voltar'),
-      ),
-      FilledButton(
-        onPressed: () => Navigator.pop(context, _controller.text.trim()),
-        child: const Text('Confirmar'),
-      ),
-    ],
+    checkOnPop: true,
   );
 }

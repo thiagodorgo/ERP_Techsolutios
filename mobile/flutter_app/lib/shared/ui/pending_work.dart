@@ -66,17 +66,19 @@ mixin PendingWorkState<T extends StatefulWidget> on State<T> {
   Future<bool> confirmPendingWork() =>
       _pendingWork!.confirm(context, owner: this);
 
-  Widget protectPendingWork(Widget child) => PopScope(
-    canPop: _leaving || !hasPendingWork,
-    onPopInvokedWithResult: (didPop, _) async {
-      if (didPop || !await confirmPendingWork() || !mounted) return;
-      setState(() => _leaving = true);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) Navigator.of(context).pop();
-      });
-    },
-    child: child,
-  );
+  Widget protectPendingWork(Widget child, {bool checkOnPop = false}) =>
+      PopScope(
+        // Dialog controllers can change without rebuilding this scope.
+        canPop: _leaving || (!checkOnPop && !hasPendingWork),
+        onPopInvokedWithResult: (didPop, _) async {
+          if (didPop || !await confirmPendingWork() || !mounted) return;
+          setState(() => _leaving = true);
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) Navigator.of(context).pop();
+          });
+        },
+        child: child,
+      );
 
   @override
   void dispose() {
