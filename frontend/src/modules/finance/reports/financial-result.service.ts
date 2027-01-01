@@ -1,4 +1,5 @@
 import { apiData } from "../../../services/api/client";
+import { formatMoney } from "../../../lib/format-money";
 import type { FinancialAccountsApiContext } from "../accounts/financial-accounts.types";
 import type { FinancialResult, FinancialResultFilters } from "./financial-result.types";
 
@@ -85,6 +86,8 @@ export async function getFinancialResult(context: FinancialAccountsApiContext, f
 }
 
 export function financialResultAmount(value: string, currency: string): string {
-  const [whole, fraction] = amount(value).split(".");
+  const canonical = amount(value);
+  if (currency === "BRL") return formatMoney(canonical, currency);
+  const [whole, fraction] = canonical.split(".");
   return `${currency} ${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ".")},${fraction}`;
 }

@@ -27,7 +27,7 @@ test("T-D04/T-D07 Resultado usa a rota real, mantém competência e decimal exat
   try {
     assert.equal(asked().length, 1);
     assert.equal(asked()[0].query.get("competencia"), "2026-12");
-    assert.match(plain(screen.container), /BRL 90\.071\.992\.547\.410,01/);
+    assert.match(plain(screen.container), /R\$ 90\.071\.992\.547\.410,01/);
     await type(field(screen.container, "Competência"), "2026-11");
     assert.equal(asked().at(-1)?.query.get("competencia"), "2026-11");
     assert.equal(link(screen.container, "Ir ao Financeiro")?.getAttribute("href"), "/finance");
@@ -40,7 +40,7 @@ test("T-D05 indisponível, sem acesso e vazio são estados diferentes", async ()
     const screen = await mount(FinanceiroPage, { url: URL, respond: (call) => call.path === "/reports/financial-result" ? refuse(status, "blocked") : undefined });
     try {
       assert.match(plain(screen.container), expected);
-      assert.doesNotMatch(plain(screen.container), /Sem movimento|BRL 0,00|corpo cru do servidor/);
+      assert.doesNotMatch(plain(screen.container), /Sem movimento|R\$ 0,00|corpo cru do servidor/);
     } finally { await screen.unmount(); }
   }
   const empty = payload({ rows: payload().rows.map((row) => ({ ...row, amount: "0.00" })), totals: { revenue: "0.00", variableCosts: "0.00", grossResult: "0.00", fixedCosts: "0.00", netResult: "0.00" }, close: { status: "open", expectedNet: null, reportNet: "0.00", difference: null, matches: null }, lineage: { liveRows: 0, historicalRows: 0, reportVersion: "financial_result@1" } });
@@ -119,7 +119,7 @@ test("T-D06 impressão conserva todas as linhas e a ordem sem somar dinheiro", (
   for (let index = 1; index < labels.length; index++) assert.ok(html.indexOf(labels[index - 1]) < html.indexOf(labels[index]));
   assert.match(html, /Organização de Teste/);
   assert.match(html, /90\.071\.992\.547\.410,01/);
-  assert.equal(financialResultAmount("-90071992547410.01", "BRL"), "BRL -90.071.992.547.410,01");
+  assert.equal(financialResultAmount("-90071992547410.01", "BRL").replace(/\u00a0/g, " "), "-R$ 90.071.992.547.410,01");
   const original = payload();
   const expanded = [...original.rows.slice(0, 5), ...Array.from({ length: 45 }, (_, index) => ({ code: `fixed_costs.by_class.cost_${index}`, group: "fixed_cost", label: `Custo conferido ${index}`, amount: "0.01" })), ...original.rows.slice(-2)];
   const full = renderToString(<FinancialResultPrint data={adaptFinancialResult(payload({ rows: expanded }))} organizationName="Organização de Teste" filtered={false} />);
@@ -138,7 +138,7 @@ test("T-D04 parsing recusa resposta monetária inválida ou completa com pendên
 test("T-D02 ponte preserva os textos do servidor, e seleciona o grupo por teclado", async () => {
   const steps = financialResultBridgeSteps(adaptFinancialResult(payload()));
   assert.deepEqual(steps.map(({ key }) => key), ["revenue", "variable_cost", "gross_result", "fixed_cost", "net_result"]);
-  assert.equal(steps.at(-1)?.displayValue, "BRL 90.071.992.547.410,01");
+  assert.equal(steps.at(-1)?.displayValue.replace(/\u00a0/g, " "), "R$ 90.071.992.547.410,01");
   assert.ok(steps.every(({ value }) => value !== null && Number.isSafeInteger(value) && Math.abs(value) <= 10_000));
   const screen = await mount(FinanceiroPage, { url: URL, respond: (call) => call.path === "/reports/financial-result" ? json(200, { data: payload() }) : undefined });
   try {
