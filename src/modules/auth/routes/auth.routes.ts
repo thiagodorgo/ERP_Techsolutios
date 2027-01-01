@@ -23,7 +23,8 @@ import {
 import { env } from "../../../config/env.js";
 import { resolveMobileAppChannel } from "../../mobile/mobile-access.js";
 import { readSessionMobileYardAccess, type SessionIdentity } from "../../mobile/mobile-yard-access-reader.js";
-import { apiClientIp, rateLimitAddress } from "../../../infra/http/client-ip.js";
+import { apiClientIp } from "../../../infra/http/client-ip.js";
+import { rateLimitAddress } from "../../../infra/http/rate-limit-address.js";
 import {
   attachAuthenticatedActor,
   getAuthenticatedActor,

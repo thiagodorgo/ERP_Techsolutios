@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-import { rateLimitAddress } from "../../infra/http/client-ip.js";
+import { rateLimitAddress } from "../../infra/http/rate-limit-address.js";
 
 // Ω5P PR-16 — HMAC helpers da superfície PÚBLICA. §2.8 / I10 / RN-POR-02: o PortalAccessLog correlaciona
 // tentativas SEM guardar placa/documento do proprietário/IP CRUS — só o HMAC (query_fingerprint / ip_hash) com PORTAL_LOG_SECRET.

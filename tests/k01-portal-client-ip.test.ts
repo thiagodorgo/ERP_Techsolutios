@@ -10,7 +10,8 @@ process.env.LOG_LEVEL = "silent";
 import express, { Router, type Request } from "express";
 
 import { env, envSchema } from "../src/config/env.js";
-import { apiClientIp, rateLimitAddress } from "../src/infra/http/client-ip.js";
+import { apiClientIp } from "../src/infra/http/client-ip.js";
+import { rateLimitAddress } from "../src/infra/http/rate-limit-address.js";
 import { createAuthRouter } from "../src/modules/auth/routes/auth.routes.js";
 import { ipHash } from "../src/modules/portal-shared/index.js";
 import { createPortalApp } from "../src/portal-app.js";

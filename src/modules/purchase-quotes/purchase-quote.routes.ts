@@ -3,7 +3,8 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import { env } from "../../config/env.js";
 import { purchaseQuoteShareIpHash } from "../auth/services/anonymous-login.service.js";
 import { InMemoryTokenBucketStore, TokenBucket } from "../portal-shared/token-bucket.js";
-import { apiClientIp, rateLimitAddress } from "../../infra/http/client-ip.js";
+import { apiClientIp } from "../../infra/http/client-ip.js";
+import { rateLimitAddress } from "../../infra/http/rate-limit-address.js";
 
 import {
   createPersistentRbacContextMiddleware,

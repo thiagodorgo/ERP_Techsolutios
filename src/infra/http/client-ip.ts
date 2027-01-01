@@ -3,26 +3,14 @@ import { isIP } from "node:net";
 
 import type { Request } from "express";
 
+import { canonicalIpv6 } from "./rate-limit-address.js";
+
 function normalizeIp(value: string): string | null {
   const unwrapped = value.startsWith("[") && value.endsWith("]") ? value.slice(1, -1) : value;
   const family = isIP(unwrapped);
   if (family === 0) return null;
   if (family === 4) return unwrapped;
-
-  let canonical: string;
-  try {
-    const hostname = new URL(`http://[${unwrapped}]`).hostname;
-    canonical = hostname.slice(1, -1).toLowerCase();
-  } catch {
-    return null;
-  }
-
-  const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(canonical);
-  if (!mapped) return canonical;
-
-  const high = Number.parseInt(mapped[1], 16);
-  const low = Number.parseInt(mapped[2], 16);
-  return `${high >>> 8}.${high & 0xff}.${low >>> 8}.${low & 0xff}`;
+  return canonicalIpv6(unwrapped);
 }
 
 /**
@@ -42,20 +30,6 @@ export function webhookClientIp(req: Request, trustedProxyHops: number): string 
   const hops = forwarded.split(",").map((entry) => entry.trim());
   const candidate = hops.at(-trustedProxyHops);
   return candidate ? (normalizeIp(candidate) ?? socketIp) : socketIp;
-}
-
-/**
- * Chave de LIMITE de um endereço. Uma linha de internet recebe um bloco IPv6 /64 inteiro e pode trocar de endereço a cada
- * pedido; por isso o limite conta o bloco. IPv4 (e o que não é IP) fica como veio.
- */
-export function rateLimitAddress(ip: string): string {
-  const normalized = normalizeIp(ip);
-  if (!normalized || !normalized.includes(":")) return normalized ?? ip;
-  const [head, tail] = normalized.split("::");
-  const left = head ? head.split(":") : [];
-  const right = tail ? tail.split(":") : [];
-  const groups = tail === undefined ? left : [...left, ...Array<string>(8 - left.length - right.length).fill("0"), ...right];
-  return `${groups.slice(0, 4).join(":")}::/64`;
 }
 
 export const EDGE_ORIGIN_HEADER = "x-erp-origem";
