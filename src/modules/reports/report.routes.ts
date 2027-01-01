@@ -122,6 +122,10 @@ export function createReportRouter(
       sendJson(response, await reportController.listScopes(request));
     }),
   );
+  router.get("/reports/financial-result", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), handleAsyncRoute(async (request, response) => {
+    response.setHeader("Cache-Control", "private, no-store");
+    sendJson(response, await reportController.financialResult(request));
+  }));
   router.get("/reports/cash-flow-projection", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), handleAsyncRoute(async (request, response) => sendJson(response, await reportController.cashFlowProjection(request))));
   // B-LEG-M04-06 (06a, corte dos itens) — detalhe paginado que explica a série: as DUAS chaves da série.
   router.get("/reports/cash-flow-projection/items", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), handleAsyncRoute(async (request, response) => sendJson(response, await reportController.cashFlowProjectionItems(request))));

@@ -3,7 +3,7 @@ import type { FinancialResultEffect, FinancialResultPolicy, FinancialResultRow, 
 import { env } from "../../config/env.js";
 import { deriveBusinessDate } from "../../config/business-time.js";
 import { buildCashFlowProjection } from "./report.cash-flow.js";
-import { parseCashFlowProjectionFilters } from "./report.validators.js";
+import { parseCashFlowProjectionFilters, parseFinancialResultFilters } from "./report.validators.js";
 import type { CashFlowProjectionFilters, CashFlowProjectionItem, CashFlowProjectionItemsResult, CashFlowProjectionQuery, CashFlowProjectionResult } from "./report.types.js";
 import { parseStockCapDays, stockCappedDueCents, stockDays, stockIntegralDueCents } from "../charging/charge.stock.js";
 import { centsToMoney } from "../charging/charge.validators.js";
@@ -49,6 +49,26 @@ export class ReportService {
     this.jobs = jobs ?? new ExportJobStore(clock);
     this.executor = executor;
     this.clock = clock;
+  }
+
+  async listFinancialResult(actor: ReportActor, filters: import("./report.types.js").FinancialResultFilters) {
+    if (!actor.tenantId || !(["reports:read", "reports:money:read"] as const).every((key) => actor.permissions.includes(key))) forbidden();
+    const parsed = parseFinancialResultFilters({ ...filters });
+    const unavailable = (): never => { throw new ReportError(503, "SERVICE_UNAVAILABLE", "financial_result_not_ready", "O Resultado ainda não está disponível. Aguarde a conferência das fontes financeiras."); };
+    if (!this.repository.readFinancialResult || !this.accessScopes) return unavailable();
+    const scope = await this.scope(actor);
+    if (!scope.organizationWide && scope.branchIds.size === 0 && scope.yardIds.size === 0) forbidden();
+    if (parsed.branchId && !scope.organizationWide && !scope.branchIds.has(parsed.branchId)) forbidden();
+    if (parsed.yardId && !scope.organizationWide && !scope.yardIds.has(parsed.yardId)) forbidden();
+    const snapshot = await this.repository.readFinancialResult({
+      ...parsed, tenantId: actor.tenantId, organizationWide: scope.organizationWide,
+      allowedBranchIds: [...scope.branchIds], allowedYardIds: [...scope.yardIds],
+    });
+    if (!snapshot.ready) return unavailable();
+    const yardIds = new Set(snapshot.yardIds.filter((id) => !parsed.yardId || parsed.yardId === id));
+    return buildFinancialResult({ ...parsed, tenantId: actor.tenantId, yardIds,
+      ...(scope.organizationWide ? {} : { reach: { branchIds: scope.branchIds, yardIds: scope.yardIds } }),
+    }, snapshot.effects, snapshot.policy, snapshot.expectedNetCents);
   }
 
   async listCashFlowProjection(actor: ReportActor, filters: CashFlowProjectionFilters, now: Date = new Date(this.clock())): Promise<CashFlowProjectionResult> {
@@ -316,7 +336,10 @@ type FinancialResultRevenue = "removal" | "daily" | "auction";
 
 export function buildFinancialResultPredicate(scope: FinancialResultScope): (effect: FinancialResultEffect) => boolean {
   return (effect) => effect.tenantId === scope.tenantId && scope.yardIds.has(effect.yardId)
-    && effect.competence === scope.competence && effect.currency === scope.currency;
+    && effect.competence === scope.competence && effect.currency === scope.currency
+    && (scope.branchId === undefined || effect.branchId === scope.branchId)
+    && (scope.reach === undefined || scope.reach.yardIds.has(effect.yardId)
+      || (effect.branchId !== undefined && scope.reach.branchIds.has(effect.branchId)));
 }
 
 /**

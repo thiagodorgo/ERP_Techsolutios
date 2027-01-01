@@ -42,6 +42,8 @@ function financialReportTotals(totals: readonly FinancialReportCurrencyTotals[])
 }
 
 export interface ReportRepository {
+  /** Ausente até a publicação das fontes canônicas. Não substituir por títulos genéricos nem por zeros. */
+  readFinancialResult?(input: import("./report.types.js").FinancialResultQuery): Promise<import("./report.types.js").FinancialResultSnapshot>;
   getCashFlowProjection(input: CashFlowProjectionQuery): Promise<CashFlowProjectionRepositoryResult>;
   listCashFlowProjectionItems(input: CashFlowProjectionItemsQuery): Promise<CashFlowProjectionItemsResult>;
   listFinancialTitles(input: FinancialReportQuery): Promise<FinancialReportResult>;
