@@ -1,5 +1,7 @@
 // Servidor de vistoria de chegada em memória, para os testes da tela.
+import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:erp_techsolutions_mobile/core/evidence/evidence_picker.dart';
@@ -9,6 +11,7 @@ import 'package:erp_techsolutions_mobile/features/yard_operation/yard_operation_
 import 'package:erp_techsolutions_mobile/features/yard_operation/yard_operation_http.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 
 final yardPng = base64Decode(
@@ -41,6 +44,49 @@ class YardPickerFake extends EvidencePickerService {
       );
 }
 
+Map<String, Object?> yardFleetVehicle(
+  String plate,
+  String status, {
+  String model = 'Atego 1719',
+  Map<String, Object?>? position,
+}) => {
+  'id': 'v-$plate',
+  'plate': plate,
+  'model': model,
+  'type': 'tow',
+  'base_yard_id': 'y1',
+  'status': status,
+  'position': position,
+};
+
+const yardFleetPoint = {
+  'latitude': -23.5,
+  'longitude': -46.6,
+  'recorded_at': '2027-01-01T12:00:00.000Z',
+  'stale': false,
+};
+
+Map<String, Object?> yardFleet({
+  bool positions = false,
+  bool truncated = false,
+  List<Map<String, Object?>>? vehicles,
+}) => {
+  'positions_available': positions,
+  'positions_reason': positions ? 'ok' : 'tracking_off',
+  'yards': [
+    {'id': 'y1', 'name': 'Pátio Norte'},
+  ],
+  'vehicles':
+      vehicles ??
+      [
+        yardFleetVehicle('ABC1D23', 'in_operation', position: yardFleetPoint),
+        yardFleetVehicle('DEF4G56', 'available', model: 'Delivery 11.180'),
+        yardFleetVehicle('GHI7J89', 'unavailable'),
+      ],
+  'generated_at': '2027-01-01T12:05:00.000Z',
+  'truncated': truncated,
+};
+
 class YardServerFake {
   YardServerFake({this.run = 'in_progress'}) {
     dio.interceptors.add(InterceptorsWrapper(onRequest: _handle));
@@ -58,6 +104,14 @@ class YardServerFake {
     'attachmentId': 'assinatura-1',
   };
   int refuseDownloads = 0;
+  Uint8List Function(String path) image = (_) => yardPng;
+
+  /// A frota do pátio; [fleetFailure] recusa com esse código (0: sem rede).
+  Map<String, Object?> fleet = yardFleet();
+  int? fleetFailure;
+  Completer<void>? fleetGate;
+  int get fleetReads =>
+      paths.where((p) => p == 'GET /api/v1/mobile/yard-fleet').length;
   final calls = <RequestOptions>[];
   Map<String, dynamic>? patch;
 
@@ -78,8 +132,33 @@ class YardServerFake {
     'createdAt': '2027-01-01T10:00:00.000Z',
   };
 
-  void _handle(RequestOptions o, RequestInterceptorHandler handler) {
+  Future<void> _handle(
+    RequestOptions o,
+    RequestInterceptorHandler handler,
+  ) async {
     calls.add(o);
+    if (o.path.endsWith('/yard-fleet')) {
+      final (answer, failure) = (fleet, fleetFailure);
+      await fleetGate?.future;
+      if (failure == null) {
+        handler.resolve(
+          Response(requestOptions: o, statusCode: 200, data: {'data': answer}),
+        );
+      } else {
+        handler.reject(
+          DioException(
+            requestOptions: o,
+            type: failure == 0
+                ? DioExceptionType.connectionError
+                : DioExceptionType.badResponse,
+            response: failure == 0
+                ? null
+                : Response(requestOptions: o, statusCode: failure),
+          ),
+        );
+      }
+      return;
+    }
     Object data = <String, dynamic>{};
     if (o.path.endsWith('/download')) {
       if (refuseDownloads > 0) {
@@ -94,7 +173,7 @@ class YardServerFake {
         return;
       }
       handler.resolve(
-        Response(requestOptions: o, statusCode: 200, data: yardPng),
+        Response(requestOptions: o, statusCode: 200, data: image(o.path)),
       );
       return;
     }
@@ -195,15 +274,20 @@ class YardServerFake {
   }
 }
 
-Future<void> openYardHome(
+Future<ProviderContainer> openYardHome(
   WidgetTester tester,
   YardServerFake server,
-  Set<String> permissions,
-) async {
-  await tester.binding.setSurfaceSize(const Size(800, 1600));
-  addTearDown(() => tester.binding.setSurfaceSize(null));
+  Set<String> permissions, {
+  List<Override> overrides = const [],
+  Widget Function(Widget home)? app,
+}) async {
+  if (app == null) {
+    await tester.binding.setSurfaceSize(const Size(800, 1600));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+  }
   final container = ProviderContainer(
     overrides: [
+      ...overrides,
       yardOperationAccessProvider.overrideWithValue(
         const YardOperationAccess(enabled: true),
       ),
@@ -221,10 +305,13 @@ Future<void> openYardHome(
   await tester.pumpWidget(
     UncontrolledProviderScope(
       container: container,
-      child: const MaterialApp(home: YardOperationHomeScreen()),
+      child:
+          app?.call(const YardOperationHomeScreen()) ??
+          const MaterialApp(home: YardOperationHomeScreen()),
     ),
   );
   await tester.pumpAndSettle();
+  return container;
 }
 
 Future<void> tapVisible(WidgetTester tester, Finder finder) async {

@@ -706,6 +706,7 @@ class _YardOnlineInspectionScreenState
               runId: _runId!,
               attachmentIds: [image],
               label: (_) => 'Abrir a assinatura',
+              whole: true,
             ),
           if (signature.name.isNotEmpty) Text(signature.name),
         ],

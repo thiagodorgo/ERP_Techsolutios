@@ -85,6 +85,30 @@ void main() {
       expect((sentAnswer(server, 'signature') as Map)['name'], 'Marina Costa');
     });
 
+    testWidgets('a assinatura nova substitui a enviada depois do envio', (
+      tester,
+    ) async {
+      final server = YardServerFake();
+      await openYardHome(tester, server, yardCreatePermissions);
+      await tapVisible(tester, find.text('Vistoria de chegada'));
+      await tapVisible(tester, find.text('Assinar de novo'));
+      await tester.enterText(find.byType(TextField), 'Outra pessoa');
+      await tester.drag(find.byType(SignaturePad), const Offset(60, 20));
+      await tester.pump();
+      await tester.runAsync(() async {
+        await tester.tap(find.text('Enviar respostas'));
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+      });
+      await tester.pumpAndSettle();
+      expect(
+        (sentAnswer(server, 'signature') as Map)['attachmentId'],
+        'foto-nova',
+      );
+      expect(find.byType(SignaturePad), findsNothing);
+      expect(find.text('Outra pessoa'), findsOneWidget);
+      expect(find.text('Marina Costa'), findsNothing);
+    });
+
     testWidgets('vistoria concluída abre para conferência, com a foto grande', (
       tester,
     ) async {

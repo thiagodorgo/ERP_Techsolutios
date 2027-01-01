@@ -5,7 +5,9 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/network/api_contracts.dart';
+import '../../shared/theme/ps_cores.dart';
 import '../../shared/theme/ps_medidas.dart';
+import '../../shared/ui/ps_componentes.dart';
 import '../../shared/ui/ps_fotos.dart';
 import '../checklists/domain/checklist_signature_answer.dart';
 
@@ -90,6 +92,7 @@ class YardSentImages extends StatefulWidget {
     required this.runId,
     required this.attachmentIds,
     required this.label,
+    this.whole = false,
     super.key,
   });
 
@@ -97,6 +100,9 @@ class YardSentImages extends StatefulWidget {
   final String runId;
   final List<String> attachmentIds;
   final String Function(int number) label;
+
+  /// A imagem inteira, sem corte (a assinatura é larga).
+  final bool whole;
 
   @override
   State<YardSentImages> createState() => _YardSentImagesState();
@@ -129,6 +135,38 @@ class _YardSentImagesState extends State<YardSentImages>
     }
   }
 
+  void _openImage(PsPhoto photo) => _gallery.currentState?.open(photo);
+
+  Widget _thumb(PsPhoto photo, int number) => PsPhotoThumb(
+    bytes: photo.bytes,
+    label: widget.label(number),
+    onTap: () => _openImage(photo),
+  );
+
+  Widget _wholeThumb(PsPhoto photo, int number) {
+    final c = context.psCores;
+    return PsTouchSurface(
+      onTap: () => _openImage(photo),
+      semanticsLabel: widget.label(number),
+      child: Container(
+        height: PsPhotoThumb.lado,
+        constraints: const BoxConstraints(minWidth: PsPhotoThumb.lado),
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          color: c.superficie2,
+          borderRadius: BorderRadius.circular(PsMedidas.cantoBotao),
+          border: Border.all(color: c.borda, width: c.larguraBorda),
+        ),
+        child: Image.memory(
+          photo.bytes,
+          fit: BoxFit.contain,
+          errorBuilder: (_, _, _) =>
+              Icon(Icons.image_outlined, color: c.textoMudo),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -140,11 +178,7 @@ class _YardSentImagesState extends State<YardSentImages>
         fetch: _fetch,
         emptyMessage: 'Sem fotos.',
         deniedMessage: 'Acesso não permitido.',
-        thumb: (photo, number) => PsPhotoThumb(
-          bytes: photo.bytes,
-          label: widget.label(number),
-          onTap: () => _gallery.currentState?.open(photo),
-        ),
+        thumb: widget.whole ? _wholeThumb : _thumb,
       ),
     );
   }
