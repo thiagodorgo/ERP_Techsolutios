@@ -75,7 +75,8 @@ async function seedVehicleType(tenantId: string, category: "MOTORCYCLE" | "CAR" 
   return created.id;
 }
 
-test("T-U1: entrada declarada do dia ⇒ declaredEnteredAt igual ao informado, enteredAt vazio e status IN_REMOVAL", async () => {
+test("T-U1: entrada declarada do dia ⇒ declaredEnteredAt igual ao informado, enteredAt vazio e status IN_REMOVAL", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date() });
   const service = freshService();
   const a = actor();
   const declared = currentMinute();
@@ -101,7 +102,8 @@ test("T-U3: entered_at uma hora à frente ⇒ 422 entry_date_in_future no campo 
   assert.equal((await service.list(a, {})).total, 0);
 });
 
-test("T-U4: entered_at de ontem sem autorização diária ⇒ 403 late_entry_grant_required", async () => {
+test("T-U4: entered_at de ontem sem autorização diária ⇒ 403 late_entry_grant_required", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date() });
   const service = freshService();
   const a = actor();
   const yesterday = new Date(currentMinute().getTime() - DAY_MS).toISOString();
@@ -119,7 +121,8 @@ test("T-U4: entered_at de ontem sem autorização diária ⇒ 403 late_entry_gra
   assert.equal((await service.list(a, {})).total, 0);
 });
 
-test("T-U5: entered_at de ontem com autorização do dia e motivo ⇒ criado, e o evento de abertura carrega entryDate", async () => {
+test("T-U5: entered_at de ontem com autorização do dia e motivo ⇒ criado, e o evento de abertura carrega entryDate", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date() });
   const service = freshService();
   const a = actor();
   const repository = getMemoryImpoundRepositoryForTests();
@@ -221,7 +224,8 @@ test("T-U33: vehicle_type_id inexistente (ou de outra organização) ⇒ 404 not
   assert.equal((await service.list(a, {})).total, 0);
 });
 
-test("T-U34: DTO de detalhe e de lista expõem declaredEnteredAt (ISO ou null)", async () => {
+test("T-U34: DTO de detalhe e de lista expõem declaredEnteredAt (ISO ou null)", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date() });
   const service = freshService();
   const a = actor();
   const declared = currentMinute();
@@ -248,7 +252,8 @@ async function withApp<T>(run: (base: string) => Promise<T>): Promise<T> {
 
 const FORBIDDEN_KEYS = /"(tenant_?id|token|path|bucket|storage_?key|base64)"/i;
 
-test("T-U35: create, detalhe, lista, eventos e prévia não expõem tenant_id/token/path/bucket/base64; dinheiro é string", async () => {
+test("T-U35: create, detalhe, lista, eventos e prévia não expõem tenant_id/token/path/bucket/base64; dinheiro é string", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date() });
   freshService();
   await withApp(async (base) => {
     const tenantId = randomUUID();

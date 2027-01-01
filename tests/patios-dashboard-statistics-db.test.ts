@@ -12,7 +12,12 @@ import "dotenv/config";
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import test, { after } from "node:test";
+import test, { after, beforeEach } from "node:test";
+
+// Uma referência por cenário: a semente e a consulta não podem mudar de dia após um await.
+beforeEach((t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date() });
+});
 
 const connectionString = process.env.DATABASE_URL;
 

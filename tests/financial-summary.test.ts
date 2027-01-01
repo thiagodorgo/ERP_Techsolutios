@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { toFinancialSummaryDto } from "../src/modules/financial-summary/financial-summary.dto.js";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { monthlyAggregateInstants, monthlyAggregateRows } from "./helpers/monthly-aggregate-clock.js";
 
 import {
   createMemoryFinancialAccountService,
@@ -267,7 +268,8 @@ test("serviço: tenant vazio → agregados zerados", async () => {
   assert.equal(s.cashFlow.length, 6);
 });
 
-test("serviço: agrega título + conta + lançamento + cheque REAIS do tenant e ISOLA cross-tenant", async () => {
+test("serviço: agrega título + conta + lançamento + cheque REAIS do tenant e ISOLA cross-tenant", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date() });
   resetAll();
   const ctx = actor();
   const titles = createMemoryFinancialTitleService();
@@ -300,7 +302,8 @@ test("serviço: agrega título + conta + lançamento + cheque REAIS do tenant e 
   assert.equal(otherSummary.cheques.pendingReceivedCount, 0);
 });
 
-test("serviço: competência corrente do settledThisMonth = deriveCompetencia(now)", async () => {
+test("serviço: competência corrente do settledThisMonth = deriveCompetencia(now)", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date() });
   resetAll();
   const summary = createMemoryFinancialSummaryService();
   const s = await summary.getSummary(actor());
@@ -388,7 +391,8 @@ test("T-05 · entrada avulsa e estorno afetam o saldo e ficam fora do resumo de 
   assert.equal(reversed.cash.totalBalance, baseline.cash.totalBalance);
 });
 
-test("P-1209-MEMORIA-SEM-PATIO: resumo padrão respeita o pátio gravado no acesso", async () => {
+test("P-1209-MEMORIA-SEM-PATIO: resumo padrão respeita o pátio gravado no acesso", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date() });
   resetAll();
   const ctx = actor();
   const yardId = randomUUID();
@@ -417,3 +421,31 @@ test("P-1209-MEMORIA-SEM-PATIO: resumo padrão respeita o pátio gravado no aces
     await scopes.replace({ tenantId: ctx.tenantId, userId: ctx.userId, actorUserId: ctx.userId, scopes: [] });
   }
 });
+
+// Mesma fixture do A24 -db: o serviço real precisa aceitar os pagamentos inclusive às 00:00 do dia 1.
+for (const instant of monthlyAggregateInstants) {
+  test(`A24 (memória): pagamentos da fixture mensal não estão no futuro (${instant})`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date(instant) });
+    resetAll();
+    const ctx = actor();
+    const accounts = createMemoryFinancialAccountService();
+    const accountIds = [];
+    for (const name of ["Conta A24 A", "Conta A24 B"]) {
+      accountIds.push((await accounts.create(ctx, { name, opening_balance: 0 })).id);
+    }
+    const entries = createMemoryFinancialEntryService();
+    const now = new Date();
+    for (const row of monthlyAggregateRows(now)) {
+      await entries.create(ctx, { account_id: accountIds[row.acc], direction: row.direction, amount: row.amount, payment_method: "pix", occurred_at: row.at });
+    }
+    const summary = await createMemoryFinancialSummaryService().getSummary(ctx);
+    assert.deepEqual(
+      { inflow: summary.settledThisMonth.inflow, outflow: summary.settledThisMonth.outflow },
+      { inflow: 0.2, outflow: 3.3 },
+    );
+    const current = summary.cashFlow.find((point) => point.competencia === deriveCompetencia(now));
+    assert.ok(current);
+    assert.deepEqual({ inflow: current.inflow, outflow: current.outflow }, { inflow: 0.2, outflow: 3.3 });
+    assert.equal(summary.cashFlow.reduce((sum, point) => sum + Math.round(point.inflow * 100), 0), 1030);
+  });
+}

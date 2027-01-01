@@ -16,7 +16,9 @@ if (!connectionString) {
     skip: "Set DATABASE_URL and use the backend-postgres job to execute this test.",
   });
 } else {
-  test("B-LEG-M01-03 DB: três sweeps após 01/01→04/01 criam quatro diárias uma única vez", async () => {
+  test("B-LEG-M01-03 DB: três sweeps após 01/01→04/01 criam quatro diárias uma única vez", async (t) => {
+    // A autorização diária e todas as operações usam o mesmo dia, mesmo na virada de São Paulo.
+    t.mock.timers.enable({ apis: ["Date"], now: new Date() });
     const { createPrismaClient } = await import("../src/database/pg-connection.js");
     const { RlsPrismaImpoundRepository } = await import("../src/modules/impound/impound-prisma.repository.js");
     const { ImpoundService } = await import("../src/modules/impound/impound.service.js");
@@ -253,6 +255,8 @@ if (!connectionString) {
   // diárias retroativas, eventos financeiros, head/hash e âncoras em audit_logs mudam juntos ou nada muda. O
   // retrato é lido pelo client FORA da transação abortada; comparar só o total não basta.
   test("B-LEG-M01-03 DB (AT1–AT4): correção da entrada é atômica com a reconciliação das diárias", async (t) => {
+    // O grant não pode vencer entre os subtestes; setTimeout continua no relógio real.
+    t.mock.timers.enable({ apis: ["Date"], now: new Date() });
     const { createPrismaClient } = await import("../src/database/pg-connection.js");
     const { withTenantRls } = await import("../src/database/rls.js");
     const { closeDailiesInReleaseTransaction } = await import("../src/modules/charging/charge.accrual.service.js");

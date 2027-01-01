@@ -14,7 +14,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import test from "node:test";
+import test, { beforeEach } from "node:test";
 
 import { createApp } from "../src/app.js";
 import { deriveBusinessDate, parseBusinessDate } from "../src/config/business-time.js";
@@ -41,6 +41,11 @@ import {
   type StatisticIndicatorKey,
   type StatisticRow,
 } from "../src/modules/patios-dashboard/patios-dashboard.types.js";
+
+// Uma referência por cenário: a semente e a consulta não podem mudar de dia após um await.
+beforeEach((t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date() });
+});
 
 const USER_A = "33333333-3333-4333-8333-333333333333";
 const NOV: PatiosDashboardPeriodInput = { startDate: "2026-11-01", endDate: "2026-11-30" };
