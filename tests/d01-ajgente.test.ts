@@ -97,6 +97,7 @@ test("AJ-IP · login mantém origem por pessoa e separa pessoas distintas", asyn
 
 
 test("AJ-TX-404: servico confere alvo antes da chave e da liberacao", async () => {
+  process.env.DATABASE_URL ??= "postgresql://fixture:fixture@127.0.0.1:1/fixture";
   const { PrismaCoreSaasService } = await import("../src/modules/core-saas/services/prisma-core-saas.service.js");
   const { CoreSaasError } = await import("../src/modules/core-saas/types/core-saas.types.js");
   const actor = { tenantId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", userId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", roles: ["tenant_admin"], permissions: ["users.manage"] };
