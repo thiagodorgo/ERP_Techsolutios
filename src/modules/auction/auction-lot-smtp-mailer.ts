@@ -4,7 +4,7 @@
 // por SMTP do SES, sem dependência nova". A API HTTP do SES v2 NÃO é autorizada como
 // substituição do SMTP. Como não há cliente SMTP no repositório e não se adiciona dependência, este
 // arquivo implementa o diálogo mínimo do RFC 5321 sobre `node:tls`/`node:net` (builtins do Node >= 20):
-// EHLO → (STARTTLS quando 587) → AUTH LOGIN → MAIL FROM → RCPT TO → DATA → leitura do recibo.
+// TLS implícito (465/2465) ou EHLO → STARTTLS → AUTH LOGIN → MAIL FROM → RCPT TO → DATA → recibo.
 //
 // A porta é a MESMA `EmailDeliveryError(classe)` do e-mail transacional: o erro do provedor nunca sai
 // como texto. A resposta final do DATA sem `250` (incerta) NÃO vira recibo: a incerteza conserva o
@@ -12,6 +12,7 @@
 // reenvio cego. Ausência de config mantém produção fechada (ver createAuctionLotMailerFromEnv).
 import { randomUUID } from "node:crypto";
 import { createConnection, type Socket } from "node:net";
+import { StringDecoder } from "node:string_decoder";
 import { connect as tlsConnect } from "node:tls";
 
 import type { EmailFailureClass } from "../../infra/email/transactional-email.js";
@@ -41,6 +42,8 @@ export interface AuctionLotSmtpTransport {
 }
 
 const CRLF = "\r\n";
+const MAX_SMTP_REPLY_LINE_BYTES = 512;
+const MAX_SMTP_REPLY_BYTES = 64 * 1024;
 
 function stripControlHeader(value: string): string {
   // Nunca deixar quebrar o bloco de cabeçalhos (SMTP injection): remove CR, LF e NUL.
@@ -105,21 +108,36 @@ type SmtpReply = { readonly code: number; readonly text: string };
 
 class SmtpConnection {
   private buffer = "";
+  private receivedBytes = 0;
+  private readonly decoder = new StringDecoder("utf8");
+  private readonly onData: (chunk: string | Buffer) => void;
   private failure: Error | undefined;
   private pending: { resolve: (r: SmtpReply) => void; reject: (e: Error) => void } | undefined;
   private closed = false;
 
   constructor(private readonly socket: Socket) {
-    socket.setEncoding("utf8");
-    socket.on("data", (chunk: string | Buffer) => {
-      this.buffer += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+    // O socket TCP permanece binário para poder ser transferido ao TLS no STARTTLS.
+    this.onData = (chunk: string | Buffer) => {
+      this.receivedBytes += typeof chunk === "string" ? Buffer.byteLength(chunk, "utf8") : chunk.length;
+      if (this.receivedBytes > MAX_SMTP_REPLY_BYTES) {
+        this.failProtocol();
+        return;
+      }
+      this.buffer += typeof chunk === "string" ? chunk : this.decoder.write(chunk);
       this.drain();
-    });
+      if (Buffer.byteLength(this.buffer, "utf8") > MAX_SMTP_REPLY_LINE_BYTES) this.failProtocol();
+    };
+    socket.on("data", this.onData);
     socket.on("error", (error: Error) => this.fail(error));
     socket.on("close", () => {
       this.closed = true;
       if (this.pending) this.fail(new Error("smtp_connection_closed"));
     });
+  }
+
+  private failProtocol(): void {
+    this.fail(new EmailDeliveryError("unknown"));
+    this.socket.destroy();
   }
 
   private fail(error: Error): void {
@@ -139,6 +157,10 @@ class SmtpConnection {
       if (index === -1) return;
       const line = this.buffer.slice(0, index);
       this.buffer = this.buffer.slice(index + CRLF.length);
+      if (Buffer.byteLength(line, "utf8") + CRLF.length > MAX_SMTP_REPLY_LINE_BYTES) {
+        this.failProtocol();
+        return;
+      }
       const match = /^(\d{3})([ -]?)(.*)$/.exec(line);
       if (!match) continue;
       const final = match[2] !== "-";
@@ -167,39 +189,47 @@ class SmtpConnection {
 
   destroy(): void {
     this.socket.destroy();
+    this.stopReading();
+  }
+
+  stopReading(): void {
+    this.socket.off("data", this.onData);
   }
 }
 
-function connectPlain(config: AuctionLotSmtpConfig, signal: AbortSignal): Promise<Socket> {
+function connectSmtpSocket(open: () => Socket, readyEvent: "connect" | "secureConnect", signal: AbortSignal): Promise<Socket> {
+  if (signal.aborted) return Promise.reject(new EmailDeliveryError("timeout"));
   return new Promise((resolve, reject) => {
-    const socket = createConnection({ host: config.host, port: config.port });
-    const onAbort = () => reject(new EmailDeliveryError("timeout"));
-    signal.addEventListener("abort", onAbort, { once: true });
-    socket.once("connect", () => {
-      signal.removeEventListener("abort", onAbort);
-      resolve(socket);
-    });
+    const socket = open();
+    const onAbort = () => {
+      const timeoutError = new EmailDeliveryError("timeout");
+      reject(timeoutError);
+      socket.destroy(timeoutError);
+    };
     socket.once("error", (error: Error) => {
-      signal.removeEventListener("abort", onAbort);
-      reject(new EmailDeliveryError(classifySocketError(error)));
+      reject(error instanceof EmailDeliveryError ? error : new EmailDeliveryError(classifySocketError(error)));
     });
+    socket.once("close", () => {
+      signal.removeEventListener("abort", onAbort);
+      reject(new EmailDeliveryError("unknown"));
+    });
+    socket.once(readyEvent, () => resolve(socket));
+    // O cancelamento continua ativo durante o diálogo, não apenas na conexão.
+    signal.addEventListener("abort", onAbort, { once: true });
+    if (signal.aborted) onAbort();
   });
 }
 
-function upgradeToTls(socket: Socket, config: AuctionLotSmtpConfig, signal: AbortSignal): Promise<Socket> {
-  return new Promise((resolve, reject) => {
-    const secure = tlsConnect({ socket, servername: config.host, rejectUnauthorized: true });
-    const onAbort = () => reject(new EmailDeliveryError("timeout"));
-    signal.addEventListener("abort", onAbort, { once: true });
-    secure.once("secureConnect", () => {
-      signal.removeEventListener("abort", onAbort);
-      resolve(secure);
-    });
-    secure.once("error", (error: Error) => {
-      signal.removeEventListener("abort", onAbort);
-      reject(new EmailDeliveryError(classifySocketError(error)));
-    });
-  });
+function connectPlain(config: AuctionLotSmtpConfig, signal: AbortSignal): Promise<Socket> {
+  return connectSmtpSocket(() => createConnection({ host: config.host, port: config.port }), "connect", signal);
+}
+
+function upgradeToTls(socket: Socket | undefined, config: AuctionLotSmtpConfig, signal: AbortSignal): Promise<Socket> {
+  return connectSmtpSocket(() => tlsConnect({
+    ...(socket ? { socket } : { host: config.host, port: config.port }),
+    servername: config.host,
+    rejectUnauthorized: true,
+  }), "secureConnect", signal);
 }
 
 function assertReply(reply: SmtpReply, ...codes: number[]): void {
@@ -218,18 +248,21 @@ export class TlsAuctionLotSmtpTransport implements AuctionLotSmtpTransport {
   constructor(private readonly config: AuctionLotSmtpConfig) {}
 
   async send(mail: SmtpOutgoingMail, signal: AbortSignal): Promise<SmtpSendResult> {
-    const useStartTls = this.config.port === 587;
-    let socket = await connectPlain(this.config, signal);
+    const useStartTls = this.config.port !== 465 && this.config.port !== 2465;
+    let socket = await (useStartTls ? connectPlain(this.config, signal) : upgradeToTls(undefined, this.config, signal));
     let connection = new SmtpConnection(socket);
     try {
+      if (signal.aborted) throw new EmailDeliveryError("timeout");
       assertReply(await connection.readReply(), 220);
       await connection.write("EHLO auction-lot");
       assertReply(await connection.readReply(), 250);
       if (useStartTls) {
         await connection.write("STARTTLS");
         assertReply(await connection.readReply(), 220);
+        connection.stopReading();
         socket = await upgradeToTls(socket, this.config, signal);
         connection = new SmtpConnection(socket);
+        if (signal.aborted) throw new EmailDeliveryError("timeout");
         await connection.write("EHLO auction-lot");
         assertReply(await connection.readReply(), 250);
       }
