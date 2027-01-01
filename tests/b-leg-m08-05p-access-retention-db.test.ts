@@ -98,8 +98,12 @@ if (process.env.DATABASE_URL) {
       const functions = (await client.query("SELECT proname, prosrc FROM pg_proc WHERE pronamespace = $1::regnamespace AND proname = 'party_data_access_logs_set_retention'", [schema])).rows;
       const normalized = (value: string) => value.replace(/\s+/g, " ").trim();
       assert.deepEqual(functions.map((row) => ({ proname: row.proname, prosrc: normalized(row.prosrc) })), [{ proname: "party_data_access_logs_set_retention", prosrc: normalized("BEGIN NEW.retention_until := ((NEW.accessed_at AT TIME ZONE 'UTC') + interval '5 years') AT TIME ZONE 'UTC'; RETURN NEW; END;") }]);
-      const triggers = (await client.query("SELECT tgname, tgenabled FROM pg_trigger WHERE tgrelid = 'party_data_access_logs'::regclass AND NOT tgisinternal ORDER BY tgname")).rows;
-      assert.deepEqual(triggers, [{ tgname: "party_data_access_logs_block_mutation", tgenabled: "O" }, { tgname: "party_data_access_logs_set_retention", tgenabled: "O" }]);
+      await client.query(`CREATE TRIGGER expected_block_mutation BEFORE UPDATE OR DELETE ON retention_expected FOR EACH ROW EXECUTE FUNCTION parties_append_only_block_mutation()`);
+      await client.query(`CREATE TRIGGER expected_set_retention BEFORE INSERT ON retention_expected FOR EACH ROW EXECUTE FUNCTION party_data_access_logs_set_retention()`);
+      const expectedTriggers = (await client.query("SELECT tgname, tgenabled, pg_get_triggerdef(oid) AS definition FROM pg_trigger WHERE tgrelid = 'retention_expected'::regclass AND NOT tgisinternal ORDER BY tgname")).rows;
+      const triggers = (await client.query("SELECT tgname, tgenabled, pg_get_triggerdef(oid) AS definition FROM pg_trigger WHERE tgrelid = 'party_data_access_logs'::regclass AND NOT tgisinternal ORDER BY tgname")).rows;
+      const canonicalTrigger = (value: string) => value.replaceAll("expected_block_mutation", "party_data_access_logs_block_mutation").replaceAll("expected_set_retention", "party_data_access_logs_set_retention").replaceAll("retention_expected", "party_data_access_logs");
+      assert.deepEqual(triggers, expectedTriggers.map((row) => ({ ...row, tgname: canonicalTrigger(row.tgname), definition: canonicalTrigger(row.definition) })));
     } finally {
       await client.query("ROLLBACK");
       await client.end();
