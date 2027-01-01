@@ -83,6 +83,12 @@ const _uiPorHerancaDeclarada = <String>{
   'lib/features/auth/personal_data_screen.dart',
   'lib/features/auth/second_factor_screen.dart',
   'lib/features/auth/splash_screen.dart',
+  // D-DONO-0101: telas da porta web de campo; não gravam na fila local.
+  'lib/field_web/field_web_app.dart',
+  'lib/field_web/field_web_login_screen.dart',
+  'lib/field_web/field_web_tow_destination.dart',
+  'lib/field_web/guincho/field_tow_web_home_screen.dart',
+  'lib/field_web/guincho/field_tow_web_inspection_screen.dart',
 };
 
 /// Raízes de evento: quem dispara não tem a quem devolver a `Future`. Teto medido no objeto.
