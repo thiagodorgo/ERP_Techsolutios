@@ -531,6 +531,7 @@
   "GET /api/v1/vehicle-types": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/vehicle-types/:vehicleTypeId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/vehicles": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
+  "GET /api/v1/vehicles/options": {"escopo":"PATIO","prova":"src/modules/vehicles/vehicle-prisma.repository.ts#readEffectiveReachInTx"},
   "GET /api/v1/vehicles/:vehicleId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/work-orders": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/work-orders/:workOrderId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},

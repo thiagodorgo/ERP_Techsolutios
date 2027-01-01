@@ -117,6 +117,8 @@ const ESCRITAS_CONGELADAS: ReadonlyMap<string, { readonly count: number; readonl
   ["b-leg-m02-04-exit-grants-migration-drill-db.test.ts", { count: 1, reason: "drill da migração real sobre TEMP TABLE roles própria da sessão (pg_temp), descartada com a conexão; nunca escreve no roles compartilhado" }],
   ["trem-ab-migration-drill-db.test.ts", { count: 1, reason: DRILL_EM_BASE_PROPRIA }],
   ["trem-aj-migration-drill-db.test.ts", { count: 1, reason: DRILL_EM_BASE_PROPRIA }],
+  ["d01-caixaop-migration-drill-db.test.ts", { count: 1, reason: "D-DONO-0101: migração real sobre TEMP TABLE roles própria da sessão, descartada com a conexão; nunca escreve no roles compartilhado" }],
+  ["d01-pessoa-db.test.ts", { count: 1, reason: "D-DONO-0101: papéis da organização criada pelo próprio teste (tenant_id presente), apagados com ela; nenhum papel global" }],
   ["d01-finficha-migration-db.test.ts", { count: 1, reason: "migração real sobre TEMP TABLE roles própria da sessão (search_path só pg_temp), descartada com a conexão; nunca escreve no roles compartilhado" }],
   ["d01-patsrv-access-db.test.ts", { count: 1, reason: "D-DONO-0101: garante os dois papéis canônicos dentro de uma transação que sempre termina em rollback; nenhuma linha de roles é gravada" }],
   ["trem-ae-migration-drill-db.test.ts", { count: 1, reason: DRILL_EM_BASE_PROPRIA }],

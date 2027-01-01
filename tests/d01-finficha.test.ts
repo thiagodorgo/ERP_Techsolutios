@@ -20,6 +20,11 @@ import type { ImpoundProcess } from "../src/modules/impound/impound.types.js";
 import { getMenuForCurrentUser } from "../src/modules/navigation/navigation.service.js";
 import { maskName } from "../src/modules/parties/party.dto.js";
 
+const CASH_WRITES = new Set([
+  "post /impound-processes/:processId/charges/settle",
+  // Aplica à quitação o pagamento on-line que ficou retido: mesma chave e mesma tela do recebimento.
+  "post /impound-processes/:id/online-payments/:intentId/apply-held",
+]);
 const FINANCE_ROLES = ["finance", "legacy_finance"] as const;
 const PRIOR_READERS = new Set([
   "super_admin", "tenant_admin", "manager", "technician", "field_dispatcher", "viewer", "platform_admin",
@@ -34,8 +39,9 @@ test("T-47-1: somente os dois perfis financeiros ganham leitura da ficha e da co
   }
   for (const role of FINANCE_ROLES) {
     const permissions = resolvePermissionsForRoles([role]);
-    for (const key of ["impound:read", "charging:read", "screen:impound_charges"] as const) assert.ok(permissions.includes(key), `${role}: ${key}`);
-    for (const key of ["impound:create", "impound:update", "impound:transition", "impound:void", "impound:allocate", "impound:receive", "impound:read_dashboard", "charging:create", "charging:settle", "charging:entry_items"] as const) {
+    // D-DONO-0101: depois da consulta, o caixa foi dado aos dois Financeiros (charging:settle).
+    for (const key of ["impound:read", "charging:read", "screen:impound_charges", "charging:settle"] as const) assert.ok(permissions.includes(key), `${role}: ${key}`);
+    for (const key of ["impound:create", "impound:update", "impound:transition", "impound:void", "impound:allocate", "impound:receive", "impound:read_dashboard", "charging:create", "charging:entry_items"] as const) {
       assert.equal(permissions.includes(key), false, `${role}: ${key}`);
     }
     const menu = getMenuForCurrentUser({ tenantId: randomUUID(), roles: [role], permissions, enabledModules: ["patios"], scope: "tenant" });
@@ -136,6 +142,7 @@ test("T-47-3: toda escrita registrada nos roteadores de processo e cobrança ret
   t.after(() => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1`;
   let routes = 0;
+  let cashWrites = 0;
   for (const router of routers) {
     for (const layer of router.stack) {
       const route = layer.route;
@@ -144,6 +151,8 @@ test("T-47-3: toda escrita registrada nos roteadores de processo e cobrança ret
         if (!route.methods[method]) continue;
         // A prévia usa POST para transportar a seleção, mas só consulta contagem/saldo (previewLots).
         if (method === "post" && route.path === "/auction-events/:eventId/lots/preview") continue;
+        // A quitação é o ato do caixa (D-DONO-0101), provado em tests/trem-aj-financeiro-so-ficha.test.ts.
+        if (CASH_WRITES.has(`${method} ${route.path}`)) { cashWrites += 1; continue; }
         const path = String(route.path).replace(/:[A-Za-z]+/g, "10000000-0000-4000-8000-000000000001");
         for (const role of FINANCE_ROLES) {
           const response = await fetch(`${base}${path}`, { method: method.toUpperCase(), headers: { "test-role": role, "content-type": "application/json" }, body: "{}" });
@@ -154,6 +163,7 @@ test("T-47-3: toda escrita registrada nos roteadores de processo e cobrança ret
     }
   }
   assert.ok(routes > 50, `censo de escritas: ${routes}`);
+  assert.equal(cashWrites, CASH_WRITES.size, "toda exceção é de rota viva");
   assert.equal(serviceCalls, 0);
   t.diagnostic(`${routes} rotas de escrita verificadas para cada perfil financeiro`);
 });

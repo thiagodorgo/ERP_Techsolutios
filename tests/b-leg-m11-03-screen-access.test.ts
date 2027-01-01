@@ -96,12 +96,14 @@ test("A-03: todas as telas atuais têm chave estável no catálogo versionado", 
     Object.entries(ROLE_PERMISSIONS).filter(([, permissions]) => (permissions as readonly string[]).includes("screen:finance.payouts")).map(([role]) => role).sort(),
     ["auditor", "finance", "manager", "tenant_admin"],
   );
-  // B-PAGINA-DO-CAIXA F2 — a tela Caixa vai só a quem já quita: os mesmos cinco perfis de charging:settle, e a Consulta não.
+  // B-PAGINA-DO-CAIXA F2 — a tela Caixa vai só a quem já quita: os mesmos perfis de charging:settle, e a Consulta não.
+  // D-DONO-0101: o operador do escritório e os dois Financeiros também respondem pelo caixa dos pátios do alcance.
   const rolesWith = (key: string) =>
     Object.entries(ROLE_PERMISSIONS).filter(([, permissions]) => (permissions as readonly string[]).includes(key)).map(([role]) => role).sort();
   assert.equal(SCREEN_ACCESS_CATALOG.find((screen) => screen.id === "patios.cash")?.path, "/patios/caixa");
   assert.deepEqual(rolesWith("screen:patios.cash"), [
-    "legacy_release_operator", "legacy_unit_manager", "legacy_yard_supervisor", "manager", "tenant_admin",
+    "finance", "legacy_finance", "legacy_release_operator", "legacy_unit_manager", "legacy_yard_supervisor", "manager",
+    "operator", "tenant_admin",
   ]);
   // B-LEG-M05-07 (07b) — Edital de notificação: a chave da tela só com quem já tem impound:notice_edict.
   const edict = SCREEN_ACCESS_CATALOG.find((screen) => screen.id === "reports.noticeEdict");
@@ -248,8 +250,10 @@ test("A-03 · relatórios financeiros preservam o acesso por papel e módulo", (
   const actionKeys = ["reports:read", "reports:money:read"];
   for (const [role, permissions] of Object.entries(ROLE_PERMISSIONS)) {
     const keys: readonly string[] = permissions;
-    const hadAccess = actionKeys.every((key) => keys.includes(key));
     for (const [screen, path] of MONEY_REPORTS) {
+      // D-DONO-0101: o Financeiro do sistema antigo ganhou só as contas; a prestação mensal da autoridade continua fechada a ele.
+      const hadAccess = actionKeys.every((key) => keys.includes(key))
+        && !(role === "legacy_finance" && screen === "screen:reports.monthlyAuthority");
       assert.equal(keys.includes(screen), hadAccess, `${role}: concessão de ${screen}`);
       for (const enabledModules of [[], ["finance"]]) {
         const menu = getMenuForCurrentUser({

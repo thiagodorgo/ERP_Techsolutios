@@ -394,6 +394,7 @@ test("B-LEG-M11-09 T-10: catálogo usa letras de origem ou a lista fechada do si
     "charging:entry_items": ["OPER", "LIB", "SUP", "GEST", "GESTA"],
     "charging:cash_out": ["LIB", "SUP", "GEST"],
     "charging:cash_out_approve": ["SUP", "GEST"],
+    "cheques:read": ["FIN"],
   };
   const guarded = new Set<string>(Mapping.LEGACY_PROFILE_CATEGORY_PERMISSIONS.PAGAR.filter(Mapping.isGuardedLegacyPermission));
 

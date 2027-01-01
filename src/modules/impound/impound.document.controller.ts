@@ -135,12 +135,12 @@ export class ImpoundDocumentController {
     return { data: { processId } };
   }
 
-  private moneyVisibility({ permissions }: { permissions: readonly string[] }): DocumentMoneyVisibility {
+  private moneyVisibility({ permissions, roles }: { permissions: readonly string[]; roles: readonly string[] }): DocumentMoneyVisibility {
     return {
       chargingRead: permissions.includes("charging:read"),
       nonDebtMoneyRead: canReadNonDebtMoney(permissions),
       // B-LEG-M06-06 — o mesmo predicado do serviço decide os metadados seguros na coleção mista.
-      commitmentTermRead: canReadAuctionCommitmentTerm({ permissions }),
+      commitmentTermRead: canReadAuctionCommitmentTerm({ permissions, roles }),
     };
   }
 

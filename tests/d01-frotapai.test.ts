@@ -38,7 +38,7 @@ test("T-03 negação individual continua vencendo padrão", async () => {
 });
 const expected: Array<[Role, string[]]> = [
   ["manager", [screens.orders, screens.quotes, screens.vehicles, screens.trailers, screens.drivers, screens.fuel, screens.maintenance, screens.damages, screens.mileage, screens.tracking]],
-  ["operator", [screens.orders, screens.vehicles, screens.trailers, screens.drivers, screens.tracking]],
+  ["operator", [screens.vehicles, screens.trailers, screens.drivers, screens.tracking]],
   ["field_dispatcher", [screens.vehicles, screens.drivers, screens.tracking]],
   ["finance", [screens.orders, screens.quotes, screens.fuel, screens.maintenance, screens.fines, screens.insurance, screens.statement, screens.detail]],
   ["inventory", [screens.maintenance, screens.orders, screens.quotes]],

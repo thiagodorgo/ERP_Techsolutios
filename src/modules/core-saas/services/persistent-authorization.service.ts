@@ -212,7 +212,7 @@ export class PersistentAuthorizationService {
     );
     // O padrão vale também nas organizações antigas. A fonte de cada papel permanece separada dos complementos.
     const profilePermissions = permissionRecords.flatMap(({ role, records }) => {
-      const recorded = records.map(entry => entry.permission.key).filter(isValidPermission)
+      const recorded = records.map(entry => entry.permission.key).filter(isCanonicalPersistedPermission)
         .filter(key => passesAdminSourceGate(role as Role, key));
       return applyFleetProfileDefaults(recorded, [role]).filter(isValidPermission)
         .filter(key => passesAdminSourceGate(role as Role, key));

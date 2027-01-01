@@ -1636,7 +1636,6 @@
           "screen:ajuda:duvidas",
           "screen:ajuda:manuais",
           "screen:financial_receipt_detail",
-          "screen:fleet.purchase-orders",
           "screen:impound_settlement",
           "screen:patios.cash",
           "screen:patios.presentations",
@@ -2128,9 +2127,7 @@
           "screen:fleet.purchase-quotes",
           "stock_movements:create",
           "stock_movements:read",
-          "suppliers:read",
-          "tenant_checklists:read",
-          "yard:read"
+          "tenant_checklists:read"
         ],
         "modules": [
           {

@@ -26,6 +26,7 @@ import {
   type IssuedDocumentPrint,
   type JudicialReleaseDocumentSubject,
 } from "./impound.document.types.js";
+import { seesReportMoney } from "../core-saas/permissions/legacy-finance-reports.js";
 import { deriveImpoundQrKey, signImpoundQrCode, signTransportAuthorizationQrCode, verifyImpoundQrCode } from "./impound.qr-code.js";
 import type { ImpoundActorContext } from "./impound.types.js";
 import { assertNonEmptyString, parseRequiredUuid } from "./impound.validators.js";
@@ -89,10 +90,10 @@ export function buildJudicialReleaseTermPayload(subject: JudicialReleaseDocument
 // (impound:read / release:process, preservados), o conteúdo integral (winnerRef + soldAmount) exige a chave
 // de dados pessoais E a chave do valor da venda. Consumido pelo serviço (403 nas portas, trilha auditada) e
 // pelo DTO (metadados seguros na coleção mista): uma só decisão, um só lugar.
-export function canReadAuctionCommitmentTerm(actor: { readonly permissions: readonly string[] }): boolean {
+export function canReadAuctionCommitmentTerm(actor: { readonly permissions: readonly string[]; readonly roles?: readonly string[] }): boolean {
   return (
     actor.permissions.includes("parties:read_personal") // compromisso:PREDICADO-PESSOAL
-    && actor.permissions.includes("reports:money:read") // compromisso:PREDICADO-VALOR
+    && seesReportMoney(actor) // compromisso:PREDICADO-VALOR
   );
 }
 

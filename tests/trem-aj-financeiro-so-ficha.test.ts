@@ -89,6 +89,13 @@ test("Financeiro lê a ficha e as Liberações; Leilões e as demais telas do p�
     for (const [method, path] of CASH_PATH) assert.notEqual((await call(method, path)).status, 403, `${role} recebe: ${method} ${path}`);
     // O repasse gravado pelo sistema antigo é uma seção da ficha, só do Financeiro que lê o acervo; não é passo do recebimento.
     assert.equal((await call("GET", `/legacy-archive/payouts?processId=${ID}`)).status === 403, role === "legacy_finance", `${role}: repasse antigo na ficha`);
+    // Relatórios: o Financeiro do sistema antigo só abre Contas; os outros seguem como eram.
+    assert.equal((await call("GET", "/reports/scopes")).status, 200, `${role}: filtros de Contas`);
+    assert.notEqual((await call("GET", "/reports/financial-titles")).status, 403, `${role}: Contas`);
+    for (const path of ["/reports/monthly-authority-information", "/reports/payment-receipts", "/reports/stock", "/reports/financial-result",
+      "/reports/cash-flow-projection", "/reports/cash-flow-projection/items", "/reports/process-movements"]) {
+      assert.equal((await call("GET", path)).status === 403, role === "legacy_finance", `${role} ${path}`);
+    }
     for (const [method, path] of YARD_ACTS) assert.deepEqual(await call(method, path), { status: 403, reason: "permission_required" }, `${role} ${method} ${path}`);
   }
   for (const roles of [["finance", "manager"], ["finance", "operator"], ["legacy_finance", "legacy_yard_operator"]]) {
@@ -108,4 +115,21 @@ test("rota nova guardada pela chave da ficha nasce fechada para quem só tem o p
   for (const method of ["POST", "PATCH", "DELETE"]) assert.equal(dossierKeyApplies(["legacy_finance"], method, `/api/v1/impound-processes/${ID}/events`), false, method);
   assert.equal(readsOnlyTheDossier(["finance", "inventory"]), true, "perfil que não lê o pátio não amplia");
   assert.equal(readsOnlyTheDossier(["manager"]), false);
+});
+
+test("relatórios: as chaves do Financeiro do sistema antigo valem só em Contas, salvo tela concedida ou outro perfil", async () => {
+  const { reportKeyApplies, seesReportMoney } = await import("../src/modules/core-saas/permissions/legacy-finance-reports.js");
+  const { canReadAuctionCommitmentTerm } = await import("../src/modules/impound/impound.document.service.js");
+  const permissions = ["reports:read", "reports:money:read", "parties:read_personal"];
+  const monthly = "/api/v1/reports/monthly-authority-information";
+  const applies = (roles: readonly string[], path: string, extra: readonly string[] = []) =>
+    reportKeyApplies({ roles, permissions: [...permissions, ...extra] }, "reports:money:read", path);
+  assert.equal(applies(["legacy_finance"], "/api/v1/reports/financial-titles"), true);
+  for (const path of [monthly, "/api/v1/rota-nova", "/api/v1/reports/relatorio-novo"]) assert.equal(applies(["legacy_finance"], path), false, path);
+  assert.equal(applies(["legacy_finance"], monthly, ["screen:reports.monthlyAuthority"]), true, "tela concedida à pessoa");
+  for (const roles of [["finance"], ["legacy_finance", "manager"]]) assert.equal(applies(roles, monthly), true, roles.join("+"));
+  for (const [roles, sees] of [[["legacy_finance"], false], [["finance"], true], [["legacy_finance", "finance"], true]] as const) {
+    assert.equal(seesReportMoney({ roles, permissions }), sees, roles.join("+"));
+    assert.equal(canReadAuctionCommitmentTerm({ roles, permissions }), sees, `termo do arrematante: ${roles.join("+")}`);
+  }
 });

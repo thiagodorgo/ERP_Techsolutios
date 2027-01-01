@@ -79,7 +79,7 @@ test("CERT-6 tabela: dez perfis, cada célula de ver e operar", () => {
   ["grupo", "tenant_admin", true, [2,2,2,2,2,2,2,2,2,2,2,1,1]],
   ["administrador do pátio", "tenant_admin", false, [2,2,2,2,2,2,2,2,2,2,0,1,1]],
   ["gestor", "manager", true, [2,2,2,2,2,2,2,0,0,2,0,1,1]],
-  ["escritório", "operator", true, [1,1,1,0,0,2,0,0,0,0,0,0,1]],
+  ["escritório", "operator", true, [1,1,1,0,0,0,0,0,0,0,0,0,1]],
   ["campo", "field_dispatcher", true, [1,0,1,0,0,0,0,0,0,0,0,0,1]],
   ["financeiro", "finance", true, [0,0,0,2,2,2,1,2,2,0,2,0,0]],
   ["estoque", "inventory", true, [0,0,0,0,2,2,2,0,0,0,0,0,0]],

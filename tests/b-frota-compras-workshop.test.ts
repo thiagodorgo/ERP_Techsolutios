@@ -70,12 +70,13 @@ test("[CA-06] conflito não duplica parada e erro não altera o agendamento", as
   await assert.rejects(() => service.update(actor, a.id, { is_active: false }), (e: any) => e.statusCode === 409);
 });
 
-test("[CA-08] chave de oficina nasce bloqueada para todos os papéis", async () => {
+test("[CA-08] chave de oficina só chega aos perfis da tabela aprovada", async () => {
   const { PERMISSION_CATALOG, ROLE_PERMISSIONS } = await import("../src/modules/core-saas/permissions/catalog.js");
   assert.ok((PERMISSION_CATALOG as readonly string[]).includes("maintenance_orders:workshop"));
-  for (const [role, permissions] of Object.entries(ROLE_PERMISSIONS)) {
-    assert.ok(!(permissions as readonly string[]).includes("maintenance_orders:workshop"), role);
-  }
+  // D-DONO-0101-FROTA-TABELA-APROVADA: quem opera Manutenção opera a oficina; nenhum outro perfil a recebe.
+  const holders = Object.entries(ROLE_PERMISSIONS).filter(([, permissions]) =>
+    (permissions as readonly string[]).includes("maintenance_orders:workshop")).map(([role]) => role).sort();
+  assert.deepEqual(holders, ["finance", "inventory", "manager", "tenant_admin"]);
 });
 
 test("[CA-09] viatura fora do alcance e oficina não autorizada não mudam nada", async () => {

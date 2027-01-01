@@ -55,8 +55,8 @@ test("T-31 telemetria ligada sem a trava da localização barra a subida", () =>
   }
 });
 
-test("T-32 liberação organizacional vigente das onze telas barra", () => {
-  assert.equal(PLATFORM_ONLY_SCREEN_KEYS.length, 11);
+test("T-32 liberação organizacional vigente das doze telas barra", () => {
+  assert.equal(PLATFORM_ONLY_SCREEN_KEYS.length, 12); // D-DONO-0101: a tela de cotações entra na trava da concessão nominal
   for (const key of PLATFORM_ONLY_SCREEN_KEYS) {
     const input = base(); input.grants = [grant(key)];
     assert.deepEqual(conferInitialAccessAreas(input).stale, [{ personId: "p1", permission: key }]);

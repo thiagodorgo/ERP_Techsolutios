@@ -4,6 +4,7 @@ import { tenantContextMiddleware } from "../../core-saas/middleware/tenant-conte
 import { createPersistentRbacContextMiddleware } from "../../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { handleAsyncRoute } from "../../core-saas/routes/http.js";
 import type { ICoreSaasService } from "../../core-saas/services/core-saas-service.interface.js";
+import { seesReportMoney } from "../../core-saas/permissions/legacy-finance-reports.js";
 import { CoreSaasError } from "../../core-saas/types/core-saas.types.js";
 import { redactVehicleMarginReportValues, restrictVehicleMarginReportToYards } from "../../impound-payments/vehicle-margin-report.service.js";
 
@@ -149,7 +150,7 @@ export function createMeRouter(
         ? report
         : restrictVehicleMarginReportToYards(report, scope.yardIds);
       // CA-5 — permissão de ver valores: quem não tem `reports:money:read` não recebe os campos de dinheiro.
-      const canSeeValues = actor.permissions.includes("reports:money:read");
+      const canSeeValues = seesReportMoney(actor);
       response.status(200).json({ data: canSeeValues ? scoped : redactVehicleMarginReportValues(scoped) });
     }),
   );

@@ -1,5 +1,6 @@
 import { canReadBillingReport } from "../reports/billing/billing.access.js";
 import { dossierMenuItemAllowed } from "../core-saas/permissions/finance-dossier-reader.js";
+import { reportMenuItemAllowed } from "../core-saas/permissions/legacy-finance-reports.js";
 import { normalizeModuleKeys } from "../platform/platform-modules.service.js";
 import { NAVIGATION_REGISTRY } from "./navigation.registry.js";
 import type { NavigationItem, NavigationMenuContext, NavigationScope } from "./navigation.types.js";
@@ -118,6 +119,7 @@ function hasPermission(
 ): boolean {
   if (!item.platformOnly && !item.requiredScreenPermissions?.length && denied.has(`screen:${item.id}`)) return false;
   if (!dossierMenuItemAllowed([...roles], item)) return false;
+  if (!reportMenuItemAllowed({ roles: [...roles], permissions: [...permissions] }, item)) return false;
   if (item.id === "reports.billing" && !canReadBillingReport(actorRoles)) return false;
   if (item.id === "tenant.legacyArchive") {
     if ([...roles].some((role) => platformRoles.has(role))) return false;

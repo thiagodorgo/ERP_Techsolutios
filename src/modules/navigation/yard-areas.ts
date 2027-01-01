@@ -67,6 +67,17 @@ export const YARD_AREAS: readonly YardArea[] = [
     reach: ["insurance_policies:read", "insurance_policies:create", "insurance_policies:update", "screen:fleet.insurance"],
     evidence: "tests/d01-frotacert-db.test.ts",
   }, [
+    "GET /insurance-policies",
+    "POST /insurance-policies",
+    "GET /insurance-policies/:insurancePolicyId",
+    "PATCH /insurance-policies/:insurancePolicyId",
+  ]),
+  // As rotas da conta a pagar do seguro pedem também a chave do Financeiro.
+  ...area({
+    area: "seguros-por-patio", class: "SEPARA", owner: null,
+    reach: ["financial_titles:read", "financial_titles:create", "financial_titles:update", "insurance_policies:read", "screen:fleet.insurance"],
+    evidence: "tests/d01-frotacert-db.test.ts",
+  }, [
     "GET /insurance-policies/:id/payable",
     "POST /insurance-policies/:id/payable",
     "DELETE /insurance-policies/:id/payable",
@@ -74,10 +85,6 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /insurance-policies/payable-review",
     "GET /insurance-policies/:id/payable/installments/preview",
     "POST /insurance-policies/:id/payable/installments",
-    "GET /insurance-policies",
-    "POST /insurance-policies",
-    "GET /insurance-policies/:insurancePolicyId",
-    "PATCH /insurance-policies/:insurancePolicyId",
   ]),
 
   // O console da plataforma é o único prefixo inteiro: a guarda dele recusa quem é de organização.
@@ -411,12 +418,19 @@ export const YARD_AREAS: readonly YardArea[] = [
   }, [
     "POST /auth/users/:userId/invite",
   ]),
+  // A tela de compras recebe só a lista de escolha (nome e situação), com o mesmo recorte.
+  ...area({
+    area: "patios", class: "SEPARA", owner: null,
+    reach: ["purchase_orders:create", "purchase_quotes:create", "yard:read"],
+    evidence: "tests/B-LEG-M11-07-yard-404.test.ts",
+  }, [
+    "GET /yards",
+  ]),
   ...area({
     area: "patios", class: "SEPARA", owner: null,
     reach: ["yard:create", "yard:read", "yard:update"],
     evidence: "tests/B-LEG-M11-07-yard-404.test.ts",
   }, [
-    "GET /yards",
     "POST /yards",
     "GET /yards/:yardId",
     "PATCH /yards/:yardId",
@@ -1001,7 +1015,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     reach: [
       "purchase_orders:approve", "purchase_orders:create", "purchase_orders:read", "purchase_orders:update",
       "purchase_quotes:approve", "purchase_quotes:create", "purchase_quotes:read", "purchase_quotes:share",
-      "screen:fleet.purchase-orders",
+      "screen:fleet.purchase-orders", "screen:fleet.purchase-quotes",
     ],
     evidence: "tests/b-frota-compras-db.test.ts",
   }, [
@@ -1020,12 +1034,19 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /purchase-quotes/:quoteId/share",
     "POST /purchase-quotes/:quoteId/share/revoke",
   ]),
+  // A tela de compras recebe só a lista de escolha (nome e situação).
+  ...area({
+    area: "prestadores", class: "SEPARA", owner: null,
+    reach: ["purchase_orders:create", "purchase_quotes:create", "suppliers:read"],
+    evidence: "tests/leg-m09-03-supplier-access-db.test.ts",
+  }, [
+    "GET /suppliers",
+  ]),
   ...area({
     area: "prestadores", class: "SEPARA", owner: null,
     reach: ["suppliers:create", "suppliers:read", "suppliers:update"],
     evidence: "tests/leg-m09-03-supplier-access-db.test.ts",
   }, [
-    "GET /suppliers",
     "POST /suppliers",
     "GET /suppliers/:supplierId",
     "PATCH /suppliers/:supplierId",
@@ -1937,6 +1958,17 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /commissions/mine/overview",
     "GET /commissions/rates/mine",
     "GET /commissions/statements/my-summary",
+  ]),
+  // A escolha de viatura usa a mesma listagem do cadastro; abre por qualquer leitura da Frota que escolhe viatura.
+  ...area({
+    area: "viaturas-por-patio-de-base", class: "SEPARA", owner: null,
+    reach: [
+      "vehicles:read", "fuel_logs:read", "maintenance_orders:read", "purchase_orders:read", "purchase_quotes:read",
+      "fines:read", "insurance_policies:read", "damages:read",
+    ],
+    evidence: "tests/b-cad-vehicle-base-yard-db.test.ts",
+  }, [
+    "GET /vehicles/options",
   ]),
   ...area({
     area: "viaturas-por-patio-de-base", class: "SEPARA", owner: null,
