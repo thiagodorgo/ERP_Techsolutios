@@ -22,6 +22,7 @@ import type {
 import { hasOrganizationView } from "../users.adapter";
 import { UsersFilterChips } from "../components/UsersAccessPanels";
 import { enrichRole, useAccessProfiles } from "../useAccessProfiles";
+import { permissionActionLabel } from "../permission-action-labels";
 import type { LegacyProfileUsage, RoleUsage } from "../users.types";
 
 // B-LEG-M11-06b — Perfis de acesso (/controle/usuarios/perfis), só leitura sobre GET /roles. Parte da tela-modelo
@@ -177,7 +178,7 @@ export function isScreenPermission(permission: string): boolean {
 }
 
 export function permissionLabel(permission: string): string | null {
-  return PERMISSION_LABELS[permission] ?? null;
+  return PERMISSION_LABELS[permission] ?? permissionActionLabel(permission);
 }
 
 export function permissionArea(permission: string): string {
