@@ -159,14 +159,14 @@ function pedido(actor: AuthenticatedActor, extra: { readonly params?: Json; read
   };
 }
 
-async function withYardApi(callback: (ctx: Ctx) => Promise<void>): Promise<void> {
+async function withYardApi(callback: (ctx: Ctx) => Promise<void>, role: keyof typeof ROLE_PERMISSIONS = "field_technician"): Promise<void> {
   const m = await carregar();
   const registry = new m.coreSaas.CoreSaasRegistry(new m.store.InMemoryCoreSaasStore());
 
   const tenantA = registry.createTenant({ name: "Patio Organizacao A", modules: MODULOS });
   const tenantB = registry.createTenant({ name: "Patio Organizacao B", modules: MODULOS });
   const tenantC = registry.createTenant({ name: "Patio Organizacao C", modules: MODULOS });
-  const guincheiroA = registry.createUser({ tenantId: tenantA.id, name: "Guincheiro A", email: "guincheiro-a@example.com", roles: ["field_technician"] });
+  const guincheiroA = registry.createUser({ tenantId: tenantA.id, name: "Guincheiro A", email: "guincheiro-a@example.com", roles: [role] });
   const guincheiroB = registry.createUser({ tenantId: tenantB.id, name: "Guincheiro B", email: "guincheiro-b@example.com", roles: ["field_technician"] });
   const gestorA = registry.createUser({ tenantId: tenantA.id, name: "Gestor A", email: "gestor-a@example.com", roles: ["tenant_admin"] });
   const auditorA = registry.createUser({ tenantId: tenantA.id, name: "Auditor A", email: "auditor-a@example.com", roles: ["auditor"] });
@@ -739,10 +739,11 @@ test("T-04 · filial, UOP e pátio fora do recorte do ator ficam de fora da list
 // T-11 (Emenda 1 · E1) — allowlist de privacidade nos três endpoints novos e no metadado de auditoria.
 // -----------------------------------------------------------------------------------------------------------
 
-test("D01-T-YARD: operador com alcance de pátio A não lê nem cria vistoria em B", async () => {
+for (const role of ["operator", "legacy_yard_operator"] as const) {
+test(`D01-T-YARD: ${role} com alcance de pátio A não lê nem cria vistoria em B`, async () => {
   await withYardApi(async (ctx) => {
     const { seed } = ctx;
-    const operador = ator(seed.tenantA.id, seed.guincheiroA.id, "operator");
+    const operador = ator(seed.tenantA.id, seed.guincheiroA.id, role);
     const processoOutroPatio = randomUUID();
     ctx.repo.registerYardProcessForTests(seed.tenantA.id, processoOutroPatio, "TRUCK", {
       hasServiceOrder: false, branchId: seed.filialA, yardId: randomUUID(), status: "ACTIVE_CUSTODY",
@@ -752,7 +753,7 @@ test("D01-T-YARD: operador com alcance de pátio A não lê nem cria vistoria em
     });
     const lista = await service.listYardProcesses(operador, {});
     assert.deepEqual(lista.items.map((item: Json) => item.id).sort(), Object.values(seed.processos).sort());
-    // Fronteira de domínio: não concede a permissão de sync que este perfil ainda não possui.
+    // O alcance do ator vem do leitor canônico, nunca do pedido.
     for (const processId of [processoOutroPatio, seed.processoB]) {
       await assert.rejects(service.getYardChecklistAvailability(operador, processId, "entry"),
         (error: any) => error.statusCode === 404 && error.reason === "process_not_found");
@@ -763,6 +764,44 @@ test("D01-T-YARD: operador com alcance de pátio A não lê nem cria vistoria em
     }
   });
 });
+test(`D01-FLOW: ${role} cria, responde, assina, conclui e dá ciência da vistoria`, async () => {
+  await withYardApi(async (ctx) => {
+    const { seed } = ctx;
+    const headers = cabecalhos(seed.tenantA.id, seed.guincheiroA.id, role);
+    const creation = acaoYard(`yard-${randomUUID()}`, seed.processos.TRUCK);
+    const created = await syncUma(ctx, headers, creation);
+    assert.equal(created.onde, "accepted", JSON.stringify(created));
+    const runId = created.recibo.server_run_id;
+    const replay = await syncUma(ctx, headers, creation);
+    assert.equal(replay.onde, "already_applied");
+    assert.equal(replay.recibo.server_run_id, runId);
+    const availability = await (await ctx.createYardService()).getYardChecklistAvailability(
+      ator(seed.tenantA.id, seed.guincheiroA.id, role), seed.processos.TRUCK, "entry",
+    );
+    const items = availability.template.components;
+    const component = items.find((item: Json) => item.componentKey === "estado_geral") ?? items[0];
+    const signature = items.find((item: Json) => item.componentKey === "assinatura_vistoriador");
+    assert.ok(signature, "modelo contém a assinatura");
+    const actions = [
+      { type: "checklist.item_answer", payload: { run_id: runId, component_id: component.id, value: "S" } },
+      { type: "checklist.item_answer", payload: { run_id: runId, component_id: signature.id, value: "data:image/png;base64,dGVzdA==" } },
+      { type: "checklist_attachment.attach", payload: { run_id: runId, field_id: component.id, local_att_id: "foto-chegada", file_name: "chegada.jpg", mime_type: "image/jpeg" } },
+      { type: "checklist.complete", payload: { run_id: runId, has_divergence: true, observation: "Avaria de chegada" } },
+      { type: "checklist_acknowledgement.create", payload: { run_id: runId, message: "Ciente da avaria de chegada" } },
+    ];
+    for (const action of actions) {
+      const result = await syncUma(ctx, headers, { ...action, client_action_id: randomUUID() });
+      assert.equal(result.onde, "accepted", `${action.type}: ${JSON.stringify(result)}`);
+      if (action.type === "checklist_attachment.attach") {
+        assert.equal(result.recibo.attachment.status, "pending_binary_upload");
+      }
+      if (action.type === "checklist.complete") assert.equal(result.recibo.server_state.run.status, "pending_acknowledgement");
+      if (action.type === "checklist_acknowledgement.create") assert.equal(result.recibo.server_state.run.status, "completed_with_divergence");
+    }
+    assert.equal((await ctx.repo.listChecklistRunsForProcess(seed.tenantA.id, seed.processos.TRUCK)).length, 1);
+  }, role);
+});
+}
 
 test("T-11 · respostas dos três endpoints novos e metadado de auditoria não vazam tenant, token, path, bucket, key, base64, binário, placa, nome ou documento", async () => {
   await withYardApi(async (ctx) => {
