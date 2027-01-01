@@ -28,7 +28,7 @@ final _profilePendingProvider = FutureProvider.autoDispose<int>((ref) async {
   final photos = ref.watch(repairPhotosRepositoryProvider);
   ref.watch(autoSyncCoordinatorProvider);
   if (session == null) return 0;
-  final tenantId = session.activeTenant.tenantId;
+  final tenantId = session.user.tenantId;
   final actions = await queue.actionsForTenant(tenantId);
   final mine = partitionByUser(actions, session.user.sub).mine;
   final count = mine.where((a) => a.status != SyncStatus.synced).length;

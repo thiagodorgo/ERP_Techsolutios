@@ -509,8 +509,9 @@ class LocationConsentView extends StatelessWidget {
   );
 
   Widget _blockDetail() {
-    if (props.openRow != 'registro' && props.openRow != 'gps')
+    if (props.openRow != 'registro' && props.openRow != 'gps') {
       return const SizedBox.shrink();
+    }
     final rows = props.rows.where((row) => row.id == props.openRow);
     if (rows.isEmpty) return const SizedBox.shrink();
     return LocationConsentRowDetail(

@@ -369,12 +369,14 @@ class PolicyViolationBanner extends StatelessWidget {
                   color: context.psCores.textoSobreEstado(context.psCores.erro),
                 ),
                 SizedBox(width: 8),
-                Text(
-                  'Conferir antes de enviar',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w800,
-                    color: context.psCores.textoSobreEstado(
-                      context.psCores.erro,
+                Expanded(
+                  child: Text(
+                    'Conferir antes de enviar',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      color: context.psCores.textoSobreEstado(
+                        context.psCores.erro,
+                      ),
                     ),
                   ),
                 ),
