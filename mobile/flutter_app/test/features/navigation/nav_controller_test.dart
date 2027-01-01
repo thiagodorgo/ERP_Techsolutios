@@ -201,4 +201,58 @@ void main() {
       expect(rig.controller.route, same(route));
     },
   );
+  for (final fails in [false, true]) {
+    test(
+      'T-C01-LOC resposta tardia ${fails ? "de erro" : "de sucesso"} não retoma localização encerrada',
+      () async {
+        rig.routes.pending = Completer<NavRoute>();
+        rig.controller.start();
+        rig.fixes.stream.add(fix());
+        await rig.fixes.stream.close();
+        await rig.flush();
+        expect(rig.controller.phase, NavPhase.error);
+        final stoppedMessage = rig.controller.message;
+        if (fails) {
+          rig.routes.pending!.completeError(
+            const NavRouteFailure(NavFailure.unavailable),
+          );
+        } else {
+          rig.routes.pending!.complete(route);
+        }
+        await rig.flush();
+        expect(rig.controller.phase, NavPhase.error);
+        expect(rig.controller.message, stoppedMessage);
+        expect(rig.controller.route, isNull);
+        expect(rig.engine.loads, 0);
+        expect(rig.voice.phrases, isEmpty);
+        expect(rig.awake.enabled, isFalse);
+      },
+    );
+  }
+
+  test(
+    'T-C01-PERM recusa do servidor no recálculo minimizado encerra orientação e novas posições',
+    () async {
+      await rig.boot();
+      rig.controller.setForeground(false);
+      await rig.flush();
+      rig.routes.failure = const NavRouteFailure(NavFailure.forbidden);
+      rig.engine.status = NavStatus.offRoute;
+      rig.fixes.stream.add(fix(1));
+      await rig.flush();
+      final updates = rig.engine.updates;
+      final spoken = rig.voice.phrases.length;
+      rig.fixes.stream.add(fix(2));
+      rig.controller.setForeground(true);
+      await rig.flush();
+      expect(rig.controller.route, isNull);
+      expect(rig.controller.progress, isNull);
+      expect(rig.controller.phase, NavPhase.error);
+      expect(rig.controller.canRetry, isFalse);
+      expect(rig.fixes.stream.hasListener, isFalse);
+      expect(rig.engine.updates, updates);
+      expect(rig.voice.phrases.length, spoken);
+      expect(rig.awake.enabled, isFalse);
+    },
+  );
 }

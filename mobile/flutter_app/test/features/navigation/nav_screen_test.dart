@@ -468,4 +468,24 @@ void main() {
       },
     );
   }
+  testWidgets('T-C01-UI aviso curto e chegada sem explicação redundante', (
+    tester,
+  ) async {
+    await mount(tester);
+    rig.fixes.stream.add(fix());
+    await tester.pump();
+    expect(
+      find.text('Rota para carro. Confira altura, largura e peso.'),
+      findsOneWidget,
+    );
+    rig.engine.status = NavStatus.arrived;
+    rig.fixes.stream.add(fix(1));
+    await tester.pump();
+    expect(find.text('Cheguei ao local'), findsOneWidget);
+    expect(
+      find.text('Nada foi marcado automaticamente. Continue no atendimento.'),
+      findsNothing,
+    );
+    await unmount(tester);
+  });
 }

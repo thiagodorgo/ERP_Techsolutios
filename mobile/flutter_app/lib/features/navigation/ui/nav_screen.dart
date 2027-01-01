@@ -20,8 +20,7 @@ import '../domain/nav_contract.dart';
 import '../domain/nav_settings.dart';
 import 'nav_map.dart';
 
-const navCarWarning =
-    'Rota para carro. Não considera altura, largura nem peso do guincho. Siga a sinalização.';
+const navCarWarning = 'Rota para carro. Confira altura, largura e peso.';
 
 final _navOrderProvider = FutureProvider.autoDispose.family<WorkOrder?, String>(
   (ref, id) async {
@@ -423,9 +422,6 @@ class NavJourneyViewState extends ConsumerState<NavJourneyView>
             ),
           ],
           if (arrived) ...[
-            const Text(
-              'Nada foi marcado automaticamente. Continue no atendimento.',
-            ),
             FilledButton(
               onPressed: () => _leave(arrived: true),
               child: Text(

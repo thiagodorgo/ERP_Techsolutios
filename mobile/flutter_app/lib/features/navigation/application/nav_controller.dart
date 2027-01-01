@@ -44,6 +44,7 @@ class NavController extends ChangeNotifier {
   bool _online;
   bool _busy = false;
   bool _closed = false;
+  int _locationEpoch = 0;
   bool _foreground = true;
   bool _limited = false;
   NavFix? _fix;
@@ -87,6 +88,7 @@ class NavController extends ChangeNotifier {
 
   void start() {
     if (_closed || _subscription != null) return;
+    _locationEpoch++;
     _locatingTimeout?.cancel();
     _locatingTimeout = Timer(const Duration(seconds: 20), () {
       if (!_closed && _fix == null) {
@@ -108,6 +110,7 @@ class NavController extends ChangeNotifier {
         },
         onDone: () {
           if (_closed || phase == NavPhase.arrived) return;
+          _locationEpoch++;
           _subscription = null;
           _fix = null;
           _locatingTimeout?.cancel();
@@ -202,6 +205,7 @@ class NavController extends ChangeNotifier {
 
   Future<void> _fetch(NavRouteReason reason) async {
     final fix = _fix;
+    final locationEpoch = _locationEpoch;
     if (_closed ||
         _busy ||
         fix == null ||
@@ -244,7 +248,7 @@ class NavController extends ChangeNotifier {
       final loaded = await routes
           .fetch(workOrderId: workOrderId, leg: leg, from: fix, reason: reason)
           .timeout(const Duration(seconds: 20));
-      if (_closed) return;
+      if (_closed || locationEpoch != _locationEpoch) return;
       engine.load(loaded);
       route = loaded;
       phase = NavPhase.navigating;
@@ -256,7 +260,7 @@ class NavController extends ChangeNotifier {
       });
       _onFix(_fix ?? fix);
     } catch (e) {
-      if (_closed) return;
+      if (_closed || locationEpoch != _locationEpoch) return;
       final kind = e is NavRouteFailure ? e.kind : NavFailure.unavailable;
       _limited =
           kind == NavFailure.limit ||
