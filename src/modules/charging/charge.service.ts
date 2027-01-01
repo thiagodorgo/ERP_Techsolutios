@@ -52,6 +52,7 @@ import {
   chargePaidCents,
   chargeUnpaidCents,
   dailyNetCents,
+  dailyQueue,
   dailyUncoveredPeriodSeqs,
   ENTRY_CORRECTION_DAILY_REVERSAL_TEXT,
   getMemoryManualSettlementStoreForTests,
@@ -1316,14 +1317,7 @@ export class ChargeService {
     const overAccrued = lines.filter((line) => line.kind === "DAILY" && line.refDate !== undefined && line.refDate < entryDate);
     let reconciled = 0;
     if (overAccrued.length > 0) {
-      reconciled += await this.repository.reverseDailyCharges({
-        tenantId,
-        processId,
-        estornos: overAccrued.map((line) => ({ dailyChargeId: line.id, currency: line.currency })),
-        description: ENTRY_CORRECTION_DAILY_REVERSAL_TEXT,
-        actorId,
-        occurredAt: now,
-      });
+      reconciled += await this.reverseCorrectedDailies(ctx, overAccrued, actorId, now);
     }
     if (previousEnteredAt !== undefined && previousEnteredAt.getTime() > ctx.enteredAt.getTime()) {
       reconciled += await this.accrueEarlierDailies(tenantId, processId, ctx, previousEnteredAt, actorId, now);
@@ -1340,7 +1334,42 @@ export class ChargeService {
       if (posted.errors > 0 && !ctx.legacyHold) throw entryCorrectionDailyUnpostableError(); // UNPOSTABLE_REFUSES_CORRECTION
       reconciled += posted.accrued;
     }
-    return reconciled;
+    return reconciled + await this.reverseDailiesOverCap(ctx, { actorId, now, refusePaidExcess: true });
+  }
+
+  // P-TETO-181 — as diárias do ERP somadas às que o sistema antigo já cobrou nunca passam do teto do veículo (180, ou 30
+  // no perfil legado). Uma diária fora do período que não cobre outro dia (a com desconto), ou o dia que passou a contar
+  // como do antigo, deixava uma a mais no livro. Sai o fim da fila por DIA, a MESMA escolha da quitação: o valor devido
+  // não muda, só o livro é acertado. Com a liberação aberta quem estorna é a quitação, que mostra a diária a mais na prévia.
+  // Diária paga não se estorna: se só ela sobra, a correção é recusada e desfeita.
+  private async reverseDailiesOverCap(
+    ctx: AccrualContext,
+    { actorId, now, refusePaidExcess }: { readonly actorId?: string; readonly now: Date; readonly refusePaidExcess: boolean },
+  ): Promise<number> {
+    if (ctx.legacyHold || !ctx.enteredAt) return 0; // em conferência não se sabe quantas são do antigo
+    const { tenantId, processId } = ctx;
+    const asOf = effectiveAsOf(ctx.frozenAt, now);
+    const { capCount, legacyCoveredCount } = summarizeAccrual(buildAccrualParams(ctx, asOf));
+    if (capCount === null) return 0;
+    const lines = await this.repository.listCharges({ tenantId, processId });
+    const queue = dailyQueue(lines, dueRefDates(ctx, asOf)); // CAP_QUEUE_BY_DAY
+    const excess = queue.length - (capCount - legacyCoveredCount); // CAP_COUNTS_LEGACY
+    if (excess <= 0) return 0;
+    const unpaid = queue.filter((line) => line.settledAt === undefined && chargePaidCents(line, lines) === 0);
+    if (refusePaidExcess && unpaid.length < excess) throw entryCorrectionPaidExcessError(); // CAP_NEVER_REVERSES_PAID
+    if (ctx.frozenAt !== undefined && ctx.processStatus === "RELEASE_IN_PROGRESS") return 0; // OPEN_RELEASE_SETTLES_EXCESS
+    return this.reverseCorrectedDailies(ctx, unpaid.slice(-excess), actorId, now);
+  }
+
+  private reverseCorrectedDailies(ctx: AccrualContext, dailies: readonly ProcessCharge[], actorId: string | undefined, now: Date): Promise<number> {
+    return this.repository.reverseDailyCharges({
+      tenantId: ctx.tenantId,
+      processId: ctx.processId,
+      estornos: dailies.map((line) => ({ dailyChargeId: line.id, currency: line.currency })),
+      description: ENTRY_CORRECTION_DAILY_REVERSAL_TEXT,
+      actorId,
+      occurredAt: now,
+    });
   }
 
   // A-01 — correção da entrada para MAIS CEDO. As diárias do novo início são acumuladas com a MESMA tarifa do motor
@@ -1505,6 +1534,11 @@ export class ChargeService {
         warn({ tenantId, processId, periodSeq: first.duePeriodSeq, reason: error.reason }, "charging.accrue-daily: lote recusado sob a trava");
       }
     }
+    // Desconto dado, depois da correção, na diária que cobria outro dia: o dia é lançado agora e ela passa a sobrar.
+    // A numeração física só cresce: se nem ela passa das vagas, não há o que acertar e o livro não é relido.
+    const { capCount, legacyCoveredCount } = summarizeAccrual(params);
+    const mayExceedCap = accrued > 0 && capCount !== null && maxExisting + accrued > capCount - legacyCoveredCount;
+    if (mayExceedCap && !writeBatch && !excludedDailyIds) await this.reverseDailiesOverCap(ctx, { actorId, now, refusePaidExcess: false }); // SWEEP_KEEPS_CAP
     return { examined: true, accrued, errors };
   }
 
@@ -1788,6 +1822,15 @@ function processNotFoundError(): ChargeError {
 
 function legacyHoldSettlementError(): ChargeError {
   return new ChargeError(409, "CHARGE_CONFLICT", "legacy_billed_period_unconfirmed", "The legacy billed period must be confirmed before settling charges.");
+}
+
+function entryCorrectionPaidExcessError(): ChargeError {
+  return new ChargeError(
+    409,
+    "CHARGE_CONFLICT",
+    "entry_correction_paid_daily_excess",
+    "A correção não foi salva: com a nova data de entrada, as diárias já pagas passam do limite permitido. Estorne a quitação e corrija de novo.",
+  );
 }
 
 function entryCorrectionDailyUnpostableError(): ChargeError {
