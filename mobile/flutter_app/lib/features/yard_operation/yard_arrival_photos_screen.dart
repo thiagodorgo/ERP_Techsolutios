@@ -164,18 +164,8 @@ class _YardArrivalPhotosScreenState
         body: Center(child: Text('Sem acesso à operação do pátio.')),
       );
     }
-    return PopScope(
-      canPop: !_busy && _pending.isEmpty,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Há foto não enviada · envie antes de sair.'),
-            ),
-          );
-        }
-      },
-      child: Scaffold(
+    return protectPendingWork(
+      Scaffold(
         appBar: AppBar(title: const Text('Fotos da chegada')),
         body: SafeArea(
           child: Column(

@@ -30,7 +30,7 @@ void main() {
         }
         await tester.pumpAndSettle();
         expect(find.text('Descartar trabalho não enviado?'), findsOneWidget);
-        await tester.tap(find.text('Continuar'));
+        await tester.tap(find.text('Ficar aqui'));
         await tester.pumpAndSettle();
         expect(find.text('23'), findsOneWidget);
         expect(api.statusCalls, 0);
@@ -102,7 +102,7 @@ void main() {
       await tester.tap(find.text('Voltar'));
       await tester.pumpAndSettle();
       expect(find.text('Descartar trabalho não enviado?'), findsOneWidget);
-      await tester.tap(find.text('Continuar'));
+      await tester.tap(find.text('Ficar aqui'));
       await tester.pumpAndSettle();
       expect(find.text('EVIDÊNCIA NÃO ENVIADA'), findsOneWidget);
       expect(h.requests.where((r) => r.method == 'POST'), isEmpty);

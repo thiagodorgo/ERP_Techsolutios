@@ -268,7 +268,7 @@ void main() {
       }
       await tester.pumpAndSettle();
       expect(find.byType(AlertDialog), findsOneWidget);
-      await tester.tap(find.text('Continuar'));
+      await tester.tap(find.text('Ficar aqui'));
       await tester.pumpAndSettle();
       expect(find.text('VISTORIA NÃO ENVIADA'), findsOneWidget);
       expect(api.writes, 0);
@@ -361,7 +361,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Descartar trabalho não enviado?'), findsOneWidget);
       expect(find.text('Descartar'), findsOneWidget);
-      await tester.tap(find.text('Continuar'));
+      await tester.tap(find.text('Ficar aqui'));
       await tester.pumpAndSettle();
       expect(find.text('Trabalho pendente'), findsOneWidget);
       expect(find.text('Não enviado. Não feche esta página.'), findsOneWidget);

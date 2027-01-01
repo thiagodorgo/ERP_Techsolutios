@@ -1,10 +1,12 @@
 import 'yard_l6_capture.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
+import 'package:erp_techsolutions_mobile/shared/theme/ps_cores.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:erp_techsolutions_mobile/core/evidence/evidence_picker.dart';
+import 'package:erp_techsolutions_mobile/core/network/connectivity_repository.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/domain/yard_entry_photo.dart';
 import 'package:erp_techsolutions_mobile/features/yard_operation/yard_arrival_photos_screen.dart';
 import 'package:erp_techsolutions_mobile/features/yard_operation/yard_operation_access.dart';
@@ -258,10 +260,9 @@ void main() {
         tester.element(find.byType(YardArrivalPhotosScreen)),
       ).maybePop();
       await tester.pumpAndSettle();
-      expect(
-        find.text('Há foto não enviada · envie antes de sair.'),
-        findsOneWidget,
-      );
+      expect(find.text('Descartar trabalho não enviado?'), findsOneWidget);
+      await tester.tap(find.text('Ficar aqui'));
+      await tester.pumpAndSettle();
       expect(find.byType(Image), findsOneWidget);
       backend.fail = false;
       await tester.tap(find.text('Tentar enviar · Frente'));
@@ -271,6 +272,81 @@ void main() {
       expect(find.text('Não enviada'), findsNothing);
     },
   );
+  for (final variant in [
+    ('claro', ErpMobileTheme.light()),
+    ('escuro', ErpMobileTheme.dark()),
+    ('contraste', ErpMobileTheme.highContrast()),
+  ]) {
+    testWidgets(
+      'foto que não sobe deixa sair, também sem internet · ${variant.$1}',
+      (tester) async {
+        final backend = _Photos();
+        final container = ProviderContainer(
+          overrides: [
+            yardOperationAccessProvider.overrideWithValue(
+              const YardOperationAccess(enabled: true),
+            ),
+            evidencePickerProvider.overrideWithValue(_Picker()),
+          ],
+        );
+        addTearDown(container.dispose);
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: variant.$2,
+              home: Builder(
+                builder: (context) => TextButton(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => YardArrivalPhotosScreen(
+                        processId: 'process',
+                        backend: backend,
+                      ),
+                    ),
+                  ),
+                  child: const Text('Abrir'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Abrir'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.textContaining('Frente · obrigatória'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Galeria'));
+        await tester.pumpAndSettle();
+        container.read(networkStatusProvider.notifier).setOffline();
+        await tester.pumpAndSettle();
+        expect(find.text('Sem internet · nada é salvo aqui'), findsOneWidget);
+
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
+        final stay = find.widgetWithText(FilledButton, 'Ficar aqui');
+        final discard = find.widgetWithText(TextButton, 'Descartar');
+        expect(stay, findsOneWidget);
+        expect(
+          tester
+              .widget<TextButton>(discard)
+              .style!
+              .foregroundColor!
+              .resolve({}),
+          tester.element(discard).psCores.erro,
+        );
+        await tester.tap(stay);
+        await tester.pumpAndSettle();
+        expect(find.byType(Image), findsOneWidget);
+
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
+        await tester.tap(discard);
+        await tester.pumpAndSettle();
+        expect(find.byType(YardArrivalPhotosScreen), findsNothing);
+        expect(find.text('Abrir'), findsOneWidget);
+      },
+    );
+  }
   test(
     'T-30 foto da recepção usa ENTRY, posição e chave; nenhum pátio é escolhido no cliente',
     () async {

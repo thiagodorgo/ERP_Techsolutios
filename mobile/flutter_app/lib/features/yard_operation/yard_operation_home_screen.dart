@@ -1,9 +1,13 @@
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/network/api_error.dart';
 import '../../core/network/connectivity_repository.dart';
 import '../../shared/theme/ps_cores.dart';
 import '../../shared/ui/ps_componentes.dart';
+import '../../shared/ui/session_list_refresh.dart';
 import '../checklists/domain/yard_process_models.dart';
 import 'yard_operation_access.dart';
 import 'yard_operation_backend.dart';
@@ -38,26 +42,81 @@ class _YardOperationHomeScreenState
   bool _confirming = false;
   String? _error;
   int _offset = 0;
+  String _term = '';
+  late final SessionListRefresh _refresh;
 
   bool get _online => ref.read(networkStatusProvider) == NetworkStatus.online;
   bool get _allowed => ref.read(yardOperationAccessProvider).enabled;
 
   @override
+  void initState() {
+    super.initState();
+    _refresh = SessionListRefresh(_refreshList)..setOnline(_online);
+  }
+
+  @override
   void dispose() {
+    _refresh.dispose();
     _search.dispose();
     super.dispose();
   }
 
   void _reload({bool reset = false}) {
-    if (reset) _offset = 0;
+    if (reset) {
+      _offset = 0;
+      _term = _search.text;
+    }
     setState(() {
-      _page = _backend!.list(
-        online: _online,
-        search: _search.text,
-        offset: _offset,
-      );
+      _page = _backend!.list(online: _online, search: _term, offset: _offset);
       _page!.ignore();
     });
+  }
+
+  /// Atualização sozinha: a lista em uso só sai quando a nova chega. Sem
+  /// resposta, continua a que estava; com o acesso retirado, some.
+  Future<void> _refreshList() async {
+    final before = _page;
+    if (!_allowed || _busy != null || before == null) return;
+    Future<YardOperationPage> next;
+    try {
+      next = SynchronousFuture(
+        await _backend!.list(online: _online, search: _term, offset: _offset),
+      );
+    } catch (error) {
+      final status = error is DioException ? error.response?.statusCode : null;
+      if (error is! ApiUnauthorizedError && status != 401 && status != 403) {
+        return;
+      }
+      next = Future.error(error)..ignore();
+    }
+    if (!mounted || !identical(before, _page)) return;
+    setState(() {
+      _page = next;
+    });
+  }
+
+  Future<void> _logout() async {
+    final pending = widget.onOpenSync == null || _backend!.onlineOnly
+        ? 0
+        : ref.read(pendingCountForActiveSessionProvider).value ?? 0;
+    final leave = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Sair da conta?'),
+        content: pending == 0 ? null : Text('Envios pendentes: $pending'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Sair'),
+          ),
+        ],
+      ),
+    );
+    if (leave == true && mounted) widget.onLogout?.call();
   }
 
   Future<void> _inspect(YardProcessItem item) async {
@@ -311,6 +370,10 @@ class _YardOperationHomeScreenState
     final access = ref.watch(yardOperationAccessProvider);
     final network = ref.watch(networkStatusProvider);
     final online = network == NetworkStatus.online;
+    ref.listen(
+      networkStatusProvider,
+      (_, status) => _refresh.setOnline(status == NetworkStatus.online),
+    );
     if (!access.enabled) {
       return const Scaffold(
         body: Center(child: Text('Sem acesso à operação do pátio.')),
@@ -320,6 +383,7 @@ class _YardOperationHomeScreenState
     if (!identical(_backend, backend)) {
       _backend = backend;
       _offset = 0;
+      _term = '';
       _page = backend.list(online: online);
       _page!.ignore();
     }
@@ -358,7 +422,7 @@ class _YardOperationHomeScreenState
                 tooltip: '',
                 onSelected: (value) {
                   if (value == 'operation') widget.onChooseOperation?.call();
-                  if (value == 'logout') widget.onLogout?.call();
+                  if (value == 'logout') _logout();
                 },
                 itemBuilder: (_) => [
                   if (widget.onChooseOperation != null)

@@ -19,6 +19,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
+import 'package:erp_techsolutions_mobile/core/network/api_error.dart';
+import 'package:erp_techsolutions_mobile/shared/ui/session_list_refresh.dart';
 
 class _Backend extends YardOperationBackend {
   _Backend({this.web = false, this.receiveAllowed = false, this.item});
@@ -43,6 +45,7 @@ class _Backend extends YardOperationBackend {
   int receives = 0;
   String? search;
   bool fail = false;
+  bool denied = false;
   bool empty = false;
   @override
   bool get canCreateInspection => true;
@@ -58,6 +61,7 @@ class _Backend extends YardOperationBackend {
   }) async {
     lists++;
     this.search = search;
+    if (denied) throw const ApiForbiddenError();
     if (fail) throw StateError('offline');
     return YardOperationPage(
       empty
@@ -368,6 +372,53 @@ void main() {
     expect(find.text('Comparar coleta'), findsNothing);
     expect(find.text('Sem acesso à operação do pátio.'), findsWidgets);
   });
+  testWidgets('a lista se atualiza sozinha a cada 15 min', (tester) async {
+    final backend = _Backend();
+    final container = await _open(tester, backend);
+    expect(backend.lists, 1);
+    await tester.pump(workOrderListAutoRefresh);
+    await tester.pump();
+    expect(backend.lists, 2);
+    expect(find.text('ABC1D23'), findsOneWidget);
+
+    // Falha passageira não tira a lista da tela.
+    backend.fail = true;
+    await tester.pump(workOrderListAutoRefresh);
+    await tester.pump();
+    expect(backend.lists, 3);
+    expect(find.text('ABC1D23'), findsOneWidget);
+    backend.fail = false;
+
+    // Sem internet o relógio para; a volta atualiza na hora.
+    container.read(networkStatusProvider.notifier).setOffline();
+    await tester.pump();
+    await tester.pump(workOrderListAutoRefresh * 2);
+    expect(backend.lists, 3);
+    container.read(networkStatusProvider.notifier).setOnline();
+    await tester.pump();
+    await tester.pump();
+    expect(backend.lists, 4);
+
+    // Acesso retirado no servidor: a lista sai.
+    backend.denied = true;
+    await tester.pump(workOrderListAutoRefresh);
+    await tester.pumpAndSettle();
+    expect(find.text('ABC1D23'), findsNothing);
+    expect(find.text('Não foi possível carregar os veículos.'), findsOneWidget);
+  });
+  testWidgets('a atualização sozinha não usa a placa ainda não buscada', (
+    tester,
+  ) async {
+    final backend = _Backend();
+    await _open(tester, backend);
+    await tester.tap(find.byTooltip('Open navigation menu'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'XYZ');
+    await tester.pump(workOrderListAutoRefresh);
+    await tester.pump();
+    expect(backend.lists, 2);
+    expect(backend.search, '');
+  });
   testWidgets('L6-11 Envios conta, menu troca e sai, lista atualiza ao puxar', (
     tester,
   ) async {
@@ -392,6 +443,18 @@ void main() {
     await tester.tap(find.byType(PopupMenuButton<String>));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Sair'));
+    await tester.pumpAndSettle();
+    expect(logout, 0);
+    expect(find.text('Sair da conta?'), findsOneWidget);
+    expect(find.text('Envios pendentes: 3'), findsOneWidget);
+    await tester.tap(find.text('Cancelar'));
+    await tester.pumpAndSettle();
+    expect(logout, 0);
+    await tester.tap(find.byType(PopupMenuButton<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sair'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Sair'));
     await tester.pumpAndSettle();
     expect(logout, 1);
     final before = backend.lists;

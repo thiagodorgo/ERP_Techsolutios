@@ -20,6 +20,7 @@ import '../core/telemetry/telemetry_providers.dart';
 import '../core/theme/theme_mode_notifier.dart';
 import '../shared/brand/patiosul_brand.dart';
 import '../shared/theme/erp_mobile_theme.dart';
+import '../shared/ui/camera_blocked_notice.dart';
 
 class ErpMobileApp extends ConsumerStatefulWidget {
   // O ponto de entrada usa const, então a falta do define falha na compilação.
@@ -259,7 +260,10 @@ class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
       routerConfig: router,
       builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
         value: theme.appBarTheme.systemOverlayStyle!,
-        child: child!,
+        child: CameraBlockedNotice(
+          navigatorKey: router.routerDelegate.navigatorKey,
+          child: child!,
+        ),
       ),
     );
   }
