@@ -24,7 +24,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   return new Response(JSON.stringify({ data: { rows: [row] } }), { status: 207, headers: { "content-type": "application/json" } });
 }) as typeof fetch;
 
-const lot = { id: "lot-1", processId: "proc-1", classification: null, classificationLabel: null, status: "PLANNED", processRestricted: false, plate: "ABC1D23", vehicleLabel: null, vehicleTypeName: null, enteredAt: null, restrictionAlerts: [], withdrawnAt: null, withdrawReason: null };
+const lot = { id: "lot-1", processId: "proc-1", classification: null, classificationLabel: null, status: "PLANNED", processRestricted: false, plate: "ABC1D23", vehicleLabel: null, vehicleTypeName: null, enteredAt: null, restrictionAlerts: [], withdrawnAt: null, withdrawReason: null, conduct: "INTERNAL" };
 
 async function mount(access: { canRecordResult?: boolean; canWithdraw?: boolean } = {}) {
   writes = []; lineCode = undefined;

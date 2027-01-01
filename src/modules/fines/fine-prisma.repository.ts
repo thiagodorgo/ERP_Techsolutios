@@ -67,7 +67,7 @@ export class PrismaFineRepository implements FineRepository {
     const [items, total, summaryRows] = await Promise.all([
       this.client.fine.findMany({
         where,
-        orderBy: [{ created_at: "desc" }],
+        orderBy: [{ created_at: "desc" }, { id: "desc" }],
         take: input.limit,
         skip: input.offset,
       }),

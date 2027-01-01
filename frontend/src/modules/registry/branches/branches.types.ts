@@ -103,6 +103,7 @@ export type BranchesFilters = {
   readonly kind?: BranchKind;
   // Janela de busca (parâmetro `limit` do backend); ordenação/paginação são client-side.
   readonly limit?: number;
+  readonly offset?: number;
 };
 
 export type BranchesApiContext = {

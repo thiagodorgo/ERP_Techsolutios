@@ -381,7 +381,7 @@ export class PrismaImpoundDocumentRepository implements ImpoundDocumentRepositor
       select: {
         vehicle_plate: true, vehicle_brand: true, vehicle_model: true, vehicle_color: true,
         vehicle_chassis: true, vehicle_renavam: true, entered_at: true, removal_document_number: true,
-        vehicle_type_id: true, owner_name: true, yard_id: true, uop_id: true,
+        vehicle_type_id: true, owner_name: true, yard_id: true, uop_id: true, authority_unit: { select: { name: true } },
       },
     });
     if (!process) {
@@ -471,7 +471,7 @@ export class PrismaImpoundDocumentRepository implements ImpoundDocumentRepositor
       ...readAuctionReleaseAuthorization(authorization?.party_snapshot, authorization?.transport_snapshot),
       vehicle: {
         enteredAt: process.entered_at,
-        origin: uop?.name ?? null,
+        origin: process.authority_unit?.name ?? uop?.name ?? null,
         drv: process.removal_document_number,
         type: vehicleType?.name ?? null,
         plate: process.vehicle_plate,

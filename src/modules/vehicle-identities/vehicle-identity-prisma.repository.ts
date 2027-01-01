@@ -65,7 +65,7 @@ export class PrismaVehicleIdentityRepository implements VehicleIdentityRepositor
   async listIdentities(input: ListVehicleIdentityInput): Promise<ListVehicleIdentityResult> {
     const where = buildIdentityWhere(input);
     const [items, total] = await Promise.all([
-      this.client.thirdPartyVehicleIdentity.findMany({ where, orderBy: [{ created_at: "desc" }], take: input.limit, skip: input.offset }),
+      this.client.thirdPartyVehicleIdentity.findMany({ where, orderBy: [{ created_at: "desc" }, { id: "desc" }], take: input.limit, skip: input.offset }),
       this.client.thirdPartyVehicleIdentity.count({ where }),
     ]);
     return { items: items.map(mapIdentity), total, limit: input.limit, offset: input.offset };

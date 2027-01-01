@@ -41,7 +41,7 @@ export class PrismaTagRepository implements TagRepository {
   async list(input: ListTagInput): Promise<ListTagResult> {
     const where = buildWhere(input);
     const [items, total] = await Promise.all([
-      this.client.tag.findMany({ where, orderBy: [{ created_at: "desc" }], take: input.limit, skip: input.offset }),
+      this.client.tag.findMany({ where, orderBy: [{ created_at: "desc" }, { id: "desc" }], take: input.limit, skip: input.offset }),
       this.client.tag.count({ where }),
     ]);
     return { items: items.map(mapTagRecord), total, limit: input.limit, offset: input.offset };

@@ -37,6 +37,7 @@ import { ALL_CONTENT, assertReleaseFresh, releaseReplacedError, versionRequiredE
 import { createSamePersonNotice, createUndoNotice, readSamePersonAudience, type SamePersonNotice, type UndoApprovalNotice } from "./release-approval.notifications.js";
 import { renajudActiveError } from "./release-renajud-guard.js";
 import { InMemoryReleaseRepository, type ReleaseRepository } from "./release.repository.js";
+import { isLegacyPaidInFull } from "./release-legacy-billed-period.js";
 import { RELEASE_PERMISSIONS } from "./release.routes.js";
 import { isAutomaticallyManagedReleaseRequirement, YARD_EXIT_INSPECTION_REQUIREMENT } from "./release-document-requirements.js";
 import { yardExitReleaseError } from "./yard-exit-release-error.js";
@@ -283,6 +284,14 @@ export class ReleaseService {
     const city = yard.addressCity ?? "";
     const state = yard.addressState ?? "";
     const settlement = [...events].filter((event) => event.type === "SETTLEMENT").sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime())[0];
+    // A saída temporária não é uma liberação consumada. A data já está na custódia, inclusive nas saídas antigas.
+    const repairExit = view.release.kind === "FOR_REPAIR" && process.status === "RELEASED_FOR_REPAIR"
+      ? events.filter((event) => event.type === "STATUS_CHANGE"
+        && event.payload !== null && typeof event.payload === "object" && !Array.isArray(event.payload)
+        && "to" in event.payload && event.payload.to === "RELEASED_FOR_REPAIR"
+        && event.occurredAt >= view.release.createdAt).sort((a, b) => b.seq - a.seq)[0]
+      : undefined;
+    const releasedAt = repairExit?.occurredAt ?? view.release.releasedAt;
     const entered = process.enteredAt;
     const zone = yard.timezone;
     const entryNotice = entryCorrectedNotice(process);
@@ -294,7 +303,7 @@ export class ReleaseService {
       vehicle: { enteredDate: entered ? new Intl.DateTimeFormat("pt-BR", { timeZone: zone, day: "2-digit", month: "2-digit", year: "numeric" }).format(entered) : "", enteredTime: entered ? new Intl.DateTimeFormat("pt-BR", { timeZone: zone, hour: "2-digit", minute: "2-digit", hour12: false }).format(entered) : "", origin: process.originAuthority, removalDocumentNumber: process.removalDocumentNumber ?? "", typeName: vehicleType?.name ?? "", plate: process.vehiclePlate ?? "", brand: process.vehicleBrand ?? "", model: process.vehicleModel ?? "", color: process.vehicleColor ?? "", chassis: process.vehicleChassis ?? "", renavam: process.vehicleRenavam ?? "", ownerName: process.ownerName ?? "", ownerDocument },
       recipient: { name: view.release.recipientName ?? "", document: view.release.recipientDocument ?? "", documentKind: recipientParty?.documentType === "FOREIGN" ? "FOREIGN" : "CPF_CNPJ", phone: recipientParty?.contacts.find((contact) => contact.kind === "PHONE" && contact.isCurrent)?.phone ?? view.release.recipientPhone ?? "" },
       yard: { addressLine: yard.address, neighborhood: yard.addressNeighborhood ?? "", cityState: city && state ? `${city} - ${state}` : city || state, city },
-      amount: { receivedTotal: view.release.settledTotal ?? "", paidAt: settlement?.occurredAt.toISOString() ?? null, releasedAt: view.release.releasedAt?.toISOString() ?? null },
+      amount: { receivedTotal: view.release.settledTotal ?? "", paidAt: settlement?.occurredAt.toISOString() ?? null, releasedAt: releasedAt?.toISOString() ?? null },
       charges: entryNotice
         ? { ...charges, observation: [charges.observation, entryNotice].filter(Boolean).join(" ") }
         : charges,
@@ -420,7 +429,16 @@ export class ReleaseService {
     const derived = await this.withDerivedYardExit(view);
     const approves = actor.permissions?.includes(RELEASE_PERMISSIONS.approve) && canAccessRequiredYard(scope, process.yardId);
     const approval = approves && actor.userId ? await this.readApproval(actor.tenantId, actor.userId, derived) : undefined;
-    return { ...derived, approval, approvalUndo: this.approvalUndoFor(scope, process, derived.release, actor) };
+    // A guia vazia só atende à guarda no caso integralmente pago no antigo, sem diárias esperadas no ERP.
+    let legacyPaidInFull: boolean | undefined;
+    if (actor.permissions?.includes("charging:read") && view.release.kind === "STANDARD" && process.status === "RELEASE_IN_PROGRESS") {
+      const legacy = await this.readLegacyBilledPeriod(actor.tenantId, normalizedId);
+      if (isLegacyPaidInFull(legacy, 0)) {
+        const charges = await this.chargeState(actor.tenantId, normalizedId, new Date());
+        legacyPaidInFull = charges !== undefined && isLegacyPaidInFull(legacy, charges.nAccrueAtFreeze);
+      }
+    }
+    return { ...derived, approval, legacyPaidInFull, approvalUndo: this.approvalUndoFor(scope, process, derived.release, actor) };
   }
 
   // Autorização dada pelo portal ou ausente: vazio. A regra é a mesma da gravação, com o pátio e o veículo ainda dentro.

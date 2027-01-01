@@ -238,7 +238,7 @@ async function mountBatch(t: TestContext) {
   let changed = 0;
   const lots = [{ id: "lot-a", plate: "SYN1A11", status: "PLANNED" }, { id: "lot-b", plate: "SYN2A22", status: "PLANNED" }, { id: "lot-restrito", plate: "RESTRITO", status: "PLANNED", processRestricted: true }];
   const render = (tenantId = "org-ficticia", keys = permissions) => act(async () => root.render(createElement(EventResultBatch, {
-    eventId: "evento-ficticio", lots: lots as never, access: { context: { tenantId, permissions: keys }, canRecordResult: true, canWithdraw: false, onChanged: () => { changed++; } },
+    eventId: "evento-ficticio", lots: lots.map((lot) => ({ ...lot, conduct: "INTERNAL" })) as never, access: { context: { tenantId, permissions: keys }, canRecordResult: true, canWithdraw: false, onChanged: () => { changed++; } },
   })));
   await render();
   const button = (label: string) => elements(container, (el) => el.localName === "button" && text(el).trim() === label)[0];
@@ -285,6 +285,10 @@ test("T-04B-BATCH-02: prepara dois resultados sem gravar e só envia uma vez ap�
   assert.match(text(view.container), /O veículo não está no lote ativo/);
   assert.doesNotMatch(text(view.container), /private server detail/);
   assert.equal(view.changed(), 1);
+  await view.click("Corrigir 1 resultado(s) recusado(s)");
+  const selections = elements(view.container, (element) => element.localName === "tbody").map((element) => text(element));
+  assert.ok(selections.some((selection) => selection.includes("SYN2A22")));
+  assert.ok(selections.every((selection) => !selection.includes("SYN1A11")));
 });
 
 test("T-04B-BATCH-03: falha mantém a seleção sem reenvio automático e conserva a chave da mesma tentativa", async (t) => {

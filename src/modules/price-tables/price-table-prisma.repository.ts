@@ -57,7 +57,7 @@ export class PrismaPriceTableRepository implements PriceTableRepository {
   async list(input: ListPriceTableInput): Promise<ListPriceTableResult> {
     const where = buildWhere(input);
     const [items, total] = await Promise.all([
-      this.client.priceTable.findMany({ where, orderBy: [{ created_at: "desc" }], take: input.limit, skip: input.offset }),
+      this.client.priceTable.findMany({ where, orderBy: [{ created_at: "desc" }, { id: "desc" }], take: input.limit, skip: input.offset }),
       this.client.priceTable.count({ where }),
     ]);
     return { items: items.map(mapPriceTableRecord), total, limit: input.limit, offset: input.offset };

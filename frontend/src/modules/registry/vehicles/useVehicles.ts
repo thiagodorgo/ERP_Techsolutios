@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { readAllPages } from "../../../services/api/read-all-pages";
 import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { listVehiclesFromApi } from "./vehicles.service";
@@ -36,7 +37,7 @@ export function useVehicles(filters: VehiclesFilters, enabled = true) {
     if (background) setIsRefreshing(true);
     else setLoading(true);
     setError(null);
-    const nextData = await listVehiclesFromApi(context, filters);
+    const nextData = await readAllPages((page) => listVehiclesFromApi(context, { ...filters, ...page }));
     if (current !== request.current) return;
     setData(nextData);
     if (nextData.source === "fallback") setError(nextData.fallbackReason ?? "Fallback local ativo.");

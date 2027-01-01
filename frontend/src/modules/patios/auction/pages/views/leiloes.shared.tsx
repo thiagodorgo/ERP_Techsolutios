@@ -392,7 +392,7 @@ export function EventDetail({ model, item }: { readonly model: LeiloesViewModel;
         </div>
       </div>
       <EventLotTable key={item.id} eventId={item.id} access={item.status === "CANCELLED" ? undefined : model.lotAccess} detail={detail} lotCount={item.lotCount} onMore={model.onMoreLots} onRetry={model.onRetryLots} />
-      {item.status !== "CANCELLED" && model.lotAccess && detail && !detail.loading && !detail.lotsError ? <EventResultBatch eventId={item.id} access={model.lotAccess} lots={detail.lots} /> : null}
+      {item.status !== "CANCELLED" && model.lotAccess && detail && !detail.loading && detail.lotsError !== "forbidden" ? <EventResultBatch eventId={item.id} access={model.lotAccess} lots={detail.lots} /> : null}
       {item.status !== "CANCELLED" && model.lotAccess ? <EventResultImport eventId={item.id} access={model.lotAccess} /> : null}
       <EnvioLeiloeiro model={model} item={item} vehicleCount={vehicleCount} />
       <EventActions model={model} item={item} situation={situation} />

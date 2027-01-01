@@ -1293,7 +1293,7 @@
           "tela": "patios.notifications",
           "metodo": "GET",
           "molde": "/api/v1/branches",
-          "arquivo": "frontend/src/modules/patios/letter-cadastros/components/SealFormModal.tsx"
+          "arquivo": "frontend/src/modules/registry/branches/branches.service.ts"
         },
         {
           "tela": "patios.notifications",

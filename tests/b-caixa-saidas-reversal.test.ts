@@ -122,7 +122,7 @@ test("adaptador Prisma usa o INSERT financeiro com sessão e trilha da saída", 
   assert.equal(written?.amount, 20);
   assert.equal(written?.reversal_of, "entry");
   assert.equal(written?.created_by, "author");
-  assert.equal(written?.description, "Estorno de entry. Motivo: Correção");
+  assert.equal(written?.description, "Estorno de lançamento. Motivo: Correção");
   assert.deepEqual(update, { where: { tenant_id: "tenant", id: "request", entry_id: "entry", status: "paid", deleted_at: null }, data: { status: "cancelled" } });
   original.cash_session_id = "outra-sessao";
   written = undefined;

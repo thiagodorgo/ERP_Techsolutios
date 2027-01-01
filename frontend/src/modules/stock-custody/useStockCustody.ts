@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { readAllPages } from "../../services/api/read-all-pages";
 import { useAuth } from "../../providers/AuthProvider";
 import { useTenantContext } from "../../providers/TenantProvider";
 import { ApiError } from "../../services/api/client";
@@ -62,7 +63,7 @@ export function useStockCustody(filters: StockFilters, canReadVehicleTypes: bool
     setYards([]);
     setVehicleTypes([]);
     void fetchYardOptions().then((options) => { if (alive) setYards(options); });
-    if (canReadVehicleTypes) void listVehicleTypesFromApi(context, { limit: 100 }).then((page) => { if (alive) setVehicleTypes(page.items.map(({ id, name }) => ({ id, name }))); });
+    if (canReadVehicleTypes) void readAllPages((page) => listVehicleTypesFromApi(context, page)).then((page) => { if (alive) setVehicleTypes(page.items.map(({ id, name }) => ({ id, name }))); });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scope, canReadVehicleTypes]);

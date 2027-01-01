@@ -130,10 +130,15 @@ export type MyRequestDto = {
   readonly legal_basis: string | null;
   readonly requested_at: string;
   readonly situation: MyRequestSituation;
+  /** Só presente no pedido aceito pelo pátio que ainda espera o guincho chegar ao local. */
+  readonly awaiting_tow?: true;
   readonly missing_fields: readonly string[];
 };
 
 // "Encerrado pelo pátio" é decisão do dono de 18/12; antes do aceite, "Enviado"; com a OS aberta ou concluída, "Recebido".
+// Aceito e sem guincho no local: daí em diante a OS já está em atendimento ou concluída.
+const AWAITING_TOW_STATUSES: ReadonlySet<string> = new Set(["open", "assigned", "accepted", "on_route"]);
+
 function situationOf(row: MyRequestRow): MyRequestSituation {
   if (row.status === "CANCELLED" || row.workOrderStatus === "cancelled" || row.workOrderStatus === "rejected") return "closed";
   return row.workOrderId === null ? "sent" : "received";
@@ -143,6 +148,7 @@ export function toMyRequestDto(row: MyRequestRow): MyRequestDto {
   // O que a pessoa já mandou num segundo envio não aparece como falta, mesmo antes de a triagem levar às colunas.
   const later = (name: string): string | null => row.added.map((fields) => fields[name]).find((text) => !isRemovalTextBlank(text)) ?? null;
   const situation = situationOf(row);
+  const awaitingTow = situation === "received" && AWAITING_TOW_STATUSES.has(row.workOrderStatus ?? "");
   const missing = situation !== "sent" ? [] : pendingFieldsOf({
     status: row.status,
     workOrderId: row.workOrderId,
@@ -162,6 +168,7 @@ export function toMyRequestDto(row: MyRequestRow): MyRequestDto {
     legal_basis: row.legalBasis ?? row.written?.legalBasis ?? null,
     requested_at: row.requestedAt.toISOString(),
     situation,
+    ...(awaitingTow ? { awaiting_tow: true as const } : {}),
     missing_fields: missing,
   };
 }

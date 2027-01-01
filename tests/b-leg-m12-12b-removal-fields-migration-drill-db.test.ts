@@ -108,7 +108,7 @@ if (!connectionString) {
       const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(admin, tenant.id);
       const yard = await admin.yard.create({ data: { tenant_id: tenant.id, branch_id: branchId, name: `Pátio ${marca}`, address: "Rua Sintética, 1" } });
       const setor = await admin.branch.create({ data: { tenant_id: tenant.id, name: "Setor Sintético", code: `S-${marca}`, kind: "SETOR" } });
-      const uop = await admin.branch.create({ data: { tenant_id: tenant.id, name: "UOP Sintética", code: `U-${marca}`, kind: "UOP", yard_id: yard.id } });
+      const uop = await admin.authorityUnit.create({ data: { tenant_id: tenant.id, name: "UOP Sintética", kind: "UOP", default_yard_id: yard.id } });
 
       const actor = {
         tenantId: tenant.id,
@@ -160,7 +160,7 @@ if (!connectionString) {
       for (const tenantId of tenantsCriados) {
         await admin.$transaction(async (tx) => {
           await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
-          for (const tabela of ["custody_events", "impound_outbox_events", "third_party_vehicle_identities", "impound_processes", "vehicle_types", "audit_logs", "branches", "yards", "jurisdiction_profiles"]) {
+          for (const tabela of ["custody_events", "impound_outbox_events", "third_party_vehicle_identities", "impound_processes", "vehicle_types", "audit_logs", "authority_units", "branches", "yards", "jurisdiction_profiles"]) {
             await tx.$executeRawUnsafe(`DELETE FROM ${tabela} WHERE tenant_id = $1::uuid`, tenantId);
           }
           await tx.$executeRawUnsafe(`DELETE FROM users WHERE tenant_id = $1::uuid`, tenantId);

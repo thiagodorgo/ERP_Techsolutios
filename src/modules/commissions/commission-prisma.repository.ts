@@ -138,6 +138,7 @@ export class PrismaCommissionRepository implements CommissionRepository, Commiss
         orderBy: [
           { created_at: "desc" },
           { name: "asc" },
+          { id: "desc" },
         ],
         take: input.limit,
         skip: input.offset,
@@ -209,6 +210,7 @@ export class PrismaCommissionRepository implements CommissionRepository, Commiss
         orderBy: [
           { created_at: "desc" },
           { occurred_at: "desc" },
+          { id: "desc" },
         ],
         take: input.limit,
         skip: input.offset,
@@ -231,6 +233,7 @@ export class PrismaCommissionRepository implements CommissionRepository, Commiss
         where,
         orderBy: [
           { created_at: "desc" },
+          { id: "desc" },
         ],
         take: input.limit,
         skip: input.offset,
@@ -329,6 +332,7 @@ export class PrismaCommissionRepository implements CommissionRepository, Commiss
         orderBy: [
           { period_start: "desc" },
           { created_at: "desc" },
+          { id: "desc" },
         ],
         take: input.limit,
         skip: input.offset,

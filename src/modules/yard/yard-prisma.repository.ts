@@ -97,7 +97,7 @@ export class PrismaYardRepository implements YardRepository {
   async listYards(input: ListYardInput): Promise<ListYardResult> {
     const where = buildYardWhere(input);
     const [items, total] = await Promise.all([
-      this.client.yard.findMany({ where, orderBy: [{ created_at: "desc" }], take: input.limit, skip: input.offset }),
+      this.client.yard.findMany({ where, orderBy: [{ created_at: "desc" }, { id: "desc" }], take: input.limit, skip: input.offset }),
       this.client.yard.count({ where }),
     ]);
     return { items: items.map(mapYard), total, limit: input.limit, offset: input.offset };

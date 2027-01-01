@@ -12,6 +12,7 @@ import test from "node:test";
 import { elements, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
 
 process.env.VITE_USE_MOCKS = "false";
+process.env.TZ = "UTC"; // Horas literais da fixture independem do fuso da máquina.
 const dom = installMiniDom();
 
 // Object URLs rastreados: quem criou e quem revogou.
@@ -549,6 +550,21 @@ test("T-imp-02 declaração: as 6 linhas, byte a byte, nas 6 coordenadas", async
     assert.ok(el, `linha ${index + 1} presente`);
     assert.equal(text(el), line, `linha ${index + 1} byte a byte`);
     assert.deepEqual([num(el, "x"), num(el, "y"), num(el, "font-size"), el.getAttribute("font-weight")], [30, 615 + 12 * index, 10, "normal"], `linha ${index + 1}: posição`);
+  });
+  await view.unmount();
+});
+
+test("declaração justificada: as linhas chegam à margem direita, e a última de cada parágrafo não é esticada", async () => {
+  const { textWidth } = await import("../src/lib/metrica-helvetica");
+  const view = await renderFolha("regular");
+  FIX.declaration.forEach((raw, index) => {
+    const line = raw.trimEnd();
+    const spacing = Number(byTermo(view.container, `declaration${index + 1}`)[0].getAttribute("word-spacing") ?? 0);
+    if (index === 2 || index === 5) assert.equal(spacing, 0, `linha ${index + 1}: fim de parágrafo`);
+    else {
+      assert.ok(spacing > 0 && spacing < 9, `linha ${index + 1}: ajuste ${spacing}`);
+      assert.ok(Math.abs(textWidth(line, 10) + spacing * (line.split(" ").length - 1) - 535.28) < 0.1, `linha ${index + 1}: margem direita`);
+    }
   });
   await view.unmount();
 });
@@ -1129,5 +1145,19 @@ test("B-LEG-M09-05 — revogar: corpo { reason, reference, client_action_id } co
     assert.match(shown, expected, `${reason}: frase de negócio`);
     assert.doesNotMatch(shown, new RegExp(reason), `${reason}: o código interno não vaza`);
     await refused.unmount();
+  }
+});
+
+test("B05-D01: comprovante de reparo imprime data e hora da saída em todas as variantes", async () => {
+  const releasedAt = new Date(2026, 11, 30, 15, 22, 11).toISOString();
+  for (const titleVariant of ["DEFAULT", "PRF"]) {
+    for (const receivedTotal of [null, "0.00", "150.00"]) {
+      const base = Object.values(FIX.cases)[0]!.term;
+      const term = { ...base, kind: "FOR_REPAIR", titleVariant, charges: null, amount: { receivedTotal, paidAt: "2026-01-01T00:00:00Z", releasedAt } };
+      const view = await mount(h(TermoLiberacaoFolha, { term: term as never, judicialBalance: receivedTotal }));
+      assert.match(text(view.container), /Data da Saída: 30\/12\/2026 às 15:22:11/);
+      assert.doesNotMatch(text(view.container), /Data do Recebimento/);
+      await view.unmount();
+    }
   }
 });

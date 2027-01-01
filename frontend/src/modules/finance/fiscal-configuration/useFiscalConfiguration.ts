@@ -2,8 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { createLatestRequestGate } from "../../../hooks/latestRequestGate";
 import { ApiError } from "../../../services/api/client";
+import { readAllPages } from "../../../services/api/read-all-pages";
 import { listYardsFromApi } from "../../patios/yards/yards.service";
 import { listBranchesFromApi } from "../../registry/branches/branches.service";
+import { listCitiesFromApi } from "../../registry/cities/cities.service";
 import { useFinanceApiContext } from "../accounts/useFinancialAccounts";
 import { FiscalConfigurationForbiddenError } from "./fiscal-configuration.adapter";
 import type { CityNames } from "./fiscal-configuration.labels";
@@ -54,19 +56,19 @@ export function useFiscalConfiguration() {
   const { context, ready } = useFinanceApiContext();
   const organization = context.tenantId ?? "";
   const configuration = useOwnedRead<FiscalConfiguration>(organization, ready, () => getFiscalConfiguration(context));
-  const [names, setNames] = useState({ owner: organization, ...NO_NAMES });
+  const [names, setNames] = useState({ owner: organization, read: false, ...NO_NAMES });
 
-  // Nomes de filial e de município são apoio: sem eles a tela continua e mostra o código do município.
+  // Nomes de filial e de município são apoio: sem eles a tela continua, e o município aparece pelo código, dito com clareza.
   useEffect(() => {
     if (!ready) return undefined;
     let alive = true;
-    void Promise.all([listBranchesFromApi(context, { limit: 100 }), listYardsFromApi(context, { limit: 100 })]).then(([branches, yards]) => {
+    void Promise.all([listBranchesFromApi(context, { limit: 100 }), readAllPages((page) => listYardsFromApi(context, page))]).then(([branches, yards]) => {
       if (!alive) return;
       const cities = new Map<string, string>();
       for (const yard of yards.items) {
         if (yard.cityIbgeCode && yard.addressCity) cities.set(yard.cityIbgeCode, yard.addressState ? `${yard.addressCity}/${yard.addressState}` : yard.addressCity);
       }
-      setNames({ owner: organization, branches: branches.items.map(({ id, name }) => ({ id, name })), cities });
+      setNames({ owner: organization, read: true, branches: branches.items.map(({ id, name }) => ({ id, name })), cities });
     });
     return () => {
       alive = false;
@@ -74,7 +76,33 @@ export function useFiscalConfiguration() {
   }, [context, organization, ready]);
 
   const own = names.owner === organization ? names : NO_NAMES;
-  return useMemo(() => ({ context, organization, configuration, branches: own.branches, cities: own.cities }), [configuration, context, organization, own.branches, own.cities]);
+  const catalog = useCatalogCityNames(context, organization, names.owner === organization && names.read, configuration.data, own.cities);
+  const cities = useMemo<CityNames>(() => new Map([...catalog, ...own.cities]), [catalog, own.cities]);
+  return useMemo(() => ({ context, organization, configuration, branches: own.branches, cities }), [cities, configuration, context, organization, own.branches]);
+}
+
+/** Município que nenhum pátio nomeia (cidade em branco no cadastro do pátio): o nome vem do catálogo de cidades. */
+function useCatalogCityNames(context: ReturnType<typeof useFinanceApiContext>["context"], organization: string, yardsRead: boolean, data: FiscalConfiguration | null, known: CityNames): CityNames {
+  const [found, setFound] = useState<{ readonly owner: string; readonly cities: CityNames }>({ owner: organization, cities: NO_NAMES.cities });
+  const missing = !yardsRead || !data ? "" : [...new Set([...data.yards.map((yard) => yard.cityIbgeCode), ...data.classifications.map((item) => item.serviceMunicipalityCode)])]
+    .filter((code): code is string => Boolean(code) && !known.has(code!)).sort().join(",");
+
+  useEffect(() => {
+    if (!missing) return undefined;
+    let alive = true;
+    void Promise.all(missing.split(",").map(async (code) => {
+      const { items } = await listCitiesFromApi(context, { search: code, kind: "MUNICIPIO", wholeCatalog: true });
+      return items.find((city) => city.code === code);
+    })).then((rows) => {
+      if (!alive) return;
+      setFound({ owner: organization, cities: new Map(rows.flatMap((city) => (city ? [[city.code, city.uf ? `${city.name}/${city.uf}` : city.name] as const] : []))) });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [context, missing, organization]);
+
+  return found.owner === organization ? found.cities : NO_NAMES.cities;
 }
 
 export function useYardChargeLinks(yardId: string | null) {

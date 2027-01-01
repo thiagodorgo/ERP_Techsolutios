@@ -157,7 +157,7 @@ export class PrismaInventoryRepository implements InventoryRepository {
     const [rows, total] = await Promise.all([
       this.client.inventoryItem.findMany({
         where,
-        orderBy: [{ created_at: "desc" }],
+        orderBy: [{ created_at: "desc" }, { id: "desc" }],
         take: input.limit,
         skip: input.offset,
       }),
@@ -728,7 +728,7 @@ export class PrismaInventoryRepository implements InventoryRepository {
     const [items, total] = await Promise.all([
       this.client.stockMovement.findMany({
         where,
-        orderBy: [{ created_at: "desc" }],
+        orderBy: [{ created_at: "desc" }, { id: "desc" }],
         take: input.limit,
         skip: input.offset,
       }),

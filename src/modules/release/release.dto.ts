@@ -127,7 +127,10 @@ export function toReleaseRequirementCheckDto(check: ReleaseRequirementCheck) {
 
 export function toReleaseViewDto(view: ReleaseView, personalDataRead = false, chargingRead = false) {
   return {
-    data: toImpoundReleaseDto(view.release, personalDataRead, chargingRead),
+    data: {
+      ...toImpoundReleaseDto(view.release, personalDataRead, chargingRead),
+      ...(chargingRead && view.legacyPaidInFull !== undefined ? { legacyPaidInFull: view.legacyPaidInFull } : {}),
+    },
     checks: view.checks.map(toReleaseRequirementCheckDto),
     approval: view.approval ? toReleaseApprovalDto(view.approval) : null,
     approvalUndo: view.approvalUndo ?? null,

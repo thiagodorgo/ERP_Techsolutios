@@ -44,6 +44,10 @@ export type ChargeLine = {
   readonly adjustmentOfChargeId: string | null; // ref. interna — NÃO renderizar cru
   readonly paymentNotRequired?: boolean;
   readonly settledAt: string | null; // carimbo da liberação (PR-10) — null nesta fatia
+  // Só no ajuste manual (o carimbo dele é sempre nulo): já foi pago junto com o encargo, ainda não, ou não gera nota.
+  readonly invoiceBasis?: "paid" | "unpaid" | "none";
+  /** Só no encargo com desconto: o valor da nota de serviço, calculado no servidor. */
+  readonly invoiceAmount?: string;
   readonly createdAt?: string | null; // B-LEG-M03-03e-a — data do lançamento (coluna DATA das linhas que não são diária)
 };
 

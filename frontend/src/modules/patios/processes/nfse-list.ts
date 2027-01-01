@@ -109,7 +109,7 @@ export function nfseCellText(nfse: ProcessNfse): { readonly label: string; reado
   const stuck = nfse.worst === "stuck" && nfse.stuckDays !== null ? ` há ${nfse.stuckDays} ${nfse.stuckDays === 1 ? "dia" : "dias"}` : "";
   const label = `${NFSE_WORST_LABELS[nfse.worst]}${stuck}`;
   const count = nfse.withNote > 0 ? `${nfse.confirmed}/${nfse.withNote}` : null;
-  const notes = count ? `${nfse.confirmed} emitida(s) de ${nfse.withNote} com nota` : "Nenhuma nota pedida";
+  const notes = count ? `${nfse.confirmed} emitida(s) de ${nfse.withNote} com nota` : "Nenhum serviço com nota";
   return { label, count, title: [label, notes, nfse.worst === "rejected" ? nfse.rejectionReason : null].filter(Boolean).join(" · ") };
 }
 

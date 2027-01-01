@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
+import { readAllPages } from "../../../services/api/read-all-pages";
 import { listBranchesFromApi } from "./branches.service";
 import type { BranchKind, BranchesData, BranchesFilters } from "./branches.types";
 import { BRANCH_KINDS } from "./branches.types";
@@ -28,8 +29,10 @@ function useBranchesApiContext() {
   return { context, activeContext };
 }
 
-export function useBranches(filters: BranchesFilters, options: { readonly enabled?: boolean } = {}) {
+/** `allPages`: para a tela que escolhe filial; lê o cadastro inteiro. */
+export function useBranches(filters: BranchesFilters, options: { readonly enabled?: boolean; readonly allPages?: boolean } = {}) {
   const enabled = options.enabled ?? true;
+  const allPages = options.allPages ?? false;
   const { context, activeContext } = useBranchesApiContext();
   const [loaded, setLoaded] = useState<LoadedData>({ filters, data: EMPTY_DATA });
   const [loading, setLoading] = useState(false);
@@ -48,7 +51,9 @@ export function useBranches(filters: BranchesFilters, options: { readonly enable
     if (background) setIsRefreshing(true);
     else setLoading(true);
     setError(null);
-    const nextData = await listBranchesFromApi(context, filters);
+    const nextData = allPages
+      ? await readAllPages((page) => listBranchesFromApi(context, { ...filters, ...page }))
+      : await listBranchesFromApi(context, filters);
     if (requestId !== latestRequest.current) return;
     // A recusa vale até uma leitura boa: a queda que vier depois dela não devolve a lista à tela.
     setLoaded((previous) => ({
@@ -58,7 +63,7 @@ export function useBranches(filters: BranchesFilters, options: { readonly enable
     if (nextData.source === "fallback") setError(nextData.fallbackReason ?? "Fallback local ativo.");
     setLoading(false);
     setIsRefreshing(false);
-  }, [activeContext, context, enabled, filters]);
+  }, [activeContext, allPages, context, enabled, filters]);
 
   useEffect(() => {
     void refresh();

@@ -1,33 +1,38 @@
-import { AlarmClock, AlertTriangle, BellRing, CalendarClock, CheckCircle2, Download, History, Inbox, type LucideIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { AlertTriangle, CalendarClock, Download, Filter, History, Inbox, type LucideIcon } from "lucide-react";
+import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
+import { CategoryDonut } from "../../../../components/charts/CategoryDonut";
 import { useCompactOperationalTable } from "../../../../hooks/useCompactOperationalTable";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseTable } from "../../../../components/dense-list";
-import { FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill, TablePager } from "../../../../components/patterns";
+import { AnalyticCard, FilterChip, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill, TablePager } from "../../../../components/patterns";
 import { SingleDesignNotice } from "../../../appearance/SingleDesignNotice";
 import {
-  daysSince,
   dueLabel,
   formatInstantDate,
   isQueueTarget,
+  isWorkTarget,
+  KIND_LABELS,
+  KIND_OPTIONS,
+  readKind,
+  readTarget,
   returnedLetterPresentation,
   STATUS_TONES,
   TARGET_LABELS,
   vehicleLabel,
 } from "../notifications.adapter";
-import type { LoadStatus, NotificationsTarget, ToNotifyItem, ToNotifyResult, TrailItem, TrailResult } from "../notifications.types";
+import type { LoadStatus, NotificationKind, NotificationsTarget, QueueVehicle, ToNotifyItem, ToNotifyResult, TrailItem, TrailResult } from "../notifications.types";
+import { groupWorkRows, workRowsFor, type WorkRow, type WorkTrail } from "../workQueue";
 import { DeliveryAlert, DeliveryCell } from "./NotificationDispatchPanel";
 
 // B-LEG-M01-08 — "Notificações" (paridade com "Veículos a Notificar" e "Controle de Notificações" do sistema anterior).
-// Tela-modelo: a lista padronizada de Ordens de Serviço (`WorkOrdersPage`): cabeçalho com título e
-// subtítulo, blocos clicáveis que filtram a lista (com o filtro visível e removível), linha de UMA altura sem botão que
-// abre o detalhe logo abaixo (um por vez), paginação do servidor. Componentes da biblioteca (PageHeader, KpiStatCard,
-// DenseTable, StatusPill, TablePager). VIEW PURA: tudo chega pelo modelo; as ações moram na página.
-// B-CONFIGURACOES-USUARIO (F7) — um desenho só ("Lista de hoje, com os envios no detalhe"; referência
-// `screen-refs/notificacoes-ar-3opcoes.reference.html`, opção A). Os blocos "Aguardando retorno" e "Cartas devolvidas"
-// vêm das contagens do servidor (`deliveryCounts`).
+// Componentes da biblioteca (PageHeader, DenseTable com grupos, AnalyticCard, CategoryDonut, StatusPill, TablePager).
+// VIEW PURA: tudo chega pelo modelo; as ações moram na página.
+// B-NOTIF-OPCAO-C — decisão do dono (31/12): a tela é a opção C da referência
+// `screen-refs/notificacoes-ar-3opcoes.reference.html`: 4 blocos com o que fazer, uma Fila de trabalho agrupada pelo
+// próximo passo e a coluna lateral. A lateral da referência pede dois agregados que o servidor ainda não tem (resultado
+// das cartas em 90 dias; envios e retornos por semana): no lugar deles ficam a situação e os prazos, que são contados.
 
 export type NotificacoesViewModel = {
   readonly status: LoadStatus;
@@ -35,19 +40,27 @@ export type NotificacoesViewModel = {
   readonly lastUpdatedAt: Date | null;
   readonly queue: ToNotifyResult;
   readonly trail: TrailResult;
+  /** As cartas da Fila de trabalho sem filtro: as que esperam retorno e as que voltaram, na página pedida. */
+  readonly work?: WorkTrail;
+  /** O filtro da leitura que está na tela (difere de `target` enquanto a leitura nova não chega ou quando ela falha). */
+  readonly dataTarget?: NotificationsTarget | null;
+  /** Prazos em aberto sem filtro nenhum, quando a placa ou o tipo esvaziaram a lista. */
+  readonly dueOutside?: number;
   readonly target: NotificationsTarget | null;
+  readonly kind?: NotificationKind | null;
   readonly plate: string;
   readonly page: number;
   readonly pageSize: number;
   readonly openKey: string | null;
   readonly now?: Date;
   readonly onTarget: (target: NotificationsTarget | null) => void;
+  readonly onKind?: (kind: NotificationKind | null) => void;
+  readonly onClearFilters?: () => void;
   readonly onPlate: (plate: string) => void;
   readonly onPage: (page: number) => void;
   readonly onPageSize: (size: number) => void;
   readonly onToggle: (key: string) => void;
   readonly onRetry: () => void;
-  readonly onOpenNextStep: (key: string) => void;
   /** Baixa a lista carregada em planilha (CSV), como o "Exportar" das OS; sem ele, o botão não aparece. */
   readonly onExport?: () => void;
   readonly onSeals?: () => void;
@@ -55,35 +68,43 @@ export type NotificacoesViewModel = {
   readonly renderTrailDetail: (item: TrailItem) => ReactNode;
 };
 
-export const queueRowKey = (item: ToNotifyItem) => `${item.processId}:${item.kind}`;
+const EMPTY_WORK: WorkTrail = { awaiting: [], returned: [] };
 
 const timeFormatter = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" });
 
-// Tons dos blocos (os mesmos da tela de antes; os novos usam token).
-const TONE = {
-  red: { fg: "var(--tela-perigo-marca)", bg: "var(--tela-perigo-fundo)" },
-  amber: { fg: "var(--tela-aviso)", bg: "var(--tela-aviso-fundo-2)" },
-  blue: { fg: "var(--tela-info)", bg: "var(--tela-info-fundo)" },
-  green: { fg: "var(--tela-ok)", bg: "var(--tela-ok-fundo-2)" },
-  navy: { fg: "var(--tela-info-forte)", bg: "var(--color-neutral-50)" },
-  orange: { fg: "var(--ps-aviso)", bg: "var(--ps-aviso-fundo)" },
-} as const;
-
 function PlateCell({ plate }: { readonly plate: string | null }) {
-  return plate ? <strong>{plate}</strong> : <span className="pat-cell-muted">sem placa</span>;
+  return plate ? <strong className="nt-placa">{plate}</strong> : <span className="pat-cell-muted">sem placa</span>;
 }
 
-function QueueSituation({ item }: { readonly item: ToNotifyItem }) {
-  if (item.notificationStatus === "FAILED") return <StatusPill sm label="Falha" bg={STATUS_TONES.FAILED.bg} fg={STATUS_TONES.FAILED.fg} />;
-  if (item.overdue) return <StatusPill sm label="Vencida" bg={TONE.red.bg} fg={TONE.red.fg} />;
-  return <StatusPill sm label="A vencer" bg={TONE.blue.bg} fg={TONE.navy.fg} />;
+/** "Marca Modelo · Cor", com a cor em segundo plano, como na referência. */
+function VehicleCell({ vehicle }: { readonly vehicle: QueueVehicle }) {
+  const name = [vehicle.brand, vehicle.model].filter(Boolean).join(" ");
+  if (!name) return <>{vehicleLabel(vehicle)}</>;
+  return <>{name}{vehicle.color ? <span className="nt-cor"> · {vehicle.color}</span> : null}</>;
+}
+
+function QueueAlert({ item }: { readonly item: ToNotifyItem }) {
+  const returned = returnedLetterPresentation(item);
+  if (!item.overdue && !returned) return null;
+  const reason = returned ? `Carta devolvida: preparar edital complementar. ${dueLabel(item)}` : dueLabel(item);
+  return (
+    <span className="nt-alerta" role="img" title={reason} aria-label={`Atenção: ${reason}`}>
+      <AlertTriangle size={15} aria-hidden="true" />
+    </span>
+  );
+}
+
+function QueueReturn({ item }: { readonly item: ToNotifyItem }) {
+  if (item.notificationStatus === "FAILED")
+    return <StatusPill sm label={returnedLetterPresentation(item) ? "Carta devolvida" : "Falha no envio"} bg={STATUS_TONES.FAILED.bg} fg={STATUS_TONES.FAILED.fg} />;
+  return <em className="nt-nada">ainda não enviada</em>;
 }
 
 function ShortDue({ item }: { readonly item: ToNotifyItem }) {
   const tone = item.daysToDue <= 0 ? "nt-due--late" : item.daysToDue <= 7 ? "nt-due--soon" : "nt-due--later";
   const amount = Math.abs(item.daysToDue);
   const relative = item.daysToDue === 0 ? "venceu hoje" : item.daysToDue < 0 ? `há ${amount} ${amount === 1 ? "dia" : "dias"}` : `em ${amount} ${amount === 1 ? "dia" : "dias"}`;
-  return <span className="nt-due"><span>{formatInstantDate(item.dueAt)}</span> · <strong className={tone}>{relative}</strong></span>;
+  return <span className="nt-due"><span className="nt-data">{formatInstantDate(item.dueAt)}</span> · <strong className={tone}>{relative}</strong></span>;
 }
 
 export function NotificationAnomalyNotice({ item }: { readonly item: ToNotifyItem | TrailItem }) {
@@ -101,20 +122,74 @@ export function NotificationAnomalyNotice({ item }: { readonly item: ToNotifyIte
   );
 }
 
-// ── peças compartilhadas pelas 3 aparências ────────────────────────────────────────────────────────────────
+// ── peças da tela ──────────────────────────────────────────────────────────────────────────────────────────
 type Shared = {
   readonly model: NotificacoesViewModel;
-  readonly onQueue: boolean;
+  readonly onWork: boolean;
+  readonly rows: readonly WorkRow[];
+  /** Total da lista ativa, sempre das contagens do servidor. */
   readonly total: number;
-  readonly first: number;
-  readonly last: number;
+  readonly pages: number;
   readonly now: Date;
+  /** Sem leitura boa (carregando, erro) não se mostra número. */
+  readonly hasNumbers: boolean;
+  readonly filtersOpen: boolean;
+  readonly toggleFilters: () => void;
   readonly press: (target: NotificationsTarget) => void;
 };
 
-function Header({ model }: { readonly model: NotificacoesViewModel }) {
+const FILTERS_ID = "notificacoes-filtros";
+
+function activeFilters(model: NotificacoesViewModel): number {
+  const target = model.target !== null && model.target !== "registradas" ? 1 : 0;
+  return target + (model.kind ? 1 : 0) + (model.plate.trim() ? 1 : 0);
+}
+
+const SITUATION_FILTER: readonly (readonly [NotificationsTarget, string])[] = [
+  ["a-notificar", "A notificar"],
+  ["devidas", "Devidas"],
+  ["emitidas", "Emitida"],
+  ["dispensadas", "Dispensada"],
+  ["falharam", "Falhou"],
+];
+const DELIVERY_FILTER: readonly (readonly [NotificationsTarget, string])[] = [
+  ["aguardando-retorno", "Aguardando retorno"],
+  ["cartas-devolvidas", "Carta devolvida"],
+];
+
+/** O cartão "Filtrar": tipo, situação e entrega. Situação e entrega são o mesmo filtro da lista: escolher um troca o outro. */
+function FilterCard({ shared }: { readonly shared: Shared }) {
+  const { model, filtersOpen } = shared;
+  if (!filtersOpen || model.status === "forbidden") return null;
+  // "Todas" limpa só a situação/entrega e continua na mesma aba.
+  const choose = (value: string) => model.onTarget(readTarget(value) ?? (isWorkTarget(model.target) ? null : "registradas"));
+  const valueIn = (options: readonly (readonly [NotificationsTarget, string])[]) => options.find(([target]) => target === model.target)?.[0] ?? "";
+  const select = (id: string, label: string, all: string, options: readonly (readonly [string, string])[], value: string, onChange: (value: string) => void) => (
+    <div className="pat-filter-field">
+      <label htmlFor={id}>{label}</label>
+      <select id={id} value={value} onChange={(event) => onChange(event.target.value)}>
+        <option value="">{all}</option>
+        {options.map(([key, text]) => <option key={key} value={key}>{text}</option>)}
+      </select>
+    </div>
+  );
+  return (
+    <div className="pat-filter-card" id={FILTERS_ID} role="group" aria-label="Filtros da lista de notificações">
+      <div className="pat-filter-grid nt-filtros">
+        {select("nt-filtro-tipo", "Notificação", "Todas as notificações", KIND_OPTIONS.map((option) => [option.value, option.label] as const), model.kind ?? "", (value) => model.onKind?.(readKind(value)))}
+        {select("nt-filtro-situacao", "Situação", "Todas as situações", SITUATION_FILTER, valueIn(SITUATION_FILTER), choose)}
+        {select("nt-filtro-entrega", "Entrega", "Todas", DELIVERY_FILTER, valueIn(DELIVERY_FILTER), choose)}
+        <button type="button" className="pat-btn" disabled={activeFilters(model) === 0} title={activeFilters(model) === 0 ? "Nenhum filtro ativo." : undefined} onClick={() => model.onClearFilters?.()}>
+          Limpar
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function Header({ shared }: { readonly shared: Shared }) {
+  const { model, total, filtersOpen, toggleFilters } = shared;
   const forbidden = model.status === "forbidden";
-  const total = isQueueTarget(model.target) ? model.queue.total : model.trail.total;
   const exportReason =
     model.status === "loading" ? "Aguarde: a lista ainda está carregando." : model.status === "error" ? "Nada para exportar: a lista não carregou." : total === 0 ? "Nenhuma notificação na lista para exportar." : null;
   return (
@@ -128,6 +203,11 @@ function Header({ model }: { readonly model: NotificacoesViewModel }) {
             {model.onSeals ? (
               <button type="button" className="pat-btn" onClick={model.onSeals}>Selos de autoridade</button>
             ) : null}
+            <button type="button" className={activeFilters(model) > 0 ? "pat-btn pat-btn--engaged" : "pat-btn"} aria-expanded={filtersOpen} aria-controls={filtersOpen ? FILTERS_ID : undefined} onClick={toggleFilters}>
+              <Filter size={14} aria-hidden="true" />
+              Filtrar
+              {activeFilters(model) > 0 ? <span className="pat-btn__count">{activeFilters(model)}</span> : null}
+            </button>
             {model.onExport ? (
               <button
                 type="button"
@@ -152,67 +232,94 @@ function Stale({ model }: { readonly model: NotificacoesViewModel }) {
   return <StaleDataBanner lastUpdatedAt={model.lastUpdatedAt ? model.lastUpdatedAt.toISOString() : null} onRetry={model.onRetry} />;
 }
 
-type KpiSpec = { readonly target: NotificationsTarget; readonly icon: LucideIcon; readonly tone: { readonly fg: string; readonly bg: string }; readonly label: string; readonly hint: string; readonly value: number };
+/** O que exige notificação hoje: prazos vencidos e reapresentações devidas (o mesmo que o filtro "vencidas" lista). */
+const notifyNow = (model: NotificacoesViewModel) => model.queue.counts.overdue + (model.work?.repairsTotal ?? 0);
 
-function kpiSpecs(model: NotificacoesViewModel): readonly KpiSpec[] {
-  return [
-    { target: "vencidas", icon: AlarmClock, tone: TONE.red, label: "Prazo vencido", hint: "a notificar, prazo já passou", value: model.queue.counts.overdue },
-    { target: "vencem-7-dias", icon: CalendarClock, tone: TONE.amber, label: "Vencem em 7 dias", hint: "prazo nos próximos 7 dias", value: model.queue.counts.dueSoon },
-    { target: "a-notificar", icon: BellRing, tone: TONE.blue, label: "A notificar", hint: "todos os prazos em aberto", value: model.queue.counts.all },
-    { target: "emitidas", icon: CheckCircle2, tone: TONE.green, label: "Emitidas", hint: "registradas na trilha", value: model.trail.counts.ISSUED },
-    { target: "aguardando-retorno", icon: History, tone: TONE.navy, label: "Aguardando retorno", hint: "carta enviada, AR sem retorno", value: model.trail.deliveryCounts.awaitingReturn },
-    { target: "cartas-devolvidas", icon: Inbox, tone: TONE.orange, label: "Cartas devolvidas", hint: "último AR voltou sem entrega", value: model.trail.deliveryCounts.returnedUndelivered },
+type BlockSpec = { readonly target: NotificationsTarget; readonly icon: LucideIcon; readonly tone: "perigo" | "info" | "laranja" | "aviso"; readonly label: string; readonly hint: string; readonly value: number };
+
+function Blocks({ shared }: { readonly shared: Shared }) {
+  const { model, press, hasNumbers } = shared;
+  const blocks: readonly BlockSpec[] = [
+    { target: "vencidas", icon: AlertTriangle, tone: "perigo", label: "Notificar agora", hint: "prazo vencido", value: notifyNow(model) },
+    { target: "aguardando-retorno", icon: History, tone: "info", label: "Registrar retorno", hint: "carta enviada, AR sem retorno", value: model.trail.deliveryCounts.awaitingReturn },
+    { target: "cartas-devolvidas", icon: Inbox, tone: "laranja", label: "Reenviar ou publicar edital", hint: "carta devolvida", value: model.trail.deliveryCounts.returnedUndelivered },
+    { target: "vencem-7-dias", icon: CalendarClock, tone: "aviso", label: "Vencem em 7 dias", hint: "prazo nos próximos 7 dias", value: model.queue.counts.dueSoon },
   ];
-}
-
-function Kpis({ shared }: { readonly shared: Shared }) {
-  const { model, press } = shared;
   return (
-    <div className="pat-kpi-row pat-kpi-row--6" aria-busy={model.status === "loading" ? true : undefined}>
-      {kpiSpecs(model).map((spec) => (
-        <KpiStatCard
-          key={spec.target}
-          icon={spec.icon}
-          iconColor={spec.tone.fg}
-          iconBg={spec.tone.bg}
-          border={spec.target === "vencidas" && spec.value > 0 ? "var(--tela-perigo-borda-2)" : undefined}
-          value={spec.value}
-          label={spec.label}
-          hint={spec.hint}
-          pressed={model.target === spec.target}
-          onClick={() => press(spec.target)}
-          ariaLabel={`${spec.label}: ${spec.value} — ${spec.target === "a-notificar" ? "ver a lista" : "filtrar a lista"}`}
-        />
-      ))}
+    <div className="nt-blocos" aria-busy={model.status === "loading" ? true : undefined}>
+      {blocks.map(({ target, icon: Icon, tone, label, hint, value }) => {
+        const shown = hasNumbers ? String(value) : "—";
+        return (
+          <button key={target} type="button" className="nt-bloco" aria-pressed={model.target === target} aria-label={`${label}: ${hasNumbers ? shown : "sem dado agora"} — filtrar a lista`} onClick={() => press(target)}>
+            <span className={`pat-kpi__tile nt-bloco__i nt-bloco__i--${tone}`}><Icon size={16} aria-hidden="true" /></span>
+            <span className="nt-bloco__t"><strong>{shown}</strong><span title={label}>{label}</span><small title={hint}>{hint}</small></span>
+          </button>
+        );
+      })}
     </div>
   );
 }
 
-function weekBars(model: NotificacoesViewModel) {
-  return [
-    ["vencidas", "Vencidos", model.queue.counts.overdue],
-    ["vencem-7-dias", "Até 7 dias", model.queue.counts.dueSoon],
-    ["vencem-8-14", "8 a 14 dias", model.queue.counts.due8To14],
-    ["vencem-15-21", "15 a 21 dias", model.queue.counts.due15To21],
-    ["vencem-depois-21", "Mais de 21 dias", model.queue.counts.dueAfter21],
-  ] as const;
+const DUE_BANDS = [
+  ["vencidas", "Vencidos", "Vencidos", "overdue"],
+  ["vencem-7-dias", "Até 7", "Até 7 dias", "dueSoon"],
+  ["vencem-8-14", "8 a 14", "8 a 14 dias", "due8To14"],
+  ["vencem-15-21", "15 a 21", "15 a 21 dias", "due15To21"],
+  ["vencem-depois-21", "Mais", "Mais de 21 dias", "dueAfter21"],
+] as const;
+
+function DueBands({ shared }: { readonly shared: Shared }) {
+  const { model, press } = shared;
+  const peak = Math.max(1, ...DUE_BANDS.map(([target, , , count]) => target === "vencidas" ? notifyNow(model) : model.queue.counts[count]));
+  return (
+    <div className="nt-colunas" role="group" aria-label="Prazos de notificação por dias até o vencimento">
+      {DUE_BANDS.map(([target, short, label, count]) => {
+        const value = target === "vencidas" ? notifyNow(model) : model.queue.counts[count];
+        return (
+          <button key={target} type="button" className="nt-coluna" title={`${label}: ${value}`} aria-pressed={model.target === target} aria-label={`${label}: ${value} — filtrar a lista`} onClick={() => press(target)}>
+            <strong>{value}</strong>
+            <i aria-hidden="true"><b className={`nt-coluna__barra nt-coluna__barra--${target}`} style={{ height: `${value === 0 ? 2 : Math.max(6, Math.round((value / peak) * 100))}%` }} /></i>
+            <span>{short}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
 }
 
-function Weeks({ shared }: { readonly shared: Shared }) {
-  const { model, press } = shared;
-  const chart = weekBars(model);
-  const chartMax = Math.max(1, ...chart.map((entry) => entry[2]));
+function trailTotal(model: NotificacoesViewModel): number {
+  const { DUE, ISSUED, WAIVED, FAILED } = model.trail.counts;
+  return DUE + ISSUED + WAIVED + FAILED;
+}
+
+function Side({ shared }: { readonly shared: Shared }) {
+  const { model, hasNumbers, press } = shared;
+  const { counts } = model.trail;
+  if (!hasNumbers && model.status !== "loading") return null;
+  const skeleton = <div className="pat-skel nt-lado__skel" aria-hidden="true" />;
   return (
-    <section className="nt-weeks" aria-labelledby="nt-weeks-title">
-      <div className="nt-weeks__head"><h2 id="nt-weeks-title">Prazos nas próximas semanas</h2><span>clique numa barra para filtrar a lista</span></div>
-      <div className="nt-weeks__bars">
-        {chart.map(([target, label, value]) => (
-          <button key={target} type="button" aria-pressed={model.target === target} aria-label={`${label}: ${value} — filtrar a lista`} onClick={() => press(target)}>
-            <span>{label}</span><i><b style={{ width: `${Math.max(2, Math.round((value / chartMax) * 100))}%` }} /></i><strong>{value}</strong>
-          </button>
-        ))}
-      </div>
-    </section>
+    <aside className="nt-lado" aria-label="Resumo das notificações">
+      <AnalyticCard title="Situação das notificações" hint="registradas">
+        {hasNumbers ? (
+          <CategoryDonut
+            ariaLabel="Notificações registradas por situação"
+            centerValue={trailTotal(model)}
+            centerLabel="registradas"
+            pressedKey={model.target}
+            onSelect={(key) => press(key as NotificationsTarget)}
+            segments={[
+              { key: "emitidas", label: "Emitidas", count: counts.ISSUED, color: "var(--tela-ok)" },
+              { key: "devidas", label: "Devidas", count: counts.DUE, color: "var(--tela-aviso-marca)" },
+              { key: "dispensadas", label: "Dispensadas", count: counts.WAIVED, color: "var(--tela-texto-4)" },
+              { key: "falharam", label: "Falharam", count: counts.FAILED, color: "var(--tela-perigo-marca)" },
+            ]}
+          />
+        ) : skeleton}
+      </AnalyticCard>
+      <AnalyticCard title="Prazos de notificação" hint="em dias">
+        {hasNumbers ? <DueBands shared={shared} /> : skeleton}
+      </AnalyticCard>
+    </aside>
   );
 }
 
@@ -221,6 +328,7 @@ function SituationFilter({ shared }: { readonly shared: Shared }) {
   const counts = model.trail.counts;
   const options: readonly (readonly [NotificationsTarget, string, number])[] = [
     ["registradas", "Todas", counts.DUE + counts.ISSUED + counts.WAIVED + counts.FAILED],
+    ["devidas", "Devidas", counts.DUE],
     ["emitidas", "Emitidas", counts.ISSUED],
     ["dispensadas", "Dispensadas", counts.WAIVED],
     ["falharam", "Falharam", counts.FAILED],
@@ -241,25 +349,49 @@ function SituationFilter({ shared }: { readonly shared: Shared }) {
   );
 }
 
-function queueColumns(compact: boolean): readonly DenseColumn<ToNotifyItem>[] {
-  const columns: readonly DenseColumn<ToNotifyItem>[] = [
-    { key: "placa", header: "PLACA", width: 110, render: (item) => <PlateCell plate={item.plate} /> },
-    { key: "veiculo", header: "VEÍCULO", render: (item) => vehicleLabel(item) },
-    { key: "tipo", header: "NOTIFICAÇÃO", width: "26%", render: (item) => item.kindLabel },
-    { key: "entrada", header: "ENTRADA", width: 104, tabular: true, render: (item) => formatInstantDate(item.enteredAt) },
-    { key: "prazo", header: "PRAZO", width: 150, tabular: true, render: (item) => <ShortDue item={item} /> },
-    { key: "situacao", header: "SITUAÇÃO", width: 104, render: (item) => <QueueSituation item={item} /> },
+/** "2 envios · 05/12/2026": a quantidade de envios válidos e a data do último. */
+function DispatchDate({ item }: { readonly item: TrailItem }) {
+  const { dispatchCount, lastSentAt } = item.delivery;
+  return <span className="nt-due">{dispatchCount} {dispatchCount === 1 ? "envio" : "envios"} · <span className="nt-data">{formatInstantDate(lastSentAt)}</span></span>;
+}
+
+/** Reapresentação devida: ainda não há envio; o que importa é o prazo que passou. */
+function RepairDue({ item }: { readonly item: TrailItem }) {
+  return <span className="nt-due"><span className="nt-data">{formatInstantDate(item.dueAt)}</span> · <strong className="nt-due--late">vencido</strong></span>;
+}
+
+const rowPlate = (row: WorkRow) => (row.source === "prazo" ? row.item.plate : row.item.vehicle.plate);
+
+function RowAlert({ row, now }: { readonly row: WorkRow; readonly now: Date }) {
+  return row.source === "prazo" ? <QueueAlert item={row.item} /> : <DeliveryAlert delivery={row.item.delivery} now={now} />;
+}
+
+function workColumns(now: Date, compact: boolean): readonly DenseColumn<WorkRow>[] {
+  const columns: readonly DenseColumn<WorkRow>[] = [
+    { key: "alerta", header: "", width: 30, render: (row) => <RowAlert row={row} now={now} /> },
+    { key: "placa", header: "PLACA", width: 84, render: (row) => <PlateCell plate={rowPlate(row)} /> },
+    { key: "veiculo", header: "VEÍCULO", width: 146, render: (row) => <VehicleCell vehicle={row.source === "prazo" ? row.item : row.item.vehicle} /> },
+    { key: "tipo", header: "NOTIFICAÇÃO", render: (row) => row.item.kindLabel },
+    { key: "prazo", header: "PRAZO OU ENVIO", width: 160, tabular: true, render: (row) => (row.source === "prazo" ? <ShortDue item={row.item} /> : row.item.status === "DUE" ? <RepairDue item={row.item} /> : <DispatchDate item={row.item} />) },
+    { key: "retorno", header: "ÚLTIMO RETORNO", width: 190, render: (row) => (row.source === "prazo" ? <QueueReturn item={row.item} /> : <DeliveryCell delivery={row.item.delivery} issued={row.item.status === "ISSUED"} channel={row.item.channel} now={now} waitingLabel="Aguardando retorno" />) },
   ];
   if (!compact) return columns;
-  const widths: Record<string, string> = { placa: "22%", tipo: "28%", prazo: "28%", situacao: "22%" };
-  return columns.filter((column) => column.key in widths).map((column) => ({ ...column, width: widths[column.key] }));
+  const widths: Record<string, string> = { placa: "22%", tipo: "24%", prazo: "28%", retorno: "26%" };
+  return columns
+    .filter((column) => column.key in widths)
+    .map((column) => ({
+      ...column,
+      width: widths[column.key],
+      ...(column.key === "placa" ? { render: (row: WorkRow) => <span className="nt-placa-compacta"><RowAlert row={row} now={now} /><PlateCell plate={rowPlate(row)} /></span> } : {}),
+      ...(column.key === "retorno" ? { header: "RETORNO", render: (row: WorkRow) => (row.source === "prazo" ? <QueueReturn item={row.item} /> : <DeliveryCell delivery={row.item.delivery} issued={row.item.status === "ISSUED"} channel={row.item.channel} now={now} />) } : {}),
+    }));
 }
 
 function trailColumns(now: Date, compact: boolean): readonly DenseColumn<TrailItem>[] {
   const columns: readonly DenseColumn<TrailItem>[] = [
     { key: "alerta", header: "", width: 30, render: (item) => <DeliveryAlert delivery={item.delivery} now={now} /> },
     { key: "placa", header: "PLACA", width: 92, render: (item) => <PlateCell plate={item.vehicle.plate} /> },
-    { key: "veiculo", header: "VEÍCULO", width: 170, render: (item) => vehicleLabel(item.vehicle) },
+    { key: "veiculo", header: "VEÍCULO", width: 170, render: (item) => <VehicleCell vehicle={item.vehicle} /> },
     { key: "tipo", header: "NOTIFICAÇÃO", render: (item) => item.kindLabel },
     { key: "emissao", header: "EMISSÃO", width: 96, tabular: true, render: (item) => formatInstantDate(item.issuedAt) },
     { key: "canal", header: "CANAL", width: 86, render: (item) => item.channelLabel ?? <span className="pat-cell-muted">—</span> },
@@ -277,8 +409,11 @@ function trailColumns(now: Date, compact: boolean): readonly DenseColumn<TrailIt
   return columns.filter((column) => column.key in widths).map((column) => ({ ...column, width: widths[column.key], ...(column.key === "retorno" ? { header: "RETORNO" } : {}), ...(column.key === "placa" ? { render: (item: TrailItem) => <span className="nt-placa-compacta"><DeliveryAlert delivery={item.delivery} now={now} /><PlateCell plate={item.vehicle.plate} /></span> } : {}) }));
 }
 
-function queueTitle(item: ToNotifyItem, key: string): string | undefined {
-  return key === "veiculo" ? vehicleLabel(item) : key === "tipo" ? item.kindLabel : key === "prazo" ? `${formatInstantDate(item.dueAt)} · ${dueLabel(item)}` : undefined;
+function workTitle(row: WorkRow, key: string): string | undefined {
+  if (key === "veiculo") return vehicleLabel(row.source === "prazo" ? row.item : row.item.vehicle);
+  if (key === "tipo") return row.item.kindLabel;
+  if (key !== "prazo") return undefined;
+  return row.source === "prazo" ? `${formatInstantDate(row.item.dueAt)} · ${dueLabel(row.item)}` : row.item.status === "DUE" ? `Prazo vencido em ${formatInstantDate(row.item.dueAt)}` : `Último envio em ${formatInstantDate(row.item.delivery.lastSentAt)}`;
 }
 
 function trailTitle(item: TrailItem, key: string): string | undefined {
@@ -286,7 +421,7 @@ function trailTitle(item: TrailItem, key: string): string | undefined {
 }
 
 function ListState({ shared }: { readonly shared: Shared }): ReactNode | null {
-  const { model, onQueue, total } = shared;
+  const { model, onWork, total } = shared;
   if (model.status === "forbidden") return <StatePanel tone="forbidden" title="Acesso não permitido" detail="O seu perfil não tem permissão para ver as notificações do pátio. Fale com o administrador da organização." />;
   if (model.status === "error")
     return (
@@ -303,114 +438,106 @@ function ListState({ shared }: { readonly shared: Shared }): ReactNode | null {
         </span>
       </div>
     );
-  if (total === 0)
+  if (total === 0) {
+    const due = model.dueOutside ?? model.queue.counts.all;
+    const dueText = `Há ${due} ${due === 1 ? "prazo" : "prazos"} em aberto`;
+    const workDetail = activeFilters(model) > 0
+      ? `Nada bate com o filtro.${due > 0 ? ` ${dueText} fora dele.` : ""} Limpe o filtro para ver toda a fila.`
+      : due > 0
+        ? `${dueText}. Volte à primeira página para vê-los.`
+        : "Nenhum prazo em aberto e nenhuma carta esperando retorno ou devolvida. Os prazos aparecem aqui quando um veículo entra no pátio sob um perfil normativo que exige notificação.";
     return (
       <StatePanel tone="empty"
-        title={model.plate.trim() ? "Nenhum veículo com essa placa" : model.target && model.target !== "a-notificar" && model.target !== "registradas" ? "Nenhuma notificação com este filtro" : onQueue ? "Nenhum prazo de notificação em aberto" : "Nenhuma notificação registrada"}
-        detail={onQueue ? "Os prazos aparecem aqui quando um veículo entra no pátio sob perfil normativo público." : "Emissões, envios com AR, retornos e dispensas aparecem aqui."}
+        title={model.plate.trim() ? "Nenhum veículo com essa placa" : activeFilters(model) > 0 ? "Nenhuma notificação com este filtro" : onWork ? "Nada na fila de trabalho" : "Nenhuma notificação registrada"}
+        detail={onWork ? workDetail : "Emissões, envios com AR, retornos e dispensas aparecem aqui."}
       />
     );
+  }
   return null;
 }
 
-function Tabs({ shared, labels }: { readonly shared: Shared; readonly labels: readonly [string, string] }) {
-  const { model, onQueue, total, first, last } = shared;
+function Tabs({ shared }: { readonly shared: Shared }) {
+  const { model, onWork, total, hasNumbers } = shared;
+  const workTotal = (model.work?.repairsTotal ?? 0) + model.queue.counts.all + model.trail.deliveryCounts.awaitingReturn + model.trail.deliveryCounts.returnedUndelivered;
+  const tab = (active: boolean, label: string, count: number, onClick: () => void) => (
+    <button type="button" role="tab" aria-selected={active} className={active ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"} onClick={onClick}>
+      {label}
+      <span className="nt-tabn">{hasNumbers ? count : "—"}</span>
+    </button>
+  );
   return (
     <div className="pat-table__topbar">
       <div className="pat-os-tabs" role="tablist" aria-label="Listas de notificação">
-        <button type="button" role="tab" aria-selected={onQueue} className={onQueue ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"} onClick={() => model.onTarget(null)}>
-          {labels[0]}
-          <span className="nt-tabn">{model.queue.counts.all}</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={!onQueue}
-          className={!onQueue ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"}
-          onClick={() => model.onTarget(onQueue ? "registradas" : model.target)}
-        >
-          {labels[1]}
-          <span className="nt-tabn">{onQueue ? model.trail.total : model.trail.counts.DUE + model.trail.counts.ISSUED + model.trail.counts.WAIVED + model.trail.counts.FAILED}</span>
-        </button>
+        {tab(onWork, "Fila de trabalho", workTotal, () => model.onTarget(null))}
+        {tab(!onWork, "Todas as notificações", trailTotal(model), () => model.onTarget("registradas"))}
       </div>
-      <span className="pat-table__count">{total === 0 ? "0 itens" : `${first}–${last} de ${total}`}</span>
+      {hasNumbers ? <span className="pat-table__count">{total === 1 ? "1 item" : `${total} itens`}</span> : null}
     </div>
-  );
-}
-
-function QueueExtras({ shared }: { readonly shared: Shared }) {
-  const { model, onQueue } = shared;
-  if (!onQueue || model.status !== "ready") return null;
-  const returnedLetters = model.queue.items.filter((item) => returnedLetterPresentation(item) !== null);
-  const returnedNextStep = returnedLetters[0];
-  const nextStep = returnedNextStep ?? model.queue.items.find((item) => item.notificationStatus === "DUE" && item.overdue);
-  const delayed = model.queue.items.filter((item) => item.daysToDue < -3);
-  return (
-    <>
-      {model.queue.lastAutomaticRefreshAt && model.queue.nextAutomaticRefreshAt ? (
-        <div className="nt-toolbar">
-          <span className="nt-refresh">Fila atualizada sozinha às {timeFormatter.format(new Date(model.queue.lastAutomaticRefreshAt))} · a próxima até {timeFormatter.format(new Date(model.queue.nextAutomaticRefreshAt))}</span>
-        </div>
-      ) : null}
-      <p className="nt-memory">Seus filtros e a aba ficam guardados: ao voltar, a tela abre como você deixou.</p>
-      {nextStep ? (
-        <div className="nt-next" role="status"><span><strong>Próximo passo:</strong> {returnedNextStep ? `preparar edital complementar para ${nextStep.plate ?? "veículo sem placa"} após carta devolvida.` : `registrar a notificação de ${nextStep.plate ?? "veículo sem placa"}, ${dueLabel(nextStep).toLowerCase()}.`}</span><button type="button" className="pat-btn pat-btn--primary" onClick={() => model.onOpenNextStep(queueRowKey(nextStep))}>Abrir</button></div>
-      ) : null}
-      {returnedLetters.length > 0 || model.trail.counts.FAILED > 0 || delayed.length > 0 ? (
-        <div className="nt-outliers"><strong>Fora do normal</strong>{returnedLetters.map((item) => <button type="button" className="nt-outlier-chip" key={`returned:${queueRowKey(item)}`} onClick={() => model.onOpenNextStep(queueRowKey(item))}>Carta devolvida · {item.plate ?? "veículo sem placa"} · edital complementar</button>)}{model.trail.counts.FAILED > 0 && returnedLetters.length === 0 ? <span>{model.trail.counts.FAILED} notificação com falha</span> : null}{delayed.map((item) => <button type="button" className="nt-outlier-chip" key={`delayed:${queueRowKey(item)}`} onClick={() => model.onOpenNextStep(queueRowKey(item))}>{item.plate ?? "veículo sem placa"} · {dueLabel(item).toLowerCase()}</button>)}</div>
-      ) : null}
-    </>
   );
 }
 
 function TargetFilter({ shared }: { readonly shared: Shared }) {
   const { model } = shared;
-  if (!model.target || model.target === "a-notificar" || model.target === "registradas") return null;
-  return <FilterChip label={TARGET_LABELS[model.target]} clearLabel={`Remover o filtro ${TARGET_LABELS[model.target]}`} onClear={() => model.onTarget(isQueueTarget(model.target) ? null : "registradas")} />;
+  if (!model.target || model.target === "registradas") return null;
+  return <FilterChip label={TARGET_LABELS[model.target]} clearLabel={`Remover o filtro ${TARGET_LABELS[model.target]}`} onClear={() => model.onTarget(isWorkTarget(model.target) ? null : "registradas")} />;
 }
 
-function Legend() {
+function Legend({ shared }: { readonly shared: Shared }) {
+  const { model, onWork } = shared;
+  const { lastAutomaticRefreshAt: last, nextAutomaticRefreshAt: next } = model.queue;
   return (
     <div className="nt-legenda">
       <AlertTriangle size={13} aria-hidden="true" />
-      carta devolvida ou AR sem retorno há mais de 20 dias · passe o mouse no triângulo para ler o motivo
+      <span>{onWork ? "prazo vencido, carta devolvida" : "carta devolvida"} ou AR sem retorno há mais de 20 dias · passe o mouse no triângulo para ler o motivo</span>
+      {onWork && last && next ? <span className="nt-refresh">Fila atualizada sozinha às {timeFormatter.format(new Date(last))} · a próxima até {timeFormatter.format(new Date(next))}</span> : null}
     </div>
   );
 }
 
 function Pager({ shared }: { readonly shared: Shared }) {
-  const { model, total, first, last } = shared;
+  const { model, onWork, total, pages } = shared;
   if (total === 0 || !(model.status === "ready" || model.stale)) return null;
+  // Sem filtro, a Fila de trabalho lê a mesma página de três listas: com mais de uma página, "1–25" seria falso.
+  const severalLists = model.target === null || (model.target === "vencidas" && (model.work?.repairsTotal ?? 0) > 0);
+  const range = onWork && severalLists && pages > 1
+    ? `Página ${model.page} de ${pages} · até ${model.pageSize} de cada lista`
+    : `${(model.page - 1) * model.pageSize + 1}–${pages === 1 ? total : Math.min(model.page * model.pageSize, total)} de ${total}`;
   return (
     <TablePager
       pageSize={model.pageSize}
       onPageSize={model.onPageSize}
       pageSizeOptions={[25, 50, 100]}
-      rangeLabel={`${first}–${last} de ${total}`}
+      rangeLabel={range}
       onPrev={() => model.onPage(model.page - 1)}
       onNext={() => model.onPage(model.page + 1)}
       canPrev={model.page > 1}
-      canNext={last < total}
+      canNext={model.page < pages}
     />
   );
 }
 
 function Rows({ shared }: { readonly shared: Shared }) {
   const compact = useCompactOperationalTable();
-  const { model, onQueue, now } = shared;
+  const { model, onWork, rows, now } = shared;
   const state = ListState({ shared });
   if (state) return <>{state}</>;
-  return onQueue ? (
+  return onWork ? (
     <DenseTable
-      columns={queueColumns(compact)}
-      rows={model.queue.items}
-      keyForRow={queueRowKey}
+      columns={workColumns(now, compact)}
+      rows={rows}
+      groups={groupWorkRows(rows).map((group) => ({
+        key: group.key,
+        rows: group.rows,
+        label: <><i className={`nt-ponto nt-ponto--${group.key}`} aria-hidden="true" />{group.label} <span>{group.rows.length} nesta página</span></>,
+      }))}
+      keyForRow={(row) => row.key}
       sort={null}
       onSort={() => undefined}
-      onRowClick={(item) => model.onToggle(queueRowKey(item))}
+      onRowClick={(row) => model.onToggle(row.key)}
       expandedKey={model.openKey}
-      renderDetail={model.renderQueueDetail}
-      cellTitle={queueTitle}
+      renderDetail={(row) => (row.source === "prazo" ? model.renderQueueDetail(row.item) : model.renderTrailDetail(row.item))}
+      cellTitle={workTitle}
+      detailColumnWidth={34}
     />
   ) : (
     <DenseTable
@@ -428,45 +555,61 @@ function Rows({ shared }: { readonly shared: Shared }) {
 }
 
 function ListCard({ shared }: { readonly shared: Shared }) {
-  const { model, onQueue } = shared;
-  const situationTarget = model.target === null || model.target === "registradas" || model.target === "emitidas" || model.target === "dispensadas" || model.target === "falharam";
+  const { model, onWork } = shared;
   return (
     <div className="pat-table">
-      <Tabs shared={shared} labels={["Veículos a notificar", "Notificações registradas"]} />
-      {!onQueue && situationTarget && model.status !== "forbidden" ? <SituationFilter shared={shared} /> : null}
-      <QueueExtras shared={shared} />
+      <Tabs shared={shared} />
+      {!onWork && model.status !== "forbidden" ? <SituationFilter shared={shared} /> : null}
       <TargetFilter shared={shared} />
+      <FilterChip label={model.kind ? KIND_LABELS[model.kind] : null} clearLabel="Remover o filtro de notificação" onClear={() => model.onKind?.(null)} />
       <FilterChip label={model.plate ? `Placa ${model.plate}` : null} onClear={() => model.onPlate("")} />
       <Rows shared={shared} />
-      {!onQueue && model.status === "ready" && shared.total > 0 ? <Legend /> : null}
+      {model.status === "ready" && shared.total > 0 ? <Legend shared={shared} /> : null}
       <Pager shared={shared} />
     </div>
   );
 }
 
-// ── o desenho (lista de hoje, com os envios no detalhe) ────────────────────────────────────────────────────
-function ViewA({ shared }: { readonly shared: Shared }) {
-  const { model, onQueue } = shared;
+export function NotificacoesView(model: NotificacoesViewModel) {
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const now = model.now ?? new Date();
+  const onWork = isWorkTarget(model.target);
+  const { awaitingReturn, returnedUndelivered } = model.trail.deliveryCounts;
+  // As listas que compõem a visão ativa: sem filtro são três; com filtro ou em "Todas as notificações", uma.
+  const shown = model.dataTarget === undefined ? model.target : model.dataTarget;
+  const totals = shown === null ? [model.queue.total, awaitingReturn, returnedUndelivered, model.work?.repairsTotal ?? 0] : shown === "vencidas" ? [model.queue.total, model.work?.repairsTotal ?? 0] : isQueueTarget(shown) ? [model.queue.total] : [model.trail.total];
+  const shared: Shared = {
+    model,
+    onWork,
+    rows: onWork ? workRowsFor(shown, model.queue.items, model.trail.items, model.work ?? EMPTY_WORK, now) : [],
+    total: totals.reduce((sum, value) => sum + value, 0),
+    pages: Math.max(1, ...totals.map((value) => Math.ceil(value / model.pageSize))),
+    now,
+    hasNumbers: model.status === "ready",
+    filtersOpen,
+    toggleFilters: () => setFiltersOpen((open) => !open),
+    press: (target) => model.onTarget(model.target !== target ? target : onWork ? null : "registradas"),
+  };
+  if (model.status === "forbidden")
+    return (
+      <div className="aparos nt-tela" data-aparencia="C">
+        <Header shared={shared} />
+        <ListState shared={shared} />
+      </div>
+    );
   return (
-    <div className="aparos aparos--a nt-tela" data-aparencia="A">
-      <Header model={model} />
+    <div className="aparos nt-tela" data-aparencia="C">
+      <Header shared={shared} />
       <SingleDesignNotice screenKey="notificacoes-ar" />
       <Stale model={model} />
-      {model.status === "forbidden" ? null : <Kpis shared={shared} />}
-      {model.status === "forbidden" || !onQueue ? null : <Weeks shared={shared} />}
-      <ListCard shared={shared} />
+      <FilterCard shared={shared} />
+      <Blocks shared={shared} />
+      <div className={onWork ? "nt-mesa" : "nt-mesa nt-mesa--todas"}>
+        <ListCard shared={shared} />
+        <Side shared={shared} />
+      </div>
     </div>
   );
-}
-
-export function NotificacoesView(model: NotificacoesViewModel) {
-  const onQueue = isQueueTarget(model.target);
-  const total = onQueue ? model.queue.total : model.trail.total;
-  const first = total === 0 ? 0 : (model.page - 1) * model.pageSize + 1;
-  const last = Math.min(model.page * model.pageSize, total);
-  const press = (target: NotificationsTarget) => model.onTarget(model.target === target ? null : target);
-  const shared: Shared = { model, onQueue, total, first, last, now: model.now ?? new Date(), press };
-  return <ViewA shared={shared} />;
 }
 
 export function DossieLink({ processId }: { readonly processId: string }) {

@@ -7,6 +7,18 @@ import { getMemoryPriceTableRepositoryForTests } from "../../src/modules/price-t
 import { getMemoryTariffRepositoryForTests } from "../../src/modules/tariffs/tariff.service.js";
 import { getMemoryYardRepositoryForTests } from "../../src/modules/yard/yard.service.js";
 
+export async function seedAuctionOwnerAr(tenantId: string, processId: string, enteredAt: Date) {
+  const notifications = getMemoryNotificationRepositoryForTests();
+  const actor = { tenantId, userId: randomUUID(), roles: [], permissions: [] };
+  const dispatches = createMemoryNotificationService().dispatchService!;
+  const result = await notifications.markDue({ tenantId, processId, kind: "OWNER_INITIAL", dueAt: enteredAt, occurredAt: enteredAt });
+  if (!result.notification) throw new Error("Notificação de teste ausente");
+  await notifications.issue({ tenantId, processId, notificationId: result.notification.id, channel: "POSTAL", issuedAt: enteredAt, occurredAt: enteredAt, actorId: actor.userId, firstDispatch: { arNumber: "AR-SINTETICO", recipientLabel: "Proprietário sintético" } });
+  const [dispatch] = await dispatches.list(actor, processId, result.notification.id);
+  if (!dispatch) throw new Error("Envio de teste ausente");
+  await dispatches.recordReturn(actor, processId, result.notification.id, dispatch.id, { returned_at: new Date(enteredAt.getTime() + 5 * 86400000).toISOString(), result: "DELIVERED" });
+}
+
 export async function seedEligibleProcess(tenantId: string, branchId?: string, { postRemoval = true } = {}): Promise<string> {
   const impound = getMemoryImpoundRepositoryForTests();
   const profileId = randomUUID();

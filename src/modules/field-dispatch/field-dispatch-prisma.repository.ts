@@ -188,7 +188,7 @@ export class PrismaFieldDispatchRepository implements FieldDispatchRepository {
         ],
         take: input.limit,
         skip: input.offset,
-        include: { work_order: input.readWorkOrderFields ? { select: { code: true, title: true, priority: true } } : false },
+        include: { work_order: input.readWorkOrderFields ? { select: { code: true, title: true, priority: true, status: true } } : false },
       }),
       this.client.fieldDispatch.count({ where }),
       input.includeSummary ? this.client.fieldDispatch.groupBy({ by: ["status"], where: baseWhere, _count: { _all: true } }) : undefined,

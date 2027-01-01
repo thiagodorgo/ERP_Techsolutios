@@ -66,7 +66,7 @@ export class PrismaServiceQuoteRepository implements ServiceQuoteRepository {
     }
     const where = buildWhere(input);
     const [items, total] = await Promise.all([
-      this.client.serviceQuote.findMany({ where, orderBy: [{ created_at: "desc" }], take: input.limit, skip: input.offset }),
+      this.client.serviceQuote.findMany({ where, orderBy: [{ created_at: "desc" }, { id: "desc" }], take: input.limit, skip: input.offset }),
       this.client.serviceQuote.count({ where }),
     ]);
     return { items: items.map(mapServiceQuoteRecord), total, limit: input.limit, offset: input.offset };

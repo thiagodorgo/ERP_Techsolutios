@@ -74,7 +74,7 @@ function adaptRow(value: unknown): ProcessReportRow | null {
   };
 }
 
-/** `GET /reports/scopes`: a UOP vem na mesma lista dos setores e das filiais, com `kind` próprio. */
+/** `GET /reports/scopes`: a UOP de filial vem na lista dos setores, com `kind` próprio; a unidade de Órgãos e unidades, em `uops`. */
 export function adaptReportScopes(input: unknown): ReportScopes {
   const raw = record(record(input)?.data);
   if (!raw || !Array.isArray(raw.branches) || !Array.isArray(raw.yards)) throw new Error("Lista de setores e pátios inválida.");
@@ -84,7 +84,11 @@ export function adaptReportScopes(input: unknown): ReportScopes {
     const name = text(item?.label);
     return id && name && accepts(item?.kind) ? [{ id, name }] : [];
   });
-  return { sectors: options(raw.branches, (kind) => kind !== "UOP"), uops: options(raw.branches, (kind) => kind === "UOP"), yards: options(raw.yards, () => true) };
+  const former = options(raw.branches, (kind) => kind === "UOP");
+  const units = options(Array.isArray(raw.uops) ? raw.uops : [], () => true).filter((unit) => !former.some((uop) => uop.id === unit.id));
+  // A mesma UOP pode estar nos dois cadastros: a de filial diz que é a dos processos antigos.
+  const uops = [...former.map((uop) => (units.some((unit) => unit.name === uop.name) ? { ...uop, name: `${uop.name} (processos antigos)` } : uop)), ...units];
+  return { sectors: options(raw.branches, (kind) => kind !== "UOP"), uops, yards: options(raw.yards, () => true) };
 }
 
 function adaptVehicleType(value: unknown): VehicleTypeSummary | null {

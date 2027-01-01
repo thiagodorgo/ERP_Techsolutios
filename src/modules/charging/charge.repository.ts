@@ -11,6 +11,7 @@ import { InMemoryOnlineIngressStore } from "../impound-payments/impound-payment.
 import { createDefaultFinancialUnitOfWork } from "../financial-uow/index.js";
 import { entryCorrectedNotice } from "../impound/impound-billing-entry.js";
 import type { CanonicalValue, CustodyEventType, ProcessRegime } from "../impound/impound.types.js";
+import { assertEntryNotExempt, assertEntryStillInCustody, assertSameMissingRemoval, isMissingRemovalOnly } from "./charge.entry.js";
 import type { ImpoundRepository, InMemoryImpoundRepository, MemoryImpoundAuctionDep } from "../impound/impound.repository.js";
 import type { YardRepository } from "../yard/yard.repository.js";
 import type { DailyCap, DailyModel, ProfileScope } from "../jurisdiction/jurisdiction.types.js";
@@ -677,9 +678,22 @@ export class InMemoryChargeRepository implements ChargeRepository {
       }
       return { receipt: existing, charges: this.charges.filter((charge) => existing.chargeIds.includes(charge.id)), idempotentReplay: true };
     }
-    if (await this.getEntryComposition(input.tenantId, input.processId)) {
-      throw new ChargeError(409, "CHARGE_CONFLICT", "entry_composition_already_registered", "Entry composition was already registered.");
+    const registered = await this.getEntryComposition(input.tenantId, input.processId);
+    if (registered) {
+      if (!isMissingRemovalOnly(input)) {
+        throw new ChargeError(409, "CHARGE_CONFLICT", "entry_composition_already_registered", "Entry composition was already registered.");
+      }
+      const stored = await this.findManualChargeByAction(input.tenantId, input.clientActionId);
+      if (stored) {
+        assertSameMissingRemoval(stored, input);
+        return { receipt: registered, charges: [stored.charge], idempotentReplay: true };
+      }
+      assertEntryStillInCustody(process.status);
+      assertEntryNotExempt(registered);
+      const removal = await this.createChargeWithItem({ ...input.charges[0]!, actorId: input.actorUserId, manualActionId: input.clientActionId, manualRequestHash: input.requestHash });
+      return { receipt: registered, charges: [removal], idempotentReplay: false };
     }
+    assertEntryStillInCustody(process.status);
     if (input.charges.filter((charge) => charge.kind === "REMOVAL").length > 1) {
       throw new ChargeError(409, "CHARGE_CONFLICT", "removal_already_charged", "Only one removal charge is allowed in an entry composition.");
     }
@@ -792,6 +806,8 @@ export class InMemoryChargeRepository implements ChargeRepository {
     if (this.charges.some((charge) => charge.tenantId === input.tenantId && charge.processId === input.processId && charge.kind === "REMOVAL")) {
       throw new ChargeError(409, "CHARGE_CONFLICT", "removal_already_charged", "A removal charge already exists for this process.");
     }
+    assertEntryStillInCustody(process.status);
+    assertEntryNotExempt(this.entryReceipts.get(`${input.tenantId}:${input.processId}`));
     const now = new Date();
     const charge: ProcessCharge = {
       id: randomUUID(),
@@ -869,6 +885,10 @@ export class InMemoryChargeRepository implements ChargeRepository {
     const process = await this.impound.findProcessById(input.tenantId, input.processId);
     if (!process) {
       throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    if (input.checkLegacyRemoval && input.kind === "REMOVAL") {
+      assertEntryStillInCustody(process.status);
+      assertEntryNotExempt(this.entryReceipts.get(`${input.tenantId}:${input.processId}`));
     }
     const processLines = this.charges.filter((c) => c.tenantId === input.tenantId && c.processId === input.processId);
     if (input.kind === "REMOVAL" && processLines.some((c) => c.kind === "REMOVAL")) {

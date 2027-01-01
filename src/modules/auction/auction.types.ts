@@ -15,6 +15,7 @@ export type AuctionActorContext = {
 export type AuctionDebtsSettledPort = (tenantId: string, processId: string) => Promise<boolean>;
 
 export type AuctionEventRecord = {
+  hasSentOutside?: boolean;
   id: string; tenantId: string; branchId: string | null; branchName?: string | null; name: string;
   auctionOn: Date; edictOn: Date | null; classification: AuctionClassification | null;
   legacyClassificationLabel: string | null; status: "DRAFT" | "PUBLISHED" | "CANCELLED";
@@ -119,6 +120,7 @@ export const AUCTION_EVENT_WINDOWS = ["next_30"] as const;
 export type AuctionEventWindow = (typeof AUCTION_EVENT_WINDOWS)[number];
 
 export type AuctionLotProcessSnapshot = {
+  readonly conduct?: string | null;
   readonly yardId: string | null;
   readonly profileId: string;
   readonly plate: string | null;

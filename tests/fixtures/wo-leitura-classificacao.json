@@ -48,6 +48,9 @@
   "GET /api/v1/auction-events/summary": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/auction-events/writable-branches": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/auction-pickups": {
     "classe": "NAO-ALCANCADA"
   },
@@ -803,6 +806,9 @@
   },
   "GET /api/v1/letter-cadastros/auctioneers/:id/portal-access": {
     "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/letter-cadastros/auctioneers/branches": {
+    "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/letter-cadastros/authority-seals": {
     "classe": "SEM-DADO-DE-OS"

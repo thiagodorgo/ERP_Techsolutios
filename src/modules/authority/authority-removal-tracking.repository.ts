@@ -23,9 +23,14 @@ export type FindOwnRemovalTrackingInput = {
   readonly requestId: string;
 };
 
-// O pedido existe e está vivo, mas ainda não há guincho despachado: em triagem, ou aceito e à espera do despacho.
+// O pedido existe e está vivo, mas ainda não há guincho despachado: em triagem, ou aceito (com OS) à espera dele.
 export const REMOVAL_UNDER_REVIEW = "under_review";
-export type OwnRemovalTracking = RemovalTrackingRecord | typeof REMOVAL_UNDER_REVIEW | undefined;
+export const REMOVAL_AWAITING_TOW = "awaiting_tow";
+export type OwnRemovalTracking =
+  | RemovalTrackingRecord
+  | typeof REMOVAL_UNDER_REVIEW
+  | typeof REMOVAL_AWAITING_TOW
+  | undefined;
 
 export interface AuthorityRemovalTrackingRepository {
   findOwnTracking(input: FindOwnRemovalTrackingInput): Promise<OwnRemovalTracking>;
@@ -98,6 +103,7 @@ export class PrismaAuthorityRemovalTrackingRepository implements AuthorityRemova
           JOIN field_dispatches d
             ON d.tenant_id = p.tenant_id
            AND d.work_order_id = p.work_order_id
+           AND d.status <> 'draft'
           JOIN users u
             ON u.tenant_id = d.tenant_id
            AND u.id = d.operator_user_id
@@ -137,8 +143,8 @@ export class PrismaAuthorityRemovalTrackingRepository implements AuthorityRemova
          ORDER BY d.created_at DESC, d.id DESC
          LIMIT 1`;
       if (rows[0]) return rows[0];
-      const pending = await tx.$queryRaw<Array<{ id: string }>>`
-        SELECT r.id
+      const pending = await tx.$queryRaw<Array<{ id: string; accepted: boolean }>>`
+        SELECT r.id, o.id IS NOT NULL AS accepted
           FROM authority_removal_requests r
           JOIN authority_credentials c
             ON c.tenant_id = r.tenant_id AND c.id = r.credential_id AND c.status = 'ACTIVE'
@@ -151,7 +157,8 @@ export class PrismaAuthorityRemovalTrackingRepository implements AuthorityRemova
            AND r.credential_id = ${input.credentialId}::uuid
            AND p.status IN ('OPEN', 'RECEIVED')
            AND (o.id IS NULL OR o.status NOT IN ('completed', 'cancelled', 'rejected'))`;
-      return pending.length === 1 ? REMOVAL_UNDER_REVIEW : undefined; // TRI:m-13
+      if (pending.length !== 1) return undefined; // TRI:m-13
+      return pending[0]!.accepted ? REMOVAL_AWAITING_TOW : REMOVAL_UNDER_REVIEW;
     });
   }
 }

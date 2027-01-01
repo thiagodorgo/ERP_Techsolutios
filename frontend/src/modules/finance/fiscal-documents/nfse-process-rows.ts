@@ -6,6 +6,8 @@ import type { FiscalDocument } from "./fiscal-documents.types";
 // decisão: quem decide se a nota sai é o servidor (`POST …/nfse` responde 422 com o motivo).
 //   - Serviço COM nota: a situação da nota (a mais recente do serviço; "Parada na prefeitura" é o `isStuck` do servidor).
 //   - Serviço SEM nota, valor zero ou negativo: "Não gera nota" (ajuste e desconto; o servidor recusa `non_positive_amount`).
+//   - Acréscimo (ajuste positivo) SEM nota: pago junto com o encargo que ele corrige, segue as regras abaixo; compensado por
+//     desconto do mesmo encargo: "Não gera nota".
 //   - Serviço SEM nota, processo ainda não liberado ou serviço não quitado: "Aguarda a liberação".
 //   - Serviço SEM nota, quitado, positivo, processo liberado: "A emitir".
 //   - Serviço com nota CANCELADA, processo liberado: "Cancelada", com o gesto "Emitir de novo" só na própria linha (`reissuable`).
@@ -19,6 +21,10 @@ export type NfseChargeLine = {
   readonly periodSeq: number | null;
   readonly totalAmount: string;
   readonly settledAt: string | null;
+  /** Só no ajuste manual, cujo carimbo é sempre nulo: a regra é do servidor (a mesma que aceita ou recusa a emissão). */
+  readonly invoiceBasis?: "paid" | "unpaid" | "none";
+  /** Só no encargo com desconto: o valor pelo qual a nota sai. */
+  readonly invoiceAmount?: string;
 };
 
 export type NfseRow = {
@@ -70,13 +76,17 @@ export function buildNfseRows(lines: readonly NfseChargeLine[] | null, documents
     if (document) {
       return { chargeId: line.id, service: serviceLabel(line), amount: document.totalAmount, situation: situationOf(document), document, note: null, issuable: released && document.status === "REJECTED", reissuable: released && document.status === "CANCELLED" };
     }
-    if (!isPositiveAmount(line.totalAmount)) {
-      return { chargeId: line.id, service: serviceLabel(line), amount: line.totalAmount, situation: "NONE", document: null, note: "valor zero ou negativo não gera nota", issuable: false, reissuable: false };
+    const amount = line.invoiceAmount ?? line.totalAmount;
+    if (!isPositiveAmount(amount)) {
+      return { chargeId: line.id, service: serviceLabel(line), amount, situation: "NONE", document: null, note: line.invoiceAmount ? "o desconto cobriu o valor inteiro, então não há nota a emitir" : "valor zero ou negativo não gera nota", issuable: false, reissuable: false };
     }
-    if (!released || line.settledAt === null) {
-      return { chargeId: line.id, service: serviceLabel(line), amount: line.totalAmount, situation: "WAITING", document: null, note: "a nota fica pronta quando a liberação for concluída, com a guia quitada", issuable: false, reissuable: false };
+    if (line.invoiceBasis === "none") {
+      return { chargeId: line.id, service: serviceLabel(line), amount, situation: "NONE", document: null, note: "um desconto do mesmo serviço compensou este acréscimo, que não gera nota", issuable: false, reissuable: false };
     }
-    return { chargeId: line.id, service: serviceLabel(line), amount: line.totalAmount, situation: "TO_ISSUE", document: null, note: null, issuable: true, reissuable: false };
+    if (!released || (line.settledAt === null && line.invoiceBasis !== "paid")) {
+      return { chargeId: line.id, service: serviceLabel(line), amount, situation: "WAITING", document: null, note: "a nota fica pronta quando a liberação for concluída, com a guia quitada", issuable: false, reissuable: false };
+    }
+    return { chargeId: line.id, service: serviceLabel(line), amount, situation: "TO_ISSUE", document: null, note: null, issuable: true, reissuable: false };
   });
   // Nota de um serviço que não está mais na guia (raro): aparece no fim, para nada sumir da ficha.
   const known = new Set(lines.map((line) => line.id));

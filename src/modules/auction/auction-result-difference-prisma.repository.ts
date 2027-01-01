@@ -9,6 +9,7 @@ import type { ImpoundStatus } from "../impound/impound.types.js";
 import { PrismaReleaseRepository } from "../release/release-prisma.repository.js";
 import { assertSaleChargeContext, assertSaleDailiesAccrued, auctionDailiesAfterStop, reverseAuctionDailies } from "./auction.repository.js";
 import { auctionDailyStop } from "./auction-daily-stop.js";
+import { checkAuctionDateTx, refuseAuctionDate } from "./auction-date-eligibility.js";
 import { PrismaAuctionSettledWithdrawal, type PrismaExecutor } from "./auction-settled-withdrawal-prisma.js";
 import {
   AuctionError,
@@ -235,6 +236,9 @@ class TxRepository extends PrismaAuctionSettledWithdrawal {
       if (!auctionedOn) {
         throw new AuctionError(409, "AUCTION_CONFLICT", "vehicle_moved_on", "The auction day is unknown; the correction cannot be confirmed.");
       }
+      // Corrigir para vendido também registra uma venda: vale a mesma conferência do prazo legal.
+      const dateCheck = await checkAuctionDateTx(this.client, tenantId, row.process_id, auctionedOn.toISOString().slice(0, 10));
+      refuseAuctionDate(dateCheck.reasons.length ? [dateCheck] : []);
       const timezone = await this.yardTimezone(tenantId, process.yard_id);
       const saleStopAt = auctionDailyStop({ auctionOn: auctionedOn.toISOString().slice(0, 10), timezone });
       const charges = new PrismaChargeRepository(this.client);

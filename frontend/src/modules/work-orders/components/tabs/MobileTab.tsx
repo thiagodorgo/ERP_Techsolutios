@@ -6,6 +6,8 @@ import { listDispatchesFromApi } from "../../../operations/dispatches/dispatches
 import { formatDispatchDate, getDispatchStatusLabel } from "../../../operations/dispatches/dispatches.adapter";
 import type { DispatchListItem } from "../../../operations/dispatches/dispatches.types";
 import type { WorkOrderDetail, WorkOrdersApiContext } from "../../work-orders.types";
+import { WORK_ORDER_STATUS_LABEL } from "../../work-orders-row.logic";
+import type { WorkOrderStatus } from "../../work-orders.types";
 
 type LoadState =
   | { readonly status: "loading" }
@@ -138,7 +140,7 @@ export function MobileTab({
             <div style={{ fontSize: 12.5, color: "var(--tela-texto-4)", marginTop: 4 }}>Quando um técnico for designado, as etapas aparecerão aqui.</div>
           </div>
         ) : (
-          <MobileTimeline dispatch={state.dispatch} />
+          <MobileTimeline dispatch={state.dispatch} orderStatus={workOrder.status} />
         )}
       </div>
 
@@ -178,7 +180,7 @@ export function MobileTab({
   );
 }
 
-export function MobileTimeline({ dispatch }: { dispatch: DispatchListItem }) {
+export function MobileTimeline({ dispatch, orderStatus }: { dispatch: DispatchListItem; orderStatus?: WorkOrderStatus }) {
   const stages = STAGE_DEFS.map((def) => ({ label: def.label, at: def.pick(dispatch) ?? null }));
   const terminal = dispatch.cancelledAt
     ? { label: "Cancelado", at: dispatch.cancelledAt, danger: true }
@@ -189,8 +191,13 @@ export function MobileTimeline({ dispatch }: { dispatch: DispatchListItem }) {
   return (
     <div style={{ marginTop: 16 }}>
       <div style={{ fontSize: 12, color: "var(--tela-texto-3)", marginBottom: 12 }}>
-        Situação atual: <span style={{ fontWeight: 700, color: "var(--tela-texto)" }}>{getDispatchStatusLabel(dispatch.status)}</span>
+        Situação do despacho: <span style={{ fontWeight: 700, color: "var(--tela-texto)" }}>{getDispatchStatusLabel(dispatch.status)}</span>
       </div>
+      {dispatch.status === "completed" && orderStatus && !["completed", "cancelled", "rejected"].includes(orderStatus) ? (
+        <div role="status" className="pat-banner pat-banner--warning">
+          <span>O despacho terminou, mas a ordem de serviço ainda está em “{WORK_ORDER_STATUS_LABEL[orderStatus]}”. Conclua a ordem pelo botão “Concluir ordem”.</span>
+        </div>
+      ) : null}
       <ol style={{ listStyle: "none", margin: 0, padding: 0 }}>
         {stages.map((stage, index) => {
           const done = Boolean(stage.at);

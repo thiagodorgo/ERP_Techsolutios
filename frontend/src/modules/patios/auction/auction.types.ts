@@ -21,6 +21,7 @@ export type AuctionEdictStatus = "DESIGNATED" | "LOTTED" | "CLOSED";
 // minBidAmount SÓ existem no payload quando o ator tem auction:appraise (SIGILO art. 28); a flag canSeeAppraisal
 // registra se o DTO os carregou. auctioneerRef já vem MASCARADO (…sufixo) do backend.
 export type AuctionEdictDto = {
+  readonly conduct?: string | null;
   readonly id: string;
   readonly processId: string;
   readonly roundNumber: number;
@@ -63,6 +64,7 @@ export type AuctionAttemptDto = {
 
 // GET /impound-processes/:id/auction → { data:{strikeCount,maxAttempts,status,strikesRemaining}, attempts[], edicts[] }.
 export type AuctionView = {
+  readonly internalConductEnabled?: boolean;
   readonly saleWinner?: { readonly partyId?: string; readonly blockedForReader: boolean } | null;
   readonly strikeCount: number;
   readonly maxAttempts: number;
@@ -195,6 +197,7 @@ export type AuctionEventClassificationFilter = AuctionClassification | "none";
 
 // Linha da lista (GET /auction-events → items[]). classificationPending = classe antiga sem correspondência aprovada.
 export type AuctionEventListItem = {
+  readonly hasSentOutside?: boolean;
   readonly id: string;
   readonly branchId: string | null;
   readonly branchName: string | null;
@@ -230,6 +233,7 @@ export type AuctionEventDetail = AuctionEventListItem & {
 
 // Linha do lote do leilão (GET /auction-events/:id/lots → items[]). process ausente/restrito → sem placa (recorte).
 export type AuctionLotRow = {
+  readonly conduct?: string | null;
   readonly id: string;
   readonly processId: string;
   readonly classification: AuctionClassification | null;

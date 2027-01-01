@@ -14,6 +14,7 @@ import { PhotoStrip } from "../../../../components/photo-strip";
 import { Alert, Button, Chip, Modal } from "../../../../components/ui";
 import { VehicleDrawing, VehiclePositionEmpty, vehicleDrawingSide, type VehicleDrawingSide } from "../../../../components/vehicle-drawing";
 import { useAuth } from "../../../../providers/AuthProvider";
+import { ApiError } from "../../../../services/api/client";
 import { numberRepeatedLabels, shortPositionLabel } from "../inspection-photos.labels";
 import {
   describeBatch,
@@ -41,6 +42,7 @@ import type {
   InspectionView,
   ProcessesApiContext,
 } from "../processes.types";
+import { PHOTO_STORAGE_MESSAGE } from "../recepcao.logic";
 import { useInspectionPhoto, useInspectionPhotoSources } from "../useInspectionPhoto";
 
 type PhotoFilter = "all" | "missing" | "duplicate" | "invalidated";
@@ -234,7 +236,11 @@ function InspectionPhotosContent({ processId, view, context, processSummary, onC
       }
       onChanged();
     } catch (error) {
-      if (mounted.current) setActionError(error instanceof Error ? error.message : "Não foi possível enviar a foto.");
+      if (mounted.current) {
+        setActionError(error instanceof ApiError && error.status >= 500
+          ? PHOTO_STORAGE_MESSAGE
+          : error instanceof Error ? error.message : "Não foi possível enviar a foto.");
+      }
     } finally {
       if (isRepair) repairSending.current = false;
       if (mounted.current) setBusy(false);

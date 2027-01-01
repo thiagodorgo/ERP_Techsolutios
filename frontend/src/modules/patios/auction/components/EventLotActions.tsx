@@ -77,7 +77,7 @@ export function EventLotActions({ eventId, lot, access, onDone }: { readonly eve
 
   // "Deserto" e "Sem pagamento" devolvem o veículo (o servidor reintegra): ficam fora enquanto o retorno estiver pausado.
   const results: readonly Mode[] = AUCTION_RETURN_PAUSED ? ["SOLD"] : ["SOLD", "DESERTED", "NO_PAYMENT"];
-  const modes: Mode[] = [...(access.canRecordResult ? results : []), ...(access.canWithdraw ? (["withdraw"] as const) : [])];
+  const modes: Mode[] = [...(access.canRecordResult ? results.filter((result) => result !== "SOLD" || lot.conduct === "INTERNAL") : []), ...(access.canWithdraw ? (["withdraw"] as const) : [])];
 
   return (
     <div className="pat-ab-detail-content" aria-busy={busy || undefined}>

@@ -62,7 +62,7 @@ export class PrismaFuelLogRepository implements FuelLogRepository {
     const [items, total] = await Promise.all([
       this.client.fuelLog.findMany({
         where,
-        orderBy: [{ fueled_at: "desc" }, { created_at: "desc" }],
+        orderBy: [{ fueled_at: "desc" }, { created_at: "desc" }, { id: "desc" }],
         take: input.limit,
         skip: input.offset,
       }),

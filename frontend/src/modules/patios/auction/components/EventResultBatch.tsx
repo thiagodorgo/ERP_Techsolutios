@@ -40,7 +40,7 @@ function BatchForm({ eventId, lots, access }: { readonly eventId: string; readon
   const sending = useRef(false);
   useLayoutEffect(() => { alive.current = true; return () => { alive.current = false; request.current?.abort(); }; }, []);
   const busy = state.kind === "sending";
-  const eligible = lots.filter((lot) => lot.status === "PLANNED" && !lot.withdrawnAt && !lot.processRestricted && !lines.some((line) => line.lotId === lot.id));
+  const eligible = lots.filter((lot) => lot.conduct === "INTERNAL" && lot.status === "PLANNED" && !lot.withdrawnAt && !lot.processRestricted && !lines.some((line) => line.lotId === lot.id));
   const current = eligible.find((lot) => lot.id === selected) ?? eligible[0];
   const edit = (next: readonly BatchResultLine[]) => { setLines(next); setConfirmed(false); actionId.current = crypto.randomUUID(); setState({ kind: "editing" }); };
   function add(input: SaleInput) {
@@ -56,6 +56,8 @@ function BatchForm({ eventId, lots, access }: { readonly eventId: string; readon
       const receipt = await recordResultBatch(access.context, eventId, lines, actionId.current, controller.signal);
       if (!alive.current) return;
       setState({ kind: "receipt", receipt });
+      setLines(lines.filter((_line, index) => receipt.rows.some((row) => row.row === index + 1 && row.label === "Recusado")));
+      actionId.current = crypto.randomUUID();
       try { await access.onChanged(); } catch { if (alive.current) setState({ kind: "receipt", receipt, notice: "Resultados recebidos. Recarregue a lista para conferir a situação dos veículos." }); }
     } catch (error) {
       if (!alive.current) return;
@@ -69,7 +71,7 @@ function BatchForm({ eventId, lots, access }: { readonly eventId: string; readon
         <p role="status">Recibo dos resultados: {state.receipt.accepted} confirmado(s), {state.receipt.rejected} recusado(s).</p>
         {state.notice ? <Alert tone="warning" title="Atualizar a lista">{state.notice}</Alert> : null}
         <DenseTable key={state.receipt.rows.map((row) => row.row).join("|")} columns={receiptColumns} rows={state.receipt.rows} keyForRow={(row) => String(row.row)} sort={null} onSort={() => undefined} />
-        <Button size="sm" variant="secondary" onClick={() => edit([])}>Nova seleção</Button>
+        <div className="pat-ab-detail-actions"><Button size="sm" variant="secondary" onClick={() => edit(lines)}>{lines.length ? `Corrigir ${lines.length} resultado(s) recusado(s)` : "Nova seleção"}</Button></div>
       </> : <>
         <p className="rnota">Adicione até 20 arremates dos veículos carregados nesta lista. Nada é gravado antes da confirmação da seleção. Deserto e sem pagamento aguardam a liberação do retorno à custódia.</p>
         {state.kind === "editing" && state.error ? <div role="alert"><Alert tone="warning" title="Resultados não confirmados">{state.error}</Alert></div> : null}

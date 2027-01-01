@@ -83,7 +83,7 @@ export class PrismaJurisdictionRepository implements JurisdictionRepository {
       where.id = { in: ids.map((row) => row.id) };
     }
     const [items, total] = await Promise.all([
-      this.client.jurisdictionProfile.findMany({ where, orderBy: [{ created_at: "desc" }], take: input.limit, skip: input.offset }),
+      this.client.jurisdictionProfile.findMany({ where, orderBy: [{ created_at: "desc" }, { id: "desc" }], take: input.limit, skip: input.offset }),
       this.client.jurisdictionProfile.count({ where }),
     ]);
     return { items: await Promise.all(items.map((item) => this.withApplication(mapProfile(item)))), total, limit: input.limit, offset: input.offset };

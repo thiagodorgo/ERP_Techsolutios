@@ -126,5 +126,6 @@ function buildQuery(params: Partial<BranchesFilters>): string {
   if (params.isActive === "active") query.set("status", "active");
   if (params.isActive === "inactive") query.set("status", "inactive");
   if (params.limit && Number.isFinite(params.limit)) query.set("limit", String(params.limit));
+  if (params.offset && Number.isFinite(params.offset)) query.set("offset", String(params.offset));
   return query.size ? `?${query.toString()}` : "";
 }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { DENSE_LIST_FETCH_LIMIT } from "../../../components/dense-list";
+import { readAllPages } from "../../../services/api/read-all-pages";
 import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { listCustomersFromApi } from "../customers/customers.service";
@@ -52,7 +52,7 @@ export function useWorkOrderCodes(context: WorkOrdersApiContext) {
   return { ask, codeOf };
 }
 
-const REF_FILTERS = { search: "", isActive: "active" as const, limit: DENSE_LIST_FETCH_LIMIT };
+const REF_FILTERS = { search: "", isActive: "active" as const };
 
 export function useServiceQuoteReferences(): ServiceQuoteReferences {
   const { session } = useAuth();
@@ -80,8 +80,8 @@ export function useServiceQuoteReferences(): ServiceQuoteReferences {
 
     void (async () => {
       const [catalog, clients, orders] = await Promise.all([
-        listServiceCatalogFromApi(context, REF_FILTERS),
-        listCustomersFromApi(context, REF_FILTERS),
+        readAllPages((page) => listServiceCatalogFromApi(context, { ...REF_FILTERS, ...page })),
+        readAllPages((page) => listCustomersFromApi(context, { ...REF_FILTERS, ...page })),
         listWorkOrdersFromApi(context, {}),
       ]);
       if (cancelled) return;

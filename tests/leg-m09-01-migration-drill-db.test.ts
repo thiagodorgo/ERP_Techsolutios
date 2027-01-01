@@ -569,6 +569,8 @@ async function removeM09Objects(db: ReturnType<typeof createPrismaClient>): Prom
   await db.$executeRawUnsafe('ALTER TABLE "authority_removal_requests" DROP CONSTRAINT "authority_removal_requests_tenant_id_authority_unit_id_fkey"');
   await db.$executeRawUnsafe('ALTER TABLE "authority_credentials" DROP CONSTRAINT "authority_credentials_tenant_id_authority_unit_id_fkey"');
   await db.$executeRawUnsafe('ALTER TABLE "work_orders" DROP CONSTRAINT "work_orders_tenant_id_authority_unit_id_fkey"');
+  // A unidade do processo é posterior ao M09-01 e sua FK para authority_units não pertence ao drill histórico.
+  await db.$executeRawUnsafe('ALTER TABLE "impound_processes" DROP CONSTRAINT "impound_processes_tenant_id_authority_unit_id_fkey"');
   // B-LEG-M09-04b adicionou o vínculo depois do M09-01.
   await db.$executeRawUnsafe('DROP TABLE "authority_unit_yards"');
   await db.$executeRawUnsafe('DROP TABLE "authority_units"');

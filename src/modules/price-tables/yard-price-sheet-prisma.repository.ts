@@ -48,7 +48,7 @@ export class PrismaYardPriceSheetRepository implements YardPriceSheetRepository 
       ...(input.allowedYardIds !== undefined ? { AND: [{ yard_id: { in: [...input.allowedYardIds] } }] } : {}),
     };
     const [items, total] = await Promise.all([
-      this.client.yardPriceSheet.findMany({ where, orderBy: [{ created_at: "desc" }], take: input.limit, skip: input.offset }),
+      this.client.yardPriceSheet.findMany({ where, orderBy: [{ created_at: "desc" }, { id: "desc" }], take: input.limit, skip: input.offset }),
       this.client.yardPriceSheet.count({ where }),
     ]);
     return { items: items.map(mapSheet), total, limit: input.limit, offset: input.offset };

@@ -644,7 +644,7 @@ function renderAuthenticated(): void {
 }
 
 // ── SOLICITAR REMOÇÃO (18b) ──────────────────────────────────────────────────────────────────────────────────────
-// Formulário: placa (obrigatória) → local (opcional) → fundamento (opcional) → confirmação. A sessão JWE do login
+// Formulário: placa (opcional: a equipe completa) → local (opcional) → fundamento (opcional) → confirmação. A sessão JWE do login
 // autoriza (Bearer); o órgão vem da credencial (nunca digitado aqui — anti-spoof).
 function renderRemovalForm(error = "", typed?: RemovalInput, refusal = ""): void {
   if (!root) return;
@@ -723,6 +723,7 @@ function renderRemovalForm(error = "", typed?: RemovalInput, refusal = ""): void
   const form = el("form", { class: "card form", noValidate: true }, [
     el("label", { class: "field-label", htmlFor: "plate" }, ["Placa do veículo"]),
     plateInput,
+    el("p", { class: "field-hint" }, ["Sem a placa o pedido também é aceito: a nossa equipe completa os dados depois."]),
     el("label", { class: "field-label", htmlFor: "cep" }, ["CEP do local"]),
     cepInput,
     cepStatus,
@@ -739,10 +740,6 @@ function renderRemovalForm(error = "", typed?: RemovalInput, refusal = ""): void
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     const plate = plateInput.value.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
-    if (plate.length < 5) {
-      errorNode.textContent = "Informe a placa do veículo.";
-      return;
-    }
     if (typeof navigator !== "undefined" && navigator.onLine === false) {
       errorNode.textContent = "Você está offline. Conecte-se para enviar a solicitação.";
       return;
@@ -866,7 +863,7 @@ function runRemoval(input: RemovalInput): void {
   renderLoading("Registrando a solicitação de remoção…");
   void requestRemoval(authoritySession, input).then((outcome) => {
     if (outcome.kind === "received") {
-      renderRemovalConfirmed();
+      renderRemovalConfirmed(outcome.joined, input.plate.length >= 5);
       return;
     }
     if (outcome.kind === "session_expired") {
@@ -894,7 +891,7 @@ function runRemoval(input: RemovalInput): void {
   });
 }
 
-function renderRemovalConfirmed(): void {
+function renderRemovalConfirmed(joined: boolean, hasPlate: boolean): void {
   if (!root) return;
   root.replaceChildren(
     header(),
@@ -905,6 +902,10 @@ function renderRemovalConfirmed(): void {
         el("p", { class: "message-body" }, [
           "A solicitação de remoção foi registrada e encaminhada para atendimento. Acompanhe o guincho em Meus chamados.",
         ]),
+        ...(joined
+          ? [el("p", { class: "message-body", role: "status" }, ["Já havia um pedido seu em andamento para esta placa. As informações foram juntadas a ele."])]
+          : []),
+        ...(hasPlate ? [] : [el("p", { class: "message-body" }, ["Sem a placa, a nossa equipe completa os dados depois."])]),
       ]),
       el("button", { class: "btn-primary", type: "button", onclick: () => renderRemovalCalls() }, ["Acompanhar em Meus chamados"]),
       el("button", { class: "btn-secondary", type: "button", onclick: () => renderRemovalForm() }, ["Nova solicitação"]),
@@ -2142,6 +2143,7 @@ function renderCallsPage(view: CallsView, page: PortalCallsPage): void {
 const TRACKING_REFRESH_MS = 30_000;
 const TRACKING_STATUS: Readonly<Record<string, string>> = {
   under_review: "Pedido recebido, em análise",
+  awaiting_tow: "Pedido aceito, aguardando o guincho",
   assigned: "Guincho designado",
   accepted: "Guincho confirmado",
   on_route: "Guincho a caminho",
@@ -2170,7 +2172,7 @@ function forgetTracking(): void {
 
 function trackingFacts(view: TrackingView): (readonly [string, string])[] {
   const facts: (readonly [string, string])[] = [["Acompanhamento", TRACKING_STATUS[view.status] ?? "Situação atualizada"]];
-  if (view.kind === "status_only" || view.status === "under_review") return facts;
+  if (view.kind === "status_only" || view.status === "under_review" || view.status === "awaiting_tow") return facts;
   if (view.driverLabel) facts.push(["Motorista", view.driverLabel]);
   if (view.towVehicleLabel) facts.push(["Guincho", view.towVehicleLabel]);
   if (view.yardLabel) facts.push(["Pátio de destino", view.yardLabel]);

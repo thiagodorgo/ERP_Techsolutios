@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { readAllPages } from "../../../services/api/read-all-pages";
 import { createLatestRequestGate } from "../../../hooks/latestRequestGate";
 import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
@@ -48,7 +49,7 @@ export function useReboques(filters: ReboquesFilters, options: { readonly enable
       if (background) setIsRefreshing(true);
       else setLoading(true);
       setResult((previous) => (previous !== null && previous.identity === identity ? { ...previous, error: null } : previous));
-      const nextData = await listReboquesFromApi(context, filters);
+      const nextData = await readAllPages((page) => listReboquesFromApi(context, { ...filters, ...page }));
       if (!gate.isLatest(ticket)) return;
       setResult((previous) => ({
         identity,

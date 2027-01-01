@@ -10,7 +10,7 @@ import { ChargeLinkDetail } from "../components/ChargeLinkDetail";
 import { FiscalRecordModal } from "../components/FiscalRecordModal";
 import { MunicipalEvidenceModal } from "../components/MunicipalEvidenceModal";
 import { PublishClassificationModal } from "../components/PublishClassificationModal";
-import { businessDay, chargeName, cityLabel, documentLabel, LINK_STATUS, linkReason, period, serviceName, STATUS_LABEL } from "../fiscal-configuration.labels";
+import { businessDay, chargeKind, chargeName, cityLabel, documentLabel, LINK_STATUS, linkReason, period, serviceName, STATUS_LABEL } from "../fiscal-configuration.labels";
 import type { ChargeServiceEntry, FiscalRecordKind, IssuerSetting, LinkStatus, ServiceClassification, TaxRule } from "../fiscal-configuration.types";
 import { useFiscalConfiguration, useYardChargeLinks } from "../useFiscalConfiguration";
 
@@ -128,11 +128,12 @@ function Content({ model }: { readonly model: ReturnType<typeof useFiscalConfigu
     if (yards.length === 0) return <Card><StatePanel tone="empty" embedded title="Nenhum pátio para configurar" detail="O seu acesso não inclui um pátio desta organização, ou ainda não há pátio cadastrado." /></Card>;
     const rows = linkFilter ? entries.filter((entry) => entry.status === linkFilter) : entries;
     const columns: readonly DenseColumn<ChargeServiceEntry>[] = [
-      { key: "charge", header: "Cobrança", width: "24%", render: (entry) => <strong>{chargeName(entry)}</strong> },
-      { key: "service", header: "Serviço fiscal", width: "28%", render: (entry) => { const current = classificationOf(entry); return current ? serviceName(current) : "Nenhum"; } },
-      { key: "city", header: "Município", width: "16%", render: (entry) => { const current = classificationOf(entry); return current ? cityLabel(current.serviceMunicipalityCode, cities) : "—"; } },
-      { key: "code", header: "Código municipal", width: "14%", render: (entry) => classificationOf(entry)?.municipalServiceCode ?? "—" },
-      { key: "status", header: "Situação", width: "18%", render: (entry) => <Chip tone={LINK_STATUS[entry.status].tone}>{LINK_STATUS[entry.status].label}</Chip> },
+      { key: "charge", header: "Cobrança", width: "20%", render: (entry) => <strong>{chargeName(entry)}</strong> },
+      { key: "kind", header: "Tipo", width: "15%", render: chargeKind },
+      { key: "service", header: "Serviço fiscal", width: "21%", render: (entry) => { const current = classificationOf(entry); return current ? serviceName(current) : "Nenhum"; } },
+      { key: "city", header: "Município", width: "15%", render: (entry) => { const current = classificationOf(entry); return current ? cityLabel(current.serviceMunicipalityCode, cities) : "—"; } },
+      { key: "code", header: "Código municipal", width: "13%", render: (entry) => classificationOf(entry)?.municipalServiceCode ?? "—" },
+      { key: "status", header: "Situação", width: "16%", render: (entry) => <Chip tone={LINK_STATUS[entry.status].tone}>{LINK_STATUS[entry.status].label}</Chip> },
     ];
     return (
       <Card title="Serviço fiscal de cada cobrança">
@@ -149,7 +150,7 @@ function Content({ model }: { readonly model: ReturnType<typeof useFiscalConfigu
               <DenseTable
                 rows={rows} keyForRow={entryKey} columns={columns} sort={null} onSort={() => undefined}
                 expandedKey={expanded} onRowClick={(entry) => toggle(entryKey(entry))}
-                cellTitle={(entry, column) => { const current = classificationOf(entry); return column === "charge" ? chargeName(entry) : column === "service" && current ? serviceName(current) : column === "status" ? (linkReason(entry.reason) ?? undefined) : undefined; }}
+                cellTitle={(entry, column) => { const current = classificationOf(entry); return column === "charge" ? chargeName(entry) : column === "service" && current ? serviceName(current) : column === "kind" ? chargeKind(entry) : column === "city" && current ? cityLabel(current.serviceMunicipalityCode, cities) : column === "status" ? (linkReason(entry.reason) ?? undefined) : undefined; }}
                 renderDetail={(entry) => (
                   <ChargeLinkDetail
                     key={`${yard!.id}:${entryKey(entry)}:${entry.classificationId ?? ""}`}

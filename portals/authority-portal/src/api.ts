@@ -49,7 +49,7 @@ const NO_YARD = "Sua unidade está sem pátio de atendimento. Ligue para a empre
 export type RemovalOutcome =
   // O pedido foi recusado e nada ficou gravado: a tela nunca pode mostrar isto como registrado.
   | { readonly kind: "not_registered"; readonly message: string }
-  | { readonly kind: "received" }
+  | { readonly kind: "received"; readonly joined: boolean }
   | { readonly kind: "session_expired" }
   | { readonly kind: "rate_limited" }
   | { readonly kind: "invalid" }
@@ -62,7 +62,10 @@ export async function requestRemoval(session: string, input: RemovalInput): Prom
       headers: { "content-type": "application/json", authorization: `Bearer ${session}` },
       body: JSON.stringify({ plate: input.plate, location: input.location, legalBasis: input.legalBasis, yardId: input.yardId }),
     });
-    if (response.status === 200) return { kind: "received" };
+    if (response.status === 200) {
+      const body = (await response.json().catch(() => null)) as { data?: { joined?: unknown } } | null;
+      return { kind: "received", joined: body?.data?.joined === true };
+    }
     if (response.status === 422) {
       const body = (await response.json().catch(() => null)) as { error?: { code?: string } } | null;
       return { kind: "not_registered", message: body?.error?.code === "YARD_UNAVAILABLE" ? NO_YARD : NO_SERVICE };

@@ -34,6 +34,7 @@ export type GuincheirosData = {
 export type GuincheirosFilters = {
   readonly search: string;
   readonly limit?: number;
+  readonly offset?: number;
   readonly isActive?: boolean;
 };
 

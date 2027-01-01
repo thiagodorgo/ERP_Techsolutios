@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "zzz-cons-fiscal-3112-t13",
+  "reason": "Nota do acréscimo já pago (Book 10, defeito 1).",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/fiscal/nfse-release-pending.ts\t-.readNfseReleasePending\treader.impoundProcess\timpoundProcess.findMany.select.charges.where.fiscal_documents\tfiscal_documents\tPARAMETRO(reader)\t×1",
+      "reason": "O filtro por documento fiscal saiu do WHERE; virou seleção na mesma consulta, registrada neste evento."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fiscal/nfse-release-pending.ts\t-.readNfseReleasePending\treader.impoundProcess\timpoundProcess.findMany.select.charges.select.fiscal_documents\tfiscal_documents\tPARAMETRO(reader)\t×1",
+      "reason": "Mesma consulta, só leitura, com tenant_id no filtro e take 1, só o id: diz se a cobrança já tem nota, sem tirar o encargo-alvo do livro."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fiscal/fiscal-document-prisma.repository.ts\tPrismaFiscalDocumentRepository.readInvoiceSettledAt\ttx.processCharge\tprocessCharge.findMany\tprocess_charges\tPARAMETRO(tx)\t×1",
+      "reason": "Só leitura, na transação da organização, com tenant_id e process_id no filtro: lê o encargo corrigido e os ajustes dele para saber se o acréscimo já foi pago."
+    }
+  ]
+}

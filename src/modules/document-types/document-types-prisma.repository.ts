@@ -42,7 +42,7 @@ export class PrismaDocumentTypeRepository implements DocumentTypeRepository {
   async list(input: ListDocumentTypeInput): Promise<ListDocumentTypeResult> {
     const where = buildWhere(input);
     const [items, total] = await Promise.all([
-      this.client.documentType.findMany({ where, orderBy: [{ created_at: "desc" }], take: input.limit, skip: input.offset }),
+      this.client.documentType.findMany({ where, orderBy: [{ created_at: "desc" }, { id: "desc" }], take: input.limit, skip: input.offset }),
       this.client.documentType.count({ where }),
     ]);
     return { items: items.map(mapDocumentTypeRecord), total, limit: input.limit, offset: input.offset };

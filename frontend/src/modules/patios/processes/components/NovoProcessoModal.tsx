@@ -588,12 +588,15 @@ export function NovoProcessoModal({
           disabled={branchState !== "ready" || !form.yardId}
           aria-invalid={invalid("uopId")}
         >
-          <option value="">{!form.yardId ? "Escolha o pátio primeiro" : branchOptions.uops.length === 0 ? "Este pátio não tem UOP" : "Sem UOP"}</option>
+          <option value="">{!form.yardId ? "Escolha o pátio primeiro" : branchOptions.uops.length === 0 ? "Nenhuma UOP neste pátio" : "Sem UOP"}</option>
           {branchOptions.uops.map((uop) => (
             <option key={uop.id} value={uop.id}>{uop.name}</option>
           ))}
         </Select>
       </Field>
+      {branchState === "ready" && form.yardId && branchOptions.uops.length === 0 ? (
+        <p className="novo-processo-note novo-processo-full-width">Nenhuma unidade operacional ativa atende este pátio. Cadastre a UOP em Órgãos e unidades e ligue-a ao pátio. O processo pode seguir sem UOP.</p>
+      ) : null}
       {branchState === "error" ? (
         <p className="novo-processo-note novo-processo-full-width">Setores e UOPs não carregaram. O processo pode seguir com o que o seu acesso permite.</p>
       ) : null}

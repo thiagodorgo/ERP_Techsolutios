@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { readAllPages } from "../../services/api/read-all-pages";
 import { useAuth } from "../../providers/AuthProvider";
 import { useTenantContext } from "../../providers/TenantProvider";
 import { listInventoryItemsFromApi } from "./inventory.service";
@@ -26,13 +27,17 @@ export function useInventoryItems(filters: InventoryItemsFilters) {
 
   // WS-UI-REFRESH — refresh(background): em segundo plano NÃO mostra o skeleton (mantém o dado atual
   // visível, sem flicker no auto-refresh); só a 1ª carga / refresh explícito usa `loading`.
+  // Só a resposta do pedido mais recente vale.
+  const latestRequest = useRef(0);
   const refresh = useCallback(async (background = false) => {
+    const requestId = ++latestRequest.current;
     if (!activeContext) return;
 
     if (background) setIsRefreshing(true);
     else setLoading(true);
     setError(null);
-    const nextData = await listInventoryItemsFromApi(context, filters);
+    const nextData = await readAllPages((page) => listInventoryItemsFromApi(context, { ...filters, ...page }));
+    if (requestId !== latestRequest.current) return;
     // Depois de uma recusa, uma queda não traz os dados de volta: só uma leitura boa.
     setData((previous) => (nextData.source === "fallback" && previous.refused ? { ...nextData, refused: true } : nextData));
     if (nextData.source === "fallback") setError(nextData.fallbackReason ?? "Fallback local ativo.");

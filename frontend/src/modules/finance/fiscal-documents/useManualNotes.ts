@@ -10,7 +10,7 @@ import type { ManualNote } from "./manual-notes.types";
 export function useManualNotes(processId: string, options: { readonly enabled: boolean }) {
   const { context, ready } = useFinanceApiContext();
   const [notes, setNotes] = useState<readonly ManualNote[] | null>(null);
-  const [failure, setFailure] = useState<"error" | "forbidden" | null>(null);
+  const [failure, setFailure] = useState<"error" | "forbidden" | "not_eligible" | null>(null);
   const [stale, setStale] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
   const gate = useRef(createLatestRequestGate()).current;
@@ -30,6 +30,13 @@ export function useManualNotes(processId: string, options: { readonly enabled: b
     } catch (error) {
       if (!gate.isLatest(ticket)) return;
       const status = (error as { status?: unknown } | null)?.status;
+      // Veículo ainda em remoção: não há nota a mostrar nem a lançar. Não é falha.
+      if ((error as { reason?: unknown } | null)?.reason === "process_not_eligible") {
+        setNotes(null);
+        setStale(false);
+        setFailure("not_eligible");
+        return;
+      }
       // Perdeu o acesso: o que estava na tela sai. Queda de rede: o que estava na tela fica, com a faixa.
       if (status === 403 || status === 404) {
         hasGood.current = false;

@@ -42,6 +42,7 @@ import {
 } from "../checklist.service";
 import { resolveChecklistComponentTile } from "../checklist-tiles";
 import { listYardsFromApi } from "../../patios/yards/yards.service";
+import { readAllPages } from "../../../services/api/read-all-pages";
 import { CHECKLIST_PREVIEW_HANDOFF_KEY, CHECKLIST_TOAST_HANDOFF_KEY } from "./ChecklistEditorPage";
 import { isChecklistRefusal } from "./ChecklistRunsPage";
 import { ChecklistToast, useChecklistToast } from "../components/ChecklistToast";
@@ -254,6 +255,7 @@ export function TenantChecklistsPage({
   // "Onde vale": regras e nomes de pátio são lidos quando a primeira linha abre; `null` = ainda não lido.
   const [rules, setRules] = useState<readonly ApplicabilityRule[] | null>(initialRules ?? null);
   const [rulesFailed, setRulesFailed] = useState(false);
+  const [yardsFailed, setYardsFailed] = useState(false);
   const [yardNames, setYardNames] = useState<ReadonlyMap<string, string>>(() => new Map());
   // Só a resposta do último pedido vale; uma gravação também descarta a lista pedida antes dela.
   const request = useRef(0);
@@ -274,6 +276,7 @@ export function TenantChecklistsPage({
       setRules(null);
       setRulesFailed(false);
       setYardNames(new Map());
+      setYardsFailed(false);
     }
     // Só a mesma organização recarrega por trás da lista; outra mostra o esqueleto, nunca o "nenhum modelo".
     void loadChecklists(!changedOrganization && checklists.length > 0 && !loading);
@@ -308,8 +311,10 @@ export function TenantChecklistsPage({
       },
     );
     if (can("yard:read")) {
-      listYardsFromApi(apiContext).then(
+      setYardsFailed(false);
+      readAllPages((page) => listYardsFromApi(apiContext, page)).then(
         (data) => {
+          if (current) setYardsFailed(data.source === "fallback");
           if (current && data.source !== "fallback") setYardNames(new Map(data.items.map((yard) => [yard.id, yard.name])));
         },
         () => undefined,
@@ -744,7 +749,7 @@ export function TenantChecklistsPage({
             {where ? (
               <>
                 <DetailProp label="Etapas">{where.stages}</DetailProp>
-                <DetailProp label="Pátios">{where.yards}</DetailProp>
+                <DetailProp label="Pátios">{where.yards}{yardsFailed && where.yards !== "Todos" ? ". Não foi possível ler os nomes agora." : ""}</DetailProp>
               </>
             ) : (
               <span>

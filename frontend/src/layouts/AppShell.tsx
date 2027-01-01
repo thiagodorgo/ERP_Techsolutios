@@ -139,7 +139,7 @@ export function AppShell() {
           userName={nickname ?? session?.user?.name}
           photoUrl={photoUrl}
           settingsHref={noOrganizationNavigation ? undefined : ACCOUNT_PATH}
-          roleLabel={roleSubtitleFor(session?.user?.roles ?? [])}
+          roleLabel={roleSubtitleFor(session?.user?.roles ?? [], session?.user?.backendRoles)}
           collapsed={collapsed}
           onToggleCollapsed={() => setCollapsed((value) => !value)}
           onSignOut={() => {

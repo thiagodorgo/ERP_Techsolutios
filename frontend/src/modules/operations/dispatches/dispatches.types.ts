@@ -21,6 +21,7 @@ export type DispatchListItem = {
   readonly workOrderTitle?: string;
   readonly operatorUserId: string;
   readonly operatorName?: string;
+  readonly workOrderStatus?: string;
   readonly status: DispatchStatus;
   readonly priority: DispatchPriority;
   readonly observation?: string | null;
@@ -50,6 +51,7 @@ export type DispatchEvent = {
   readonly fromStatus?: DispatchStatus | null;
   readonly toStatus?: DispatchStatus | null;
   readonly actorUserId?: string | null;
+  readonly actorName?: string | null;
   readonly message: string;
   readonly metadata?: Record<string, unknown> | null;
   readonly createdAt: string;

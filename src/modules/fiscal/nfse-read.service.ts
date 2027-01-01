@@ -13,6 +13,21 @@ export function formatNfseCents(cents: bigint): string {
   return `${sign}${magnitude / 100n}.${(magnitude % 100n).toString().padStart(2, "0")}`;
 }
 
+/** Serviço COM nota: emitida ou a caminho da prefeitura. A emitir, rejeitada e cancelada são serviço sem nota. */
+function hasNfseNote({ document }: NfseLineInput, situation: NfseSituation["situation"]): boolean {
+  switch (situation) {
+    case "processing":
+    case "stuck":
+    case "unknown":
+    case "confirmed":
+      return true;
+    case "to_issue":
+      return document?.status === "DRAFT"; // pedida e na fila de envio: o cartão da tela já mostra "Em andamento"
+    default:
+      return false;
+  }
+}
+
 export function buildNfseReadTotals(
   settledTotal: string | null,
   now: Date,
@@ -29,21 +44,24 @@ export function buildNfseReadTotals(
     rejected: 0,
     cancelled: 0,
   } satisfies Record<NfseSituation["situation"], number>;
+  let withNoteCount = 0;
   let withNoteCents = 0n;
   let withoutNoteCents = 0n;
 
   for (const line of lines) {
     const { situation } = classifyNfseLine(line, now);
     counts[situation] += 1;
-    if (situation === "none") {
-      withoutNoteCents += line.amountCents;
-    } else {
+    if (hasNfseNote(line, situation)) {
+      withNoteCount += 1;
       withNoteCents += line.amountCents;
+    } else if (!line.absorbed) {
+      withoutNoteCents += line.amountCents;
     }
   }
 
   return {
     settledTotal: settledCents === null ? null : formatNfseCents(settledCents),
+    withNoteCount,
     withNoteTotal: formatNfseCents(withNoteCents),
     withoutNoteTotal: formatNfseCents(withoutNoteCents),
     reconciled: settledCents !== null && withNoteCents + withoutNoteCents === settledCents,

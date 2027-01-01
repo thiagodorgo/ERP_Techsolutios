@@ -523,11 +523,13 @@ export function queueSituationLabel(item: Pick<ToNotifyItem, "notificationStatus
   return item.notificationStatusLabel ?? (item.overdue ? "Prazo vencido · entra para registro em até 1 hora" : "Prazo ainda não venceu");
 }
 
-export function queueAvailabilityMessage(item: Pick<ToNotifyItem, "notificationId" | "overdue">): string | null {
+export function queueAvailabilityMessage(item: Pick<ToNotifyItem, "notificationId" | "overdue"> & Partial<Pick<ToNotifyItem, "kind">>): string | null {
   if (item.notificationId) return null;
   return item.overdue
     ? "O prazo venceu. A notificação entra para registro na próxima atualização automática da fila, em até 1 hora."
-    : "A notificação fica disponível automaticamente quando o prazo vencer. Se o envio já aconteceu, registre agora.";
+    : item.kind === "OWNER_INITIAL"
+      ? "A notificação fica disponível automaticamente quando o prazo vencer. Se o envio já aconteceu, registre agora."
+      : "A notificação fica disponível automaticamente quando o prazo vencer. Acompanhe a data acima.";
 }
 
 export function vehicleLabel(vehicle: QueueVehicle): string {
@@ -583,7 +585,18 @@ export function isQueueTarget(target: NotificationsTarget | null): boolean {
   return target === null || QUEUE_TARGETS.includes(target);
 }
 
-export function toNotifyQuery(target: NotificationsTarget | null, plate: string, page: number, pageSize: number): string {
+/** Fila de trabalho (opção C): os prazos a notificar e os dois blocos de entrega. O resto é "Todas as notificações". */
+export function isWorkTarget(target: NotificationsTarget | null): boolean {
+  return isQueueTarget(target) || target === "aguardando-retorno" || target === "cartas-devolvidas";
+}
+
+export function readKind(value: string | null): NotificationKind | null {
+  return oneOf(value, KINDS);
+}
+
+export const KIND_OPTIONS: readonly { readonly value: NotificationKind; readonly label: string }[] = KINDS.map((value) => ({ value, label: KIND_LABELS[value] }));
+
+export function toNotifyQuery(target: NotificationsTarget | null, plate: string, page: number, pageSize: number, kind: NotificationKind | null = null): string {
   const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
   if (target === "vencidas") params.set("window", "overdue");
   if (target === "vencem-7-dias") params.set("window", "due_soon");
@@ -591,6 +604,7 @@ export function toNotifyQuery(target: NotificationsTarget | null, plate: string,
   if (target === "vencem-15-21") params.set("window", "due_15_21");
   if (target === "vencem-depois-21") params.set("window", "due_after_21");
   if (plate.trim()) params.set("plate", plate.trim());
+  if (kind) params.set("kind", kind);
   return params.toString();
 }
 
@@ -600,11 +614,12 @@ const DELIVERY_QUERY: Partial<Record<NotificationsTarget, string>> = {
   "cartas-devolvidas": "delivery=returned_undelivered",
 };
 
-export function trailQuery(target: NotificationsTarget | null, plate: string, page: number, pageSize: number): string {
+export function trailQuery(target: NotificationsTarget | null, plate: string, page: number, pageSize: number, kind: NotificationKind | null = null): string {
   const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
   const status = target ? TARGET_STATUS[target] : undefined;
   if (status) params.set("status", status);
   if (plate.trim()) params.set("plate", plate.trim());
+  if (kind) params.set("kind", kind);
   const delivery = target ? DELIVERY_QUERY[target] : undefined;
   return delivery ? `${params.toString()}&${delivery}` : params.toString();
 }

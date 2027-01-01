@@ -6,6 +6,7 @@ import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { ApiError } from "../../../services/api/client";
 import { listYardsFromApi } from "../yards/yards.service";
+import { readAllPages } from "../../../services/api/read-all-pages";
 import { countAuctionPickups, listAuctionPickups } from "./auction-pickups.service";
 import type { AuctionPickupCounts, AuctionPickupOption, AuctionPickupQuery, AuctionPickupRow } from "./auction-pickups.types";
 import type { AuctionApiContext } from "./auction.types";
@@ -130,7 +131,7 @@ export function useAuctionPickups(enabled: boolean, query: AuctionPickupQuery, t
       return undefined;
     }
     let cancelled = false;
-    void listYardsFromApi(context, { limit: 100 }).then((page) => {
+    void readAllPages((page) => listYardsFromApi(context, page)).then((page) => {
       if (!cancelled) setYards(page.items.map((yard) => ({ id: yard.id, name: yard.name })));
     });
     return () => {

@@ -92,6 +92,11 @@ test("resultado em lote: allowlist para todos, arrematante mascarado e avaliaç�
   assert.equal(desert.result.attempts.length, 1);
   assert.deepEqual(refused, { row: 3, code: "X", reason: "motivo", changed: ["outcome"] });
   assert.match(JSON.stringify(toRecordResultsDto(result, true)), /7000\.00/);
+  for (const enabled of [false, true]) {
+    const [, view] = toRecordResultsDto(result, false, enabled).data.rows as unknown as [unknown, { result: Record<string, unknown> }];
+    assert.equal(view.result.internalConductEnabled, enabled, "a configuração da organização chega à linha do lote");
+    assert.equal(view.result.directRecyclingEnabled, false, "e não se confunde com a reciclagem direta");
+  }
 });
 
 test("painel de pátios: a receita do leilão não existe no corpo de quem não vê dinheiro", () => {

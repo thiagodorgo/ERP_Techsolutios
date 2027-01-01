@@ -2,6 +2,7 @@ import { Trash2, UserPlus } from "lucide-react";
 import type { FormEvent } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { readAllPages } from "../../../../services/api/read-all-pages";
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import { RefusedFormDraft } from "../../RefusedFormDraft";
@@ -145,7 +146,7 @@ export function TeamFormModal({
   useEffect(() => {
     if (membersRefused) return;
     let active = true;
-    void listBranchesFromApi(context, { kind: "FILIAL", limit: 100 }).then((data) => {
+    void readAllPages((page) => listBranchesFromApi(context, { kind: "FILIAL", ...page })).then((data) => {
       if (active) setBranches(data.items.filter((item) => item.kind === "FILIAL" && item.status === "active"));
     });
     return () => {

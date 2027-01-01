@@ -20,7 +20,7 @@ import { ChargeCommentsPanel } from "../../charges/components/ChargeCommentsPane
 import { LancamentoChargeModal } from "../../charges/components/LancamentoChargeModal";
 import { useStatement } from "../../charges/useStatement";
 import { useChargeComments } from "../../charges/useChargeComments";
-import { useEntryComposition } from "../../charges/useEntryComposition";
+import { canLaunchMissingRemoval, useEntryComposition } from "../../charges/useEntryComposition";
 import { LiberacaoPanel } from "../../release/components/LiberacaoPanel";
 import { ExitDocumentsPanel } from "../components/ExitDocumentsPanel";
 import { EvaluationSheet } from "../components/EvaluationSheet";
@@ -47,6 +47,7 @@ import { ProcessPeopleCard } from "../components/ProcessPeopleCard";
 import { ProcessStatusChip } from "../components/ProcessStatusChip";
 import { ProcessTimeline } from "../components/ProcessTimeline";
 import { QrLabelPrintAction } from "../qr-label/QrLabelPrintAction";
+import { JudicialReleaseTermModal } from "../components/documents/JudicialReleaseTermModal";
 import { ProcessExitDetail } from "../components/ProcessExitDetail";
 import { InspectionReadingProvider, InspectionUnreadable, RecepcaoDialog, RecepcaoPanel, type ReceptionTarget } from "../components/RecepcaoPanel";
 import { SpotPickerModal } from "../components/SpotPickerModal";
@@ -190,6 +191,7 @@ function ProcessoDossiePageContent({ processId }: { readonly processId: string |
   useEffect(() => { if (!canLinkServiceOrder) setLinkingId(null); }, [canLinkServiceOrder]);
   const [linkedNote, setLinkedNote] = useState<{ readonly processId: string; readonly code: string } | null>(null);
   const [exitAct, setExitAct] = useState<ProcessExitAct | null>(null);
+  const [judicialTermFor, setJudicialTermFor] = useState<string | null>(null);
   const [exitDismissed, setExitDismissed] = useState<string | null>(null);
   const vehicleType = useVehicleType(context, process?.vehicleTypeId);
   const parties = useRemovalPartyOptions(context, permissions, { enabled: Boolean(process?.supplierId || process?.towDriverId) });
@@ -238,7 +240,8 @@ function ProcessoDossiePageContent({ processId }: { readonly processId: string |
     lastUpdatedAt: statementLastUpdatedAt,
   } = useStatement(needsStatement ? processId : undefined);
   const chargeComments = useChargeComments(openedFinancial ? processId : undefined);
-  const entryComposition = useEntryComposition(context, openedFinancial && process?.status === "RECEPTION" ? processId : undefined, reloadStatement);
+  const missingRemoval = canReadCharges && canLaunchMissingRemoval(process?.status, statement);
+  const entryComposition = useEntryComposition(context, openedFinancial && (process?.status === "RECEPTION" || missingRemoval) ? processId : undefined, reloadStatement);
 
   // P-DOSSIE-PAGE-TABS — a página fallback passa a refletir as mesmas seções do modal (PR-08/09): Checklist do Guincho
   // (gate duplo impound:read + checklist_runs:read) e Histórico de Custódias. Reusa os MESMOS painéis puros e hooks.
@@ -510,6 +513,8 @@ function ProcessoDossiePageContent({ processId }: { readonly processId: string |
       ),
       entryComposition: process.status === "RECEPTION" && entryComposition.canRead ? (
         <EntryCompositionPanel entry={entryComposition} required={process.regimeEntryCompositionRequired} />
+      ) : missingRemoval ? (
+        <EntryCompositionPanel entry={entryComposition} required={false} removalOnly />
       ) : null,
       debts: canReadCharges ? (
         <>
@@ -570,13 +575,13 @@ function ProcessoDossiePageContent({ processId }: { readonly processId: string |
             returnProcessId={deriveReturnProcess(events, process.id)}
             fiscalTrigger={process.status === "RELEASED" ? <NfseReleaseTrigger processId={process.id} yardId={process.yardId} lines={statement?.lines ?? null} /> : null}
           />
-          <ExitDocumentsPanel processId={process.id} processStatus={process.status} context={context} />
+          <ExitDocumentsPanel processId={process.id} processStatus={process.status} enteredAt={process.enteredAt} context={context} />
         </>
       ),
       fiscal: (
         <>
           <NfseProcessPanel processId={process.id} yardId={process.yardId} released={process.status === "RELEASED"} lines={statement?.lines ?? null} appearance="C" />
-          <ManualNotesPanel key={process.id} processId={process.id} />
+          <ManualNotesPanel key={process.id} processId={process.id} inRemoval={process.status === "IN_REMOVAL"} />
         </>
       ),
       // Ω5P PR-15a/15b — Leilão administrativo (FSM de leilão, gate I8, sigilo art. 28) e a liquidação em cascata §6º
@@ -655,7 +660,10 @@ function ProcessoDossiePageContent({ processId }: { readonly processId: string |
         <StatePanel tone="empty" title="Processo não encontrado" detail="O processo pode ter sido removido ou o endereço está incorreto. Volte à lista de processos." />
       ) : null}
 
-      {shownExit ? <ProcessExitDetail act={shownExit} currency={statement?.currency ?? "BRL"} onClose={() => { setExitAct(null); setExitDismissed(shownExit.processId); }} /> : null}
+      {shownExit ? <ProcessExitDetail act={shownExit} currency={statement?.currency ?? "BRL"} onClose={() => { setExitAct(null); setExitDismissed(shownExit.processId); }} onOpenTerm={() => setJudicialTermFor(shownExit.processId)} /> : null}
+      {judicialTermFor === processId && context && !denied && !notFound ? (
+        <JudicialReleaseTermModal context={context} processId={processId} onClose={() => setJudicialTermFor(null)} />
+      ) : null}
 
       {view}
 

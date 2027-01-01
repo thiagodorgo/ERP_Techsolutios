@@ -14,7 +14,7 @@ export class PrismaReferenceDocumentRepository implements ReferenceDocumentRepos
     const [items, total] = await Promise.all([
       this.client.referenceDocument.findMany({
         where,
-        orderBy: [{ title: "asc" }, { created_at: "desc" }],
+        orderBy: [{ title: "asc" }, { created_at: "desc" }, { id: "desc" }],
         take: input.limit,
         skip: input.offset,
       }),

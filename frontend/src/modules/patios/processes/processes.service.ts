@@ -725,6 +725,7 @@ export function buildQuery(params: Partial<ProcessesFilters>): string {
   if (params.exitKind) query.set("kind", params.exitKind);
   if (params.destinationType) query.set("destination_type", params.destinationType);
   if (typeof params.yardDaysMin === "number" && Number.isFinite(params.yardDaysMin)) query.set("yard_days_min", String(params.yardDaysMin));
+  if (params.termPending) query.set("term_pending", "true");
   if (typeof params.yardDaysMax === "number" && Number.isFinite(params.yardDaysMax)) query.set("yard_days_max", String(params.yardDaysMax));
   if (params.limit && Number.isFinite(params.limit)) query.set("limit", String(params.limit));
   if (Number.isFinite(params.offset) && (params.offset ?? 0) > 0) query.set("offset", String(params.offset));

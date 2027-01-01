@@ -36,8 +36,9 @@ test("T-02C0-TOTAL · reconcilia os subtotais e conta cada situação sem perder
 
   assert.deepEqual(buildNfseReadTotals("90071992547409.99", now, lines), {
     settledTotal: "90071992547409.99",
-    withNoteTotal: "90071992547410.10",
-    withoutNoteTotal: "-0.11",
+    withNoteCount: 2,
+    withNoteTotal: "90071992547410.00",
+    withoutNoteTotal: "-0.01",
     reconciled: true,
     counts: { ...counts, none: 5, to_issue: 1, stuck: 1, confirmed: 1 },
   });
@@ -46,7 +47,7 @@ test("T-02C0-TOTAL · reconcilia os subtotais e conta cada situação sem perder
 
 test("T-02C0-SEM-QUITACAO · distingue ausência, diferença de um centavo e zero quitado", async () => {
   const { buildNfseReadTotals } = await import("../src/modules/fiscal/nfse-read.service.js");
-  const zeroTotals = { withNoteTotal: "0.00", withoutNoteTotal: "0.00", counts };
+  const zeroTotals = { withNoteCount: 0, withNoteTotal: "0.00", withoutNoteTotal: "0.00", counts };
 
   assert.deepEqual(buildNfseReadTotals(null, now, []), {
     ...zeroTotals,

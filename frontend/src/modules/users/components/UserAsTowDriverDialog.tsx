@@ -1,6 +1,6 @@
 import { type CSSProperties, type FormEvent, useEffect, useRef, useState } from "react";
 
-import { DENSE_LIST_FETCH_LIMIT } from "../../../components/dense-list";
+import { readAllPages } from "../../../services/api/read-all-pages";
 import { Alert, Button, Input, Modal, Select } from "../../../components/ui";
 import { ApiError, type ApiReadOptions } from "../../../services/api/client";
 import { linkUserAsGuincheiro } from "../../fleet/guincheiros/guincheiros.service";
@@ -15,11 +15,11 @@ import type { User, UsersApiContext } from "../users.types";
 
 
 const readSuppliers = (context: UsersApiContext, options: ApiReadOptions) =>
-  readSuppliersCatalog(context, { limit: DENSE_LIST_FETCH_LIMIT }, options);
+  readAllPages((page) => readSuppliersCatalog(context, page, options));
 const readYards = (context: UsersApiContext, options: ApiReadOptions) =>
-  readYardsCatalog(context, { limit: DENSE_LIST_FETCH_LIMIT }, options);
+  readAllPages((page) => readYardsCatalog(context, page, options));
 const readEquipment = (context: UsersApiContext, options: ApiReadOptions) =>
-  readReboquesCatalog(context, { isActive: true, limit: DENSE_LIST_FETCH_LIMIT }, options);
+  readAllPages((page) => readReboquesCatalog(context, { isActive: true, ...page }, options));
 
 const REFUSAL_BY_REASON: Readonly<Record<string, string>> = {
   missing_required_fields: "Preencha o nome completo, o prestador e o pátio.",

@@ -137,6 +137,8 @@ const apiError = (status: number, reason: string) => json(status, { error: { cod
 
 type Reply = number | "network";
 type Server = {
+  /** O que o perfil vê de valores; ausente = nada. */
+  money?: Parameters<typeof toImpoundDocumentDto>[1];
   document: Reply[];
   print: Reply[];
   list: Reply[];
@@ -235,7 +237,7 @@ function installFetch(server: Server) {
         .filter((item) => item.documentId === documentId && (version === undefined || item.version === Number(version)))
         .sort((a, b) => b.version - a.version)[0];
       if (!document) return apiError(404, "document_not_found");
-      return json(200, { data: toImpoundDocumentDto(document) });
+      return json(200, { data: toImpoundDocumentDto(document, server.money) });
     }
     const issueMatch = /\/documents\/([A-Z_]+)\/issue-and-print$/.exec(path);
     if (method === "POST" && issueMatch) {
@@ -578,7 +580,7 @@ test("T-F8 painel no dossiê respeita permissão", async () => {
   assert.ok(release >= 0 && auction > release, "a seção de liberação existe");
   const section = page.slice(release, auction);
   const liberacao = section.indexOf("<LiberacaoPanel");
-  const saida = section.indexOf("<ExitDocumentsPanel processId={process.id} processStatus={process.status} context={context} />");
+  const saida = section.indexOf("<ExitDocumentsPanel processId={process.id} processStatus={process.status} enteredAt={process.enteredAt} context={context} />");
   assert.ok(liberacao >= 0 && saida > liberacao, "Documentos de saída vem depois da Liberação, na mesma seção");
 
   const emitir = ["Emitir autorização de transporte", "Emitir termo do condutor", "Emitir termo da oficina"];
@@ -1258,3 +1260,107 @@ for (const item of transportPrintAccessCases) {
     }
   });
 }
+
+// Termo de liberação judicial: o servidor grava na saída; a tela tem de abrir e imprimir a folha guardada.
+function judicialDocument(payload: Record<string, unknown> = {}) {
+  const base = issuedDocument("JUDICIAL_RELEASE_TERM", "doc-judicial", "JUD1C00", "2026-12-20T15:00:00.000Z");
+  return { ...base, payload: {
+    title: "TERMO DE LIBERAÇÃO DE VEÍCULO REMOVIDO AO PÁTIO", vehiclePlate: "JUD1C00", vehicleBrand: "Marca", vehicleModel: "Modelo",
+    enteredAt: "2026-12-01T15:00:00.000Z", officerName: "Oficial de Exemplo", officerFunctionalId: "MAT-123", yardName: "Pátio de Exemplo",
+    courtCaseNumber: "0001234-56.2026.8.00.0001", courtName: "1ª Vara Cível", orderReference: "Ordem 77", debtOpenAmount: "1234.50",
+    exitAt: "2026-12-20T15:00:00.000Z", ...payload,
+  } } as ImpoundProcessDocument;
+}
+const judicialSheet = () => elements(dom.doc.body, (el) => el.getAttribute("class") === "termo-judicial-print").map((el) => text(el)).join("|");
+
+test("termo judicial: a saída por ordem judicial oferece o termo num clique e a folha traz o que foi guardado", async () => {
+  seed(["impound:read"]);
+  decodeGate = null;
+  installFetch({ document: [200], print: [201], list: [200], issued: [judicialDocument()], money: { chargingRead: true, nonDebtMoneyRead: false, commitmentTermRead: false } });
+  const view = await mount(panelView("RELEASED_BY_COURT"));
+  try {
+    await press(buttonByText(view.container, "Termo de liberação judicial"), "abrir o termo judicial");
+    const sheet = judicialSheet();
+    for (const expected of ["JUD1C00", "Oficial de Exemplo", "MAT-123", "(Liberado por Ordem Judicial)", "Saldo Devedor: R$ 1.234,50", "Data da Saída: 20/12/2026"]) {
+      assert.ok(sheet.includes(expected), `a folha traz ${expected}`);
+    }
+    assert.equal(sheet.includes("RECIBO de quitação"), false, "termo judicial não é recibo");
+    assert.ok(text(dom.doc.body).includes("0001234-56.2026.8.00.0001"), "o número do processo aparece na tela");
+    await press(buttonByText(dom.doc.body, "Imprimir"), "Imprimir");
+    assert.equal(timeline.filter((entry) => entry === "PRINT").length, 1);
+    assert.equal(timeline.some((entry) => entry.startsWith("POST")), false, "abrir e imprimir não grava nada");
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("termo judicial: aparece em Termos emitidos com o botão de abrir a versão guardada", async () => {
+  seed(["impound:read"]);
+  installFetch({ document: [200], print: [201], list: [200], issued: [judicialDocument()] });
+  const view = await mount(panelView("CLOSED"));
+  try {
+    assert.equal(Boolean(buttonByText(view.container, "Termo de liberação judicial")), false, "o atalho é só da saída judicial");
+    await openPanel(view);
+    await press(buttonByText(view.container, "Termos emitidos"), "Termos emitidos");
+    const [row] = all(view.container, (el) => el.localName === "tr" && /Termo de liberação judicial/.test(text(el)));
+    await press(row, "termo judicial");
+    await press(buttonByText(view.container, "Abrir e imprimir"), "Abrir e imprimir");
+    assert.ok(timeline.includes(`GET ${DOCUMENTS}/doc-judicial/versions/1`));
+    assert.match(judicialSheet(), /JUD1C00/);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("termo judicial: valor oculto não vira zero, e retrato incompleto não é impresso", async () => {
+  seed(["impound:read"]);
+  for (const [payload, expected] of [[{ debtOpenAmount: null }, "Valor não disponível para o seu perfil"], [{ courtName: "" }, null]] as const) {
+    installFetch({ document: [200], print: [201], list: [200], issued: [judicialDocument(payload)] });
+    const view = await mount(panelView("RELEASED_BY_COURT"));
+    try {
+      await press(buttonByText(view.container, "Termo de liberação judicial"), "abrir");
+      if (expected) {
+        assert.ok(judicialSheet().includes(expected));
+        assert.ok(judicialSheet().includes("(Liberado por Ordem Judicial)"));
+      } else {
+        assert.equal(judicialSheet(), "");
+        assert.match(text(dom.doc.body), /Termo incompleto/);
+      }
+    } finally {
+      await view.unmount();
+    }
+  }
+});
+
+test("B1 termo de vistoria de saída só é oferecido com a prova completa; sem ela, diz o que falta", async () => {
+  seed(["impound:read", "release:process", "screen:patios:termos:imprimir"]);
+  for (const proof of ["missing_exit", "satisfied"] as const) {
+    installFetch({ list: [200] });
+    const inner = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).includes("yard-checklist-comparison")
+        ? new Response(JSON.stringify({ data: { state: "comparable", differences: [], acknowledgementStatus: "pending", hasRelease: true, exitProofStatus: proof } }), { status: 200, headers: { "content-type": "application/json" } })
+        : inner(input, init)) as typeof fetch;
+    const view = await mount(panelView());
+    await openPanel(view);
+    await settle();
+    const button = buttonByText(view.container, "Termo de vistoria de saída");
+    if (proof === "satisfied") assert.ok(button, "com a prova completa o botão aparece");
+    else {
+      assert.equal(button, undefined);
+      assert.match(text(view.container), /Termo de vistoria de saída indisponível: vistoria de saída ainda não feita/);
+    }
+    await view.unmount();
+  }
+});
+
+test("B2 sem entrada confirmada não há oferta de documento de saída, e o painel diz por quê", async () => {
+  seed(["impound:read", "release:process", "screen:patios:termos:imprimir"]);
+  installFetch({ list: [200] });
+  const view = await mount(h(MemoryRouter, null, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(ExitDocumentsPanel, { processId: PID, processStatus: "ACTIVE_CUSTODY", enteredAt: null, context: {} }))))));
+  await openPanel(view);
+  await settle();
+  assert.equal(byAria(view.container, "Emitir autorização de transporte"), undefined);
+  assert.match(text(view.container), /entrada do veículo ainda não foi confirmada/);
+  await view.unmount();
+});

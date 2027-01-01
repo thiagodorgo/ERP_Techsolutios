@@ -1,6 +1,8 @@
 // B-LEG-M06-07 — retorno do leilão: uma pessoa lança o valor do lote ENVIADO, OUTRA confere, e só então há venda.
 // Rotas reais, serviço de venda real e repositórios em memória. Corrida, trava e RLS ficam em auction-return-db.test.ts.
 import assert from "node:assert/strict";
+import { seedEligibleProcess } from "./helpers/auction-eligible-memory.js";
+import { getMemoryImpoundRepositoryForTests } from "../src/modules/impound/impound.service.js";
 import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import test, { type TestContext } from "node:test";
@@ -34,7 +36,7 @@ async function scenario(t: TestContext, { auctionInDays = -1 }: { auctionInDays?
   const people = { ana: randomUUID(), bia: randomUUID(), caio: randomUUID() };
   const scopes = new Map<string, Scope[]>();
   const accessScopes = { listByUserForTenant: async (userId: string) => scopes.get(userId) ?? [{ scope_type: "ORGANIZATION" as const }] };
-  const impound = new InMemoryImpoundRepository();
+  const impound = getMemoryImpoundRepositoryForTests();
   const auctions = new InMemoryAuctionRepository(impound, async () => false);
   // A data da venda vem do leilão, como no banco.
   auctions.getEvent = async () => ({ id: eventId, tenantId, auctionOn: new Date(`${auctionOn}T00:00:00.000Z`), status: "PUBLISHED" }) as never;
@@ -42,16 +44,18 @@ async function scenario(t: TestContext, { auctionInDays = -1 }: { auctionInDays?
     auctions, impound, async () => undefined, async () => [], async () => undefined, async () => false,
     async () => ({ examined: true, accrued: 0, errors: 0 }), async () => undefined, async () => true, async () => true, undefined, accessScopes as never,
   );
-  const returns = new InMemoryAuctionReturnRepository();
+  const returns = new InMemoryAuctionReturnRepository((tenant, process, date) => auctions.checkAuctionDate(tenant, process, date));
   returns.events.set(eventId, { id: eventId, tenantId, branchId, name: "Leilão de dezembro", auctionOn, status: "PUBLISHED" });
 
   const lot = async (lotNumber: string, plate: string) => {
-    const processId = randomUUID();
+    const processId = await seedEligibleProcess(tenantId, branchId);
     const lotId = randomUUID();
     const itemId = randomUUID();
-    const enteredAt = new Date(Date.now() - 5 * DAY);
+    const enteredAt = new Date(Date.now() - 120 * DAY);
+    const profileId = (await impound.findProcessById(tenantId, processId))!.profileId;
+    auctions.setAuctionProfileForTests(tenantId, profileId, { scope: "PUBLIC_AGREEMENT", ownerNotifDays: 10, noticeEdictDay: 30, auctionEligibleDay: 60 });
     const process = {
-      id: processId, tenantId, yardId, branchId, profileId: randomUUID(), originAuthority: "Autoridade", vehicleUnidentified: true,
+      id: processId, tenantId, yardId, branchId, profileId, originAuthority: "Autoridade", vehicleUnidentified: true,
       enteredAt, custodySeqHead: 0, createdAt: enteredAt, updatedAt: enteredAt,
     };
     impound.seedProcessForTests({ ...process, status: "AUCTION_ELIGIBLE" });

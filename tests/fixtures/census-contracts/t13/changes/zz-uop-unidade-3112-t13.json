@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "zz-uop-unidade-3112-t13",
+  "reason": "O nome da UOP do processo passa a vir de Órgãos e unidades.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-pickup-report.repository.ts\tPrismaAuctionPickupReportRepository.listCurrentPage\ttx\tRAW-SQL($queryRaw)\tauthority_units\tPARAMETRO(tx)\t×1",
+      "reason": "Só leitura do nome da unidade, na transação da organização, com a organização do processo na junção."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/report.process.repository.ts\t-.readRemovalScopeOptions\ttx\tRAW-SQL($queryRaw)\tauthority_units\tPARAMETRO(tx)\t×1",
+      "reason": "Só leitura do nome da unidade, na transação da organização, com a organização do processo na junção."
+    }
+  ]
+}

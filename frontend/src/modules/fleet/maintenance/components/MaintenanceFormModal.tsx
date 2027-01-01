@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import type { PrintReading } from "../../../../components/patterns";
 import { Button, Chip, Input, Modal, Select, Tabs } from "../../../../components/ui";
+import { readAllPages } from "../../../../services/api/read-all-pages";
 import { EntityAttachmentsTab } from "../../../attachments";
 import { PayableToggle } from "../../../finance/payable-source";
 import { listSuppliersFromApi } from "../../../registry/suppliers/suppliers.service";
@@ -201,7 +202,7 @@ export function MaintenanceFormModal({
   useEffect(() => {
     if (!canLinkSupplier) return;
     let alive = true;
-    void listSuppliersFromApi(context, { search: "", isActive: "all", limit: 200 }).then((data) => {
+    void readAllPages((page) => listSuppliersFromApi(context, { search: "", isActive: "all", ...page })).then((data) => {
       if (!alive) return;
       const visible = data.items.filter((item) => item.isActive || item.id === order?.supplierId);
       visible.sort((left, right) => Number(right.isWorkshop) - Number(left.isWorkshop) || left.name.localeCompare(right.name, "pt-BR"));

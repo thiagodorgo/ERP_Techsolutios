@@ -1256,6 +1256,7 @@ export const YARD_AREAS: readonly YardArea[] = [
   }, [
     "GET /auction-events",
     "GET /auction-events/summary",
+    "GET /auction-events/writable-branches",
     "GET /auction-events/:eventId",
     "GET /auction-events/:eventId/lots",
     "GET /auction-events/:eventId/eligible",
@@ -1543,7 +1544,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     reach: ["users.manage"], evidence: "tests/b-cad-pessoal-gestor-auditoria-db.test.ts" },
   ...area({
     area: "usuarios", class: "SEPARA", owner: null,
-    reach: ["users.read"],
+    reach: ["users.read", "field_dispatch:create"],
     evidence: "tests/b-usuarios-criar-com-patio-db.test.ts",
   }, [
     "GET /users/options",
@@ -1843,6 +1844,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /authority-credentials/:credentialId/rotate-password",
     "POST /authority-credentials/:credentialId/suspend",
     "GET /letter-cadastros/auctioneers",
+    "GET /letter-cadastros/auctioneers/branches",
     "POST /letter-cadastros/auctioneers",
     "PATCH /letter-cadastros/auctioneers/:id",
     "DELETE /letter-cadastros/auctioneers/:id",

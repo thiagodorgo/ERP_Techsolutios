@@ -46,6 +46,7 @@ export type TeamsFilters = {
   readonly onlyWithoutMembers?: boolean;
   // Janela de busca (parâmetro `limit` do backend); ordenação/paginação são client-side.
   readonly limit?: number;
+  readonly offset?: number;
 };
 
 export type TeamsApiContext = {

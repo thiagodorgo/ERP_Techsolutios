@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { randomInt, randomUUID } from "node:crypto";
 import test, { after, before } from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
+import { createVehicleMarginReportRepository } from "../src/modules/impound-payments/vehicle-margin-report.prisma.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { createPayoutRefundTx, type PayoutRefundPartInput } from "../src/modules/payouts/payout-refund.service.js";
 import { PrismaPaymentReceiptSource } from "../src/modules/reports/payment-receipts.repository.js";
@@ -470,6 +471,9 @@ test("T-EST-DB-01 junho permanece cheio e julho recebe um único estorno no fuso
   await reversedReceipt(org, south.id, "99.00", "EST2A22", "2026-07-01T03:30:00Z");
   await reversedReceipt(other, external.id, "888.00", "EST3A33", "2026-07-01T03:30:00Z");
   const boundary = await reversedReceipt(org, north.id, "0.31", "EST4A44", "2026-07-01T02:30:00Z");
+  // Tudo o que esta organização recebeu no balcão foi estornado: a margem de veículos não conta nada.
+  const margin = await createVehicleMarginReportRepository(admin).read(org.tenantId);
+  assert.deepEqual([margin.totalCount, margin.totalReceivedCents], [0, 0]);
   const june = await read(org, { search: "EST1" }, [north.id]);
   assert.deepEqual(june.items.map((item) => [item.id, item.amount, item.paidOn]), [[main.receipt.id, "42.17", "2026-06-11"]]);
   assert.equal(june.totals.received, "42.17");

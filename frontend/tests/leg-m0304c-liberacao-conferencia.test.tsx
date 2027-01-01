@@ -40,7 +40,8 @@ const RELEASE = {
   releasedAt: null, repairDeadline: null, settledTotal: "0.00", createdAt: "2026-12-20T10:00:00.000Z", updatedAt: "2026-12-20T10:00:00.000Z",
 };
 const STATEMENT = {
-  processId: PID, currency: "BRL", lines: [], subtotals: [], total: "0.00", balance: "0.00", paidTotal: "0.00", cap: null, asOf: "2026-12-22T12:00:00.000Z", reconciliationPending: false, overAccruedDailies: 0,
+  // Cobrança lançada e quitada: sem ela o servidor também recusa a conclusão.
+  processId: PID, currency: "BRL", lines: [{ id: "l1", kind: "REMOVAL", kindLabel: "Remoção", periodSeq: null, refDate: null, description: "Remoção", quantity: "1.00", unitAmount: "150.00", totalAmount: "150.00", currency: "BRL", tariffId: null, adjustmentOfChargeId: null, settledAt: "2026-12-22T11:00:00.000Z" }], subtotals: [], total: "150.00", balance: "0.00", paidTotal: "0.00", cap: null, asOf: "2026-12-22T12:00:00.000Z", reconciliationPending: false, overAccruedDailies: 0,
 };
 
 type Answer = number | "rede" | "espera" | string;

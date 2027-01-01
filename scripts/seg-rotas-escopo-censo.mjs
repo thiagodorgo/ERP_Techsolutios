@@ -34,6 +34,8 @@ const PROVAS_ANEXOS_E_CARTA = new Set([
   "src/modules/attachments/attachment.service.ts#assertOwnership",
   "src/modules/attachments/attachment.service.ts#loadOwnedAttachment",
   "src/modules/letter-cadastros/letter-cadastros.service.ts#canReadBranchResource",
+  // Filiais em que a pessoa pode gravar o leiloeiro: predicado de escrita, mais estreito que o de leitura.
+  "src/modules/letter-cadastros/letter-cadastros.service.ts#canWriteBranchResource",
   "src/modules/letter-cadastros/letter-cadastros.service.ts#requireLetterArtifactWrite",
   "src/modules/letter-cadastros/letter-cadastros.service.ts#requireReadableLetterArtifact",
 ]);

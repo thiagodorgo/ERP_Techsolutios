@@ -3,6 +3,7 @@ import type { Request, RequestHandler, Response } from "express";
 import { isTransientDbError } from "../../../database/transient-db-error.js";
 import { createLogger } from "../../../infra/logging/logger.js";
 import { classifyPublicError, publicText } from "../../../infra/logging/public-error.js";
+import { isStorageFailure } from "../../../infra/logging/storage-failure.js";
 import { CoreSaasError } from "../types/core-saas.types.js";
 
 // B-SEC-LOG-SANITIZA (H1): infra caída responde 500 com mensagem fixa (decisão do dono de 13/11); erro de driver, de
@@ -10,6 +11,7 @@ import { CoreSaasError } from "../types/core-saas.types.js";
 const INFRA_DOWN_STATUS = 500;
 const UNEXPECTED_ERROR_MESSAGE = "Unexpected error.";
 const INVALID_REQUEST_MESSAGE = "Invalid request.";
+const STORAGE_FAILURE_MESSAGE = "O sistema não conseguiu guardar ou ler o arquivo. Tente de novo. Se continuar, avise o suporte.";
 const logger = createLogger();
 
 type RouteHandler = (request: Request, response: Response) => void;
@@ -92,6 +94,18 @@ export function sendRouteError(response: Response, error: unknown, databaseBusyR
         code: "INTERNAL_SERVER_ERROR",
         reason: "unknown_error",
         message: UNEXPECTED_ERROR_MESSAGE,
+      },
+    });
+    return;
+  }
+
+  if (isStorageFailure(error)) {
+    logger.error({ err: error, ...where }, "route error: file storage unavailable");
+    response.status(500).json({
+      error: {
+        code: "INTERNAL_SERVER_ERROR",
+        reason: "file_storage_unavailable",
+        message: STORAGE_FAILURE_MESSAGE,
       },
     });
     return;

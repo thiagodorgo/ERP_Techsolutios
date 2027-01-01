@@ -420,6 +420,8 @@ test("T-VAR-01/02 · censo + varredura de dinheiro em toda rota alcançável por
       balanceSnapshot: "1500.00", balanceAsOf: "2026-12-20", balanceAsOfSource: "CHARGES", createdAt: quando, updatedAt: quando,
     };
     const eventService = comFallback({
+      // Forma real do serviço: só identificador e nome das filiais.
+      writableBranches: async () => [{ id: randomUUID(), name: "Filial" }],
       create: async () => evento, update: async () => evento, cancel: async () => evento, publish: async () => evento,
       get: async () => ({ event: evento, changes: [] }), list: async () => ({ items: [{ event: evento, lotCount: 1 }], total: 1 }),
       // Forma real: contagens de eventos e lotes, sem dinheiro.

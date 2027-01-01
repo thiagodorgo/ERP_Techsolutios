@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { seedAuctionOwnerAr } from "./helpers/auction-eligible-memory.js";
+import { getMemoryImpoundRepositoryForTests } from "../src/modules/impound/impound.service.js";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { AuctionService } from "../src/modules/auction/auction.service.js";
@@ -14,8 +16,8 @@ async function fixture(conduct: string, inspectionComplete = true) {
   const yardId = randomUUID();
   const actor = { tenantId, userId };
   const occurredAt = new Date();
-  const enteredAt = new Date(occurredAt.getTime() - 3 * 86_400_000);
-  const impound = new InMemoryImpoundRepository();
+  const enteredAt = new Date(occurredAt.getTime() - 120 * 86_400_000);
+  const impound = getMemoryImpoundRepositoryForTests();
   const scopes = new InMemoryUserAccessScopeStore();
   await scopes.replace({ tenantId, userId, actorUserId: userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
   const process = {
@@ -24,6 +26,8 @@ async function fixture(conduct: string, inspectionComplete = true) {
   };
   impound.seedProcessForTests({ ...process, status: "AUCTION_ELIGIBLE" });
   const repository = new InMemoryAuctionRepository(impound, async () => false);
+  repository.setAuctionProfileForTests(tenantId, process.profileId, { scope: "PUBLIC_AGREEMENT", ownerNotifDays: 10, noticeEdictDay: 30, auctionEligibleDay: 60 });
+  await seedAuctionOwnerAr(tenantId, processId, enteredAt);
   await repository.registerEdictAtomic({ tenantId, processId, roundNumber: 1, actorId: userId, occurredAt });
   repository.mutateEdictForTests(tenantId, processId, 1, { conduct, status: "LOTTED" });
   const seeded = await impound.findProcessById(tenantId, processId);

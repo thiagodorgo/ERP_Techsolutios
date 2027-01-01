@@ -90,6 +90,8 @@ function DispatchesScreen() {
   const counts = summary && { ...summary, all: summary.total };
   const canReadPriority = permissions.includes("work_orders:read");
   const canReadUsers = permissions.includes("users.read");
+  // Escolher quem vai atender: basta poder criar despacho (o servidor entrega só id e nome de quem pode ser despachado).
+  const canPickOperator = canReadUsers || permissions.includes("field_dispatch:create");
   const displayedPage = 1 + Math.floor(pagination.offset / pagination.limit);
   const totalPages = Math.max(1, Math.ceil(pagination.total / pagination.limit));
 
@@ -305,7 +307,7 @@ function DispatchesScreen() {
             <DispatchesFilters
               filters={filters}
               context={context}
-              canReadUsers={canReadUsers}
+              canReadUsers={canPickOperator}
               selectedOperator={filterOperator?.id === filters.operatorUserId ? filterOperator : null}
               onOperator={(option) => {
                 setFilterOperator(option);
@@ -322,7 +324,7 @@ function DispatchesScreen() {
             <DispatchCreateForm
               context={context}
               canReadWorkOrders={canReadPriority}
-              canReadUsers={canReadUsers}
+              canReadUsers={canPickOperator}
               close={() => { setShowCreate(false); setWriteError(null); }}
               issue={errorFor("create")}
               onSubmit={(payload) =>
@@ -365,7 +367,7 @@ function DispatchesScreen() {
             onClear={() => changeFilters({ ...filters, priority: "all" })}
           />
           <FilterChip
-            label={filters.operatorUserId ? (canReadUsers && filterOperator?.id === filters.operatorUserId ? filterOperator.label : "Operador selecionado") : null}
+            label={filters.operatorUserId ? (canPickOperator && filterOperator?.id === filters.operatorUserId ? filterOperator.label : "Operador selecionado") : null}
             clearLabel="Limpar operador"
             onClear={() => changeFilters({ ...filters, operatorUserId: "" })}
           />
@@ -431,7 +433,7 @@ function DispatchesScreen() {
                           canSeeWorkOrder={can("work_orders:read")}
                         />
                       ) : null}
-                      {panel === "status" && canStatus && !showCreate ? (
+                      {panel === "status" && canStatus && !(showCreate && canCreate) ? (
                         <DispatchStatusActions
                           key={item.id}
                           currentStatus={item.status}
@@ -442,11 +444,11 @@ function DispatchesScreen() {
                           onSubmit={(payload) => send(`${item.id}:status`, () => updateDispatchStatus(context, item.id, payload), () => closePanel(item.id))}
                         />
                       ) : null}
-                      {panel === "reassign" && canReassign && !showCreate ? (
+                      {panel === "reassign" && canReassign && !(showCreate && canCreate) ? (
                         <DispatchReassignForm
                           key={item.id}
                           context={context}
-                          canReadUsers={canReadUsers}
+                          canReadUsers={canPickOperator}
                           currentOperatorUserId={item.operatorUserId}
                           currentOperatorName={(detail?.id === item.id ? detail.value?.operatorName : undefined) ?? item.operatorName}
                           close={() => closePanel(item.id)}

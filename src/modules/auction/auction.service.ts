@@ -2205,6 +2205,18 @@ export class AuctionEventService {
     const scope = await this.resolveEventCatalogScope(actor);
     return this.repository.summary(actor.tenantId, { today, month }, await this.readScope(actor, scope));
   }
+  async writableBranches(actor: AuctionActorContext) {
+    const scope = await this.resolveEventCatalogScope(actor);
+    const { createDefaultBranchService } = await import("../branches/branch.service.js");
+    const branches = await createDefaultBranchService();
+    const items: { id: string; name: string }[] = [];
+    for (let offset = 0; ; offset += 100) {
+      const page = await branches.list(actor, { kind: "FILIAL", status: "active", limit: 100, offset });
+      items.push(...page.items.filter((branch) => canWriteBranchResource(scope, branch.id)).map(({ id, name }) => ({ id, name })));
+      if (offset + page.items.length >= page.total || page.items.length === 0) break;
+    }
+    return items;
+  }
   async update(actor: AuctionActorContext, eventId: string, body: RawRecord) {
     const id = parseRequiredUuid(eventId, "eventId");
     const scope = await this.requireScope(actor);
@@ -2560,6 +2572,7 @@ const memoryEventRepository = new InMemoryAuctionEventRepository(
         yardId: process.yardId ?? null,
         profileId: process.profileId,
         plate: process.vehiclePlate ?? null,
+        conduct: (await memoryAuctionRepository.getState(tenantId, id))?.edicts.at(-1)?.conduct ?? null,
         vehicleLabel: auctionLotVehicleLabel(process.vehicleBrand, process.vehicleModel),
         vehicleTypeName: type?.name ?? null,
         enteredAt: process.enteredAt ?? null,

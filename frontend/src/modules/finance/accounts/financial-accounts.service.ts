@@ -1,3 +1,4 @@
+import { readAllPages } from "../../../services/api/read-all-pages";
 import { isMockMode } from "../../../config/env";
 import { apiRequest } from "../../../services/api/client";
 import { adaptFinancialAccountBalance, adaptFinancialAccountResponse, adaptFinancialAccountsResponse } from "./financial-accounts.adapter";
@@ -19,7 +20,9 @@ const EMPTY = { limit: 0, offset: 0, total: 0 } as const;
 export async function listFinancialAccounts(context: FinancialAccountsApiContext): Promise<FinancialAccountsData> {
   if (isMockMode()) return { items: [], pagination: { ...EMPTY }, source: "mock" };
   try {
-    return adaptFinancialAccountsResponse(await apiRequest<unknown>("/financial-accounts?limit=100", context), "api");
+    return await readAllPages(async ({ limit, offset }) =>
+      adaptFinancialAccountsResponse(await apiRequest<unknown>("/financial-accounts?limit=" + limit + (offset ? "&offset=" + offset : ""), context), "api"),
+    );
   } catch {
     return { items: [], pagination: { ...EMPTY }, source: "fallback", fallbackReason: "Não foi possível consultar as contas." };
   }

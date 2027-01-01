@@ -9,22 +9,23 @@ import { DetailProp as Field, StatusPill } from "../../../../components/patterns
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { downloadCsv } from "../../../../lib/csv";
 import { usePermissions } from "../../../../providers/PermissionProvider";
-import { DossieLink, queueRowKey, NotificacoesView, NotificationAnomalyNotice, type NotificacoesViewModel } from "../components/NotificacoesView";
+import { DossieLink, NotificacoesView, NotificationAnomalyNotice, type NotificacoesViewModel } from "../components/NotificacoesView";
 import { NotificationActions } from "../components/NotificationActions";
 import { NotificationDispatchPanel } from "../components/NotificationDispatchPanel";
 import { RegisterPerformedNotificationButton } from "../components/RegisterPerformedNotificationModal";
-import { dueLabel, formatInstantDate, isQueueTarget, queueAvailabilityMessage, queueSituationLabel, readTarget, toNotifyQuery, trailQuery, STATUS_TONES, vehicleLabel } from "../notifications.adapter";
-import type { NotificationsTarget, ToNotifyItem, TrailItem } from "../notifications.types";
+import { dueLabel, formatInstantDate, isQueueTarget, isWorkTarget, queueAvailabilityMessage, queueSituationLabel, readKind, readTarget, toNotifyQuery, trailQuery, STATUS_TONES, vehicleLabel } from "../notifications.adapter";
+import type { NotificationKind, NotificationsTarget, ToNotifyItem, TrailItem } from "../notifications.types";
 import { SealFormModal } from "../../letter-cadastros/components/SealFormModal";
 import { useNotificationQueues } from "../useNotificationQueues";
+import { queueRowKey, WORK_CSV_HEADER, workRowsFor, workRowToCsv } from "../workQueue";
 import { useDebouncedValue } from "../useDebouncedValue";
 
 // B-LEG-M01-08 — /patios/notificacoes. CONTÊINER no padrão do `WorkOrdersPage` (a tela-modelo): estado navegável na
 // querystring (`?bloco=`, `?placa=`, `?pagina=`), uma chamada por mudança de filtro, auto-atualização em segundo plano,
 // um detalhe aberto por vez, e a view PURA recebe tudo pelo modelo. Ler exige impound:read (rota e backend); registrar
 // envio/dispensa exige impound:notify — o botão só aparece para quem tem, e o backend recusa quem não tem.
-// B-LEG-M08-05b — a aparência pessoal do usuário (A, B ou C) é lida AQUI, uma vez, e as três recebem o mesmo modelo;
-// trocar de aparência não refaz leitura. O detalhe da notificação emitida traz o painel de envios com AR.
+// B-NOTIF-OPCAO-C — a tela tem um desenho só, o C. O tipo da notificação (`?tipo=`) é o filtro que o servidor já aceitava.
+// O detalhe da notificação emitida traz o painel de envios com AR.
 
 const DEFAULT_PAGE_SIZE = 25;
 const PLATE_SEARCH_DEBOUNCE_MS = 350;
@@ -50,6 +51,7 @@ export function NotificacoesPage() {
   const [sealsOpen, setSealsOpen] = useState(false);
 
   const target = readTarget(searchParams.get("bloco"));
+  const kind = readKind(searchParams.get("tipo"));
   const plate = searchParams.get("placa") ?? "";
   const pageRaw = Number(searchParams.get("pagina") ?? "1");
   const page = Number.isInteger(pageRaw) && pageRaw > 0 ? pageRaw : 1;
@@ -64,7 +66,7 @@ export function NotificacoesPage() {
       return;
     }
     try {
-      const saved = JSON.parse(window.localStorage.getItem(PREFERENCE_KEY) ?? "null") as { readonly bloco?: string; readonly placa?: string } | null;
+      const saved = JSON.parse(window.localStorage.getItem(PREFERENCE_KEY) ?? "null") as { readonly bloco?: string; readonly placa?: string; readonly tipo?: string } | null;
       if (!saved) {
         preferenceHydrated.current = true;
         return;
@@ -72,6 +74,7 @@ export function NotificacoesPage() {
       const params = new URLSearchParams();
       if (readTarget(saved.bloco ?? null)) params.set("bloco", saved.bloco!);
       if (saved.placa?.trim()) params.set("placa", saved.placa.trim());
+      if (readKind(saved.tipo ?? null)) params.set("tipo", saved.tipo!);
       if (params.size > 0) {
         setSearchParams(params, { replace: true });
         return;
@@ -84,18 +87,19 @@ export function NotificacoesPage() {
 
   useEffect(() => {
     if (typeof window === "undefined" || !preferenceHydrated.current) return;
-    window.localStorage.setItem(PREFERENCE_KEY, JSON.stringify({ bloco: target, placa: plate }));
-  }, [plate, target]);
+    window.localStorage.setItem(PREFERENCE_KEY, JSON.stringify({ bloco: target, placa: plate, ...(kind ? { tipo: kind } : {}) }));
+  }, [kind, plate, target]);
 
   const debouncedPlate = useDebouncedValue(plate, PLATE_SEARCH_DEBOUNCE_MS);
-  const { queue, trail, status, stale, lastUpdatedAt, refresh, context } = useNotificationQueues(target, debouncedPlate, page, pageSize);
+  const { queue, trail, work, dataTarget, dueOutside, status, stale, lastUpdatedAt, refresh, context } = useNotificationQueues(target, debouncedPlate, page, pageSize, kind);
   useAutoRefresh(refresh, { enabled: Boolean(context.tenantId) });
 
-  const write = (next: { bloco?: NotificationsTarget | null; placa?: string; pagina?: number }) => {
+  const write = (next: { bloco?: NotificationsTarget | null; placa?: string; tipo?: NotificationKind | null; pagina?: number }) => {
     const params = new URLSearchParams(searchParams);
     const put = (key: string, value: string | null) => (value ? params.set(key, value) : params.delete(key));
     if ("bloco" in next) put("bloco", next.bloco ?? null);
     if ("placa" in next) put("placa", next.placa?.trim() ? next.placa : null);
+    if ("tipo" in next) put("tipo", next.tipo ?? null);
     put("pagina", next.pagina && next.pagina > 1 ? String(next.pagina) : null);
     setOpenKey(null);
     setSearchParams(params, { replace: true });
@@ -104,13 +108,20 @@ export function NotificacoesPage() {
   const paletteOpen = useRef<(term: string, key: string) => void>(() => undefined);
   paletteOpen.current = (term, key) => { write({ placa: term, pagina: 1 }); setOpenKey(key); };
   const paletteSource = useCallback(async (term: string) => {
-    if (isQueueTarget(target)) {
-      const found = await fetchToNotify(context, toNotifyQuery(target, term, 1, pageSize));
-      return found.items.slice(0, 8).map((item) => ({ id: queueRowKey(item), label: `${item.plate ?? "Sem placa"} · ${item.kindLabel}`, open: () => paletteOpen.current(term, queueRowKey(item)) }));
+    const openQueue = (item: ToNotifyItem) => ({ id: queueRowKey(item), label: `${item.plate ?? "Sem placa"} · ${item.kindLabel}`, open: () => paletteOpen.current(term, queueRowKey(item)) });
+    const openTrail = (item: TrailItem) => ({ id: item.id, label: `${item.vehicle.plate ?? "Sem placa"} · ${item.kindLabel}`, open: () => paletteOpen.current(term, item.id) });
+    if (target === null) {
+      const [due, awaiting, returned] = await Promise.all([
+        fetchToNotify(context, toNotifyQuery(null, term, 1, pageSize, kind)),
+        fetchTrail(context, trailQuery("aguardando-retorno", term, 1, pageSize, kind)),
+        fetchTrail(context, trailQuery("cartas-devolvidas", term, 1, pageSize, kind)),
+      ]);
+      const letters = new Map([...awaiting.items, ...returned.items].map((item) => [item.id, item]));
+      return [...due.items.map(openQueue), ...[...letters.values()].map(openTrail)].slice(0, 8);
     }
-    const found = await fetchTrail(context, trailQuery(target, term, 1, pageSize));
-    return found.items.slice(0, 8).map((item) => ({ id: item.id, label: `${item.vehicle.plate ?? "Sem placa"} · ${item.kindLabel}`, open: () => paletteOpen.current(term, item.id) }));
-  }, [context, target, pageSize]);
+    if (isQueueTarget(target)) return (await fetchToNotify(context, toNotifyQuery(target, term, 1, pageSize, kind))).items.slice(0, 8).map(openQueue);
+    return (await fetchTrail(context, trailQuery(target, term, 1, pageSize, kind))).items.slice(0, 8).map(openTrail);
+  }, [context, target, pageSize, kind]);
   usePaletteSource(status === "ready" ? paletteSource : null);
 
   const afterAction = () => {
@@ -119,12 +130,8 @@ export function NotificacoesPage() {
   };
 
   const exportList = () => {
-    if (isQueueTarget(target)) {
-      downloadCsv(
-        "notificacoes-a-notificar.csv",
-        ["Placa", "Veículo", "Notificação", "Prazo", "Situação"],
-        queue.items.map((item) => [item.plate ?? "sem placa", vehicleLabel(item), item.kindLabel, `${formatInstantDate(item.dueAt)} · ${dueLabel(item)}`, queueSituationLabel(item)].map(neutralize)),
-      );
+    if (isWorkTarget(target)) {
+      downloadCsv("notificacoes-fila-de-trabalho.csv", [...WORK_CSV_HEADER], workRowsFor(dataTarget === undefined ? target : dataTarget, queue.items, trail.items, work, new Date()).map((row) => workRowToCsv(row).map(neutralize)));
       return;
     }
     downloadCsv(
@@ -258,12 +265,18 @@ export function NotificacoesPage() {
     lastUpdatedAt,
     queue,
     trail,
+    work,
+    dataTarget,
+    dueOutside,
     target,
+    kind,
     plate,
     page,
     pageSize,
     openKey,
     onTarget: (next) => write({ bloco: next }),
+    onKind: (next) => write({ tipo: next }),
+    onClearFilters: () => write({ bloco: isWorkTarget(target) ? null : "registradas", placa: "", tipo: null }),
     onPlate: (next) => write({ placa: next }),
     onPage: (next) => write({ pagina: next }),
     onPageSize: (size) => {
@@ -272,7 +285,6 @@ export function NotificacoesPage() {
     },
     onToggle: (key) => setOpenKey((current) => (current === key ? null : key)),
     onRetry: () => void refresh(),
-    onOpenNextStep: (key) => setOpenKey(key),
     onExport: exportList,
     onSeals: can("impound:read") ? () => setSealsOpen(true) : undefined,
     renderQueueDetail,

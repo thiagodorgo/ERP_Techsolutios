@@ -165,7 +165,7 @@ export function FuelLogFormModal({
     return () => { current = false; };
   }, [canReadUsers, context, isEdit]);
 
-  const { items: suppliers } = useSuppliers(SUPPLIER_FILTERS);
+  const { items: suppliers, error: suppliersError } = useSuppliers(SUPPLIER_FILTERS, { allPages: true });
   // Opções do seletor de fornecedor: ativos do tenant + o fornecedor já vinculado (se estiver inativo/fora
   // da janela, ainda assim aparece para não perder o vínculo na edição). Só o NOME como label (§2.8).
   const supplierOptions = useMemo(() => {
@@ -561,6 +561,7 @@ export function FuelLogFormModal({
                   </option>
                 ))}
               </Select>
+              {suppliersError ? <small className="form-error" role="alert">A lista de fornecedores não carregou. Feche e abra de novo para tentar.</small> : null}
               {fieldErrors.supplierId ? (
                 <small className="form-error" id={`${FIELD_ID.supplierId}-error`}>
                   {fieldErrors.supplierId}

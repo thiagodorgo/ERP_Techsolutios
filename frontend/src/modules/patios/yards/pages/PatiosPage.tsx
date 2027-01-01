@@ -17,6 +17,7 @@ import { useYardGroups } from "../useYardGroups";
 import type { YardGroup, YardItem, YardsFilters, YardsApiContext } from "../yards.types";
 import { useYards } from "../useYards";
 import { assignYardGroupToMany, getYard, listYardsFromApi } from "../yards.service";
+import { readAllPages } from "../../../../services/api/read-all-pages";
 
 // Funções puras da tela (TELAS PR-D), agora no módulo compartilhado das aparências; seguem exportadas daqui.
 export { computeYardKpis, occupancyTone, shouldShowInvite } from "../components/aparencias/patiosAparencias.shared";
@@ -102,7 +103,7 @@ function PatiosContent() {
   // "Tentar de novo" — nunca 0 e "Nenhum pátio encontrado" como se fosse fato.
   const reloadMissingFiscal = useCallback(async () => {
     try {
-      const data = await listYardsFromApi(context, MISSING_FISCAL_FILTERS);
+      const data = await readAllPages((page) => listYardsFromApi(context, { ...MISSING_FISCAL_FILTERS, ...page }));
       if (data.source === "fallback") setMissingFiscal({ items: [], total: 0, error: true });
       else setMissingFiscal({ items: data.items, total: data.pagination.total, error: false });
     } catch {
@@ -116,7 +117,7 @@ function PatiosContent() {
 
   const loadMissingComplete = useCallback(async () => {
     setComplete((current) => ({ ...current, busy: true, error: false }));
-    const data = await listYardsFromApi(context, MISSING_COMPLETE_FILTERS).catch(() => null);
+    const data = await readAllPages((page) => listYardsFromApi(context, { ...MISSING_COMPLETE_FILTERS, ...page })).catch(() => null);
     if (!data || data.source === "fallback") setComplete({ items: null, busy: false, error: true });
     else setComplete({ items: data.items, busy: false, error: false });
   }, [context]);

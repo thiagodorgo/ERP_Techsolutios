@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { listYardsFromApi } from "../patios/yards/yards.service";
+import { readAllPages } from "../../services/api/read-all-pages";
 import type { AccountContext, AccountData } from "./account.service";
 
 type YardOption = { readonly id: string; readonly name: string };
@@ -18,7 +19,7 @@ export function useYardOptions(context: AccountContext, access: AccountData["acc
     if (!enabled || !organizationWide) return undefined;
     let active = true;
     setLoaded(LOADING);
-    listYardsFromApi(context, { limit: 100 }).then(
+    readAllPages((page) => listYardsFromApi(context, page)).then(
       (data) => {
         if (active) setLoaded(data.source === "fallback" ? { status: "error", items: [] } : { status: "ready", items: data.items.map(({ id, name }) => ({ id, name })) });
       },

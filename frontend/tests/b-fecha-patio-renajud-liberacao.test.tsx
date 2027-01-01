@@ -187,7 +187,9 @@ const readyRelease = {
   ...release("STANDARD"), authorityApprovedAt: at(-1), recipientName: "Pessoa Exemplo", recipientPhone: "11900000000", recipientStreet: "Rua Um",
   recipientNumber: "1", recipientCity: "Cidade", recipientState: "SP",
 };
-const readyStatement = { reconciliationPending: false, overAccruedDailies: 0, lines: [], currency: "BRL" } as never;
+const readyStatement = { reconciliationPending: false, overAccruedDailies: 0, currency: "BRL",
+  // Cobrança lançada e quitada: sem ela o servidor também recusa a conclusão.
+  lines: [{ id: "l1", kind: "REMOVAL", kindLabel: "Remoção", periodSeq: null, refDate: null, description: "Remoção", quantity: "1.00", unitAmount: "150.00", totalAmount: "150.00", currency: "BRL", tariffId: null, adjustmentOfChargeId: null, settledAt: "2026-12-22T11:00:00.000Z" }] } as never;
 const readyPanel = (restrictions: readonly unknown[]) =>
   render(h(LiberacaoPanel, { process: processWith("RELEASE_IN_PROGRESS", restrictions), statement: readyStatement, context: {}, onDone: () => undefined }), (path) =>
     path.endsWith("/legacy-billed-period") ? json(200, { data: { applies: false, status: "not_applicable", checkedAt: null, legacyBilledThrough: null } }) : path.endsWith("/release") ? json(200, { data: readyRelease, checks: [] }) : json(404, {}));

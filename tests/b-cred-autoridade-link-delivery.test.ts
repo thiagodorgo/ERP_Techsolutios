@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildAuthorityAccessLinkMessage,
-  createDefaultAuthorityAccessLinkDelivery,
+  createAuthorityAccessLinkDelivery,
 } from "../src/modules/authority/authority-access-link.delivery.js";
+import { createTransactionalEmailSender } from "../src/infra/email/create-email-sender.js";
+import { EmailDeliveryError, type TransactionalEmail } from "../src/infra/email/transactional-email.js";
 
 test("CRED-LINK mensagem informa usuário, órgão, prazo e uso único sem senha", () => {
   const message = buildAuthorityAccessLinkMessage({
@@ -31,8 +33,40 @@ test("CRED-LINK mensagem informa usuário, órgão, prazo e uso único sem senha
   ].join("\n"));
 });
 
-test("CRED-LINK porta padrão fica desligada e não simula envio", async () => {
-  const delivery = createDefaultAuthorityAccessLinkDelivery();
-  assert.equal(delivery.isAvailable(), false);
-  await assert.rejects(delivery.send({ to: "teste@example.org", subject: "teste", text: "teste" }));
+const EMAIL = { region: "sa-east-1", fromAddress: "nao-responda@example.org", fromName: "", configurationSetName: "", timeoutMs: 1000 };
+const MESSAGE = { to: "teste@example.org", subject: "teste", text: "linha <1>\nhttps://portal.example/#criar-senha=x" };
+
+test("CRED-LINK sem provedor fica indisponível; com ses fica disponível", async () => {
+  const off = createAuthorityAccessLinkDelivery(createTransactionalEmailSender({ ...EMAIL, provider: "disabled" }));
+  assert.equal(off.isAvailable(), false);
+  await assert.rejects(off.send(MESSAGE));
+  const on = createAuthorityAccessLinkDelivery(createTransactionalEmailSender({ ...EMAIL, provider: "ses" }));
+  assert.equal(on.isAvailable(), true);
+});
+
+test("CRED-LINK envia pela porta de e-mail e a falha não leva o link ao log nem ao erro", async () => {
+  const sent: TransactionalEmail[] = [];
+  const ok = createAuthorityAccessLinkDelivery({ enabled: true, send: async (mail) => { sent.push(mail); } });
+  await ok.send(MESSAGE);
+  assert.equal(sent[0]!.to, MESSAGE.to);
+  assert.equal(sent[0]!.text, MESSAGE.text);
+  assert.match(sent[0]!.html, /linha &lt;1&gt;/);
+
+  const logs: unknown[] = [];
+  const bad = createAuthorityAccessLinkDelivery(
+    { enabled: true, send: async (mail) => { throw new Error(mail.text); } },
+    { warn: (object, message) => logs.push([object, message]) },
+  );
+  await assert.rejects(bad.send(MESSAGE), (error) => error instanceof EmailDeliveryError && !error.message.includes("criar-senha"));
+  assert.doesNotMatch(JSON.stringify(logs), /criar-senha|teste@example/);
+});
+
+test("CRED-LINK limita o reenvio por pessoa e libera depois de uma hora", () => {
+  let now = 0;
+  const delivery = createAuthorityAccessLinkDelivery({ enabled: true, send: async () => {} }, undefined, () => now);
+  const who = { tenantId: "t", credentialId: "c" };
+  assert.deepEqual([1, 2, 3, 4].map(() => delivery.admit(who)), [true, true, true, false]);
+  assert.equal(delivery.admit({ tenantId: "t", credentialId: "outra" }), true);
+  now = 3_600_000;
+  assert.equal(delivery.admit(who), true);
 });

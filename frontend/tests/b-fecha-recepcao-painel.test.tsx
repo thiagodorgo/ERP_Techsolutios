@@ -3,6 +3,7 @@ import test, { after } from "node:test";
 
 import { elements, hasClass, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
 import { abrirTodas } from "./helpers/abrir-todas";
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 
 // B-FECHA-RECEPCAO-TELA (F1b) — o painel e a janela "Recepção do veículo", com o serviço e o cliente HTTP reais do front
 // contra um servidor simulado que segue o contrato (revisão nova a cada gravação, conflito pela revisão, 404 sem vistoria,
@@ -598,6 +599,9 @@ test("T-REC-04 painel: obrigatórias em falta, primeira gravação libera as fot
     assert.equal(logic.receptionErrorMessage(400, "invalid_odometer"), "Informe o hodômetro com um número, por exemplo 45210,5.");
     assert.equal(logic.receptionErrorMessage(403, undefined), "Seu perfil não permite registrar a vistoria.");
     assert.equal(logic.receptionErrorMessage(404, "not_found"), "Processo não encontrado.");
+    // O servidor falhou ao guardar: a tela não culpa o arquivo.
+    assert.match(logic.receptionPhotoErrorMessage(500), /O sistema não conseguiu guardar a foto/);
+    assert.doesNotMatch(logic.receptionPhotoErrorMessage(500), /JPG|PNG|aceita/);
     assert.equal(logic.receptionPhotoErrorMessage(400), "A foto não foi aceita: use JPG, PNG ou WEBP de até 10 MB.");
 
     const activation = createServer({ inspection: { ...COMPLETE_DRAFT, completedAt: "2026-12-20T13:00:00.000Z" }, photos: ["FRONT", "ROOF"] });
@@ -686,11 +690,11 @@ const ACTIVE_CONTEXT = {
   scope: "tenant",
 };
 
-async function mountInApp(node: unknown, path = "/", appearance = "A", permissions = PERMISSIONS) {
+async function mountInApp(node: unknown, path = "/", appearance = "A", permissions = PERMISSIONS, session = mockSession) {
   dom.storage.clear();
   dom.win.localStorage.setItem(`techsol.aparencia.${ACTIVE_CONTEXT.tenantId}.${mockSession.user.id}`, JSON.stringify({ "processo-dossie": appearance, "vistoria-correcao": appearance }));
   dom.intervals.length = 0;
-  setStoredSessionPermissions({ ...mockSession, user: { ...mockSession.user, roles: [] } }, permissions);
+  setStoredSessionPermissions({ ...session, user: { ...session.user, roles: [] } }, permissions);
   dom.win.localStorage.setItem("erp-techsolutions.active-context", JSON.stringify({ ...ACTIVE_CONTEXT, permissions }));
   const page = await mount(h(MemoryRouter, { initialEntries: [path] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, node)))));
   if (await abrirTodas(page.container, act)) await settle();
@@ -1187,5 +1191,77 @@ test("T-FICHA-REC-01 a recepção grava os seis campos com a revisão vigente e 
     assert.equal(server.inspection?.doorCount, 2);
   } finally {
     await view.unmount();
+  }
+});
+
+/** A sessão da própria organização: só com ela o menu é consultado e as telas são concedidas. */
+const OWN_SESSION = { ...mockSession, tenant: { ...mockSession.tenant, id: ACTIVE_CONTEXT.tenantId } };
+const SERVICE_ID = "00000000-0000-4000-8000-0000000000c1";
+const FINANCIAL = ["charging:read", "charging:entry_items", "charging:create", "screen:impound_charges"];
+/** Veículo no pátio, com a entrada já registrada sem a remoção. */
+function entryWithoutRemoval(receipt: Json) {
+  const server = createServer({ status: "ACTIVE_CUSTODY", inspection: { ...COMPLETE_DRAFT, completedAt: "2026-12-20T13:00:00.000Z" }, photos: ["FRONT", "ROOF"] });
+  const line = (id: string, kind: string, total: string) => ({ id, kind, quantity: "1.00", unitAmount: total, totalAmount: total, currency: "BRL", createdAt: "2026-12-20T12:00:00.000Z" });
+  const lines = [line("c-1", "ADDITIONAL", "50.00")];
+  server.intercept = (method, path) => {
+    if (path === "/navigation/menu") return fixtureMenuResponse("/api/v1/navigation/menu", method);
+    const base = `/impound-processes/${ID}`;
+    if (path === `${base}/entry-charges` && method === "POST") {
+      lines.push(line("c-2", "REMOVAL", "180.00"));
+      return json(201, { data: { charges: [lines[1]], exempt: false, idempotentReplay: false } });
+    }
+    if (path === `${base}/charges/statement`) {
+      return json(200, { processId: ID, currency: "BRL", lines, subtotals: [], total: "50.00", paidTotal: "0.00", balance: "50.00", asOf: "2026-12-20T12:00:00.000Z", asOfSource: "now", reconciliationPending: false, overAccruedDailies: 0, legacyRemovalState: "not_applicable" });
+    }
+    if (path === `${base}/entry-charges`) return json(200, { data: receipt });
+    if (path === `${base}/entry-charge-options`) return json(200, { data: { items: [{ serviceCatalogId: SERVICE_ID, serviceCatalogName: "Reboque", billingMode: "AMOUNT", freeAllowance: null, quantityCap: null }] } });
+    return undefined;
+  };
+  return server;
+}
+const CHARGE_ENTRIES = [
+  ["ficha", () => h(Routes, null, h(Route, { path: "/patios/processos/:processId", element: h(ProcessoDossiePage) })), `/patios/processos/${ID}`, null],
+  ["janela do mapa", () => h(VehicleDossieModal, { processId: ID, onClose: () => undefined }), "/", /^Débitos/],
+] as const;
+
+test("Book 06 D5: entrada registrada só com adicionais, a remoção sai uma vez pela ficha e pela janela do mapa", async (t) => {
+  for (const [name, node, path, tab] of CHARGE_ENTRIES) {
+    await t.test(name, async () => {
+      const server = entryWithoutRemoval({ registered: true, exempt: false, exemptionReason: null, itemCount: 1, createdAt: "2026-12-20T12:00:00.000Z" });
+      const page = await mountInApp(node(), path, "A", [...PERMISSIONS, ...FINANCIAL.filter((item) => item !== "charging:create")], OWN_SESSION);
+      try {
+        if (tab) await press(page.container, tab);
+        await press(page.container, "Lançar remoção");
+        const posts = server.log.filter((item) => item.method === "POST" && item.path.includes("charges"));
+        assert.deepEqual(posts.map((item) => item.path), [`/impound-processes/${ID}/entry-charges`]);
+        const { clientActionId: key, ...sent } = posts[0]!.body as Json;
+        assert.ok(key);
+        assert.deepEqual(sent, { items: [{ serviceCatalogId: SERVICE_ID, kind: "REMOVAL" }] }, "sem valor digitado: o preço é o da tarifa");
+        assert.equal(buttons(page.container, "Lançar remoção").length, 0, "lançada, a oferta some");
+      } finally {
+        await page.unmount();
+      }
+    });
+  }
+});
+
+test("Book 06 D5: a isenção registrada é explicada, sem oferecer o lançamento", async (t) => {
+  const registered = { registered: true, exempt: false, exemptionReason: null, itemCount: 1, createdAt: "2026-12-20T12:00:00.000Z" };
+  for (const [name, node, path, tab] of CHARGE_ENTRIES) {
+    for (const [receipt, permissions, message] of [
+      [{ ...registered, exempt: true, exemptionReason: "Ordem administrativa" }, FINANCIAL, /isenção continua valendo e a remoção não é cobrada\. Motivo: Ordem administrativa/],
+    ] as const) {
+      await t.test(`${name}, ${message.source.slice(0, 12)}`, async () => {
+        entryWithoutRemoval(receipt);
+        const page = await mountInApp(node(), path, "A", [...PERMISSIONS, ...permissions], OWN_SESSION);
+        try {
+          if (tab) await press(page.container, tab);
+          assert.match(visible(page.container), message);
+          assert.equal(buttons(page.container, "Lançar remoção").length, 0);
+        } finally {
+          await page.unmount();
+        }
+      });
+    }
   }
 });

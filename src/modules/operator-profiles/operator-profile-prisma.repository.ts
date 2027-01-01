@@ -45,7 +45,7 @@ export class PrismaOperatorProfileRepository implements OperatorProfileRepositor
   async list(input: ListOperatorProfileInput): Promise<ListOperatorProfileResult> {
     const where = buildWhere(input);
     const [items, total] = await Promise.all([
-      this.client.operatorProfile.findMany({ where, orderBy: [{ created_at: "desc" }], take: input.limit, skip: input.offset }),
+      this.client.operatorProfile.findMany({ where, orderBy: [{ created_at: "desc" }, { id: "desc" }], take: input.limit, skip: input.offset }),
       this.client.operatorProfile.count({ where }),
     ]);
     return { items: items.map(mapOperatorProfileRecord), total, limit: input.limit, offset: input.offset };

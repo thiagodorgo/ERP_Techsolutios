@@ -193,6 +193,7 @@ export const INVOICE_REASONS_OUT_OF_SCOPE: Readonly<Record<string, string>> = Ob
   "403 tenant_not_found": "Organização inexistente ou inativa no gate de módulos.",
   "403 tenant_required": "Requisição sem organização no contexto.",
   "400 invalid_request": "Resposta genérica do tratador da casa (core-saas/routes/http.ts) para erro de pedido sem classe própria.",
+  "500 file_storage_unavailable": "Falha ao guardar ou ler arquivo (core-saas/routes/http.ts); o faturamento não grava arquivo.",
   "500 unknown_error": "Resposta genérica do tratador da casa (core-saas/routes/http.ts) para erro sem classe própria.",
 });
 

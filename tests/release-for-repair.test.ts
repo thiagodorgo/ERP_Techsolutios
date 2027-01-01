@@ -238,7 +238,7 @@ async function exitForRepair(
   return release.startForRepair(who, processId, {});
 }
 
-test("(i) saída para reparo libera a vaga e a diária só volta na reentrada física", async (t) => {
+test("B05-D01: comprovante usa a saída gravada sem consumar a liberação nem alterar a volta das diárias", async (t) => {
   const departure = new Date("2026-12-30T12:00:00Z");
   t.mock.timers.enable({ apis: ["Date"], now: departure });
   const tenantId = await reset();
@@ -257,12 +257,24 @@ test("(i) saída para reparo libera a vaga e a diária só volta na reentrada f�
 
   const process = await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, ctx.processId);
   assert.equal(process?.status, "RELEASED_FOR_REPAIR");
+  const termActor = { ...who, userId: who.userId! };
+  const beforeRead = await getMemoryImpoundRepositoryForTests().listEvents(tenantId, ctx.processId);
+  const releaseBeforeRead = structuredClone(await getMemoryReleaseRepositoryForTests().getActiveReleaseView(tenantId, ctx.processId));
+  const chargesBeforeRead = structuredClone(await chargeRepo.listCharges({ tenantId, processId: ctx.processId }));
+  const term = await release.getTerm(termActor, ctx.processId);
+  assert.equal(term.amount.releasedAt, departure.toISOString());
+  assert.equal(exited.view.release.releasedAt, undefined, "a saída temporária não preenche released_at");
+  assert.equal(process?.frozenAt, undefined, "a saída temporária não congela a custódia");
+  assert.deepEqual(await getMemoryImpoundRepositoryForTests().listEvents(tenantId, ctx.processId), beforeRead, "imprimir só lê");
+  assert.deepEqual(await getMemoryReleaseRepositoryForTests().getActiveReleaseView(tenantId, ctx.processId), releaseBeforeRead, "imprimir não altera a liberação gravada");
+  assert.deepEqual(await chargeRepo.listCharges({ tenantId, processId: ctx.processId }), chargesBeforeRead, "imprimir não altera o livro de cobranças");
 
   // vaga liberada:
   const spots = await getMemoryYardRepositoryForTests().listSpotsByYard({ tenantId, yardId: process!.yardId! });
   assert.equal(spots.find((spot) => spot.id === ctx.spotId)?.status, "FREE", "vaga liberada na saída p/ reparo");
 
   t.mock.timers.tick(3 * MS_PER_DAY);
+  assert.equal((await release.getTerm(termActor, ctx.processId)).amount.releasedAt, departure.toISOString(), "reimpressão usa a saída já registrada");
   assert.equal((await engine.accrueProcess(tenantId, ctx.processId, new Date())).accrued, 0, "período fora do pátio sem diárias");
   await release.returnFromRepair(who, ctx.processId);
   assert.equal((await engine.accrueProcess(tenantId, ctx.processId, new Date())).accrued, 0, "sem lançamento retroativo na volta");
@@ -270,6 +282,10 @@ test("(i) saída para reparo libera a vaga e a diária só volta na reentrada f�
   assert.equal((await engine.accrueProcess(tenantId, ctx.processId, new Date())).accrued, 1, "só o novo período de custódia é cobrado");
   const daily = (await chargeRepo.listCharges({ tenantId, processId: ctx.processId })).filter((charge) => charge.kind === "DAILY");
   assert.equal(daily.length, 3);
+  const secondExitAt = new Date();
+  const second = await exitForRepair(release, who, ctx.processId, { recipientName: "Pessoa transportadora" });
+  assert.equal(second.view.release.releasedAt, undefined);
+  assert.equal((await release.getTerm(termActor, ctx.processId)).amount.releasedAt, secondExitAt.toISOString(), "novo ciclo usa o evento da nova saída");
 });
 
 test("J1-1a · o retorno começa uma nova contagem de 24 horas e preserva a diária lançada", async (t) => {

@@ -8,6 +8,7 @@ import { fetchReceivedDocuments } from "../notifications/notifications.service";
 import { getRelease } from "../release/release.service";
 import type { ReleaseView } from "../release/release.types";
 import { getYardOccupancy, listYardsFromApi } from "../yards/yards.service";
+import { readAllPages } from "../../../services/api/read-all-pages";
 import type { InspectionReading } from "./components/RecepcaoPanel";
 import { receptionReadErrorMessage } from "./recepcao.logic";
 import { getInspection, getProcess, listEvents, verifyChain } from "./processes.service";
@@ -158,7 +159,7 @@ export function useProcessDossie(processId: string | undefined, enabled = true):
             (view) => ({ ok: true as const, view }),
             (error: unknown) => ({ ok: false as const, error }),
           ),
-          detail.yardId ? listYardsFromApi(context, { limit: 100 }).catch(() => null) : null,
+          detail.yardId ? readAllPages((page) => listYardsFromApi(context, page)).catch(() => null) : null,
           detail.yardId ? getYardOccupancy(context, detail.yardId).catch((err: unknown) => ({ refused: isRefusal(err) })) : null,
         ]);
         if (late()) return;

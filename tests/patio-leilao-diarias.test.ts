@@ -951,8 +951,8 @@ function pushLottedEdict(ctx: Ctx, round: number): void {
 }
 
 // Grava o congelamento antigo com uma transição do repositório de custódia (de `from` para `to`; pode ser o mesmo estado).
-async function legacyFrozen(ctx: Ctx, to: string): Promise<Date> {
-  const legacy = new Date(Date.now() - LEGACY_FROZEN_DAYS * MS_PER_DAY);
+async function legacyFrozen(ctx: Ctx, to: string, frozenDays = LEGACY_FROZEN_DAYS): Promise<Date> {
+  const legacy = new Date(Date.now() - frozenDays * MS_PER_DAY);
   await getMemoryImpoundRepositoryForTests().applyTransition({
     tenantId: ctx.tenantId,
     processId: ctx.processId,
@@ -1029,13 +1029,13 @@ test("S6 · legado AUCTIONED congelado há 5 dias: o encerramento REUSA o frozen
   );
 });
 
-test("S7 · legado LOTTED congelado há 5 dias: arremate converte o legado em LEGACY_FREEZE e congela de novo; encerramento reusa; crédito 350.00, saldo 7650.00", async () => {
-  const ctx = await scenario({ days: 10 });
+test("S7 · legado LOTTED com 5 diárias anteriores: arremate converte o legado em LEGACY_FREEZE e congela de novo; encerramento reusa; crédito 350.00, saldo 7650.00", async () => {
+  const ctx = await scenario({ days: 120 });
   pushAttempt(ctx, 1, "SOLD");
   pushAttempt(ctx, 2, "NO_PAYMENT", 1);
   getMemoryAuctionRepositoryForTests().mutateEdictForTests(ctx.tenantId, ctx.processId, 1, { status: "CLOSED" } as never);
   pushLottedEdict(ctx, 3);
-  await legacyFrozen(ctx, "LOTTED");
+  await legacyFrozen(ctx, "LOTTED", 115);
   assert.equal(await dailyCount(ctx), 5, "pré-condição: 5 diárias no livro");
   const auction = createMemoryAuctionService();
   const body = saleBody("8000.00", 3);

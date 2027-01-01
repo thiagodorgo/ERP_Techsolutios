@@ -61,7 +61,7 @@ function Footer({ onClose, busy, submitLabel, danger, disabled }: { readonly onC
 
 function BranchSelect({ id, value, onChange, branches, emptyLabel }: { readonly id: string; readonly value: string; readonly onChange: (value: string) => void; readonly branches: readonly BranchOption[]; readonly emptyLabel: string }) {
   return (
-    <select id={id} value={value} onChange={(event) => onChange(event.target.value)}>
+    <select id={id} value={value} required={id === "leilao-filial"} onChange={(event) => onChange(event.target.value)}>
       <option value="">{emptyLabel}</option>
       {branches.map((branch) => (
         <option key={branch.id ?? branch.name ?? ""} value={branch.id ?? ""}>
@@ -92,9 +92,10 @@ export function LeilaoCadastroModal({ open, branches, busy, error, onClose, onSu
   const [auctionOn, setAuctionOn] = useState("");
   const [edictOn, setEdictOn] = useState("");
   const [classification, setClassification] = useState<AuctionClassification | "">("");
-  const [branchId, setBranchId] = useState("");
+  const [branchId, setBranchId] = useState(branches.length === 1 ? branches[0]?.id ?? "" : "");
   const [clientActionId] = useState(newActionId);
-  const canSubmit = name.trim().length > 0 && auctionOn.length > 0;
+  const selectedBranch = branches.some((branch) => branch.id === branchId) ? branchId : branches.length === 1 ? branches[0]?.id ?? "" : "";
+  const canSubmit = name.trim().length > 0 && auctionOn.length > 0 && edictOn.length > 0 && selectedBranch.length > 0;
   return (
     <Modal title="Novo leilão" open={open} onClose={onClose} size="lg">
       <form
@@ -102,7 +103,7 @@ export function LeilaoCadastroModal({ open, branches, busy, error, onClose, onSu
         onSubmit={(event) => {
           event.preventDefault();
           if (!canSubmit) return;
-          onSubmit({ name: name.trim(), auctionOn, edictOn: edictOn || null, classification: classification || null, branchId: branchId || null, clientActionId });
+          onSubmit({ name: name.trim(), auctionOn, edictOn, classification: classification || null, branchId: selectedBranch, clientActionId });
         }}
       >
         <div className="leiloes-form__grade-janela">
@@ -112,17 +113,15 @@ export function LeilaoCadastroModal({ open, branches, busy, error, onClose, onSu
           <Field label="Data do leilão" htmlFor="leilao-data">
             <input id="leilao-data" type="date" value={auctionOn} onChange={(event) => setAuctionOn(event.target.value)} required />
           </Field>
-          <Field label="Data do edital" htmlFor="leilao-edital" hint="opcional; informação do rito regulatório">
-            <input id="leilao-edital" type="date" value={edictOn} onChange={(event) => setEdictOn(event.target.value)} />
+          <Field label="Data do edital" htmlFor="leilao-edital" hint="obrigatória; informe a data de publicação">
+            <input id="leilao-edital" type="date" value={edictOn} onChange={(event) => setEdictOn(event.target.value)} required />
           </Field>
           <Field label="Classificação" htmlFor="leilao-classe" hint="defina antes de preparar o lote">
             <ClassSelect id="leilao-classe" value={classification} onChange={setClassification} />
           </Field>
-          {branches.length > 0 ? (
-            <Field label="Filial" htmlFor="leilao-filial" hint="opcional">
-              <BranchSelect id="leilao-filial" value={branchId} onChange={setBranchId} branches={branches} emptyLabel="Todas / a definir" />
+          <Field label="Filial" htmlFor="leilao-filial" hint={branches.length ? "obrigatória" : "Nenhuma filial disponível para escrita. Peça ao administrador para conferir seu alcance."}>
+              <BranchSelect id="leilao-filial" value={selectedBranch} onChange={setBranchId} branches={branches} emptyLabel="Escolha a filial" />
             </Field>
-          ) : null}
         </div>
         <FormError error={error} />
         <Footer onClose={onClose} busy={busy} submitLabel="Cadastrar leilão" disabled={!canSubmit} />

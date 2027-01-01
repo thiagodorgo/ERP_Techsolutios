@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Select } from "../../../components/ui";
 import { ApiError } from "../../../services/api/client";
 import { listYardsFromApi } from "../../patios/yards/yards.service";
+import { readAllPages } from "../../../services/api/read-all-pages";
 import { createApplicabilityRule, listApplicabilityRules, updateApplicabilityRule } from "../checklist.service";
 import type {
   ApplicabilityRole,
@@ -142,7 +143,7 @@ export function useApplicabilityRules(
     if (!context || !templateId) return;
     let active = true;
     void reload();
-    void listYardsFromApi(context, { limit: 100 }).then((data) => {
+    void readAllPages((page) => listYardsFromApi(context, page)).then((data) => {
       if (!active) return;
       setState((current) => ({
         ...current,

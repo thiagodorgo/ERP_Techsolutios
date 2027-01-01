@@ -60,3 +60,29 @@ test("liquidação: venda importada mostra o aviso e nenhum botão", async () =>
     }
   }
 });
+
+test("D9b: venda de leiloeiro oculta distribuição; venda interna mantém o formulário", async () => {
+  const permissions = ["impound:read", "impound:transition"];
+  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, permissions } });
+  dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: "org-teste", tenantName: "Organização de teste", tenantStatus: "active", branchId: "filial", branchName: "Matriz", role: "Gestor Operacional", permissions, enabledModules: ["patios"], scope: "tenant" }));
+  const originalFetch = globalThis.fetch;
+  try {
+    for (const conduct of ["AUCTIONEER", "INTERNAL"]) {
+      const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+      const root = createRoot(container as unknown as Element);
+      globalThis.fetch = async (input) => String(input).endsWith("/auction")
+        ? Response.json({ status: "AUCTION_CLOSED", attempts: [{ id: "venda", processId: "processo", roundNumber: 1, outcome: "SOLD", soldAmount: "100.00" }], edicts: [{ id: "edital", processId: "processo", roundNumber: 1, conduct }] })
+        : Response.json({ error: { reason: "settlement_not_found" } }, { status: 404 });
+      try {
+        await React.act(async () => root.render(<AuthProvider><TenantProvider><PermissionProvider><LiquidacaoPanel process={{ id: "processo", status: "AUCTION_CLOSED" } as never} context={{}} onDone={() => {}} /></PermissionProvider></TenantProvider></AuthProvider>));
+        const forms = elements(container, (el) => el.localName === "form");
+        assert.equal(forms.length, conduct === "AUCTIONEER" ? 0 : 1, text(container));
+        if (conduct === "AUCTIONEER") assert.match(text(container), /distribuição desta venda é feita pelo leiloeiro/);
+      } finally {
+        await React.act(async () => root.unmount());
+      }
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

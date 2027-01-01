@@ -150,7 +150,7 @@ export function PayoutRulePanel({ yardId, timezone, context, canReadRules, canMa
         ) : null}
 
         {rule?.example ? <RuleExample example={rule.example} /> : rule ? (
-          <p className="rp-nota">Exemplo em Pix indisponível para esta regra.</p>
+          <p className="rp-nota">O exemplo em Pix só aparece quando este pátio tem conexão de pagamento, tarifa do Pix e percentual da plataforma configurados. A regra continua valendo sem o exemplo.</p>
         ) : null}
         <FilterChip label={FILTER_LABEL[view]} onClear={() => filter("all")} />
         {view === "history" ? <PayoutRuleHistory key={rule?.id ?? "sem-regra"} yardId={yardId} timezone={timezone} context={context} /> : view === "legacy" ? (

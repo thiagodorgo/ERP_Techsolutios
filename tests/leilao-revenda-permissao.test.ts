@@ -1,5 +1,6 @@
 import { localDateStr } from "../src/modules/charging/charge.accrual.js";
 import assert from "node:assert/strict";
+import { seedAuctionOwnerAr } from "./helpers/auction-eligible-memory.js";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -70,7 +71,8 @@ async function seedResale(): Promise<Resale> {
   const profileId = randomUUID();
   const impound = getMemoryImpoundRepositoryForTests();
   const auction = getMemoryAuctionRepositoryForTests();
-  const opened = await impound.openFromRemovalAtomic({ tenantId, serviceOrderId: randomUUID(), profileId, originAuthority: "Autoridade solicitante", unidentifiedReason: "Identificação em apuração", completedAt: new Date(Date.now() - 2 * 3_600_000), actorId: undefined });
+  const enteredAt = new Date(Date.now() - 120 * 86400000);
+  const opened = await impound.openFromRemovalAtomic({ tenantId, serviceOrderId: randomUUID(), profileId, originAuthority: "Autoridade solicitante", unidentifiedReason: "Identificação em apuração", completedAt: enteredAt, actorId: undefined });
   await impound.applyTransition({
     tenantId: tenantId,
     processId: opened.id,
@@ -78,7 +80,7 @@ async function seedResale(): Promise<Resale> {
     to: "RECEPTION",
     setEnteredAt: true,
     setFrozenAt: false,
-    event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: new Date(Date.now() - 2 * 3_600_000), actorId: undefined },
+    event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: enteredAt, actorId: undefined },
   });
   for (const [from, to] of [["RECEPTION", "ACTIVE_CUSTODY"], ["ACTIVE_CUSTODY", "AUCTION_ELIGIBLE"]] as const) {
     await impound.applyTransition({ tenantId, processId: opened.id, expectedFrom: from, to, setEnteredAt: false, setFrozenAt: false, event: { type: "STATUS_CHANGE", payload: { from, to, reason: null }, occurredAt: new Date(), actorId: undefined } });
@@ -99,6 +101,7 @@ async function seedResale(): Promise<Resale> {
   await impound.completeInspection({ tenantId, processId: opened.id, occurredAt: new Date() });
   await getMemoryChargeRepositoryForTests().createManualCharge({ tenantId, processId: opened.id, kind: "REMOVAL", quantity: "1.00", unitAmount: "150.00", totalAmount: "150.00", currency: "BRL", occurredAt: new Date() });
   const base = { tenantId, processId: opened.id, actorId: undefined };
+  await seedAuctionOwnerAr(tenantId, opened.id, enteredAt);
   await auction.registerEdictAtomic({ ...base, roundNumber: 1, classification: "CONSERVED", edictReference: "EDITAL-1", publishedAt: new Date(), businessDays: 15, occurredAt: new Date() });
   await auction.setAppraisalAtomic({ ...base, roundNumber: 1, appraisalAmount: "10000.00", minBidAmount: "5000.00" });
   await auction.prepareAuctionAtomic({ ...base, expectedFrom: "AUCTION_ELIGIBLE", roundNumber: 1, occurredAt: new Date() });

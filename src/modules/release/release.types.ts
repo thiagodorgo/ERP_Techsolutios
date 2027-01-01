@@ -155,6 +155,8 @@ export type ImpoundRelease = {
 
 export type ReleaseView = {
   readonly release: ImpoundRelease;
+  /** Só na leitura financeira: mesma exceção da guarda para pagamento integral no sistema antigo. */
+  readonly legacyPaidInFull?: boolean;
   readonly checks: readonly ReleaseRequirementCheck[];
   /** Só na leitura e só para quem autoriza neste pátio. */
   readonly approval?: ReleaseApprovalView;

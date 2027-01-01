@@ -83,7 +83,7 @@ export class PrismaVehicleRepository implements VehicleRepository {
     const [items, total] = await Promise.all([
       this.client.vehicle.findMany({
         where,
-        orderBy: input.orderBy === "plate" ? [{ plate: "asc" }] : [{ created_at: "desc" }],
+        orderBy: input.orderBy === "plate" ? [{ plate: "asc" }, { id: "asc" }] : [{ created_at: "desc" }, { id: "desc" }],
         take: input.limit,
         skip: input.offset,
       }),

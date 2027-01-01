@@ -13,6 +13,7 @@ export function createLetterCadastrosRouter(resolve:LetterCadastrosServiceResolv
  const requireSignatoryManage = requirePermission("authority_credentials:manage");
  router.use(tenantContextMiddleware);router.use(createPersistentRbacContextMiddleware());
  const send=(res:Response,r:Result):void=>{res.status(r.status??200).json({data:r.data});};
+ router.get("/letter-cadastros/auctioneers/branches",write,handleAsyncRoute(async(req,res)=>{const {requireTenantContext}=await import("../core-saas/middleware/rbac.middleware.js");send(res,{data:await(await resolve()).writableBranches(requireTenantContext(req))});}));
  router.get("/letter-cadastros/auctioneers",read,handleAsyncRoute(async(req,res)=>send(res,await c.listAuctioneers(req))));
  router.post("/letter-cadastros/auctioneers",write,handleAsyncRoute(async(req,res)=>send(res,await c.createAuctioneer(req))));
  router.put("/letter-cadastros/auctioneers/assignments/by-edict",write,handleAsyncRoute(async(req,res)=>send(res,await c.assignAuctioneer(req))));

@@ -1653,7 +1653,8 @@ ${thaw.out}`;
   });
 
   test("W2 · ESTADO SEMEADO (P-LEILAO-REVENDA-SEM-CAMINHO): legado LOTTED congelado há 5 dias com a venda antiga e a inadimplência gravadas e a rodada 3 em lote: o recordSale descongela o legado e congela no arremate mantendo 5; o encerramento reusa; 5 sem repetição; crédito 350.00, saldo 7650.00", async () => {
-    const ctx = await seedLegacyFrozen("W2", "LOTTED");
+    // Entrada antiga o bastante para o arremate de hoje cumprir o prazo legal.
+    const ctx = await seedLegacyFrozen("W2", "LOTTED", { enteredAt: ago(100), frozenAt: ago(95) });
     await seedSoldAttempt(ctx);
     await seedNoPaymentAttempt(ctx, 2, 1);
     await seedEdictSql(ctx, 1, "CLOSED");

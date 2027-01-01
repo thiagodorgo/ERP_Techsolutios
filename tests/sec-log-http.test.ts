@@ -170,6 +170,8 @@ async function responder(error: unknown) {
 const CORPO_500: Corpo = { error: { code: "INTERNAL_SERVER_ERROR", reason: "unknown_error", message: "Unexpected error." } };
 const CORPO_400_FIXO: Corpo = { error: { code: "BAD_REQUEST", reason: "invalid_request", message: "Invalid request." } };
 
+const CORPO_500_ARQUIVO: Corpo = { error: { code: "INTERNAL_SERVER_ERROR", reason: "file_storage_unavailable", message: "O sistema não conseguiu guardar ou ler o arquivo. Tente de novo. Se continuar, avise o suporte." } };
+
 const NIVEL_ERROR = 50;
 const NIVEL_WARN = 40;
 
@@ -220,20 +222,35 @@ test("H1d sendRouteError(22P02): 400 Invalid request., sem Raw query failed, 1 l
   assert.equal(r.linhas[0].level, NIVEL_WARN);
 });
 
-test("H1e sendRouteError(ENOENT com caminho) e (S3 NoSuchKey com bucket): 400 fixo, corpo sem o caminho e sem o bucket", async () => {
+test("H1f falha ao guardar arquivo (sem permissão, disco cheio, bucket recusado, embrulhada): 500 sem caminho e 1 linha error; código igual sem ser do sistema segue 400", async () => {
+  const doSistema = (code: string) => Object.assign(new Error(`${code}: falhou, open '/srv/fotos/h1f.jpg'`), { code, errno: -1, syscall: "open", path: "/srv/fotos/h1f.jpg" });
+  const bucket = Object.assign(new Error("Access Denied: bucket-h1f"), { name: "AccessDenied", $metadata: { httpStatusCode: 403 } });
+  for (const erro of [doSistema("EACCES"), doSistema("ENOSPC"), doSistema("EROFS"), bucket, new Error("upload", { cause: doSistema("ENOENT") })]) {
+    const r = await responder(erro);
+    assert.equal(r.status, 500, erro.message);
+    assert.deepEqual(r.corpo, CORPO_500_ARQUIVO);
+    assert.doesNotMatch(r.texto, /h1f|srv/);
+    assert.equal(r.linhas.length, 1);
+    assert.equal(r.linhas[0].level, NIVEL_ERROR);
+  }
+  const deNegocio = await responder(Object.assign(new Error("Arquivo inválido"), { code: "ENOENT" }));
+  assert.equal(deNegocio.status, 400);
+});
+
+test("H1e sendRouteError(ENOENT com caminho): 500 de armazenamento; (S3 NoSuchKey com bucket): 400 fixo; corpo sem o caminho e sem o bucket", async () => {
   const enoent = await erroDe(() => readFile(`${RAIZ}nao-existe-h1e/arquivo-h1e.txt`));
   const s3 = Object.assign(new Error("The specified key does not exist. Bucket: bucket-h1e-privado, key: chave-h1e"), {
     name: "NoSuchKey",
     $fault: "client",
     $metadata: { httpStatusCode: 404 },
   });
-  for (const [rotulo, erro, proibidos] of [
-    ["ENOENT", enoent, ["nao-existe-h1e", "arquivo-h1e"]],
-    ["S3 NoSuchKey", s3, ["bucket-h1e-privado", "chave-h1e"]],
+  for (const [rotulo, erro, proibidos, status, corpo] of [
+    ["ENOENT", enoent, ["nao-existe-h1e", "arquivo-h1e"], 500, CORPO_500_ARQUIVO],
+    ["S3 NoSuchKey", s3, ["bucket-h1e-privado", "chave-h1e"], 400, CORPO_400_FIXO],
   ] as const) {
     const r = await responder(erro);
-    assert.equal(r.status, 400, rotulo);
-    assert.deepEqual(r.corpo, CORPO_400_FIXO, rotulo);
+    assert.equal(r.status, status, rotulo);
+    assert.deepEqual(r.corpo, corpo, rotulo);
     for (const proibido of proibidos) assert.equal(r.texto.includes(proibido), false, `${rotulo}: ${r.texto}`);
   }
 });

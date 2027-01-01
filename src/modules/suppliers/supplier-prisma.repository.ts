@@ -63,7 +63,7 @@ export class PrismaSupplierRepository implements SupplierRepository {
   async list(input: ListSupplierInput): Promise<ListSupplierResult> {
     const where = buildWhere(input);
     const [items, total] = await Promise.all([
-      this.client.supplier.findMany({ where, orderBy: [{ created_at: "desc" }], take: input.limit, skip: input.offset }),
+      this.client.supplier.findMany({ where, orderBy: [{ created_at: "desc" }, { id: "desc" }], take: input.limit, skip: input.offset }),
       this.client.supplier.count({ where }),
     ]);
     return { items: items.map(mapSupplierRecord), total, limit: input.limit, offset: input.offset };

@@ -10,6 +10,7 @@ import {
   getMemoryBranchRepositoryForTests,
   resetBranchRuntimeForTests,
 } from "../src/modules/branches/branch.service.js";
+import { getMemoryAuthorityUnitRepository } from "../src/modules/authority/authority-unit.repository.js";
 import type { UserAccessScopeReader } from "../src/modules/core-saas/access-scope/user-access-scope.js";
 import {
   ImpoundService,
@@ -78,6 +79,13 @@ async function seedBranch(
     parentBranchId: overrides.parentBranchId,
   });
   return branch.id;
+}
+
+async function seedUnit(tenantId: string, name: string, yardId: string | null, active = true): Promise<string> {
+  const units = getMemoryAuthorityUnitRepository();
+  const unit = await units.create({ tenantId, kind: "UOP", name, parentUnitId: null, defaultYardId: yardId, createdBy: null });
+  if (!active) await units.update(tenantId, unit.id, { isActive: false });
+  return unit.id;
 }
 
 const isInvalid = (reason: string, field: string) => (error: unknown) =>
@@ -166,10 +174,10 @@ test("B-LEG-M12-12b: as listas do modal trazem só os setores do recorte e só a
   const setorAlheio = await seedBranch(a.tenantId, "SETOR", "Setor Fora do Recorte");
   await seedBranch(a.tenantId, "SETOR", "Setor Inativo", { status: "inactive" });
   await seedBranch(b.tenantId, "SETOR", "Setor de Outra Organização");
-  const uop1 = await seedBranch(a.tenantId, "UOP", "UOP 01", { yardId });
-  await seedBranch(a.tenantId, "UOP", "UOP Inativa", { yardId, status: "inactive" });
-  await seedBranch(a.tenantId, "UOP", "UOP de Outro Pátio", { yardId: outroPatio });
-  await seedBranch(b.tenantId, "UOP", "UOP de Outra Organização", { yardId });
+  const uop1 = await seedUnit(a.tenantId, "UOP 01", yardId);
+  await seedUnit(a.tenantId, "UOP Inativa", yardId, false);
+  await seedUnit(a.tenantId, "UOP de Outro Pátio", outroPatio);
+  await seedUnit(b.tenantId, "UOP de Outra Organização", yardId);
   getMemoryBranchRepositoryForTests().registerYardForTests(a.tenantId, yardId, setorMeu);
 
   // As duas filiais concedidas ficam visíveis e a filial do pátio é o padrão.
@@ -219,7 +227,7 @@ test("B-LEG-M12-12b: o pátio concedido dá leitura da sua filial com ou sem pá
   const filialDoPatio = await seedBranch(a.tenantId, "FILIAL", "Filial do Pátio");
   const outroSetor = await seedBranch(a.tenantId, "SETOR", "Outro Setor");
   await seedBranch(a.tenantId, "FILIAL", "Filial Fora do Recorte");
-  const uopId = await seedBranch(a.tenantId, "UOP", "UOP do Pátio", { yardId });
+  const uopId = await seedUnit(a.tenantId, "UOP do Pátio", yardId);
   getMemoryBranchRepositoryForTests().registerYardForTests(a.tenantId, yardId, filialDoPatio);
   const porPatio = scopedService([{ scope_type: "YARD", yard_id: yardId }]);
 
@@ -261,7 +269,7 @@ test("B-LEG-M12-12b: alcance de filial vazio não lista setores ou sugere um set
   const a = actor();
   const yardId = randomUUID();
   await seedBranch(a.tenantId, "SETOR", "Setor da Organização");
-  const uopId = await seedBranch(a.tenantId, "UOP", "UOP do Pátio", { yardId });
+  const uopId = await seedUnit(a.tenantId, "UOP do Pátio", yardId);
   getMemoryBranchRepositoryForTests().registerYardForTests(a.tenantId, yardId);
 
   const semConcessao = await scopedService([]).listBranchOptions(a, {});
@@ -285,7 +293,7 @@ test("B-LEG-M12-12b: as listas do modal não abrem pátio fora do recorte", asyn
   const patioAlheio = randomUUID();
   const setor = await seedBranch(a.tenantId, "SETOR", "Setor");
   const outroSetor = await seedBranch(a.tenantId, "SETOR", "Outro Setor");
-  await seedBranch(a.tenantId, "UOP", "UOP Alheia", { yardId: patioAlheio });
+  await seedUnit(a.tenantId, "UOP Alheia", patioAlheio);
   getMemoryBranchRepositoryForTests().registerYardForTests(a.tenantId, meuPatio, setor);
   getMemoryBranchRepositoryForTests().registerYardForTests(a.tenantId, patioAlheio, outroSetor);
 
@@ -320,7 +328,7 @@ test("B-LEG-M12-12b: HTTP — o modal e a lista leem as opções com impound:rea
     });
     const yardId = randomUUID();
     const setor = await seedBranch(tenantId, "SETOR", "Setor Sul");
-    const uop = await seedBranch(tenantId, "UOP", "UOP 02", { yardId });
+    const uop = await seedUnit(tenantId, "UOP 02", yardId);
 
     const listas = await fetch(`${base}/impound-processes/branch-options?yard_id=${yardId}`, { headers: headers("manager") });
     assert.equal(listas.status, 200);

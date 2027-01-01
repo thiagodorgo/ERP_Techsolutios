@@ -245,7 +245,3 @@ export type PartyAddressCorrection = {
   readonly unchanged: boolean;
   readonly validFrom: string | null;
 };
-
-/** Painéis analíticos da aparência B (resultado das cartas, faixas de espera, série semanal). O servidor ainda não tem
- * o agregado (fatia de servidor própria, Emenda 05b-3): até lá o valor é SEMPRE `null` e a tela diz que falta. */
-export type NotificationAnalytics = null;

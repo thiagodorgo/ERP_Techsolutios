@@ -9,6 +9,7 @@ import { assertPrivateNfseReservation, isPrivateNfseProvider } from "./providers
 import { getMemoryReleaseRepositoryForTests } from "../release/release.service.js";
 import type { ImpoundRelease } from "../release/release.types.js";
 import type { CustodyEvent } from "../impound/impound.types.js";
+import { invoiceLineOf } from "../charging/charge.invoice-basis.js";
 import type { ChargeKind } from "../charging/charge.types.js";
 import { canAccessRequiredYard } from "../core-saas/access-scope/user-access-scope.js";
 import { assertNfseSummaryYard, resolveNfseChargeClassifications, resolveNfseReadContext, type NfseReadInput, type NfseReadDocument, type NfseSummaryInput, type NfseSummarySource } from "./nfse-read.repository.js";
@@ -136,6 +137,8 @@ export type FiscalLedgerCharge = {
   readonly description: string | null;
   readonly refDate: string | null;
   readonly settledAt: Date | null;
+  /** Ajuste já descontado do valor do encargo que ele corrige. */
+  readonly absorbed?: true;
   readonly fiscalOrigin?: HistoricalCharge;
 };
 
@@ -150,15 +153,16 @@ export interface FiscalDocumentLedger {
   loadYard(tenantId: string, yardId: string): Promise<FiscalLedgerYard | undefined>;
 }
 
-function toFiscalLedgerCharge(charge: import("../charging/charge.types.js").ProcessCharge): FiscalLedgerCharge {
+type LedgerBook = readonly import("../charging/charge.types.js").ProcessCharge[];
+
+function toFiscalLedgerCharge(charge: LedgerBook[number], book: LedgerBook): FiscalLedgerCharge {
   return {
     id: charge.id,
     kind: charge.kind,
-    totalAmount: charge.totalAmount,
     currency: charge.currency,
     description: charge.description ?? null,
     refDate: charge.refDate ?? null,
-    settledAt: charge.settledAt ?? null,
+    ...invoiceLineOf(charge, book),
     fiscalOrigin: {
       kind: charge.kind,
       serviceCatalogId: charge.serviceCatalogId ?? null,
@@ -186,7 +190,7 @@ export class MemoryFiscalDocumentLedger implements FiscalDocumentLedger {
     const charges = await getMemoryChargeRepositoryForTests().listCharges({ tenantId, processId });
     const charge = charges.find((item) => item.id === chargeId);
     if (!charge) return undefined;
-    return toFiscalLedgerCharge(charge);
+    return toFiscalLedgerCharge(charge, charges);
   }
 
   async loadYard(tenantId: string, yardId: string): Promise<FiscalLedgerYard | undefined> {
@@ -1055,7 +1059,7 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
               .sort((left, right) => right.occurredAt.getTime() - left.occurredAt.getTime())[0]?.occurredAt ?? null
             : null,
         }));
-      const charges = ledger.map(toFiscalLedgerCharge);
+      const charges = ledger.map((charge) => toFiscalLedgerCharge(charge, ledger));
       const { pending } = projectMemoryReleasePending({
         tenantId, processId, yardId, status: process.status, release, events, charges,
         documentedChargeIds: new Set(documents.map(({ chargeId }) => chargeId)),
@@ -1109,7 +1113,7 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
           releases.findLatestReleaseByProcess(tenantId, id),
           impound.listEvents(tenantId, id),
         ]);
-        const rows = ledger.map(toFiscalLedgerCharge);
+        const rows = ledger.map((charge) => toFiscalLedgerCharge(charge, ledger));
         const classifications = await classify(yard, rows);
         const documented = new Set(documentsByProcess.get(id)?.map((doc) => doc.chargeId));
         const { pending } = projectMemoryReleasePending({
@@ -1125,7 +1129,7 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
           documents: (documentsByProcess.get(id) ?? []).map((document) => ({
             id: document.id, chargeId: document.chargeId, status: document.status, dispatchState: document.dispatchState,
             createdAt: document.createdAt, issuedAt: document.issuedAt ?? null, archivedAt: document.archivedAt ?? null,
-            confirmedAt: document.confirmedAt ?? null, events: eventsByDocument.get(document.id) ?? null,
+            confirmedAt: document.confirmedAt ?? null, totalAmount: document.totalAmount, events: eventsByDocument.get(document.id) ?? null,
             ...(list ? { number: document.number, rejectionMessage: document.rejectionMessage } : {}),
           })),
         };

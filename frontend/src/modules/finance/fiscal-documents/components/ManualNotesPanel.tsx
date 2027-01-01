@@ -32,17 +32,20 @@ import { RegisterManualNoteDialog, VoidManualNoteDialog, type ManualNoteNotice }
 
 type Window = { readonly kind: "register" } | { readonly kind: "void"; readonly note: ManualNote };
 
-export function ManualNotesPanel({ processId, onWindowChange }: {
+export function ManualNotesPanel({ processId, inRemoval = false, onWindowChange }: {
   readonly processId: string;
+  /** Veículo ainda em remoção: o servidor recusa consultar e lançar, então nada é pedido e a tela diz por quê. */
+  readonly inRemoval?: boolean;
   /** Avisa quem hospeda que há janela aberta (a ficha não troca de veículo por baixo dela). */
   readonly onWindowChange?: (open: boolean) => void;
 }) {
   const { can } = usePermissions();
   const perms = useMemo(() => ({ has: can }), [can]);
   const canRead = canReadFiscalDocuments(perms);
-  const canWrite = canWriteManualNotes(perms);
-  const list = useManualNotes(processId, { enabled: canRead });
-  useAutoRefresh(() => list.refresh(), { enabled: canRead });
+  const canWrite = canWriteManualNotes(perms) && !inRemoval;
+  const reads = canRead && !inRemoval;
+  const list = useManualNotes(processId, { enabled: reads });
+  useAutoRefresh(() => list.refresh(), { enabled: reads });
 
   const [filter, setFilter] = useState<ManualNoteStatus | null>(null);
   const [openKey, setOpenKey] = useState<string | null>(null);
@@ -76,13 +79,27 @@ export function ManualNotesPanel({ processId, onWindowChange }: {
   const rows = filter ? notes.filter((note) => note.status === filter) : notes;
 
   let body: ReactNode;
-  if (!canRead || list.failure === "forbidden") {
+  if (canRead && inRemoval) {
+    body = (
+      <div className="pat-banner pat-banner--info" data-state="in-removal">
+        <Info size={15} aria-hidden="true" />
+        <span>O veículo ainda está em remoção. A nota pode ser lançada depois da chegada ao pátio.</span>
+      </div>
+    );
+  } else if (!canRead || list.failure === "forbidden") {
     body = (
       <div className="pat-banner pat-banner--warning" role="note">
         <ShieldAlert size={15} aria-hidden="true" />
         <span>
           <b>Sem acesso à lista de notas.</b> {!canRead ? (canWrite ? "O seu perfil lança notas, mas não consulta as que já existem." : "O seu perfil não consulta as notas deste processo. Fale com o administrador da organização.") : "O seu perfil não atende o pátio deste processo."}
         </span>
+      </div>
+    );
+  } else if (list.failure === "not_eligible") {
+    body = (
+      <div className="pat-banner pat-banner--info" data-state="empty">
+        <Info size={15} aria-hidden="true" />
+        <span>As notas lançadas à mão ficam disponíveis depois que o veículo der entrada no pátio.</span>
       </div>
     );
   } else if (list.failure === "error") {
@@ -157,7 +174,7 @@ export function ManualNotesPanel({ processId, onWindowChange }: {
         <span className="pat-cell-muted" style={{ fontSize: 12 }}>
           emitidas fora do sistema
         </span>
-        {canWrite ? (
+        {canWrite && list.failure !== "not_eligible" ? (
           <button type="button" className="pat-btn" style={{ marginLeft: "auto" }} onClick={() => open({ kind: "register" })}>
             <FilePlus2 size={14} aria-hidden="true" />
             Lançar nota à mão

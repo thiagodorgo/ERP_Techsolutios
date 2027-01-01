@@ -85,7 +85,7 @@ import {
   type FinancialAbatementReplayReader,
   type FinancialAbatementRepository,
 } from "./financial-abatement.repository.js";
-import { toFinancialEntryDto } from "./financial-entry.dto.js";
+import { reversalDescription, toFinancialEntryDto } from "./financial-entry.dto.js";
 import type {
   AggregateFinancialEntryInput,
   CreateFinancialEntryInput,
@@ -715,7 +715,7 @@ export class FinancialEntryService {
         entryId: original.id,
         occurredAt,
         competencia,
-        description: undoReason === undefined ? undefined : `Estorno de ${original.id}. Motivo: ${undoReason}`,
+        description: reversalDescription(undoReason),
         undo: { reason: undoReason },
       });
       return counter;
@@ -1466,7 +1466,7 @@ export async function reverseEntryInUnit(
     financialCategoryId: locked.financialCategoryId,
     occurredAt: input.occurredAt,
     competencia: input.competencia,
-    description: input.description ?? `Estorno de ${locked.id}`,
+    description: input.description ?? reversalDescription(),
     reversalOf: locked.id,
     createdBy: input.userId,
     updatedBy: input.userId,

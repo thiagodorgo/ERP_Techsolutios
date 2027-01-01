@@ -425,8 +425,15 @@ export class InMemoryFinancialEntryRepository implements FinancialEntryRepositor
       .filter((entry) => input.occurredFrom === undefined || entry.occurredAt.getTime() >= input.occurredFrom.getTime())
       .filter((entry) => input.occurredTo === undefined || entry.occurredAt.getTime() <= input.occurredTo.getTime());
 
+    const reversed = new Set(
+      [...this.entries.values()]
+        .filter((entry) => entry.tenantId === input.tenantId && entry.deletedAt == null)
+        .map((entry) => entry.reversalOf),
+    );
     return {
-      items: filtered.slice(input.offset, input.offset + input.limit),
+      items: filtered
+        .slice(input.offset, input.offset + input.limit)
+        .map((entry) => ({ ...entry, reversed: reversed.has(entry.id) })),
       total: filtered.length,
       limit: input.limit,
       offset: input.offset,

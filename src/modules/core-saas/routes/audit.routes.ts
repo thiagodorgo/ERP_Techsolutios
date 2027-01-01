@@ -5,6 +5,7 @@ import { resolveUsersReach } from "../access-scope/user-target-reach.js";
 import { canReadUserTarget, isSamePerson } from "../access-scope/user-access-scope.js";
 import { requirePermission, requireTenantContext } from "../middleware/rbac.middleware.js";
 import type { ICoreSaasService } from "../services/core-saas-service.interface.js";
+import { createUserNameResolver, resolveUserNames } from "../users/user-name-resolver.js";
 import { handleAsyncRoute } from "./http.js";
 
 // -----------------------------------------------------------------------------
@@ -13,7 +14,7 @@ import { handleAsyncRoute } from "./http.js";
 //  - filtros server-side (action exato, actorId exato, from/to por período);
 //  - paginação (limit 1..200 default 50, offset >= 0), com nextOffset quando há mais;
 //  - projeção §2.8: o DTO externo NUNCA carrega metadata (onde vivem ipAddress/userAgent), token,
-//    refresh_token_hash nem corpo. Só a allowlist {id, action, actor_user_id, tenant_id, timestamp}.
+//    refresh_token_hash nem corpo. Só a allowlist {id, action, actor_user_id, actorName, tenant_id, timestamp}.
 // O tenant vem SEMPRE do ator autenticado (nunca X-Tenant-Id externo). 422 para filtro malformado.
 // O pushdown SQL do filtro + índice (tenant_id, created_at) fica deferido a PR-11b (D-Ω4C-SESS-NOMIG):
 // sob volume de teste, o prefixo tenant_id + ordenação basta.
@@ -26,6 +27,7 @@ type AuditEventView = {
   readonly id: string;
   readonly action: string;
   readonly actor_user_id: string;
+  readonly actorName?: string;
   readonly tenant_id: string;
   readonly timestamp: Date;
 };
@@ -83,8 +85,11 @@ export function createAuditRouter(service: ICoreSaasService, resolveReadableActo
       const page = filtered.slice(query.offset, query.offset + query.limit);
       const nextOffset = filtered.length > query.offset + query.limit ? query.offset + query.limit : undefined;
 
+      // Só o nome, e só de quem o recorte acima já deixou o leitor ver. Sem pessoa (sistema), sem campo.
+      const names = await resolveUserNames(createUserNameResolver(service), actor.tenantId, page.map((event) => event.actor_user_id));
+
       response.status(200).json({
-        data: page.map(toAuditEventView),
+        data: page.map((event) => toAuditEventView(event, names.get(event.actor_user_id))),
         ...(nextOffset === undefined ? {} : { nextOffset }),
       });
     }),
@@ -114,11 +119,12 @@ function toFinancialAuditEventView(event: AuditEvent & { readonly actorLabel: st
 
 // §2.8: allowlist estrita. metadata (ipAddress/userAgent) NUNCA sai. tenant_id aqui é o do PRÓPRIO ator
 // autenticado (não um X-Tenant-Id externo) e faz parte do contrato estável consumido pela tela de Auditoria.
-function toAuditEventView(event: AuditEvent): AuditEventView {
+function toAuditEventView(event: AuditEvent, actorName?: string): AuditEventView {
   return {
     id: event.id,
     action: event.action,
     actor_user_id: event.actor_user_id,
+    ...(actorName ? { actorName } : {}),
     tenant_id: event.tenant_id,
     timestamp: event.timestamp,
   };

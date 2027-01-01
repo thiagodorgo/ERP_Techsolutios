@@ -672,8 +672,11 @@ export class ChargeService {
         ? "1.00"
         : rawQuantity;
     // B-J5-PERM-OPERADOR: valor digitado é de quem lança cobrança. Quem só tem os itens da entrada usa o preço da tarifa.
-    const typesAmount = billingMode === "AMOUNT" && actor.permissions.includes("charging:create");
-    if (billingMode === "AMOUNT" && !typesAmount && rawUnitAmount !== undefined && rawUnitAmount !== null && rawUnitAmount !== ""
+    // A remoção sem valor digitado também usa o preço da tarifa, para qualquer perfil.
+    const amountInformed = rawUnitAmount !== undefined && rawUnitAmount !== null && rawUnitAmount !== "";
+    const typesAmount = billingMode === "AMOUNT" && actor.permissions.includes("charging:create")
+      && (parsedKind !== "REMOVAL" || amountInformed);
+    if (billingMode === "AMOUNT" && !typesAmount && amountInformed
       && parseMoney(rawUnitAmount, "unitAmount") !== toMoneyString(tariff.unitPrice)) {
       throw new ChargeError(403, "CHARGE_FORBIDDEN", "entry_amount_forbidden", "Informar valor diferente da tarifa exige permissão específica.");
     }

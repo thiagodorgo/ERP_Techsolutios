@@ -165,6 +165,8 @@ export async function desmontarSessaoReal(h: SessaoRealHarness): Promise<void> {
       `;
 
       await h.admin.$transaction(async (tx) => {
+        // Trava a organização antes de varrer: gravação paralela de outra suíte espera e não deixa linha órfã.
+        await tx.$queryRaw`SELECT id FROM tenants WHERE id = ANY(${[...h.tenantIds]}::uuid[]) ORDER BY id FOR UPDATE`;
         await tx.$executeRaw`SET LOCAL session_replication_role = 'replica'`;
 
         for (const { table_name } of tables) {

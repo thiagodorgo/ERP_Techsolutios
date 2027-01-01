@@ -31,7 +31,7 @@ type Props = {
 
 export function GuincheiroFormModal({ guincheiro, context, equipment, onClose, onSaved }: Props) {
   const isEdit = Boolean(guincheiro);
-  const suppliers = useSuppliers(STABLE_SUPPLIER_FILTERS);
+  const suppliers = useSuppliers(STABLE_SUPPLIER_FILTERS, { allPages: true });
   const yards = useYards(STABLE_YARD_FILTERS);
 
   const [fullName, setFullName] = useState(guincheiro?.fullName ?? "");

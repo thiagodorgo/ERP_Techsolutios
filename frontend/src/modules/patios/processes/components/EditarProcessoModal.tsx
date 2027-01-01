@@ -1,6 +1,7 @@
 import type { CSSProperties, FormEvent } from "react";
 import { useEffect, useState } from "react";
 
+import { readAllPages } from "../../../../services/api/read-all-pages";
 import { Alert, Button, Input, Select, Tabs } from "../../../../components/ui";
 import { AddressFields, type AddressValue } from "../../../../components/patterns/AddressFields";
 import { ApiError } from "../../../../services/api/client";
@@ -79,7 +80,7 @@ export function EditarProcessoModal({
 
   useEffect(() => {
     let active = true;
-    void listVehicleTypesFromApi(context, { limit: 100 }).then((data) => {
+    void readAllPages((page) => listVehicleTypesFromApi(context, page)).then((data) => {
       if (active) setVehicleTypes(data.items);
     });
     return () => { active = false; };

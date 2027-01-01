@@ -17,7 +17,7 @@ import {
   sendCreationInvitation,
   withCreationInvitation,
 } from "../../auth/services/creation-invitation.js";
-import { requirePermission, requireRole, requireTenantContext } from "../middleware/rbac.middleware.js";
+import { requireAnyPermission, requirePermission, requireRole, requireTenantContext } from "../middleware/rbac.middleware.js";
 import { listProtectedGroupManagerIds, type UserWriteActor } from "../services/group-manager-guard.js";
 import type { ICoreSaasService } from "../services/core-saas-service.interface.js";
 import {
@@ -555,9 +555,11 @@ export function createUsersRouter(
   // B-USUARIOS-POR-PATIO F2 — seletor enxuto de pessoas (Nova OS, Equipes, Multas, Remunerações e avisos): só id, nome,
 // situação e se tem equipe. Vem ANTES de `/:userId` para o literal "options" não ser capturado como id. Recorte idêntico
 // ao da lista; quem não vê a pessoa não a recebe como opção.
+  // Quem só despacha (field_dispatch:create, sem users.read) recebe a lista mínima: id e nome das pessoas ativas que podem
+  // ser despachadas, qualquer que seja o filtro pedido. Sem users.read nada mais sai desta rota.
   router.get(
     "/options",
-    requirePermission("users.read"),
+    requireAnyPermission(["users.read", "field_dispatch:create"]),
     handleAsyncRoute(async (request, response) => {
       const actor = requireTenantContext(request);
       const everyone = await service.listUsersForTenant(actor.tenantId);
@@ -565,20 +567,19 @@ export function createUsersRouter(
       const visible = everyone
         .filter((user) => canReadUserTarget(reach.actorScope, reach.scopeOf(user.id), user.id === actor.userId)); // USR-PATIO:seletor-recorte
       const search = typeof request.query.search === "string" ? request.query.search.trim().slice(0, 120).toLocaleLowerCase("pt-BR") : "";
-      const dispatchTargets = request.query.purpose === "dispatch"
-        ? visible.filter((user) => user.roles?.some((role) => (FIELD_DISPATCH_TARGET_ROLES as readonly string[]).includes(role)))
-        : visible;
+      const readsUsers = actor.permissions.includes("users.read");
+      const dispatchTargets = readsUsers && request.query.purpose !== "dispatch"
+        ? visible
+        : visible.filter((user) => (readsUsers || user.status === "active")
+          && user.roles?.some((role) => (FIELD_DISPATCH_TARGET_ROLES as readonly string[]).includes(role)));
       const matching = search
         ? dispatchTargets.filter((user) => user.name.toLocaleLowerCase("pt-BR").includes(search))
             .sort((left, right) => left.name.localeCompare(right.name, "pt-BR"))
             .slice(0, 20)
         : dispatchTargets;
-      const options = matching.map((user) => ({
-        id: user.id,
-        name: user.name,
-        active: user.status === "active",
-        hasTeam: (user.teams ?? []).length > 0,
-      })); // USR-PATIO:seletor
+      const options = matching.map((user) => readsUsers
+        ? { id: user.id, name: user.name, active: user.status === "active", hasTeam: (user.teams ?? []).length > 0 }
+        : { id: user.id, name: user.name }); // USR-PATIO:seletor
       response.status(200).json({ data: options });
     }),
   );

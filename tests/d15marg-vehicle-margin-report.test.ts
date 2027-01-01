@@ -159,6 +159,31 @@ test("T-MARGEM-TAXA-ARQUIVADA conserva a taxa historica e usa a nova a partir da
   assert.equal(after.totalEstimatedMarginCents, 750);
 });
 
+test("T-MARGEM-ESTORNADO: recebimento de balcão estornado não conta na margem nem no total", async () => {
+  const tenantId = "10000000-0000-4000-8000-000000000001";
+  const paidAt = new Date("2026-02-01T12:00:00Z");
+  const row = (amount: string, reversal: { readonly id: string } | null) => ({
+    paid_at: paidAt, amount: { toFixed: () => amount }, payment_method: "counter_received",
+    process: { yard_id: "yard-1", yard: { name: "Pátio 1" } }, reversal,
+  });
+  const stored = [row("100.00", null), row("350.00", { id: "estorno" })];
+  const tx = {
+    $executeRaw: async () => 0,
+    $queryRaw: async () => [],
+    platformPayoutShareRate: { findMany: async () => [] },
+    impoundManualSettlement: {
+      findMany: async ({ where }: Prisma.ImpoundManualSettlementFindManyArgs) => {
+        const onlyOpen = (where?.reversal as { is?: unknown } | undefined)?.is === null;
+        return stored.filter((item) => !onlyOpen || item.reversal === null);
+      },
+    },
+  };
+  const client = { $transaction: async (run: (db: typeof tx) => unknown) => run(tx) } as unknown as PrismaClient;
+  const report = await createVehicleMarginReportRepository(client).read(tenantId);
+  assert.equal(report.totalCount, 1);
+  assert.equal(report.totalReceivedCents, 10_000);
+});
+
 test("T-MARGEM-MES-MISTO conserva a soma sem atribuir uma taxa unica ao mes", () => {
   const report = buildVehicleMarginReport([
     settlement("2026-01-05", "yard-1", 10000),

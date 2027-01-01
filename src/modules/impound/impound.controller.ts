@@ -88,6 +88,7 @@ export class ImpoundController {
     return {
       body: toImpoundProcessListDto(result, {
         canReadJudicial: actor.permissions.includes("impound:read_judicial_removals"),
+        chargingRead: actor.permissions.includes("charging:read"),
         personalDataRead: actor.permissions.includes("parties:read_personal"),
         userNames: await resolveUserNames(this.resolveUserName, actor.tenantId, userIds),
       }),

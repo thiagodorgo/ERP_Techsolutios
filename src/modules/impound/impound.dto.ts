@@ -129,7 +129,7 @@ export function toImpoundProcessDto(process: ImpoundProcess) {
     profileId: process.profileId,
     branchId: process.branchId ?? null,
     branchName: process.branchName ?? null,
-    uopId: process.uopId ?? null,
+    uopId: process.authorityUnitId ?? process.uopId ?? null,
     uopName: process.uopName ?? null,
     supplierId: process.supplierId ?? null,
     towDriverId: process.towDriverId ?? null,
@@ -164,7 +164,7 @@ export function toImpoundProcessDto(process: ImpoundProcess) {
 // B-LEG-M01-01b — resumo do ato de saída na linha das filas R/O. Furto é protegido (EM-2a/A-11): o tipo e o
 // motivo somem e o rótulo vira "Destino restrito" (a ficha autorizada preserva o dado). O número da ordem só
 // desce para quem tem impound:read_judicial_removals E em item judicial (A-10/A-11).
-function toExitSummaryDto(exit: ImpoundProcessExitSummary, canReadJudicial: boolean) {
+function toExitSummaryDto(exit: ImpoundProcessExitSummary, canReadJudicial: boolean, chargingRead: boolean) {
   if (exit.destinationType === "THEFT_REPORT") {
     return {
       kind: exit.kind,
@@ -182,10 +182,19 @@ function toExitSummaryDto(exit: ImpoundProcessExitSummary, canReadJudicial: bool
     exitAt: exit.exitAt.toISOString(),
     reason: exit.reason ?? null,
     courtCaseNumber: canReadJudicial && exit.kind === "JUDICIAL" ? exit.courtCaseNumber ?? null : null,
+    // Dados da ordem só com a chave judicial; o débito, só com a leitura de valores.
+    ...(canReadJudicial && exit.kind === "JUDICIAL"
+      ? {
+          courtName: exit.courtName ?? null,
+          officerName: exit.officerName ?? null,
+          orderReference: exit.orderReference ?? null,
+          ...(chargingRead ? { debtOpenAmount: exit.debtOpenAmount ?? null } : {}),
+        }
+      : {}),
   };
 }
 
-export function toImpoundProcessListDto(result: ListImpoundProcessResult, options: { canReadJudicial?: boolean; personalDataRead?: boolean; userNames?: ReadonlyMap<string, string> } = {}) {
+export function toImpoundProcessListDto(result: ListImpoundProcessResult, options: { canReadJudicial?: boolean; chargingRead?: boolean; personalDataRead?: boolean; userNames?: ReadonlyMap<string, string> } = {}) {
   const canReadJudicial = options.canReadJudicial === true;
   const personalDataRead = options.personalDataRead === true;
   return {
@@ -216,7 +225,7 @@ export function toImpoundProcessListDto(result: ListImpoundProcessResult, option
       profileId: process.profileId,
       branchId: process.branchId ?? null,
       branchName: process.branchName ?? null,
-      uopId: process.uopId ?? null,
+      uopId: process.authorityUnitId ?? process.uopId ?? null,
       uopName: process.uopName ?? null,
       status: process.status,
       statusLabel: STATUS_LABELS[process.status],
@@ -250,7 +259,7 @@ export function toImpoundProcessListDto(result: ListImpoundProcessResult, option
       createdAt: process.createdAt.toISOString(),
       originProcessId: process.originProcessId ?? null,
       termIssued: process.termIssued === true,
-      exit: process.exit ? toExitSummaryDto(process.exit, canReadJudicial) : null,
+      exit: process.exit ? toExitSummaryDto(process.exit, canReadJudicial, options.chargingRead === true) : null,
     })),
     pagination: {
       limit: result.limit,
@@ -373,6 +382,7 @@ export function toEntryBranchOptionsDto(options: EntryBranchOptions) {
     yardId: options.yardId ?? null,
     sectors: options.sectors.map((sector) => ({ id: sector.id, name: sector.name, kind: sector.kind })),
     uops: options.uops.map((uop) => ({ id: uop.id, name: uop.name })),
+    formerUops: options.formerUops.map((uop) => ({ id: uop.id, name: uop.name })),
     defaultBranchId: options.defaultBranchId ?? null,
     defaultUopId: options.defaultUopId ?? null,
   };

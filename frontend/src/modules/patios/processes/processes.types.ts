@@ -127,6 +127,11 @@ export type ProcessExitSummary = {
   readonly exitAt: string;
   readonly reason: string | null;
   readonly courtCaseNumber: string | null;
+  readonly courtName?: string | null;
+  readonly officerName?: string | null;
+  readonly orderReference?: string | null;
+  /** Ausente quando o perfil não vê valores. */
+  readonly debtOpenAmount?: string | null;
 };
 
 /** Uma barra de agregado do servidor (chave, rótulo e contagem, todos vindos de lá). */
@@ -356,7 +361,10 @@ export type OperationalProfile = {
 export type ProcessBranchOption = { readonly id: string; readonly name: string };
 export type ProcessBranchOptions = {
   readonly sectors: readonly ProcessBranchOption[];
+  // Unidades de Órgãos e unidades que valem para o pátio.
   readonly uops: readonly ProcessBranchOption[];
+  // UOPs do cadastro de Filiais, usadas pelos processos antigos: só o filtro da lista as oferece.
+  readonly formerUops?: readonly ProcessBranchOption[];
   readonly defaultBranchId: string | null;
   readonly defaultUopId: string | null;
 };
@@ -554,6 +562,7 @@ export type ProcessesFilters = {
   readonly exitKind?: ProcessExitKind;
   readonly destinationType?: ProcessExitDestinationType;
   readonly yardDaysMin?: number;
+  readonly termPending?: boolean;
   readonly yardDaysMax?: number;
   readonly offset?: number;
   // Ordenação de SERVIDOR (o estoque inteiro, não só a página carregada). Campo da allowlist do backend.

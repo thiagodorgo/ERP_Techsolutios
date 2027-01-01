@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 
+import { readAllPages } from "../../../services/api/read-all-pages";
 import { isMockMode } from "../../../config/env";
 import { ApiError, apiRequest } from "../../../services/api/client";
 import { adaptFinancialAccountsResponse } from "../../finance/accounts/financial-accounts.adapter";
@@ -39,7 +40,9 @@ const EMPTY: LinkState = { policeStations: [], financialAccounts: [], loading: f
 async function loadAccountOptions(context: YardsApiContext): Promise<{ items: YardLinkOption[]; status: YardBranchOptionsStatus }> {
   if (isMockMode()) return { items: [], status: "ready" };
   try {
-    const data = adaptFinancialAccountsResponse(await apiRequest<unknown>("/financial-accounts?limit=100", context), "api");
+    const data = await readAllPages(async ({ limit, offset }) =>
+      adaptFinancialAccountsResponse(await apiRequest<unknown>(`/financial-accounts?limit=${limit}${offset ? `&offset=${offset}` : ""}`, context), "api"),
+    );
     const items = data.items.map((account) => ({ id: account.id, label: account.bankName ? `${account.name} · ${account.bankName}` : account.name, active: account.active }));
     return { items, status: "ready" };
   } catch (error) {
@@ -51,8 +54,9 @@ async function loadBranchOptions(context: YardsApiContext): Promise<{ items: Yar
   // D-007: modo mock não fabrica filial (lista vazia honesta).
   if (isMockMode()) return { items: [], status: "ready" };
   try {
-    const response = await apiRequest<unknown>(YARD_BRANCH_OPTIONS_PATH, context);
-    const data = adaptBranchesResponse(response, "api");
+    const data = await readAllPages(async ({ offset }) =>
+      adaptBranchesResponse(await apiRequest<unknown>(`${YARD_BRANCH_OPTIONS_PATH}${offset ? `&offset=${offset}` : ""}`, context), "api"),
+    );
     return { items: data.items.map((branch) => ({ id: branch.id, label: branch.name })), status: "ready" };
   } catch (error) {
     return { items: [], status: error instanceof ApiError && error.status === 403 ? "forbidden" : "error" };
@@ -73,7 +77,7 @@ export function useYardLinkOptions(context: YardsApiContext, enabled: boolean): 
     }
     let alive = true;
     setState((current) => ({ ...current, loading: true }));
-    void listPoisFromApi(context, { isActive: "all", limit: 100 })
+    void readAllPages((page) => listPoisFromApi(context, { isActive: "all", ...page }))
       .catch(() => null)
       .then((pois) => {
         if (!alive) return;

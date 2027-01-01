@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { readAllPages } from "../../services/api/read-all-pages";
 import { useAuth } from "../../providers/AuthProvider";
 import { useTenantContext } from "../../providers/TenantProvider";
 import { listUsersFromApi } from "./users.service";
@@ -39,7 +40,7 @@ export function useUsers(filters: UsersFilters) {
     const seq = ++requestSeq.current;
     if (background) setIsRefreshing(true);
     else setLoading(true);
-    const result = await listUsersFromApi(context, filters);
+    const result = await readAllPages((page) => listUsersFromApi(context, { ...filters, ...page }));
     if (seq !== requestSeq.current) return;
     setState((prev) => nextUsersState(prev, result, background, contextKey));
     setLoading(false);
