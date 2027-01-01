@@ -10,7 +10,7 @@ import {
   validateRole,
   isValidPermission,
 } from "../permissions/catalog.js";
-import { assertIndividualGrantActor, assertIndividualPermissionHeld, buildIndividualGrantPolicy, grantRequiresExpiration, readScreenGrantPolicy, restoredGrantPermissions } from "../permissions/individual-grant-policy.js";
+import { assertIndividualGrantActor, assertIndividualPermissionHeld, buildIndividualGrantPolicy, grantRequiresExpiration, readScreenGrantPolicy, restoredGrantPermissions, grantUpdateRestoredPermissions } from "../permissions/individual-grant-policy.js";
 import { createPersistentAuthorizationResolver } from "../middleware/persistent-rbac-context.middleware.js";
 import { assertRoleAssignmentWithinHierarchy, assertTenantAdminAssignmentAllowed, targetNotManageableError } from "./tenant-admin-guard.js";
 import { PrismaCoreSaasStore, mapTenantFromPrisma, mapUserFromPrisma } from "../store/prisma-core-saas.store.js";
@@ -617,6 +617,14 @@ export class PrismaCoreSaasService {
         },
         include: { permission: true },
       });
+      if (before && (before.effect === "deny" || readScreenGrantPolicy(before.access_policy)?.deny.length)) {
+        const previous = mapPermissionGrant(before);
+        const next = { ...previous, accessPolicy, startsAt: normalized.startsAt, expiresAt: normalized.expiresAt, revokedAt: null };
+        const profile = authority.groupManager ? null : await createPersistentAuthorizationResolver({ transaction: tx }, { ignoreIndividualGrants: true, includeTargetState: true })({ tenantId: normalized.tenantId, userId: normalized.userId });
+        const grants = authority.groupManager ? [] : await repository.listByUserForTenant(normalized.userId, normalized.tenantId);
+        const unmasked = grantUpdateRestoredPermissions(previous, next, profile?.targetState === "active" ? profile.permissions : null, grants.map(mapPermissionGrant));
+        for (const key of unmasked) assertIndividualPermissionHeld(authority.actor, key, authority.groupManager);
+      }
       let row;
       try {
         row = await repository.upsert({

@@ -176,3 +176,14 @@ export function restoredGrantPermissions(grant: UserPermissionGrant, profilePerm
   const potential = new Set(composeEffectiveScreenPermissions(allowed, allModules, denied));
   return mask.filter((key) => potential.has(key));
 }
+
+/** Uma edição também pode remover a restrição agora, encurtá-la ou criar uma lacuna. */
+export function grantUpdateRestoredPermissions(previous: UserPermissionGrant, next: UserPermissionGrant,
+  profilePermissions: readonly Permission[] | null, grants: readonly UserPermissionGrant[], now = new Date()): Permission[] {
+  const restored = restoredGrantPermissions(previous, profilePermissions, grants, now);
+  const expiresEarlier = next.expiresAt !== null && (previous.expiresAt === null || next.expiresAt < previous.expiresAt);
+  if (next.startsAt > now || expiresEarlier) return restored;
+  const policy = readScreenGrantPolicy(next.accessPolicy);
+  const nextMask = new Set([...(next.effect === "deny" ? [next.permission] : []), ...(policy?.deny ?? [])]);
+  return restored.filter((key) => !nextMask.has(key));
+}

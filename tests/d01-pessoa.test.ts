@@ -193,6 +193,37 @@ test("T-19 · retirar Ver é permitido quando não restaura nenhuma escrita", ()
   assert.ok(service.listUserPermissionGrants(target.id, tenant.id)[0]?.revokedAt);
 });
 
+for (const transition of ["encurtar prazo", "adiar início", "mudar para Usar"] as const) {
+  test(`T-20 · editar restrição não reabre escrita alheia: ${transition}`, () => {
+    const { service, tenant, actor } = fixture();
+    const target = service.createUser({ tenantId: tenant.id, name: "Estoque", email: "update-access@example.test", roles: ["inventory"] });
+    const input = { tenantId: tenant.id, userId: target.id, permission: "screen:inventory.items", effect: "allow" as const,
+      accessMode: "view" as const, reason: "Consulta definida", expiresAt: new Date("2090-01-01") };
+    const before = service.upsertUserPermissionGrant(input, { ...actor, permissions: resolvePermissionsForRoles(["tenant_admin"]) });
+    const reader = { ...actor, permissions: [...actor.permissions, "screen:inventory.items" as const,
+      ...(transition === "mudar para Usar" ? ["inventory_items:create" as const] : [])] };
+    const update = transition === "encurtar prazo" ? { expiresAt: new Date("2030-01-01") }
+      : transition === "adiar início" ? { startsAt: new Date("2080-01-01") } : { accessMode: "use" as const };
+    const audits = service.getAuditEventsForTenant(tenant.id).length;
+    assert.throws(() => service.upsertUserPermissionGrant({ ...input, ...update }, reader), { reason: "individual_grant_permission_missing" });
+    assert.deepEqual(service.listUserPermissionGrants(target.id, tenant.id), [before]);
+    assert.equal(service.getAuditEventsForTenant(tenant.id).length, audits);
+  });
+}
+
+test("T-21 · estender Ver sem reabrir escrita continua permitido", () => {
+  const { service, tenant, actor } = fixture();
+  const target = service.createUser({ tenantId: tenant.id, name: "Estoque", email: "extend-access@example.test", roles: ["inventory"] });
+  const input = { tenantId: tenant.id, userId: target.id, permission: "screen:inventory.items", effect: "allow" as const,
+    accessMode: "view" as const, reason: "Consulta", expiresAt: new Date("2030-01-01") };
+  const before = service.upsertUserPermissionGrant(input, { ...actor, permissions: resolvePermissionsForRoles(["tenant_admin"]) });
+  const after = service.upsertUserPermissionGrant({ ...input, expiresAt: new Date("2090-01-01") },
+    { ...actor, permissions: [...actor.permissions, "screen:inventory.items"] });
+  assert.equal(after.id, before.id);
+  assert.equal(after.expiresAt?.toISOString(), "2090-01-01T00:00:00.000Z");
+  assert.ok(after.accessPolicy?.deny.includes("inventory_items:update"));
+});
+
 const simulations: readonly [string, Role, string, string, string][] = [
   ["operador de pátio + financeiro", "legacy_yard_operator", "Gestor Operacional", "financial_entries:read", "/finance"],
   ["operador de pátio + cheques", "legacy_yard_operator", "Gestor Operacional", "cheques:read", "/finance/cheques"],
