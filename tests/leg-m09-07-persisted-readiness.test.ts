@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runCutoverTransition } from "../scripts/legacy-import/cutover-transition.js";
 import { readyCutoverPackage } from "./helpers/cutover-package-evidence.js";
@@ -139,4 +140,29 @@ test("T-M09-PERSIST-07 cadeia não relê todos os mapas para cada original da ca
   assert.equal(persistedM09SampleChains({ ...snapshot, originals, maps }).length, 1);
   assert.ok(reads < originals.length, `fontes dos mapas lidas ${reads} vezes para ${originals.length} originais`);
   t.diagnostic(`fontes dos mapas lidas: ${reads}`);
+});
+
+test("T-M09-PERSIST-08 censo versionado governa a prontidão mesmo com os elos persistidos completos", async (t) => {
+  const { snapshot, input } = m09PersistedFixture(tenantId, batchId, identity);
+  const sourceRows = readFileSync(new URL("../docs/migracao-legado/m09/rastreabilidade.csv", import.meta.url), "utf8")
+    .trimEnd().split(/\r?\n/).slice(1).map((line) => line.split(";"));
+  const pendingIds = input.traceability.filter(({ id }) => sourceRows.some(([marker, , , , , status]) =>
+    status !== "comprovado" && (marker!.endsWith(".*") ? id.startsWith(marker!.slice(0, -1)) : id === marker)))
+    .map(({ id }) => id).sort();
+  const pending = new Set(pendingIds);
+  const tx = { $queryRaw: async () => [{ snapshot }] } as never;
+  // A fixture positiva fecha o censo artificialmente para testar as outras dimensões.
+  // O recibo do checkout deve usar o estado versionado, inclusive as pendências.
+  const measured = await readPersistedM09Readiness(tx, tenantId, batchId, identity, {
+    ...input,
+    traceability: input.traceability.map((item) => ({ ...item, status: pending.has(item.id) ? "pending" : "closed" })),
+  });
+  assert.ok(measured);
+  assert.equal(measured.traceability.total, 151);
+  assert.equal(measured.traceability.closed, 151 - pending.size);
+  assert.equal(measured.status, pending.size === 0 ? "ready" : "blocked");
+  assert.deepEqual(measured.blockerCodes, pending.size === 0 ? [] : ["traceability_evidence_invalid"]);
+  assert.equal(measured.endToEndClosed, true);
+  assert.equal(measured.sampleChainsClosed, 1);
+  t.diagnostic(JSON.stringify({ version: "m09_versioned_readiness@1", pendingIds, receipt: measured }));
 });
