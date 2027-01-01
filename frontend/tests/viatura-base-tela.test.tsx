@@ -112,9 +112,9 @@ test("viatura nova sem pátio de base não salva; com pátio, envia o pátio (mo
   await tela.fechar();
 });
 
-test("na página, 'Nova viatura' abre o campo obrigatório", async () => {
+test("na página, 'Novo veículo' abre o campo obrigatório", async () => {
   const tela = await montar("pagina");
-  await tela.clicar(tela.botao("Nova viatura")!);
+  await tela.clicar(tela.botao("Novo veículo")!);
   await tela.mudar(tela.campo("vehicle-field-plate")!, "NOV0002");
   await tela.mudar(tela.campo("vehicle-field-model")!, "Guincho");
   await tela.enviar();

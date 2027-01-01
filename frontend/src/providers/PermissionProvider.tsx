@@ -49,12 +49,12 @@ export function PermissionSnapshotProvider({ children, navigation }: { children:
   const value = useMemo<PermissionContextValue>(
     () => {
       const roles = [...new Set([...(session?.user.roles ?? []), ...(activeContext ? [activeContext.role] : [])])];
-      // Ações e telas usam a decisão efetiva do servidor, incluindo Ver, Usar e negações.
-      // Resposta com metadados incompletos fecha as ações. Sem metadados, o shell não abre navegação da organização.
+      // Ações e telas usam a decisão efetiva do servidor, incluindo Ver, Usar e negações. Enquanto ela não chega, as ações
+      // são as do login, que o mesmo servidor emitiu; as telas ficam fechadas e o servidor continua recusando o que não cabe.
       const platformActor = session?.user.backendRoles?.some((role) => role === "platform_admin" || role === "super_admin") || session?.user.roles.includes("Super Admin");
-      const source = platformActor ? session?.user.permissions ?? [] : navigation.effectivePermissions ?? [];
-      const permissions = !platformActor && (screenAccessLoading || screenAccessError) ? [] : [
-        ...new Set(source.filter((permission) => !permission.startsWith("screen:"))),
+      const decided = !platformActor && !screenAccessLoading && !screenAccessError ? navigation.effectivePermissions : undefined;
+      const permissions = [
+        ...new Set((decided ?? session?.user.permissions ?? []).filter((permission) => !permission.startsWith("screen:"))),
         ...allowedScreenPermissions,
       ];
       const decision = { roles, permissions, allowedScreenPermissions: allowedScreenSet };

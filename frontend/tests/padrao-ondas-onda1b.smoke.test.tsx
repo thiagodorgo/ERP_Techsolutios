@@ -129,7 +129,7 @@ async function montar(qual: Qual, cenario: Cenario = {}) {
 
 const rowButtons = (row: MiniDomElement) => elements(row, (el) => el.localName === "button");
 
-for (const [qual, first, title] of [["viaturas", "veh-1", "Viaturas"], ["profissionais", "op-3", "Profissionais"]] as const) {
+for (const [qual, first, title] of [["viaturas", "veh-1", "Veículos"], ["profissionais", "op-3", "Profissionais"]] as const) {
   test(`${qual}: cabeçalho da biblioteca, linha sem botão que abre o detalhe por clique e teclado`, async () => {
     const tela = await montar(qual);
     assert.equal(tela.byClass("page-heading").length, 0);
@@ -239,7 +239,7 @@ test("viaturas: sem os pátios, o gráfico avisa e não mostra número interno",
 
 test("viaturas: o detalhe traz as propriedades e as ações seguem com a mesma permissão", async () => {
   const tela = await montar("viaturas");
-  assert.ok(tela.botao("Nova viatura"));
+  assert.ok(tela.botao("Novo veículo"));
   await tela.clicar(tela.rows()[0]!);
   const texto = tela.detail()!.textContent;
   for (const esperado of ["Ano2020", "Estado operacionalEm operação", "ObservaçõesObservação sintética", "Cadastrada em"]) assert.ok(texto.includes(esperado), esperado);
@@ -251,7 +251,7 @@ test("viaturas: o detalhe traz as propriedades e as ações seguem com a mesma p
   await tela.fechar();
 
   const leitura = await montar("viaturas", { permissions: ["vehicles:read", "yard:read"] });
-  assert.equal(leitura.botao("Nova viatura"), undefined);
+  assert.equal(leitura.botao("Novo veículo"), undefined);
   await leitura.clicar(leitura.rows()[0]!);
   assert.ok(leitura.detail());
   assert.equal(leitura.botao("Editar"), undefined);

@@ -22,3 +22,9 @@ export function canOpenFinanceSubscreen(permissions: readonly string[], screen: 
   const { permission, read } = FINANCE_SUBSCREENS[screen];
   return permissions.includes(permission) && read.every((action) => permissions.includes(action));
 }
+
+// Mesma regra do servidor: no Financeiro do sistema antigo, as chaves de relatório em dinheiro valem só em Contas.
+const MONEY_REPORT_ROLES = ["super_admin", "platform_admin", "tenant_admin", "manager", "finance", "auditor"];
+export function holdsMoneyReportsOnlyForAccounts(backendRoles?: readonly string[]): boolean {
+  return !!backendRoles?.includes("legacy_finance") && !backendRoles.some((role) => MONEY_REPORT_ROLES.includes(role));
+}

@@ -19,7 +19,7 @@ export function PermissionGuard({
   const { isAuthenticated, isLoading } = useAuth();
   const { hasAny, permissions: effectivePermissions, screenAccessLoading, screenAccessError, retryScreenAccess } = usePermissions();
   const [retrying, setRetrying] = useState(false);
-  const guardsScreen = navigationAllowed !== undefined || !!permissions?.length;
+  const guardsScreen = navigationAllowed !== undefined || permissions?.some((permission) => permission.startsWith("screen:"));
 
   if (isLoading) {
     return null;
