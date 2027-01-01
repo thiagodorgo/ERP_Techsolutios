@@ -516,7 +516,7 @@ if (!connectionString) {
     const { h, a } = await world();
     for (const role of ["finance", "legacy_finance"] as const) {
       await h.religarServidor();
-      const who = await person(a, role, a.yardX);
+      const who = await fresh(a, role, a.yardX);
       const session = await openCash(who, a.yardX, "50.00");
       const board = await cash(who, "GET", "");
       assert.equal(board.status, 200, `${role}: ${JSON.stringify(board.body)}`);
