@@ -179,9 +179,16 @@ function adaptDispatchItem(input: unknown): DispatchListItem | null {
   const createdAt = readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString();
 
   if (!id || !workOrderId || !operatorUserId || !status) return null;
+  const vehicle = readRecord(item.towVehicle);
+  const vehicleId = vehicle && readString(vehicle, ["id"]);
+  const plate = vehicle && readString(vehicle, ["plate"]);
+  const model = vehicle && readString(vehicle, ["model"]);
 
   return {
     id,
+    towVehicleId: readNullableString(item, ["towVehicleId"]),
+    ...(item.towVehicle !== undefined ? { towVehicle: vehicleId && plate && model ? { id: vehicleId, plate, model, type: readNullableString(vehicle!, ["type"]) ?? null } : null } : {}),
+    ...(item.fixedVehicleSkipped === true ? { fixedVehicleSkipped: true } : {}),
     workOrderId,
     workOrderCode: readString(item, ["workOrderCode", "work_order_code"]),
     workOrderStatus: readString(item, ["workOrderStatus", "work_order_status"]),

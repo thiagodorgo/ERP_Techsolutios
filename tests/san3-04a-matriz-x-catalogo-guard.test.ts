@@ -115,6 +115,7 @@ const VOCAB: Record<string, { u: string[]; q: string[]; none?: boolean }> = {
   "create/read/update/delete/publish": { u: ["create", "read", "update", "publish"], q: [] },
   "read/complete-by-scope": { u: ["read"], q: ["complete"] },
   "create/answer/complete-by-scope": { u: ["read", "create"], q: ["answer", "complete"] },
+  "create/answer/complete/acknowledge-by-scope": { u: ["read", "create"], q: ["answer", "complete", "acknowledge"] },
   "read/answer-by-scope": { u: ["read"], q: ["answer"] },
   "answer-assigned": { u: ["read"], q: ["answer", "complete", "acknowledge"] },
   "material-view": { u: [], q: ["material-view"] },
@@ -473,7 +474,7 @@ const ALLOWLIST_QUALIFICADAS: readonly AllowEntry[] = [
   {
     line: 44,
     role: "operator",
-    perms: ["checklist_runs:update", "checklist_runs:complete"],
+    perms: ["checklist_runs:update", "checklist_runs:complete", "checklist_runs:acknowledge"],
     pendencia: "P-SAN3-04A-CHECKLIST-POR-ESCOPO-ESCRITORIO",
   },
   {

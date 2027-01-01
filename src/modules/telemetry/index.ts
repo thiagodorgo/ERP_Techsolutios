@@ -7,3 +7,4 @@ export * from "./telemetry.routes.js";
 export * from "./telemetry.service.js";
 export * from "./telemetry.types.js";
 export * from "./telemetry.validators.js";
+export * from "./vehicle-track.routes.js";

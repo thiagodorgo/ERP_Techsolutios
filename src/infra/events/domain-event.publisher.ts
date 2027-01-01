@@ -35,6 +35,7 @@ const eventJobMap: Partial<Record<DomainEventName, JobName>> = {
   "field_location.updated": "field-ops-event-fanout",
   "field_dispatch.created": "field-ops-event-fanout",
   "field_dispatch.status_changed": "field-ops-event-fanout",
+  "field_dispatch.vehicle_changed": "field-ops-event-fanout",
   "field_dispatch.cancelled": "field-ops-event-fanout",
   "field_dispatch.reassigned": "field-ops-event-fanout",
   "work_order.status_changed": "field-ops-event-fanout",

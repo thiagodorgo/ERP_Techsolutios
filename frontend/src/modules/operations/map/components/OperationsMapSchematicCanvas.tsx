@@ -11,7 +11,8 @@ import {
 } from "../operations-map.adapter";
 import { getDispatchStatusLabel } from "../../dispatches/dispatches.adapter";
 import { getWorkOrderStatusLabel } from "../../../work-orders/work-orders.adapter";
-import type { FieldLocationItem } from "../operations-map.types";
+import type { FieldLocationItem, OperationsMapWorkOrderPin } from "../operations-map.types";
+import type { OperationalVehiclePosition } from "../vehicle-assignments.service";
 
 /**
  * Ω1 — Visão esquemática (fallback estático) do Mapa Operacional.
@@ -21,6 +22,8 @@ import type { FieldLocationItem } from "../operations-map.types";
  * navegáveis de Frota (Em manutenção / Sem seguro).
  */
 export function OperationsMapSchematicCanvas({
+  vehiclePositions,
+  workOrderPins,
   locations,
   selectedId,
   onSelect,
@@ -28,6 +31,8 @@ export function OperationsMapSchematicCanvas({
   maintenanceVehicleIds,
   insuredVehicleIds,
 }: {
+  vehiclePositions?: readonly OperationalVehiclePosition[];
+  workOrderPins?: readonly OperationsMapWorkOrderPin[];
   locations: readonly FieldLocationItem[];
   selectedId?: string;
   onSelect: (location: FieldLocationItem) => void;
@@ -104,6 +109,8 @@ export function OperationsMapSchematicCanvas({
         })}
       </div>
       <footer>
+        {(workOrderPins?.length ?? 0) > 0 ? <span>◆ {workOrderPins!.length} OS com localização · consulte a lista de chamados</span> : null}
+        {(vehiclePositions?.length ?? 0) > 0 ? <span>🚙 {vehiclePositions!.length} veículos com posição · consulte o painel Veículos</span> : null}
         <span>
           <MapPin size={14} /> Atual
         </span>

@@ -1298,7 +1298,7 @@ if (!connectionString) {
     check({ result, edital3: (await edicts(ctx))[3], eventos: await eventsAfter(ctx, seq) }, { result: "409 auction_debts_settled", edital3: "DESIGNATED", eventos: [] });
   });
 
-  test("RV14 · leitura pela rota em quatro momentos: resalePending falso, verdadeiro, falso, falso; custodySeq inteiro em todos; nenhum campo além dos onze da leitura", withInternalConduct(async () => {
+  test("RV14 · leitura pela rota em quatro momentos: resalePending falso, verdadeiro, falso, falso; custodySeq inteiro em todos; nenhum campo além dos treze da leitura", withInternalConduct(async () => {
     const ctx = await seed("RV14", { status: "AUCTION_ELIGIBLE" });
     const auction = await createDefaultAuctionService();
     await newRound(ctx, 1);
@@ -1329,6 +1329,8 @@ if (!connectionString) {
       "financialInstitutionName",
       "internalConductEnabled",
       "maxAttempts",
+      // Só um sinal para quem lê: nunca diz quem autorizou a retirada vigente.
+      "pickupReplacementBlockedForReader",
       "resalePending",
       "samePersonExceptionAvailable",
       "status",

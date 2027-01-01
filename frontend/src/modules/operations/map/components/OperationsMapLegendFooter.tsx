@@ -16,9 +16,11 @@ import { backendRoutesEnabled } from "../operations-map-routes.service";
 export function OperationsMapLegendFooter({
   entries,
   onToggle,
+  showsVehicles = false,
 }: {
   readonly entries: readonly LegendFilterEntry[];
   readonly onToggle: (key: LegendGroupKey) => void;
+  readonly showsVehicles?: boolean;
 }) {
   // Com rotas do servidor, o rodapé não pode dizer "sem trânsito": o rótulo de cada linha diz qual é o caso.
   const disclaimer = backendRoutesEnabled()
@@ -27,6 +29,7 @@ export function OperationsMapLegendFooter({
   return (
     <div className="opmap-legend">
       <span className="opmap-legend__items" role="group" aria-label="Legenda e filtros do mapa">
+        {showsVehicles ? <span className="opmap-lg">🚙 Veículos rastreados</span> : null}
         {entries.map((entry) => (
           <button
             key={entry.key}

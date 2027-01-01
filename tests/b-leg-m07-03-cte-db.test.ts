@@ -171,7 +171,7 @@ test("P-CTE-VALOR-LIQUIDO DB grava líquido no documento e item; zero não conso
       await owner.processCharge.update({ where: { id: charge.id }, data: { settled_at: paidAt, updated_at: paidAt } });
       await owner.processCharge.create({ data: {
         ...where, kind: "ADJUSTMENT", adjustment_of_charge_id: charge.id,
-        unit_amount: discount, total_amount: discount, currency: charge.currency,
+        unit_amount: discount.slice(1), total_amount: discount, currency: charge.currency,
         created_at: new Date(paidAt.getTime() - 1000), updated_at: paidAt,
       } });
     }

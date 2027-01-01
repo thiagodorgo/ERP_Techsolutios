@@ -40,7 +40,8 @@ import { createExpenseManagementRouter } from "./modules/expense-management/inde
 import { createFieldDispatchRouter } from "./modules/field-dispatch/index.js";
 import { createTechnicianPerformanceRouter } from "./modules/technician-performance/index.js";
 import { createWorkOrderTimeseriesRouter } from "./modules/work-order-timeseries/index.js";
-import { createFieldLocationRouter } from "./modules/field-location/index.js";
+import { createFieldLocationRouter, createVehiclePositionRouter } from "./modules/field-location/index.js";
+import { createVehicleAssignmentRouter } from "./modules/vehicle-assignments/index.js";
 import { createGeoRoutingRouter } from "./modules/geo-routing/index.js";
 import { createFieldOpsRealtimeRouter } from "./modules/field-ops-realtime/index.js";
 import { createFleetCardRouter } from "./modules/fleet-cards/fleet-card.routes.js";
@@ -51,6 +52,7 @@ import { createInsurancePolicyRouter } from "./modules/insurance-policies/index.
 import { createDamageRouter } from "./modules/damages/index.js";
 import { createCycleCountRouter, createInventoryItemRouter, createStockMovementRouter } from "./modules/inventory/index.js";
 import { createMobileRouter } from "./modules/mobile/index.js";
+import { createMobileYardFleetRouter } from "./modules/mobile-yard-fleet/yard-fleet.routes.js";
 import { createNotificationRouter } from "./modules/notifications/index.js";
 import { createNavigationRouter } from "./modules/navigation/index.js";
 import { createModuleGate } from "./modules/navigation/module-gate.middleware.js";
@@ -111,7 +113,7 @@ import { createDocumentTypeRouter } from "./modules/document-types/index.js";
 import { createHolidayRouter } from "./modules/holidays/index.js";
 import { createFinancialClassificationRouter } from "./modules/registry/financial-classifications/index.js";
 import { createProfessionalStatementRouter } from "./modules/professional-statements/index.js";
-import { createTelemetryRouter } from "./modules/telemetry/index.js";
+import { createTelemetryRouter, createVehicleTrackRouter } from "./modules/telemetry/index.js";
 import { createAttachmentsRouter } from "./modules/attachments/index.js";
 import { createTenantSettingsRouter } from "./modules/tenant-settings/index.js";
 import { createTeamRouter } from "./modules/teams/index.js";
@@ -289,6 +291,9 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // A classe de cada rota está em src/modules/navigation/route-modules.ts. git add src/app.ts.
   // A identidade de plataforma é recusada por esta superfície antes do gate de módulo.
   app.use("/api/v1/payouts/yards/:yardId", attachAuthenticatedActor(), rejectPlatformIdentities);
+  // Exact read-only surface: its router checks patios, both permissions and persisted yard reach.
+  // Mounted here because the navigation inventory belongs to a separate delivery.
+  app.use("/api/v1/mobile/yard-fleet", attachAuthenticatedActor(), createMobileYardFleetRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createModuleGate(service));
   app.use("/api/v1", createCutoverHttpGuard());
   // B-DEPLOY-ACESSOS-INICIAIS (F6) — quem não vê a empresa inteira não entra em área que ainda não separa por pátio. A
@@ -323,6 +328,8 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   app.use("/api/v1", attachAuthenticatedActor(), createChecklistRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createFieldOpsRealtimeRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createFieldLocationRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createVehiclePositionRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createVehicleAssignmentRouter(service));
   app.use("/api/v1", attachAuthenticatedActor(), createGeoRoutingRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createVehicleOptionsRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createWorkOrderRouter(undefined, resolveUserName, archiveInclusion?.resolveApprovalService));
@@ -493,6 +500,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // sob /api/v1 (git add src/app.ts, senão CI route_not_found). telemetry:read; km/rastreamento on-read via
   // haversine (sem materialização). A INGESTÃO entra pela rota do mobile (/mobile/telemetry).
   app.use("/api/v1", attachAuthenticatedActor(), createTelemetryRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createVehicleTrackRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createAttachmentsRouter(undefined, resolveUserName));
   app.use("/api/v1", attachAuthenticatedActor(), createTenantSettingsRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createTeamRouter());

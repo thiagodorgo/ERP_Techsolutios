@@ -224,10 +224,23 @@ void main() {
       expect(positionStream.allMatches(source).length, 1);
       final positionBody = RegExp(
         r'Stream<geo\.Position> positionUpdates\(geo\.LocationSettings settings\)'
-        r' \{\s*return geo\.Geolocator\.getPosition'
-        r'Stream\(locationSettings: settings\);\s*\}',
+        r' \{\s*return _updates\.watch\(settings\);\s*\}',
       );
       expect(positionBody.allMatches(source).length, 1);
+      // D-DONO-0101: a captura e a navegação dividem um fluxo só; quem abre é
+      // o ponto comum, e ele também não tem timer nem chama o aparelho.
+      final opening = RegExp(
+        r'static final _updates = PositionUpdatesHub\(\s*open: \(settings\) =>\s*'
+        r'geo\.Geolocator\.getPosition'
+        r'Stream\(locationSettings: settings\),',
+      );
+      expect(opening.allMatches(source).length, 1);
+      final hub = File(
+        'lib/core/location/position_updates_hub.dart',
+      ).readAsStringSync();
+      for (final term in [...forbidden, 'geo.Geolocator']) {
+        expect(hub, isNot(contains(term)));
+      }
       expect(RegExp('Stream<').allMatches(source).length, 4);
     });
 

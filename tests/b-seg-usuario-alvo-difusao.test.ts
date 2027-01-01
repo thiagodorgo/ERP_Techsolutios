@@ -156,14 +156,17 @@ test("T-USR-81 os produtores reais não publicam chave fora da lista", async () 
   try {
     const primeira = await os.create(ator, { title: "OS difusão", serviceDetails: { is_vehicle: false } });
     const despacho = await servico.create(ator, { workOrderId: primeira.id, operatorUserId: tecnicoA });
-    await servico.reassign(ator, despacho.id, { operatorUserId: tecnicoB });
+    const { getMemoryVehicleRepositoryForTests } = await import("../src/modules/vehicles/vehicle.service.js");
+    const carro = await getMemoryVehicleRepositoryForTests().create({ tenantId: org.id, plate: "DIF1A11", model: "Guincho", baseYardId: randomUUID(), isActive: true });
+    assert.equal((await servico.changeVehicle(ator, despacho.id, { towVehicleId: carro.id })).changed, true);
+    await servico.reassign(ator, despacho.id, { operatorUserId: tecnicoB, towVehicleId: carro.id });
     await servico.changeStatus(ator, despacho.id, { status: "accepted" });
     await servico.changeStatus(ator, despacho.id, { status: "cancelled", reason: "Teste." });
     const segunda = await os.create(ator, { title: "OS cancelada", serviceDetails: { is_vehicle: false } });
     await os.cancel(ator, segunda.id, { reason: "Teste.", financial_decision: "keep" });
     await posicoes.publishFieldLocationUpdated({ id: randomUUID(), tenantId: org.id, operatorUserId: tecnicoA, source: "mobile" }, { actorId: gestor });
 
-    assert.deepEqual([...new Set(recebidos.map((e) => e.name))].sort(), [...broker.FIELD_OPS_REALTIME_EVENT_NAMES].sort(), "os seis eventos saíram");
+    assert.deepEqual([...new Set(recebidos.map((e) => e.name))].sort(), [...broker.FIELD_OPS_REALTIME_EVENT_NAMES].sort(), "os sete eventos saíram");
     assert.deepEqual(descartes, []);
     for (const e of recebidos) {
       for (const chave of broker.FIELD_OPS_REALTIME_ALLOWLIST[e.name].identidades) assert.equal(typeof e.payload[chave], "string", `${e.name}.${chave}`);
@@ -214,8 +217,8 @@ test("T-USR-81b todo ponto que publica no tempo real usa só chaves da lista", (
       vistos.push(nome);
     }
   });
-  // 9 pontos: um deles publica cancelamento ou mudança de situação. O 9º é a etapa do app no despacho (trem 02 de 26/12).
-  assert.equal(vistos.length, 10);
+  // Um dos pontos publica cancelamento ou mudança de situação. O 11º é a troca do carro do chamado (mapa de veículos).
+  assert.equal(vistos.length, 11);
   assert.deepEqual([...new Set(vistos)].sort(), [...nomes].sort());
 });
 

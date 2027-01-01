@@ -24,6 +24,7 @@ export const FIELD_LOCATION_PERMISSIONS = {
 // (só o ator autenticado com papel na organização), porque a LGPD pede revogação facilitada e quem perdeu o `send`
 // continua podendo dizer não. As duas só alcançam o perfil do próprio ator.
 const LOCATION_CONSENT_GRANT_PERMISSION = FIELD_LOCATION_PERMISSIONS.send;
+const TRACKING_SCREEN_PERMISSION = "screen:telemetry.rastreamento";
 
 export function createFieldLocationRouter(
   resolveService: FieldLocationServiceResolver = createDefaultFieldLocationService,
@@ -69,6 +70,7 @@ export function createFieldLocationRouter(
   router.get(
     "/field-locations/history",
     requirePermission(FIELD_LOCATION_PERMISSIONS.history),
+    requirePermission(TRACKING_SCREEN_PERMISSION), // HISTORY
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.listHistory(request));
     }),

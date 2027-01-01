@@ -229,10 +229,12 @@ if (!connectionString) {
       await sql(
         `INSERT INTO field_operator_locations
            (tenant_id, operator_user_id, source, latitude, longitude, recorded_at, metadata)
-         VALUES ($1::uuid, $2::uuid, 'traccar', -23.55, -46.63, now(), '{}'::jsonb)`,
+         VALUES ($1::uuid, $2::uuid, 'mobile', -23.55, -46.63, now(), '{}'::jsonb)`,
         T,
         u.A,
       );
+      // A rota parte do celular do técnico, e só com o consentimento dele.
+      await sql("UPDATE operator_profiles SET tracking_consent = true, tracking_consent_at = now() WHERE tenant_id = $1::uuid AND id = $2::uuid", T, perfilA);
       const G = h(u.gestor);
       const os = async (titulo: string, checklistId?: string) => {
         const r = await http("POST", "/api/v1/work-orders", G, { service_details: { is_vehicle: false }, title: titulo, priority: "urgent", ...(checklistId ? { checklistId } : {}) });

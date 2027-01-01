@@ -1,5 +1,7 @@
 import { parseOptionalMileage } from "../work-orders/work-order.validators.js";
 import { createLogger } from "../../infra/logging/logger.js";
+import { createDefaultVehicleService } from "../vehicles/vehicle.service.js";
+import { getVehicleAssignmentRepository } from "../vehicle-assignments/index.js";
 
 import { canReadUserTarget, isSamePerson } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveUsersReach } from "../core-saas/access-scope/user-target-reach.js";
@@ -60,6 +62,7 @@ import type {
 import {
   FIELD_DISPATCH_TARGET_ROLES,
   FieldDispatchError,
+  FieldDispatchVehicleChoiceError,
   FieldDispatchIdempotencyKeyTakenError,
 } from "./field-dispatch.types.js";
 import {
@@ -79,6 +82,10 @@ import {
 } from "./field-dispatch.validators.js";
 
 type RawRecord = Record<string, unknown>;
+
+function vehicleChoiceRequired(current: FieldDispatch, fixedOfNew: { id?: string }) {
+  return new FieldDispatchVehicleChoiceError({ currentTowVehicleId: current.towVehicleId ?? null, fixedTowVehicleId: fixedOfNew.id ?? null });
+}
 
 // B-APP-ACEITE-DESPACHO — a entrada e o desfecho da decisão do técnico (ver `decideAsTechnician`).
 export type TechnicianDispatchDecisionInput = {
@@ -323,14 +330,14 @@ export class FieldDispatchService {
   async createOrReplay(actor: FieldDispatchActorContext, body: RawRecord): Promise<FieldDispatchCreateResult> {
     const workOrderId = parseRequiredUuid(body.workOrderId, "workOrderId");
     const operatorUserId = parseRequiredUuid(body.operatorUserId ?? body.operatorId ?? body.userId, "operatorUserId");
-    const towVehicleId = parseOptionalUuid(body.towVehicleId, "towVehicleId");
+    const explicitTowVehicleId = body.towVehicleId === null ? null : parseOptionalUuid(body.towVehicleId, "towVehicleId");
     const status = parseInitialFieldDispatchStatus(body.status);
     const idempotencyKey = parseOptionalIdempotencyKey(body.idempotencyKey);
 
     // P3 — a pré-consulta vem antes de qualquer leitura de negócio e de qualquer escrita (freeze, vistoria): a repetição
     // de um pedido que já deu certo não depende do estado de hoje da OS.
     if (idempotencyKey !== undefined) {
-      const replay = await this.findReplay(actor, idempotencyKey, { workOrderId, operatorUserId, towVehicleId, status });
+      const replay = await this.findReplay(actor, idempotencyKey, { workOrderId, operatorUserId, towVehicleId: explicitTowVehicleId, status });
       if (replay) return replay;
     }
 
@@ -351,7 +358,9 @@ export class FieldDispatchService {
       });
     }
 
-    await this.assertWorkshopVehicleAvailable(actor, towVehicleId);
+    const requestedTowVehicleId = explicitTowVehicleId === undefined ? workOrder.vehicleId : explicitTowVehicleId;
+    const towVehicle = await this.resolveDispatchVehicle(actor, operatorUserId, requestedTowVehicleId);
+    const towVehicleId = towVehicle.id;
 
     // Resolve os modelos antes de abrir a transação. O gancho congela a OS e as vistorias depois do INSERT.
     const lines = await this.loadDispatchChecklistLines(actor, workOrder);
@@ -387,7 +396,7 @@ export class FieldDispatchService {
             reason: optionalString(body.reason),
             createdBy: actor.userId,
             updatedBy: actor.userId,
-            metadata: {},
+            metadata: { vehicleSource: towVehicle.source, fixedVehicleSkipped: towVehicle.skipped },
           },
           event: {
             eventType: "field_dispatch_created",
@@ -396,7 +405,8 @@ export class FieldDispatchService {
             message: "Despacho operacional criado.",
             metadata: {
               operatorUserId,
-              towVehicleId,
+              towVehicleId: towVehicleId ?? null,
+              vehicleSource: towVehicle.source,
             },
           },
           idempotencyKey,
@@ -446,7 +456,7 @@ export class FieldDispatchService {
       ));
     } catch (error) {
       if (idempotencyKey !== undefined) {
-        const request = { workOrderId, operatorUserId, towVehicleId, status };
+        const request = { workOrderId, operatorUserId, towVehicleId: explicitTowVehicleId, status };
         if (error instanceof FieldDispatchIdempotencyKeyTakenError) {
           return await this.replayCreate(actor, idempotencyKey, request);
         }
@@ -676,10 +686,11 @@ export class FieldDispatchService {
     const { workOrderId, operatorUserId, towVehicleId, status } = request;
     const { dispatch: existing, original } = found;
     if (!original) throw idempotencyRetryError();
+    const vehicleDiffers = towVehicleId !== undefined && original.towVehicleId !== (towVehicleId ?? undefined);
     if (
       original.workOrderId !== workOrderId ||
       original.operatorUserId !== operatorUserId ||
-      original.towVehicleId !== towVehicleId ||
+      vehicleDiffers ||
       original.status !== status
     ) {
       throw new FieldDispatchError(
@@ -976,10 +987,73 @@ export class FieldDispatchService {
 
   private async assertWorkshopVehicleAvailable(actor: FieldDispatchActorContext, vehicleId: string | undefined): Promise<void> {
     if (!vehicleId) return;
+    if (!(await this.dispatchVehicleAvailable(actor, vehicleId))) throw this.towVehicleUnavailable();
+  }
+
+  private towVehicleUnavailable() {
+    return new FieldDispatchError(422, "FIELD_DISPATCH_TOW_VEHICLE_UNAVAILABLE", "tow_vehicle_unavailable", "Este veículo não está disponível.");
+  }
+
+  private async vehicleInMaintenance(actor: FieldDispatchActorContext, vehicleId: string): Promise<boolean> {
     const { createDefaultMaintenanceOrderService } = await import("../maintenance-orders/maintenance-order.service.js");
-    if (await (await createDefaultMaintenanceOrderService()).hasActiveMaintenance(actor, vehicleId)) {
-      throw new FieldDispatchError(409, "FIELD_DISPATCH_CONFLICT", "vehicle_in_maintenance", "Vehicle is in maintenance.");
+    return (await createDefaultMaintenanceOrderService()).hasActiveMaintenance(actor, vehicleId);
+  }
+
+  private async dispatchVehicleAvailable(actor: FieldDispatchActorContext, vehicleId: string): Promise<"available" | "unavailable"> {
+    try {
+      const vehicle = await (await createDefaultVehicleService()).getVisible(actor, vehicleId);
+      if (!vehicle.isActive) return "unavailable";
+      if (await this.vehicleInMaintenance(actor, vehicleId)) return "unavailable";
+      return "available";
+    } catch { return "unavailable"; }
+  }
+
+  private async resolveDispatchVehicle(actor: FieldDispatchActorContext, operatorUserId: string, requestedTowVehicleId: string | null | undefined): Promise<{ id?: string; skipped: boolean; source: "fixed" | "chosen" | "none" }> {
+    if (requestedTowVehicleId !== undefined) {
+      if (requestedTowVehicleId === null) return { skipped: false, source: "none" };
+      if ((await this.dispatchVehicleAvailable(actor, requestedTowVehicleId)) !== "available") throw this.towVehicleUnavailable();
+      return { id: requestedTowVehicleId, skipped: false, source: "chosen" };
     }
+    const fixed = await (await getVehicleAssignmentRepository()).fixedForOperator(actor.tenantId, operatorUserId);
+    if (!fixed) return { skipped: false, source: "none" };
+    if ((await this.dispatchVehicleAvailable(actor, fixed.vehicleId)) !== "available") return { skipped: true, source: "none" };
+    return { id: fixed.vehicleId, skipped: false, source: "fixed" };
+  }
+
+  async decorateTowVehicles(actor: FieldDispatchActorContext, dispatches: readonly FieldDispatch[]): Promise<FieldDispatch[]> {
+    const vehicles = await createDefaultVehicleService();
+    const summaries = new Map<string, NonNullable<FieldDispatch["towVehicle"]>>();
+    for (const vehicleId of new Set(dispatches.map(dispatch => dispatch.towVehicleId).filter((id): id is string => Boolean(id)))) {
+      try {
+        // Só os carros de despachos já autorizados; não abre a lista nem os benefícios da Frota.
+        const vehicle = await vehicles.get(actor, vehicleId);
+        summaries.set(vehicleId, { id: vehicle.id, plate: vehicle.plate, model: vehicle.model, type: vehicle.type ?? null });
+      } catch { /* Carro antigo ausente não inventa resumo. */ }
+    }
+    return dispatches.map(dispatch => ({ ...dispatch, towVehicle: dispatch.towVehicleId ? summaries.get(dispatch.towVehicleId) ?? null : null }));
+  }
+
+  async changeVehicle(actor: FieldDispatchActorContext, dispatchId: string, body: RawRecord): Promise<{ dispatch: FieldDispatch; changed: boolean }> {
+    if (!actor.permissions.includes("field_dispatch:create")) throw new FieldDispatchError(403, "FORBIDDEN", "permission_required", "Acesso não permitido.");
+    const current = await this.getForRead(actor, dispatchId);
+    assertNonTerminalStatus(current.status); // VEHICLE_CHANGE
+    const workOrder = await this.assertWorkOrderBelongsToTenant(actor, current.workOrderId);
+    await this.assertAllocationScope(actor, workOrder);
+    if (body.towVehicleId === undefined) throw new FieldDispatchError(400, "FIELD_DISPATCH_INVALID", "tow_vehicle_required", "Escolha uma viatura ou nenhum veículo.");
+    const requested = body.towVehicleId === null ? null : parseRequiredUuid(body.towVehicleId, "towVehicleId");
+    const vehicle = await this.resolveDispatchVehicle(actor, current.operatorUserId, requested);
+    if ((vehicle.id ?? null) === current.towVehicleId) return { dispatch: current, changed: false };
+    const result = await this.repository.transitionWithEvent({ tenantId: actor.tenantId, dispatchId: current.id,
+      expected: { status: current.status, operatorUserId: current.operatorUserId, towVehicleId: current.towVehicleId },
+      patch: { kind: "vehicle", towVehicleId: vehicle.id ?? null, actorUserId: actor.userId, metadata: { ...current.metadata, vehicleSource: vehicle.source, fixedVehicleSkipped: false } },
+      event: { eventType: "field_dispatch_vehicle_changed", fromStatus: current.status, toStatus: current.status, actorUserId: actor.userId,
+        message: "Viatura do chamado alterada.", metadata: { previousTowVehicleId: current.towVehicleId, towVehicleId: vehicle.id ?? null, operatorUserId: current.operatorUserId, vehicleSource: vehicle.source } },
+    });
+    const updated = this.transitionOutcome(result);
+    await publishDomainEvent("field_dispatch.vehicle_changed", { entity_type: "field_dispatch", entity_id: updated.id,
+      work_order_id: updated.workOrderId, operator_user_id: updated.operatorUserId },
+      { tenantId: actor.tenantId, actorId: actor.userId });
+    return { dispatch: updated, changed: true };
   }
 
   async reassign(actor: FieldDispatchActorContext, dispatchId: string, body: RawRecord): Promise<FieldDispatch> {
@@ -988,7 +1062,7 @@ export class FieldDispatchService {
     assertStatusTransition(current.status, "reassigned");
 
     const operatorUserId = parseRequiredUuid(body.operatorUserId ?? body.operatorId ?? body.userId, "operatorUserId");
-    const towVehicleId = parseOptionalUuid(body.towVehicleId, "towVehicleId") ?? current.towVehicleId ?? undefined;
+    const requested = body.towVehicleId === null ? null : parseOptionalUuid(body.towVehicleId, "towVehicleId");
     await this.assertOperatorBelongsToTenant(actor, operatorUserId);
     // B-O6R-07c-b1 — reatribuir o despacho reatribui a OS (`D1-07c` = (c)); OS encerrada é recusada antes.
     const workOrder = await this.assertWorkOrderBelongsToTenant(actor, current.workOrderId);
@@ -996,7 +1070,7 @@ export class FieldDispatchService {
     // B-O6R-07c-b1 ciclo 2 (P-TRAVA, corolário) — reatribuir à MESMA pessoa não troca ninguém e NÃO ESCREVE nada:
     // nem `repository.reassign` (que mudaria o status para `reassigned` e apagaria a marca de "No local" — a via X1
     // do ciclo 1), nem evento, nem atribuição da OS. Devolve o despacho como está.
-    if (operatorUserId === current.operatorUserId && towVehicleId === (current.towVehicleId ?? undefined)) {
+    if (operatorUserId === current.operatorUserId) {
       return current;
     }
     // `D-07CB1-TRAVA-ATE-B2` — pré-checagem pela trava ÚNICA da OS, antes de mexer no despacho.
@@ -1005,14 +1079,19 @@ export class FieldDispatchService {
       operatorId: operatorUserId,
     });
 
-    await this.assertWorkshopVehicleAvailable(actor, towVehicleId);
+    const fixedOfNew = await this.resolveDispatchVehicle(actor, operatorUserId, undefined);
+    const vehicleSource = current.metadata.vehicleSource ?? "fixed";
+    if (vehicleSource === "chosen" && requested === undefined) throw vehicleChoiceRequired(current, fixedOfNew);
+    const reassignedVehicleId = requested === undefined ? fixedOfNew?.id : requested ?? undefined;
+    const chosen = requested === undefined ? fixedOfNew : await this.resolveDispatchVehicle(actor, operatorUserId, requested);
+    const towVehicleId = reassignedVehicleId ?? null;
 
     // B-O6R-09 (P1/P2/P4 do plano v2) — a reatribuição e o evento numa transação só, condicionada ao status e ao técnico
     // validados; a OS é atribuída ao técnico novo dentro dela (`beforeCommit`). Se a OS recusa, o despacho fica
     // EXATAMENTE como estava, inclusive `operator_assigned_at` (o rollback desfaz o efeito do gatilho), e a recusa
     // atravessa — o antigo `restoreState` saiu. O técnico antigo continua com a linha em `work_order_assignments` (é
     // ex-técnico da OS a partir daqui: o trabalho offline dele vira conflito, `D2-07c`).
-    const expectedBeforeReassign = { status: current.status, operatorUserId: current.operatorUserId };
+    const expectedBeforeReassign = { status: current.status, operatorUserId: current.operatorUserId, towVehicleId: current.towVehicleId };
     // Emenda 4 (P6) — o perfil de campo do técnico novo, lido ANTES da mãe.
     const reassignOperatorId = await this.workOrderService.resolveDispatchOperatorId(actor, operatorUserId);
     const result = await this.repository.transitionWithEvent(
@@ -1024,6 +1103,7 @@ export class FieldDispatchService {
           kind: "reassign",
           operatorUserId,
           towVehicleId,
+          metadata: { ...current.metadata, vehicleSource: chosen.source, fixedVehicleSkipped: chosen.skipped },
           reason: optionalString(body.reason),
           observation: optionalString(body.observation),
           actorUserId: actor.userId,
@@ -1038,6 +1118,8 @@ export class FieldDispatchService {
             previousOperatorUserId: current.operatorUserId,
             operatorUserId,
             towVehicleId,
+            previousTowVehicleId: current.towVehicleId,
+            vehicleSource: chosen.source,
             reason: optionalString(body.reason),
           },
         },
@@ -1591,6 +1673,11 @@ export class FieldDispatchService {
 }
 
 const memoryRepository = new InMemoryFieldDispatchRepository();
+export async function vehicleOfWorkOrders(tenantId: string, ids: readonly string[]): Promise<Map<string, { vehicleId: string | null; managed: boolean }>> {
+  const repository = env.CORE_SAAS_PERSISTENCE === "prisma"
+    ? await (await import("./field-dispatch-prisma.repository.js")).createPrismaFieldDispatchRepository() : memoryRepository;
+  return repository.vehicleOfWorkOrders(tenantId, ids);
+}
 let defaultServicePromise: Promise<FieldDispatchService> | undefined;
 
 // B-O6R-07c-b1 ciclo 2 (P-TRAVA, peça (a)) — existe despacho ATIVO desta OS em "No local" (`arrived`) ou depois

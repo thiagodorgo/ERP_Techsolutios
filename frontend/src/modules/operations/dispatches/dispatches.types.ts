@@ -15,6 +15,9 @@ export type DispatchStatus =
 export type DispatchPriority = WorkOrderPriority | "unknown";
 
 export type DispatchListItem = {
+  readonly towVehicleId?: string | null;
+  readonly towVehicle?: { readonly id: string; readonly plate: string; readonly model: string; readonly type: string | null } | null;
+  readonly fixedVehicleSkipped?: boolean;
   readonly id: string;
   readonly workOrderId: string;
   readonly workOrderCode?: string;
@@ -92,6 +95,7 @@ export type DispatchesApiContext = {
 };
 
 export type DispatchCreatePayload = {
+  readonly towVehicleId?: string | null;
   readonly workOrderId: string;
   readonly operatorUserId: string;
   readonly status?: Extract<DispatchStatus, "draft" | "assigned">;
@@ -107,6 +111,7 @@ export type DispatchStatusPayload = {
 };
 
 export type DispatchReassignPayload = {
+  readonly towVehicleId?: string | null;
   readonly operatorUserId: string;
   readonly observation?: string;
   readonly reason?: string;

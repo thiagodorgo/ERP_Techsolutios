@@ -3,7 +3,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isMockMode } from "../../../config/env";
 import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
+import { usePermissions } from "../../../providers/PermissionProvider";
 import { getLatestFieldLocations, subscribeOperationsMapEvents } from "./operations-map.service";
+import { getOperationalVehiclePositions, type VehiclePositionLayer } from "./vehicle-assignments.service";
 import type { OperationsMapData, OperationsMapRealtimeState, OperationsMapRealtimeStatus } from "./operations-map.types";
 
 import { OPERATIONS_ROUTE_REFRESH_MS, postOperationsMapRoutes } from "./operations-map-routes.service";
@@ -107,6 +109,7 @@ const POLL_INTERVAL_MS = 30_000;
 const REALTIME_RECONNECT_MS = 10_000;
 
 type OperationsMapHookState = OperationsMapData & {
+  readonly scope?: OperationsMapApiContext;
   readonly loading: boolean;
   readonly isRefreshing: boolean;
   readonly error?: string;
@@ -117,6 +120,7 @@ type OperationsMapHookState = OperationsMapData & {
 export function useOperationsMap() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
+  const { permissions } = usePermissions();
   // D-007: estado inicial SEMPRE vazio — modo mock nunca semeia pins fabricados.
   const initialData = useMemo<OperationsMapData>(
     () => ({ locations: [], source: isMockMode() ? "mock" : "api" }),
@@ -140,13 +144,16 @@ export function useOperationsMap() {
       tenantId: activeContext?.tenantId,
       branchId: activeContext?.branchId,
       role: activeContext?.role,
-      permissions: activeContext?.permissions,
+      permissions,
     }),
-    [activeContext, session?.accessToken],
+    [activeContext, session?.accessToken, permissions],
   );
 
+  const vehiclePositions = useVehiclePositions(context);
+  const currentContextRef = useRef(context);
+  currentContextRef.current = context;
   const refresh = useCallback(async (background = false) => {
-    if (!activeContext) return;
+    if (!activeContext || currentContextRef.current !== context) return;
     if (background && refreshingRef.current) return;
 
     refreshingRef.current = true;
@@ -161,11 +168,13 @@ export function useOperationsMap() {
     });
 
     const data = await getLatestFieldLocations(context);
+    if (currentContextRef.current !== context) return;
     setState((current) => {
-      const merged = mergeOperationsMapRefresh(current, data);
+      const merged = mergeOperationsMapRefresh(current.scope === context ? current : initialData, data);
       const preservedExisting = merged !== data;
       return {
         ...merged,
+        scope: context,
         loading: false,
         isRefreshing: false,
         error: data.source === "fallback" ? data.fallbackReason : undefined,
@@ -175,7 +184,7 @@ export function useOperationsMap() {
       };
     });
     refreshingRef.current = false;
-  }, [activeContext, context]);
+  }, [activeContext, context, initialData]);
 
   useEffect(() => {
     void refresh();
@@ -274,11 +283,34 @@ export function useOperationsMap() {
   }, [activeContext, context, reconnectAttempt, refresh]);
 
   return {
-    ...state,
+    ...(state.scope === context ? state : { ...initialData, loading: !isMockMode(), isRefreshing: false, realtime: createRealtimeState("unavailable") }),
+    vehiclePositions,
     refresh,
     autoRefresh,
     setAutoRefresh,
   };
+}
+
+function useVehiclePositions(context: OperationsMapApiContext): VehiclePositionLayer & { loading: boolean } {
+  const [snapshot, setSnapshot] = useState<{ context: OperationsMapApiContext; layer: VehiclePositionLayer }>();
+  useEffect(() => {
+    const controller = new AbortController();
+    let inFlight = false;
+    const load = async () => {
+      if (inFlight || controller.signal.aborted) return;
+      inFlight = true;
+      try {
+        const layer = await getOperationalVehiclePositions(context, controller.signal);
+        if (!controller.signal.aborted) setSnapshot({ context, layer });
+      } finally { inFlight = false; }
+    };
+    void load();
+    // Também atualiza sem eventos: carro parado e encerramento de contrato não dependem do celular.
+    const interval = setInterval(() => void load(), POLL_INTERVAL_MS);
+    return () => { controller.abort(); clearInterval(interval); };
+  }, [context]);
+  // Uma troca de organização ou permissão nunca reutiliza a camada anterior.
+  return snapshot?.context === context ? { ...snapshot.layer, loading: false } : { enabled: false, items: [], loading: true };
 }
 
 // Estado "dados desatualizados" (CLAUDE.md §7) sem violar D-007: quando um refresh

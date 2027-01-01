@@ -40,6 +40,7 @@
   "GET /api/v1/platform/cloud-usage/summary": "platform:cloud-usage:read",
   "GET /api/v1/platform/cloud-usage/tenants/:tenantId/daily": "platform:cloud-usage:read",
   "GET /api/v1/platform/cloud-usage/tenants/:tenantId/summary": "platform:cloud-usage:read",
+  "GET /api/v1/platform/mobile-navigation": "platform:modules:manage",
   "GET /api/v1/platform/overview": "platform:tenants:read",
   "GET /api/v1/platform/tenants": "platform:tenants:read",
   "GET /api/v1/platform/tenants/:tenantId": "platform:tenants:read",
@@ -101,5 +102,6 @@
   "PUT /api/v1/platform/billing/providers/:provider/credentials": "platform:billing-providers:manage",
   "PUT /api/v1/platform/billing/tenants/:tenantId/billing-profile": "platform:billing:manage",
   "PUT /api/v1/platform/billing/tenants/:tenantId/subscription": "platform:billing:manage",
+  "PUT /api/v1/platform/mobile-navigation/:groupId": "platform:modules:manage",
   "PUT /api/v1/platform/tenants/:tenantId/fleet-access/:userId": "platform:modules:manage"
 }

@@ -5,7 +5,7 @@ import 'ps_cores.dart';
 /// COMUM-APP-VISUAL-2412 — as medidas do padrão visual do app de campo.
 ///
 /// A tabela "O padrão que vai para as outras telas" (pilotos/index.html) fixa
-/// sete tamanhos de letra, seis espaços, três cantos, duas alturas de toque e
+/// sete tamanhos de letra, seis espaços, os cantos, duas alturas de toque e
 /// três durações com uma curva. Estas constantes são a ÚNICA fonte dessas
 /// medidas: tela nenhuma escreve `fontSize`, `BorderRadius` ou `Duration`
 /// soltos quando o valor é um destes do padrão.
@@ -50,17 +50,23 @@ abstract final class PsMedidas {
   static const double margemTela = 16;
 
   // ── Canto ──────────────────────────────────────────────────────────────
-  /// 12 — botão e campo.
-  static const double cantoBotao = 12;
+  /// 8 — selo e etiqueta que não é pílula.
+  static const double cantoSelo = 8;
 
-  /// 12 — campo (igual ao botão).
-  static const double cantoCampo = 12;
+  /// 14 — botão.
+  static const double cantoBotao = 14;
 
-  /// 16 — cartão.
-  static const double cantoCartao = 16;
+  /// 14 — campo (igual ao botão).
+  static const double cantoCampo = 14;
 
-  /// 22 — painel (folha que sobe).
-  static const double cantoPainel = 22;
+  /// 18 — cartão.
+  static const double cantoCartao = 18;
+
+  /// 20 — diálogo.
+  static const double cantoDialogo = 20;
+
+  /// 24 — painel (folha que sobe).
+  static const double cantoPainel = 24;
 
   // ── Altura de toque ────────────────────────────────────────────────────
   /// 48 — alvo de toque mínimo.
@@ -75,6 +81,12 @@ abstract final class PsMedidas {
 
   /// 220 ms — troca de tela.
   static const Duration movimentoTroca = Duration(milliseconds: 220);
+
+  /// 240 ms — página que entra (deslize e esmaecer curtos).
+  static const Duration movimentoPagina = Duration(milliseconds: 240);
+
+  /// O quanto o botão principal encolhe ao toque.
+  static const double encolheToque = 0.97;
 
   /// 280 ms — painel (folha que sobe).
   static const Duration movimentoPainel = Duration(milliseconds: 280);

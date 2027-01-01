@@ -1,4 +1,5 @@
 import { sendGroupExitConflict } from "../subscription-billing/economic-groups/economic-groups.routes.js";
+import { createNavigationSettingsRouter } from "../mobile-navigation/navigation-settings.routes.js";
 import { Router, type NextFunction, type Request, type Response } from "express";
 
 import { resolveRequestActor } from "../auth/middleware/authenticated-actor.middleware.js";
@@ -143,6 +144,8 @@ export function createPlatformRouter(
   resolveVehicleConnectService: () => Promise<PlatformVehicleConnectService> = createDefaultPlatformVehicleConnectService,
 ): Router {
   const router = Router();
+
+  router.use(createNavigationSettingsRouter());
 
   router.use(createPlatformProviderChangeConfirmerRouter());
   router.use("/cloud-cost-allocations", createCloudCostAllocationPlatformRouter());

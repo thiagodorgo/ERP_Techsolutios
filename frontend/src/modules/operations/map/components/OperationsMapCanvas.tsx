@@ -6,8 +6,10 @@ import type { MapViewState } from "../hooks/useMapViewMemory";
 import { hasAwsMapKey } from "../map/mapStyle";
 import { OperationsMapLibreCanvas } from "./OperationsMapLibreCanvas";
 import { OperationsMapSchematicCanvas } from "./OperationsMapSchematicCanvas";
+import type { OperationalVehiclePosition } from "../vehicle-assignments.service";
 
 export function OperationsMapCanvas({
+  vehiclePositions,
   locations,
   selectedId,
   onSelect,
@@ -28,6 +30,7 @@ export function OperationsMapCanvas({
   renderWorkOrderPopup,
   closePopupSignal,
 }: {
+  vehiclePositions?: readonly OperationalVehiclePosition[];
   locations: readonly FieldLocationItem[];
   selectedId?: string;
   onSelect: (location: FieldLocationItem) => void;
@@ -61,6 +64,8 @@ export function OperationsMapCanvas({
   if (!hasAwsMapKey()) {
     return (
       <OperationsMapSchematicCanvas
+        vehiclePositions={vehiclePositions}
+        workOrderPins={workOrderPins}
         locations={locations}
         selectedId={selectedId}
         onSelect={onSelect}
@@ -74,6 +79,7 @@ export function OperationsMapCanvas({
   if (!libreFailed) {
     return (
       <OperationsMapLibreCanvas
+        vehiclePositions={vehiclePositions}
         locations={locations}
         selectedId={selectedId}
         onSelect={onSelect}
@@ -97,6 +103,8 @@ export function OperationsMapCanvas({
 
   return (
     <OperationsMapSchematicCanvas
+      vehiclePositions={vehiclePositions}
+      workOrderPins={workOrderPins}
       locations={locations}
       selectedId={selectedId}
       onSelect={onSelect}

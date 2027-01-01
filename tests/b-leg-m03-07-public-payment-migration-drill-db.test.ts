@@ -104,8 +104,8 @@ test("T-R2-D03 / T-R1-D02: public domain replay and projection on the migrated d
       `;
       const [process] = await tx.$queryRaw<Array<{ id: string }>>`
         INSERT INTO impound_processes
-          (tenant_id, profile_id, yard_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, frozen_at)
-        VALUES (${tenantId}::uuid, ${profile.id}::uuid, ${yard.id}::uuid, 'Autoridade', true, 'Placa ilegível',
+          (tenant_id, profile_id, yard_id, owner_name, vehicle_plate, vehicle_model, vehicle_color, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, frozen_at)
+        VALUES (${tenantId}::uuid, ${profile.id}::uuid, ${yard.id}::uuid, 'Pessoa proprietaria', 'ABC1D23', 'Modelo sintetico', 'Prata', 'Autoridade', true, 'Placa ilegível',
           'RELEASE_IN_PROGRESS', now() - interval '3 days', now()) RETURNING id
       `;
       await tx.$executeRaw`

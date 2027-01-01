@@ -52,7 +52,7 @@ test("T39 modo demonstração é vazio e só config/env.ts lê o interruptor", a
   }
 });
 
-test("T40 módulos não vaza código interno e inventário registra os 103 endpoints", () => {
+test("T40 módulos não vaza código interno e inventário registra os 105 endpoints", () => {
   const source = readFileSync(path.join(FRONTEND, "src/modules/platform/pages/PlatformTenantModulesPage.tsx"), "utf8");
   assert.match(source, /Módulos não encontrados/);
   assert.match(source, /Plano: \{planName\}/);
@@ -69,7 +69,8 @@ test("T40 módulos não vaza código interno e inventário registra os 103 endpo
   // 97 → 98, a margem por veículo da plataforma (GET `/api/v1/platform/vehicle-margins`, `platform:billing:read`).
   // 98 → 101, os confirmadores de troca de provedor da organização (GET, POST e POST de revogação).
   // 101 → 103, a configuração do Connect de veículos (GET e o POST do teste de conexão).
-  assert.match(output, /^# endpoints sob \/api\/v1\/platform = 103$/m);
+  // 103 → 105, o mapa do app por grupo econômico (GET e PUT /platform/mobile-navigation).
+  assert.match(output, /^# endpoints sob \/api\/v1\/platform = 105$/m);
   const confirmers = output.split(/\r?\n/).filter((line) => line.includes("/provider-change-confirmers")).map((line) => {
     const [endpoint, permission] = line.split("|");
     return `${endpoint!.trim().replace(/\s+/g, " ")} | ${permission!.trim()}`;

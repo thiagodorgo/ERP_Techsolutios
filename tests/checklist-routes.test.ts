@@ -323,13 +323,20 @@ test("checklist routes enforce tenant context and permission boundaries", async 
       `/api/v1/mobile/checklist-runs/${operatorRun.body.data.id}/acknowledgement`,
       {
         method: "POST",
-        headers: authHeaders(seed.tenantA, seed.operatorA, "operator"),
+        headers: authHeaders(seed.tenantA, seed.operatorA, "operator", ["checklist_runs:read", "checklist_runs:create"]),
         body: {
           message: "Ciente.",
         },
       },
     );
+    // D-DONO-0101: o operador dá a ciência; a vistoria ainda aberta é recusada pelo estado, não pela permissão.
+    const operatorAcknowledgement = await requestJson(
+      baseUrl,
+      `/api/v1/mobile/checklist-runs/${operatorRun.body.data.id}/acknowledgement`,
+      { method: "POST", headers: authHeaders(seed.tenantA, seed.operatorA, "operator"), body: { message: "Ciente." } },
+    );
 
+    assert.equal(operatorAcknowledgement.status, 409);
     assert.equal(withoutTenant.status, 403);
     assert.equal(withoutTenant.body.error.reason, "tenant_required");
     assert.equal(withoutChecklistPermission.status, 403);

@@ -888,6 +888,9 @@
   "GET /api/v1/mobile/yard-checklists/:processId/available": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/mobile/yard-fleet": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/mobile/yard-processes": {
     "classe": "SEM-DADO-DE-OS"
   },
@@ -928,6 +931,15 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/operations/technician-performance": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/operations/vehicle-assignments": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/operations/vehicle-assignments/:vehicleId/history": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/operations/vehicle-positions": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/operations/work-orders-timeseries": {
@@ -1124,6 +1136,9 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/platform/cloud-usage/tenants/:tenantId/summary": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/platform/mobile-navigation": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/platform/overview": {
@@ -1387,6 +1402,12 @@
   "GET /api/v1/telemetry/track": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/telemetry/vehicle-options": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/telemetry/vehicle-track": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/tenant-settings": {
     "classe": "NAO-ALCANCADA"
   },
@@ -1618,6 +1639,10 @@
     "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
   },
   "MIDDLEWARE /api/v1/mobile · (anônima)": {
+    "classe": "CAMADA-COM-CAMINHO",
+    "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
+  },
+  "MIDDLEWARE /api/v1/mobile/yard-fleet · (anônima)": {
     "classe": "CAMADA-COM-CAMINHO",
     "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
   },

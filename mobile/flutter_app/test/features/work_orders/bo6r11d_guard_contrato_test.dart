@@ -15,6 +15,13 @@ import 'package:flutter_test/flutter_test.dart';
 
 const _arquivo = 'lib/features/work_orders/data/work_order_remote_api.dart';
 
+/// D-DONO-0101: o único chamador declarado é a porta web do guincho, e só vale
+/// enquanto a OS lida receber ali a organização da sessão.
+const _chamadorDaWeb = 'lib/field_web/guincho/field_tow_web_api.dart';
+const _leituraDaWeb =
+    'final order = await DioWorkOrderRemoteApi(client).fetchWorkOrder(id);\n'
+    '    return order.copyWith(tenantId: session.activeTenant.tenantId);';
+
 /// Corpo de um método da classe: do cabeçalho até o próximo `@override` (ou o fim da classe).
 String _metodo(String fonte, String cabecalho) {
   final inicio = fonte.indexOf(cabecalho);
@@ -75,7 +82,11 @@ void main() {
       if (entidade is! File || !entidade.path.endsWith('.dart')) continue;
       final caminho = entidade.path.replaceAll('\\', '/');
       if (caminho.endsWith(_arquivo)) continue;
-      final texto = entidade.readAsStringSync();
+      var texto = entidade.readAsStringSync().replaceAll('\r\n', '\n');
+      if (caminho.endsWith(_chamadorDaWeb)) {
+        expect(_conta(texto, _leituraDaWeb), 1, reason: '(e) organização');
+        texto = texto.replaceFirst(_leituraDaWeb, '');
+      }
       for (final chamada in const [
         '.fetchWorkOrder(',
         '.updateWorkOrderStatus(',

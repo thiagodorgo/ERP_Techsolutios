@@ -59,7 +59,7 @@ async function world(chargeAmount = "10.00", resourceId = "pi_patio", publicPrin
   await yards.updateYard({ tenantId, yardId: yard.id, financialAccountId: account.id });
   const open = (yardId: string) => impound.openFromRemovalAtomic({
     tenantId, yardId, serviceOrderId: randomUUID(), profileId: randomUUID(),
-    originAuthority: "Autoridade", unidentifiedReason: "Vistoria pendente", completedAt: paidAt, actorId: userId,
+    ownerName: "Pessoa proprietaria", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintetico", vehicleColor: "Prata", originAuthority: "Autoridade", unidentifiedReason: "Vistoria pendente", completedAt: paidAt, actorId: userId,
   });
   const process = await open(yard.id);
   const otherYard = await open(randomUUID());

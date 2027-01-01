@@ -12,6 +12,7 @@ import { platformDestinations } from "../components/command-palette/route-access
 import { PlatformPermissionScope, usePermissions } from "../providers/PermissionProvider";
 import { useTenantContext } from "../providers/TenantProvider";
 import { platformAccessAllows, platformMenuGroups, type PlatformMenuGroup } from "../navigation/platformNavigation";
+import { canOpenAppMapSettings } from "../modules/platform/navigation-settings.service";
 
 // B-PLAT-SIDEBAR-NOVA (F1) — o console da plataforma monta a MESMA sidebar do ERP (components/shell/Sidebar), com os itens,
 // as permissões e os rótulos próprios dele (`platformMenuGroups`). Marca só da fonte única (`PATIOSUL_MARCA_CURTA`).
@@ -86,6 +87,7 @@ export function PlatformLayout() {
             >
               <div style={{ fontSize: 17, fontWeight: 800, color: "var(--text-strong)" }}>{currentTitle(location.pathname, PLATFORM_NAV)}</div>
               <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+                {canOpenAppMapSettings(session?.user.backendRoles ?? [], permissions) ? <button type="button" className="pat-btn" onClick={() => navigate("/platform/settings")}>Mapa do app</button> : null}
                 <div style={{ display: "flex", alignItems: "center", gap: 7, padding: "7px 11px", border: "1px solid var(--border-subtle)", borderRadius: 10, cursor: "pointer" }}>
                   <Server size={15} style={{ color: "var(--text-secondary)" }} />
                   <span style={{ fontSize: 12.5, fontWeight: 700, color: "var(--color-neutral-700)" }}>Todas as organizações</span>

@@ -1,8 +1,11 @@
+import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'ps_acabamento.dart';
 import 'ps_cores.dart';
 import 'ps_letra.dart';
+import 'ps_medidas.dart';
 
 /// B-APP-TEMAS — a fábrica do `ThemeData` dos três temas do app de campo.
 ///
@@ -64,7 +67,9 @@ class ErpMobileTheme {
       inversePrimary: c.link,
     );
 
-    final radius10 = BorderRadius.circular(10);
+    final cantoBotao = BorderRadius.circular(PsMedidas.cantoBotao);
+    final cantoCampo = BorderRadius.circular(PsMedidas.cantoCampo);
+    final transicao = PsTransicaoPagina(parada: hc);
     final focusSide = BorderSide(color: c.texto, width: hc ? 3 : 2);
     TextStyle w(FontWeight weight) => TextStyle(fontWeight: c.peso(weight));
 
@@ -87,6 +92,16 @@ class ErpMobileTheme {
       dividerColor: c.borda,
       focusColor: c.superficie2,
       splashFactory: hc ? NoSplash.splashFactory : null,
+      // k01: a página entra com deslize e esmaecer curtos; o alto contraste
+      // troca sem movimento. No iPhone fica o gesto de voltar do sistema.
+      pageTransitionsTheme: PageTransitionsTheme(
+        builders: {
+          for (final p in TargetPlatform.values)
+            p: p == TargetPlatform.iOS || p == TargetPlatform.macOS
+                ? (hc ? transicao : const CupertinoPageTransitionsBuilder())
+                : transicao,
+        },
+      ),
       appBarTheme: AppBarTheme(
         centerTitle: false,
         systemOverlayStyle: SystemUiOverlayStyle(
@@ -111,7 +126,7 @@ class ErpMobileTheme {
         surfaceTintColor: c.superficie,
         margin: const EdgeInsets.symmetric(vertical: 6),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(PsMedidas.cantoCartao),
           side: hc
               ? BorderSide(color: c.borda, width: 2)
               : BorderSide(color: c.borda),
@@ -122,8 +137,13 @@ class ErpMobileTheme {
       filledButtonTheme: FilledButtonThemeData(
         style: ButtonStyle(
           backgroundColor: WidgetStateProperty.resolveWith(
-            (s) => s.contains(WidgetState.disabled) ? c.superficie2 : c.acao,
+            (s) => s.contains(WidgetState.disabled)
+                ? c.superficie2
+                : (hc ? c.acao : c.semPintura),
           ),
+          // k01: fora do alto contraste quem pinta o botão habilitado é a
+          // face (degradê, realce e sombra curta), que encolhe ao toque.
+          backgroundBuilder: hc ? null : psFaceDoBotao,
           foregroundColor: WidgetStateProperty.resolveWith(
             (s) => s.contains(WidgetState.disabled) ? c.textoMudo : c.sobreAcao,
           ),
@@ -135,7 +155,7 @@ class ErpMobileTheme {
           animationDuration: Duration.zero,
           minimumSize: const WidgetStatePropertyAll(Size(48, 48)),
           shape: WidgetStatePropertyAll(
-            RoundedRectangleBorder(borderRadius: radius10),
+            RoundedRectangleBorder(borderRadius: cantoBotao),
           ),
           side: WidgetStateProperty.resolveWith(
             (s) => s.contains(WidgetState.focused)
@@ -151,7 +171,7 @@ class ErpMobileTheme {
           foregroundColor: c.sobreAcao,
           elevation: 0,
           minimumSize: const Size(48, 48),
-          shape: RoundedRectangleBorder(borderRadius: radius10),
+          shape: RoundedRectangleBorder(borderRadius: cantoBotao),
           textStyle: w(FontWeight.w700),
         ),
       ),
@@ -160,7 +180,7 @@ class ErpMobileTheme {
           foregroundColor: WidgetStatePropertyAll(c.texto),
           minimumSize: const WidgetStatePropertyAll(Size(48, 48)),
           shape: WidgetStatePropertyAll(
-            RoundedRectangleBorder(borderRadius: radius10),
+            RoundedRectangleBorder(borderRadius: cantoBotao),
           ),
           side: outlinedSide(c.texto),
           textStyle: WidgetStatePropertyAll(w(FontWeight.w600)),
@@ -200,23 +220,23 @@ class ErpMobileTheme {
         prefixIconColor: c.textoMudo,
         suffixIconColor: c.textoMudo,
         border: OutlineInputBorder(
-          borderRadius: radius10,
+          borderRadius: cantoCampo,
           borderSide: BorderSide(color: c.textoMudo, width: c.larguraBorda),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: radius10,
+          borderRadius: cantoCampo,
           borderSide: BorderSide(color: c.textoMudo, width: c.larguraBorda),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: radius10,
+          borderRadius: cantoCampo,
           borderSide: BorderSide(color: c.texto, width: 2),
         ),
         errorBorder: OutlineInputBorder(
-          borderRadius: radius10,
+          borderRadius: cantoCampo,
           borderSide: BorderSide(color: c.erro, width: c.larguraBorda),
         ),
         focusedErrorBorder: OutlineInputBorder(
-          borderRadius: radius10,
+          borderRadius: cantoCampo,
           borderSide: BorderSide(color: c.erro, width: 2),
         ),
       ),
@@ -293,7 +313,7 @@ class ErpMobileTheme {
         shape: hc
             ? RoundedRectangleBorder(
                 side: c.lado,
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(PsMedidas.cantoSelo),
               )
             : null,
       ),
@@ -301,7 +321,7 @@ class ErpMobileTheme {
         backgroundColor: c.superficie,
         surfaceTintColor: c.superficie,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(PsMedidas.cantoDialogo),
           side: hc ? c.lado : BorderSide.none,
         ),
       ),
@@ -309,6 +329,13 @@ class ErpMobileTheme {
         backgroundColor: c.superficie,
         surfaceTintColor: c.superficie,
         modalBackgroundColor: c.superficie,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: const BorderRadius.vertical(
+            top: Radius.circular(PsMedidas.cantoPainel),
+          ),
+          side: hc ? c.lado : BorderSide.none,
+        ),
       ),
       listTileTheme: ListTileThemeData(
         iconColor: c.texto,
@@ -318,7 +345,7 @@ class ErpMobileTheme {
       tooltipTheme: TooltipThemeData(
         decoration: BoxDecoration(
           color: c.cabecalho,
-          borderRadius: BorderRadius.circular(6),
+          borderRadius: BorderRadius.circular(PsMedidas.cantoSelo),
           border: hc ? Border.all(color: c.borda, width: 2) : null,
         ),
         textStyle: TextStyle(color: c.sobreCabecalho),

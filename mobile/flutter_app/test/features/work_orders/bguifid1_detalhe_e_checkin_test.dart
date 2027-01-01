@@ -333,17 +333,20 @@ Widget _vista({
     vehicle: vehicle,
     slaDueAt: sla,
   );
-  return MaterialApp.router(
-    debugShowCheckedModeBanner: false,
-    theme: ErpMobileTheme.light(),
-    routerConfig: GoRouter(
-      initialLocation: '/work-orders/$_wo',
-      routes: [
-        GoRoute(
-          path: '/work-orders/:id',
-          builder: (_, _) => DetalheOsView(props: p),
-        ),
-      ],
+  // O "Navegar" do botão do GPS lê a sessão (D-DONO-0101); aqui não há nenhuma.
+  return ProviderScope(
+    child: MaterialApp.router(
+      debugShowCheckedModeBanner: false,
+      theme: ErpMobileTheme.light(),
+      routerConfig: GoRouter(
+        initialLocation: '/work-orders/$_wo',
+        routes: [
+          GoRoute(
+            path: '/work-orders/:id',
+            builder: (_, _) => DetalheOsView(props: p),
+          ),
+        ],
+      ),
     ),
   );
 }

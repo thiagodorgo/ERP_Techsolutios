@@ -80,13 +80,15 @@ async function montar(qual: Qual, cenario: {
   const { setStoredSessionPermissions } = await import("./helpers/session-permissions");
   const { AuthProvider } = await import("../src/providers/AuthProvider");
   const { TenantProvider } = await import("../src/providers/TenantProvider");
-  const { PermissionProvider } = await import("../src/providers/PermissionProvider");
+  const { PermissionSnapshotProvider } = await import("../src/providers/PermissionProvider");
   const Page = qual === "quilometragem"
     ? (await import("../src/modules/telemetry/pages/QuilometragemPage")).QuilometragemPage
     : qual === "dispositivos"
       ? (await import("../src/modules/telemetry/pages/DispositivosPage")).DispositivosPage
       : (await import("../src/modules/telemetry/pages/RastreamentoPage")).RastreamentoPage;
 
+  // A tela de Rastreamento também confere a própria chave, que vem do menu do servidor.
+  const navigation = { allowedScreenPermissions: ["screen:telemetry.rastreamento"], loading: false, error: null, refetch: async () => {} };
   const permissions = ["telemetry:read", "operator_profiles:read"];
   window.localStorage.clear();
   setStoredSessionPermissions(mockSessionForEmail("gestor.web@techsolutions.example"), permissions);
@@ -105,7 +107,7 @@ async function montar(qual: Qual, cenario: {
   await act(async () => {
     root.render(
       <MemoryRouter initialEntries={[`/telemetria/${qual}`]}>
-        <AuthProvider><TenantProvider><PermissionProvider><Page /></PermissionProvider></TenantProvider></AuthProvider>
+        <AuthProvider><TenantProvider><PermissionSnapshotProvider navigation={navigation}><Page /></PermissionSnapshotProvider></TenantProvider></AuthProvider>
       </MemoryRouter>,
     );
   });

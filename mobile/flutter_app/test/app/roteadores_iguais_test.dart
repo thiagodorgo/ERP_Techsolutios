@@ -7,7 +7,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
 /// Rotas que só existem com a sessão viva, então a cópia de teste não as tem.
-const _soComSessao = {'/second-factor', '/location-gate', '/web-only'};
+const _soComSessao = {
+  '/second-factor',
+  '/location-gate',
+  '/web-only',
+  // D-DONO-0101: a navegação e a operação do pátio dependem do acesso vivo.
+  '/work-orders/:workOrderId/navigate',
+  '/field-operations',
+  '/yard-operation',
+  '/yard-operation/checklists/:checklistId/run/damage-map',
+  '/yard-operation/checklists/:checklistId/run/acknowledgement',
+};
 
 List<String> _caminhos(List<RouteBase> rotas, [String pai = '']) => [
   for (final rota in rotas)

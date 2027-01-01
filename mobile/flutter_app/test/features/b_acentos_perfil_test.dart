@@ -65,6 +65,8 @@ const _naoUiExatos = <String>{
   'localizacao',
   'veiculo',
   'endereco',
+  // Rota da porta web de campo (D-DONO-0101).
+  '/operacoes',
 };
 
 class _Violacao {
