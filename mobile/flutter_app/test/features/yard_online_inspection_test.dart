@@ -29,13 +29,19 @@ class _Picker extends EvidencePickerService {
 }
 
 class _Api {
-  _Api({this.photo = false, this.signature = false, this.vehicle = false}) {
+  _Api({
+    this.photo = false,
+    this.signature = false,
+    this.vehicle = false,
+    this.savedPhoto = false,
+  }) {
     dio.interceptors.add(InterceptorsWrapper(onRequest: _handle));
   }
   final dio = Dio();
   final bool photo;
   final bool signature;
   final bool vehicle;
+  final bool savedPhoto;
   bool incompleteReceipt = false;
   final calls = <RequestOptions>[];
   bool refusePatch = false;
@@ -100,7 +106,14 @@ class _Api {
     } else if (o.path.endsWith('/comparison')) {
       data = {
         'run': {'status': 'in_progress'},
-        'answers': [],
+        'answers': [
+          if (savedPhoto)
+            {
+              'componentId': 'photo',
+              'value': ['previous-photo'],
+              'updatedAt': '2027-01-01T00:00:00.000Z',
+            },
+        ],
         'attachments': [],
       };
     } else if (o.path.endsWith('/attachments')) {
@@ -169,6 +182,28 @@ Future<ProviderContainer> _mount(WidgetTester tester, _Api api) async {
 }
 
 void main() {
+  testWidgets(
+    'C01-T1 acrescentar foto preserva vínculos já salvos após reabrir',
+    (tester) async {
+      final api = _Api(photo: true, savedPhoto: true);
+      await _mount(tester, api);
+      await tester.tap(find.text('Adicionar foto'));
+      await tester.pumpAndSettle();
+      for (var attempt = 0; attempt < 2; attempt++) {
+        await tester.ensureVisible(find.text('Enviar respostas'));
+        await tester.tap(find.text('Enviar respostas'));
+        await tester.pumpAndSettle();
+        final answer = (api.patch!['answers'] as List).singleWhere(
+          (a) => a['componentId'] == 'photo',
+        );
+        expect(answer['value'], ['previous-photo', 'attachment']);
+      }
+      expect(
+        api.calls.where((r) => r.path.endsWith('/attachments')),
+        hasLength(1),
+      );
+    },
+  );
   testWidgets(
     'T-35 seletor de veículo reutiliza as opções do motor existente',
     (tester) async {

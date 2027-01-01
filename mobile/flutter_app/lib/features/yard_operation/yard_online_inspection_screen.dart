@@ -360,11 +360,12 @@ class _YardOnlineInspectionScreenState
         if (field.type != MobileChecklistFieldType.signature &&
             files != null &&
             files.isNotEmpty) {
-          final ids = <String>[];
+          final saved = _storedValues[field.id];
+          final ids = <String>{if (saved is List) ...saved.whereType<String>()};
           for (final file in files) {
             ids.add(await _upload(field.id, file));
           }
-          answers[field.id] = ids;
+          answers[field.id] = ids.toList();
         }
         final signature = _signatures[field.id];
         final signer = _signers[field.id];
