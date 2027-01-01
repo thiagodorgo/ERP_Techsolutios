@@ -164,7 +164,7 @@ function FleetAccessPanelContent({ tenantId, canManage, enabledModules }: FleetA
       {view?.status === "ready" && offModules.length > 0 ? (
         <div className="fleet-access__notice">
           <Alert tone="warning" title="Módulo desligado nesta organização">
-            {offModules.join(" e ")}: a liberação fica guardada e só vale quando o módulo for ligado. Viaturas e o extrato do profissional abrem mesmo assim.
+            {offModules.join(" e ")}: a liberação fica guardada e só vale quando o módulo for ligado. Veículos e o extrato do profissional abrem mesmo assim.
           </Alert>
         </div>
       ) : null}

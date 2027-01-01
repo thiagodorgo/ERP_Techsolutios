@@ -169,7 +169,10 @@ test("G5 a tabela de requisições acompanha a autorização do servidor", () =>
       const handler = readFileSync(file, "utf8").replace(/\s+/g, " ");
       const guardMethod = entry.guard.split(".")[1];
       assert.ok(handler.includes(`${guardMethod}: "${entry.permission}"`), entry.operation);
-      assert.ok(handler.includes(`router.${entry.method.toLowerCase()}( "${entry.path}", requirePermission(${entry.guard}),`), entry.operation);
+      const opening = `router.${entry.method.toLowerCase()}( "${entry.path}", `;
+      // GET /suppliers também atende quem cria pedido de compra; a leitura usada aqui continua entre as aceitas.
+      assert.ok(handler.includes(`${opening}requirePermission(${entry.guard}),`)
+        || handler.includes(`${opening}requireAnyPermission([${entry.guard},`), entry.operation);
     }
     return [entry.operation, {
       required: entry.required,

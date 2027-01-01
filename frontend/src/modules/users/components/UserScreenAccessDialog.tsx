@@ -118,7 +118,7 @@ export function UserScreenAccessDialog({ user, context, canAdjust, onClose }: {
                         </tr>
                         {expanded ? (
                           <tr className="pat-ab-detail-row"><td colSpan={5} className="pat-ab-detail-cell">
-                            <ScreenDetail key={`${row.screenId}:${row.adjustment}`} row={row} canAdjust={canAdjust} modules={state.data.modules ?? []}
+                            <ScreenDetail key={`${user.id}:${state.data.target.state}:${row.screenId}:${row.adjustment}`} row={row} canAdjust={canAdjust} modules={state.data.modules ?? []}
                               onSubmit={async (action, reason, expiresAt, accessMode, moduleKey) => {
                                 const userId = user.id;
                                 if (action === "restore") await restoreUserScreenGrant(context, userId, row.adjustmentId as string, reason);
