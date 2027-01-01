@@ -91,7 +91,7 @@ test("em produção a ativação vira pedido com motivo de 10 caracteres", async
   assert.equal(post.path, "/provider-change-requests");
   assert.equal(post.body.operation, "activate_connection");
   assert.match(post.body.clientActionId, /^[0-9a-f-]{36}$/);
-  assert.match(plain(container), /Vale quando outra pessoa confirmar/);
+  assert.match(plain(container), /Vale quando o gestor do grupo confirmar/);
   await screen.unmount();
 });
 
@@ -99,7 +99,7 @@ test("a recusa do servidor na confirmação é dita em português e a janela fic
   const screen = await open();
   const { container } = screen;
   await press(row(container, `r|${uuid(50)}`));
-  assert.match(plain(container), /Sem confirmador designado/);
+  assert.match(plain(container), /Aguardando confirmação do gestor do grupo/);
   await press(button(container, "Confirmar"));
   await change(byLabel(dom.doc.body, "Motivo", "input"), { value: "Conferido com o gestor" });
   await submit(all(dialog(dom.doc.body)!, "form")[0]);
@@ -114,8 +114,24 @@ test("T-F5-01/02 Confirmar aparece somente pela capacidade do pedido devolvida p
       ? json(200, [{ ...PENDING, canConfirm }])
       : server(call));
     await press(row(screen.container, `r|${uuid(50)}`));
-    assert.match(plain(screen.container), /Sem confirmador designado\. O gestor do grupo pode confirmar\./);
+    assert.match(plain(screen.container), /Aguardando confirmação do gestor do grupo\./);
     assert.equal(Boolean(button(screen.container, "Confirmar")), canConfirm);
+    await screen.unmount();
+  }
+});
+
+test("T-D01-05 tela explica recusa de confirmação pela autoridade vigente", async () => {
+  const screen = await open(MANAGE, call => call.path === `/provider-change-requests/${uuid(50)}/confirm`
+    ? json(403, { error: "confirmer_not_independent" })
+    : server(call));
+  try {
+    await press(row(screen.container, `r|${uuid(50)}`));
+    await press(button(screen.container, "Confirmar"));
+    await change(byLabel(dom.doc.body, "Motivo", "input"), { value: "Conferência da troca" });
+    await submit(all(dialog(dom.doc.body)!, "form")[0]);
+    assert.match(plain(dom.doc.body), /Só o gestor do grupo pode confirmar pedidos de outra pessoa\./);
+    assert.ok(dialog(dom.doc.body));
+  } finally {
     await screen.unmount();
   }
 });

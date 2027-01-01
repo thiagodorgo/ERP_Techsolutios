@@ -33,15 +33,15 @@ export function reachesProviderChange(reach: ProviderAssignmentReach, change: Pr
 }
 
 /**
- * A marca do gestor e a designação externa são relidas na transação. A guarda P-10 protege o reset do designado.
+ * D-DONO-1812-RECOMENDACOES-TARDE, item 7: só o gestor do grupo confirma.
+ * A designação histórica não concede autoridade; a marca do gestor é relida na transação.
  */
 export async function isIndependentConfirmer(
   gate: Pick<ProviderAuthorityGate, "recognizeGroupManager">, request: { readonly proposedBy: string }, actor: ProviderChangeActor,
-  reader: ProviderDesignationReader,
+  _reader: ProviderDesignationReader,
 ): Promise<ConfirmerIndependence | null> {
   if (actor.userId === request.proposedBy) return null; // isIndependentConfirmer: same actor
   const manager = await gate.recognizeGroupManager();
   if (manager) return { via: "group_manager", designationId: null };
-  const designation = await readValidConfirmerDesignation(reader, actor.userId);
-  return designation ? { via: "designated", designationId: designation.id } : null;
+  return null; // Só o gestor do grupo confirma pedidos de outra pessoa.
 }
