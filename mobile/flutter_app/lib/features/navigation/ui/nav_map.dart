@@ -9,14 +9,17 @@ import 'nav_map_stub.dart'
 class NavMapSpec {
   const NavMapSpec({
     required this.style,
-    required this.route,
+    this.route,
+    this.destination,
     required this.position,
     required this.heading,
     required this.recenter,
     required this.onFailed,
   });
   final String style;
-  final NavRoute route;
+  // Na aba Mapa não existe rota: só posição e destino da OS em andamento.
+  final NavRoute? route;
+  final NavPoint? destination;
   final NavPoint position;
   final double heading;
   final int recenter;

@@ -18,6 +18,7 @@ import '../../../shared/theme/ps_letra.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/ps_componentes.dart' show PsEmptyState;
+import '../../navigation/ui/tow_map_screen.dart';
 import '../data/work_order_repository.dart';
 import '../domain/work_order_models.dart';
 
@@ -36,6 +37,10 @@ class WorkOrderOperationalMapScreen extends ConsumerWidget {
         title: 'Mapa operacional',
         body: Center(child: CircularProgressIndicator.adaptive()),
       );
+    }
+
+    if (session.screenAccess.towAllowed) {
+      return TowMapScreen(workOrderId: workOrderId);
     }
 
     final canSend = const PermissionResolver().has(

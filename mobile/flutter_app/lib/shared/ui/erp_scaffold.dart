@@ -8,12 +8,11 @@ import '../../core/bootstrap/bootstrap_repository.dart';
 import '../../core/bootstrap/bootstrap_session.dart';
 import '../../core/permissions/permission_resolver.dart';
 
+import '../../features/navigation/application/nav_providers.dart';
 import 'mobile_kit.dart';
 
 /// Scaffold com a barra inferior do técnico
-/// (Início · OS · Finanças · Perfil) — a aba "Mapa" saiu com a emenda
-/// B-APP-ABRIR-GPS/EM-SEM-MAPA (a v1 não tem mapa para o técnico; a rota
-/// `/field-map` e seu código continuam no repositório, nada foi apagado).
+/// (Início · OS · Mapa · Finanças · Perfil). Mapa segue o direito à navegação.
 ///
 /// Quando [showAppBar] é `false`, a tela desenha o próprio header (ex.: header
 /// navy da Home ou [MobileScreenHeader] branco das telas internas).
@@ -56,6 +55,13 @@ class ErpScaffold extends StatelessWidget {
         explicit ??
             ref.watch(bootstrapSessionProvider).asData?.value.permissions,
         ref.watch(mobileScreenAccessProvider),
+        showMap:
+            ref.watch(bootstrapSessionProvider).asData?.value != null &&
+            canOpenTowMap(
+              ref.watch(bootstrapSessionProvider).asData!.value,
+              ref.watch(mobileScreenAccessProvider),
+              android: ref.watch(navAndroidProvider),
+            ),
       ),
     );
   }
@@ -63,8 +69,9 @@ class ErpScaffold extends StatelessWidget {
   Widget _buildScaffold(
     BuildContext context,
     PermissionSet? permissions,
-    MobileScreenAccess access,
-  ) {
+    MobileScreenAccess access, {
+    bool showMap = false,
+  }) {
     final location = GoRouterState.of(context).uri.path;
     final showExpenses =
         permissions?.contains('expense_report:read') == true ||
@@ -97,6 +104,7 @@ class ErpScaffold extends StatelessWidget {
               access.allows(MobileScreen.workOrders) &&
               permissions?.contains('work_orders:read') == true,
           showExpenses: showExpenses,
+          showMap: showMap,
           onTap: (index) => context.go(_pathForIndex(index)),
         ),
       ),
@@ -104,6 +112,7 @@ class ErpScaffold extends StatelessWidget {
   }
 
   int _selectedIndex(String location) {
+    if (location == '/field-map') return 4;
     if (location.startsWith('/work-orders')) {
       return 1;
     }
@@ -121,6 +130,7 @@ class ErpScaffold extends StatelessWidget {
       1 => '/work-orders',
       2 => '/expenses',
       3 => '/profile',
+      4 => '/field-map',
       _ => '/',
     };
   }
