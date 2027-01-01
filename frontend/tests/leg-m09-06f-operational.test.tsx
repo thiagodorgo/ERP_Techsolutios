@@ -29,7 +29,7 @@ const rows = [
 ].map((row) => ({ ...row, kind: "RAMPA", supplierId: "supplier", yardId: "yard", createdAt: "2026-12-01T12:00:00Z" }));
 
 type RequestLog = { path: string; method: string; body?: Record<string, unknown> };
-function server(options: { detailFails?: () => boolean; missingDetail?: boolean; rejectWrites?: boolean; failLists?: () => boolean } = {}) {
+function server(options: { detailFails?: () => boolean; missingDetail?: boolean; rejectWrites?: boolean; failLists?: () => boolean; listStatus?: () => number } = {}) {
   const calls: RequestLog[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const menu = fixtureMenuResponse(input, init?.method);
@@ -42,6 +42,8 @@ function server(options: { detailFails?: () => boolean; missingDetail?: boolean;
     if (url.pathname === "/api/v1/suppliers") return list([{ id: "supplier", name: "Prestador Central", isActive: true }]);
     if (url.pathname === "/api/v1/yards") return list([{ id: "yard", name: "Pátio Central", isActive: true }]);
     if (url.pathname === "/api/v1/provider-vehicles") {
+      const status = options.listStatus?.() ?? 200;
+      if (status !== 200) return json({ error: { code: "DENIED" } }, status);
       if (options.failLists?.()) return json({ error: { code: "UNAVAILABLE" } }, 503);
       const authorization = url.searchParams.get("authorization");
       const active = url.searchParams.get("is_active");
@@ -236,5 +238,20 @@ test("T-F08: falha ao atualizar conserva a lista anterior, avisa dados desatuali
     await click(button(page.container, /Tentar novamente/));
     assert.equal(bodyRows(page.container).length, 1);
     assert.doesNotMatch(text(page.container), /Dados desatualizados/);
+  } finally { await page.close(); }
+});
+
+test("T-F09: recusa 403 ao atualizar retira os dados anteriores e não oferece cache como acesso", async () => {
+  let status = 200;
+  server({ listStatus: () => status });
+  const page = await mount("/cadastros/reboques?autorizacao=vencida");
+  try {
+    await openRow(page.container, "EXP1A11");
+    status = 403;
+    await click(button(page.container, /Renovar por 7 dias/));
+    assert.equal(bodyRows(page.container).length, 0, "recusa de leitura não conserva lista autorizada antes");
+    assert.doesNotMatch(text(page.container), /EXP1A11/);
+    assert.doesNotMatch(text(page.container), /Dados desatualizados/);
+    assert.match(text(page.container), /Não foi possível carregar os reboques/);
   } finally { await page.close(); }
 });
