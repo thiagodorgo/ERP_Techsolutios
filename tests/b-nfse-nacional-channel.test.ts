@@ -7,11 +7,7 @@ import {
   resolveNationalNfseProductionChannel,
 } from "../src/modules/fiscal/providers/national/national-nfse.channel.js";
 
-const credential = {
-  available: true,
-  certPem: "-----BEGIN CERTIFICATE-----\nX\n-----END CERTIFICATE-----\n",
-  keyPem: "k",
-};
+import { nationalNfseTlsCredential as credential } from "./fixtures/national-nfse-tls-credential.js";
 
 const issuer = {
   documentType: "CNPJ" as const,
@@ -67,7 +63,8 @@ test("CA-Y5-NAC-5 · flag ON sem certificado produz canal fechado (nenhuma rede/
   }
 });
 
-test("CA-Y5-NAC-5 · canal composto abre com certificado e resolve DPS/ação pela fábrica", async () => {
+test("CA-Y5-NAC-5 · canal composto abre com certificado e resolve DPS/ação pela fábrica", async (t) => {
+  t.mock.method(Date, "now", () => Date.parse("2030-01-01T00:00:00Z"));
   const channel = createNationalNfseChannel(deps());
   assert.equal(await channel.channelEnabled(), true);
 
