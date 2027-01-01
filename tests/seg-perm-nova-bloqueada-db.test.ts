@@ -147,7 +147,7 @@ if (!connectionString) {
         ["org_super_admin", "super_admin", ["financial_entries:reverse", "financial_entries:update", "financial_entries:read"]],
         ["org_platform_admin", "platform_admin", ["financial_entries:reverse", "financial_entries:update", "financial_entries:read"]],
         ["org_finance", "finance", ["financial_entries:reverse", "financial_entries:read"]],
-        ["org_tenant_admin", "tenant_admin", ["purchase_quotes:read", "financial_entries:read"]],
+        ["org_tenant_admin", "tenant_admin", ["impound:hold", "financial_entries:read"]],
       ] as const) {
         orgRoles[user] = randomUUID();
         await db.$executeRawUnsafe(
@@ -227,9 +227,9 @@ if (!connectionString) {
         // (c) papel não-admin por organização preserva reverse (E6).
         const orgFinance = await resolve({ tenantId: tenantA, userId: users.org_finance });
         assert.equal(orgFinance.permissions.includes("financial_entries:reverse"), true, "(c) finance por organização");
-        // (d) chave pós-marco real sem decisão para o tenant_admin: purchase_quotes:read gravada no papel.
+        // (d) chave sem concessão ao tenant_admin: impound:hold gravada no papel; Cotação recebeu concessão nominal em 01/01.
         const orgTenant = await resolve({ tenantId: tenantA, userId: users.org_tenant_admin });
-        assert.equal(orgTenant.permissions.includes("purchase_quotes:read"), false, "(d) purchase_quotes:read no tenant_admin");
+        assert.equal(orgTenant.permissions.includes("impound:hold"), false, "(d) impound:hold no tenant_admin");
         assert.equal(orgTenant.permissions.includes("financial_entries:read"), true);
       });
 
