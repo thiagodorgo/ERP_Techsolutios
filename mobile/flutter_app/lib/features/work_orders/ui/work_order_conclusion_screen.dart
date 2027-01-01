@@ -148,7 +148,7 @@ String? _towSendMessage(TowSend? status) => switch (status) {
   TowSend.descartada =>
     'A pré-entrada não foi enviada porque foi descartada. Confira os dados e envie novamente.',
   TowSend.gestor =>
-    'A pré-entrada não foi enviada porque foi mantida a versão do gestor. Confira os dados e envie novamente.',
+    'Versão do gestor mantida · confira e reenvie a pré-entrada.',
   TowSend.comProblema =>
     'A pré-entrada não foi enviada. Confira os dados e envie novamente.',
   TowSend.indisponivel =>
