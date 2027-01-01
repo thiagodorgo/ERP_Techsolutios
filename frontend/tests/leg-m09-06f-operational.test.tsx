@@ -39,8 +39,8 @@ function server(options: { detailFails?: () => boolean; missingDetail?: boolean;
     const json = (body: unknown, status = 200) => Response.json(body, { status });
     const list = (items: unknown[]) => json({ items, pagination: { limit: 100, offset: 0, total: items.length } });
     if (options.rejectWrites && init?.method === "PATCH") return json({ error: { code: "PROVIDER_VEHICLE_UNPROCESSABLE" } }, 422);
-    if (url.pathname === "/api/v1/suppliers") return list([{ id: "supplier", name: "Prestador Central", isActive: true }, { id: "supplier-current", name: "Prestador Atual", isActive: true }]);
-    if (url.pathname === "/api/v1/yards") return list([{ id: "yard", name: "Pátio Central", isActive: true }, { id: "yard-current", name: "Pátio Atual", isActive: true }]);
+    if (url.pathname === "/api/v1/suppliers") return list([{ id: "supplier", name: "Prestador Central", isActive: true }, ...(options.detailParents ? [{ id: "supplier-current", name: "Prestador Atual", isActive: true }] : [])]);
+    if (url.pathname === "/api/v1/yards") return list([{ id: "yard", name: "Pátio Central", isActive: true }, ...(options.detailParents ? [{ id: "yard-current", name: "Pátio Atual", isActive: true }] : [])]);
     if (url.pathname === "/api/v1/provider-vehicles") {
       const status = options.listStatus?.() ?? 200;
       if (status !== 200) return json({ error: { code: "DENIED" } }, status);
