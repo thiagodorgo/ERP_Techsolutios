@@ -105,7 +105,7 @@ if (!connectionString) {
           roles.set(key, role.id);
           if (key === "tenant_admin" || key === "platform_admin") {
             await admin.rolePermission.createMany({
-              data: ["users.manage", "users:grant_organization_view"].map((permission) => ({
+              data: ["users.manage", "users:grant_organization_view", grantPermission].map((permission) => ({
                 role_id: role.id, permission_id: permissions.get(permission)!,
               })),
             });

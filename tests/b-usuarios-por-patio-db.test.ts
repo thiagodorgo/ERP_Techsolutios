@@ -457,7 +457,7 @@ if (!connectionString) {
       const nova = { permission: "customers:read", effect: "allow", reason: "motivo", expiresAt: validade };
       assert.equal((await recusada("liberar", () => chamar(adminA, "POST", `/users/${deAB}/permission-grants`, nova))).corpo.error.message, MENSAGEM);
       await recusada("tirar", () => chamar(adminA, "DELETE", `/users/${deAB}/permission-grants/${liberacaoDeAB}`, { reason: "motivo" }));
-      await recusada("para si", () => chamar(adminA, "POST", `/users/${adminA.userId}/permission-grants`, nova));
+      await recusada("para si", () => chamar(adminA, "POST", `/users/${adminA.userId}/permission-grants`, nova), 403, "individual_grant_self_forbidden");
       const deA = contas.get("operadorA")!.userId;
       assert.equal((await chamar(adminA, "GET", `/users/${deA}/permission-grants`)).corpo.data[0].id, liberacaoDeA);
       assert.equal((await chamar(adminA, "DELETE", `/users/${deA}/permission-grants/${liberacaoDeA}`, { reason: "motivo" })).status, 204);
@@ -466,7 +466,7 @@ if (!connectionString) {
   });
 
   test("M06-02 P8: concessão sem prazo é gravada e revogada pela rota", async () => {
-    const permission = "auction:pickup_authorization_revoke";
+    const permission = "customers:read"; // chave não financeira que o administrador da fixture possui
     const person = contas.get("operadorA")!;
     const path = `/users/${person.userId}/permission-grants`;
     const created = await chamar(autores.adminA, "POST", path, {
@@ -860,7 +860,7 @@ if (!connectionString) {
       ]);
       const servico = new PrismaCoreSaasService(new PrismaCoreSaasStore(h!.client), h!.client);
       const atorAdminA = { tenantId: org, userId: adminA.userId, roles: ["tenant_admin"], permissions: [] } as never;
-      const recusa = (erro: Json) => erro.statusCode === 403 && erro.reason === "target_not_manageable";
+      const recusa = (erro: Json) => erro.statusCode === 403 && erro.reason === "individual_grant_self_forbidden";
       const negacao = await negar(adminA.userId);
       for (const userId of [adminA.userId, adminA.userId.toUpperCase()]) {
         await semMudar("dar a si mesmo", () =>
@@ -885,7 +885,7 @@ if (!connectionString) {
         () => chamar(sessaoAlvo, "POST", `/users/${alvo.userId}/permission-grants`, nova),
         (tx) => gravarAlcance(tx, alvo.userId, [emA()]),
       );
-      assert.deepEqual([resposta.status, motivo(resposta)], [403, "target_not_manageable"], resposta.texto);
+      assert.deepEqual([resposta.status, motivo(resposta)], [403, "individual_grant_self_forbidden"], resposta.texto);
       assert.equal(await admin.userPermissionGrant.count({ where: { tenant_id: org, user_id: alvo.userId } }), 0, "nada foi gravado");
     });
 
@@ -898,7 +898,7 @@ if (!connectionString) {
         () => chamar(sessaoAlvo, "DELETE", `/users/${alvo.userId}/permission-grants/${negacao}`, { reason: "motivo" }),
         (tx) => gravarAlcance(tx, alvo.userId, [emA()]),
       );
-      assert.deepEqual([resposta.status, motivo(resposta)], [403, "target_not_manageable"], resposta.texto);
+      assert.deepEqual([resposta.status, motivo(resposta)], [403, "individual_grant_self_forbidden"], resposta.texto);
       assert.equal((await admin.userPermissionGrant.findUniqueOrThrow({ where: { id: negacao } })).revoked_at, null, "nada foi revogado");
     });
 

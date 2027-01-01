@@ -118,7 +118,7 @@ if (!url) {
       import("../src/modules/auth/services/password.service.js"),
     ]);
     signToken = (person, sessionId) =>
-      signAccessToken({ user_id: person.id, tenant_id: person.tenantId, email: person.email, roles: ["operator"], ...(sessionId ? { session_id: sessionId } : {}) });
+      signAccessToken({ user_id: person.id, tenant_id: person.tenantId, email: person.email, roles: ["viewer"], ...(sessionId ? { session_id: sessionId } : {}) });
 
     const password = await hashPassword(PASSWORD);
     const tenantOf = async (letter: string) => {
