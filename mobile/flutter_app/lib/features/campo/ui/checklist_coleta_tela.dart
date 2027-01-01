@@ -35,9 +35,6 @@ class ChecklistColetaTela extends StatelessWidget {
       cabecalho: CampoCabecalho(
         titulo: titulo,
         subtitulo: identificacao,
-        selo: situacao.bloqueiaConteudo
-            ? null
-            : const CampoSelo('Guincho', CampoTom.informacao),
         onVoltar: onVoltar,
       ),
       passos: CampoPassos(nomes: CampoPassos.guincho, atual: etapaOs),
