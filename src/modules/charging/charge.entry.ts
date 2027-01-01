@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 import { OPEN_PROCESS_STATUSES, type ImpoundStatus } from "../impound/impound.types.js";
 import type { ItemBillingMode } from "./charge.item-terms.js";
-import { ChargeError } from "./charge.types.js";
+import { ChargeError, type EntryCompositionReceipt, type EntryExemptionReference, type RegisteredEntryExemption } from "./charge.types.js";
 
 export type EntryBelowAllowancePolicy = "REJECT" | "ALLOW";
 export const ENTRY_BELOW_ALLOWANCE_POLICY: EntryBelowAllowancePolicy = "REJECT";
@@ -61,6 +61,20 @@ export function assertEntryStillInCustody(status: string): void {
 export function assertEntryNotExempt(receipt: { readonly exempt: boolean } | undefined): void {
   if (!receipt?.exempt) return;
   throw new ChargeError(409, "CHARGE_CONFLICT", "entry_exempted", "A entrada foi registrada com isenção. A remoção não é cobrada neste processo.");
+}
+
+/** Uma guia vazia só pode usar a isenção registrada, com motivo, autoria e referência íntegros. */
+export function registeredEntryExemption(receipt: EntryCompositionReceipt | undefined): RegisteredEntryExemption | undefined {
+  const reason = receipt?.exemptionReason?.trim();
+  if (!receipt?.exempt || !reason || reason.length < 5 || reason.length > 500 ||
+      !receipt.actorUserId?.trim() || !receipt.clientActionId?.trim() || receipt.chargeIds.length !== 0 ||
+      !Number.isFinite(receipt.createdAt.getTime())) return undefined;
+  return { reason, actorUserId: receipt.actorUserId, clientActionId: receipt.clientActionId, registeredAt: receipt.createdAt.toISOString() };
+}
+
+/** O motivo livre fica só no recibo: o evento aponta para esse registro imutável. */
+export function entryExemptionEventReference(exemption: EntryExemptionReference) {
+  return { actorUserId: exemption.actorUserId, clientActionId: exemption.clientActionId, registeredAt: exemption.registeredAt };
 }
 
 /** Só a remoção que faltou pode entrar depois de a composição estar registrada; o resto segue sendo um ato único. */

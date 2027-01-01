@@ -1,9 +1,11 @@
+import { entryExemptionEventReference } from "../charging/charge.entry.js";
+import type { EntryExemptionReference } from "../charging/charge.types.js";
 import { recipientWasChanged } from "./release-recipient-change.js";
 import { randomUUID } from "node:crypto";
 
 import { isActiveRenajud } from "../impound/impound-renajud.js";
 import type { ImpoundRepository, InMemoryImpoundRepository } from "../impound/impound.repository.js";
-import { REPAIR_DAILY_SUSPENSION, type ImpoundStatus } from "../impound/impound.types.js";
+import { REPAIR_DAILY_SUSPENSION, type ImpoundStatus, type CanonicalValue } from "../impound/impound.types.js";
 import type { YardRepository } from "../yard/yard.repository.js";
 import {
   CUSTODY_DOCUMENT_TYPES,
@@ -239,6 +241,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       readonly exigibleCount: number;
       readonly debtsSettled: boolean;
       readonly reconciliationConsistent: boolean;
+      readonly exemption?: EntryExemptionReference;
     } | undefined>,
     private reconcileRemovalExitForStart?: (input: {
       readonly tenantId: string;
@@ -720,6 +723,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     if (await hasPendingOnlineReversalInMemory(input.tenantId, input.processId)) {
       throw onlineReversalPendingError();
     }
+    let releaseExemption: EntryExemptionReference | undefined;
     if (input.closeDailiesInsideTransaction) {
       if (!this.closeDailiesForConsume) {
         throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_daily_charges_unpostable", "Could not post required daily charges due to missing service or active tariff.");
@@ -739,7 +743,8 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
         throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_daily_charges_missing", "Required daily charges are still missing from the ledger.");
       }
       const legacyPaidInFull = isLegacyPaidInFull(legacyBilledPeriod, input.chargeBasis.expectedDailyCount);
-      if (chargeState.exigibleCount === 0 && !legacyPaidInFull) {
+      releaseExemption = chargeState.exigibleCount === 0 ? chargeState.exemption : undefined;
+      if (chargeState.exigibleCount === 0 && !legacyPaidInFull && !releaseExemption) {
         throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_no_charges_posted", "At least one charge must be posted before releasing the vehicle.");
       }
       if (!chargeState.debtsSettled) {
@@ -762,7 +767,9 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       to: "RELEASED",
       setEnteredAt: false,
       setFrozenAt: false,
-      event: { type: "RELEASE", payload: input.eventPayload, occurredAt: input.occurredAt, actorId: input.actorId },
+      event: { type: "RELEASE", payload: releaseExemption
+        ? { ...(input.eventPayload as Record<string, CanonicalValue>), exemption: entryExemptionEventReference(releaseExemption) }
+        : input.eventPayload, occurredAt: input.occurredAt, actorId: input.actorId },
     });
     const completed: ImpoundRelease = {
       ...release,
@@ -1190,6 +1197,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       readonly exigibleCount: number;
       readonly debtsSettled: boolean;
       readonly reconciliationConsistent: boolean;
+      readonly exemption?: EntryExemptionReference;
     } | undefined>,
   ): void {
     this.closeDailiesForConsume = closeDailies;

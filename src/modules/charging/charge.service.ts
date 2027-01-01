@@ -26,7 +26,7 @@ import { NO_CURRENT_TARIFF_WARNING, NO_DAILY_SERVICE_WARNING, type EntryTariffWa
 import { createMemoryResolveTariff, resolveDailyTariff, type TariffResolver } from "../tariffs/tariff-resolution.js";
 import { getMemoryTariffRepositoryForTests } from "../tariffs/tariff.service.js";
 import type { EntryChargeOptionPorts } from "./charge.entry-options.js";
-import { ChargeEntryItemError, canonicalEntryRequestHash, validateEntryComposition, type ResolvedEntryItem } from "./charge.entry.js";
+import { ChargeEntryItemError, canonicalEntryRequestHash, entryExemptionEventReference, registeredEntryExemption, validateEntryComposition, type ResolvedEntryItem } from "./charge.entry.js";
 import { buildAccrualParams, computeDuePeriods, effectiveAsOf, localWallClock, summarizeAccrual, type DuePeriod } from "./charge.accrual.js";
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
 import {
@@ -715,7 +715,7 @@ export class ChargeService {
     await this.assertProcessInScope(actor, normalizedId); // recorte-patio-03r statement
     // B-LEG-M03-03r — contexto e ledger lidos numa unidade com processo, pátio e ator travados e o recorte decidido
     // nela: revogado ou movido entre o portão e a consulta = 404, sem dinheiro na resposta.
-    const { ctx, lines, requested, asOf, balanceCents, params, projectedDailies, legacyRemovalState } = await this.withActorReadUnit(actor, normalizedId, processNotFoundError, async (scope) => {
+    const { ctx, lines, requested, asOf, balanceCents, params, projectedDailies, legacyRemovalState, exemption } = await this.withActorReadUnit(actor, normalizedId, processNotFoundError, async (scope) => {
       await scope.assertActorInScope(); // recorte-patio-03r read-statement
       const ctx = await scope.charges.loadAccrualContext(actor.tenantId, normalizedId);
       if (!ctx) {
@@ -734,7 +734,11 @@ export class ChargeService {
         )
         : undefined;
       const legacyRemovalState = await scope.readLegacyRemovalState?.() ?? "not_applicable";
-      return { ctx, lines, requested, asOf, balanceCents, params, projectedDailies, legacyRemovalState };
+      // Só a guia realmente vazia e sem diária devida recebe a indicação de saída isenta.
+      const exemption = !ctx.legacyHold && lines.length === 0 && computeReleaseChargeState(ctx, lines, asOf).dailyShortfall === 0
+        ? registeredEntryExemption(await scope.charges.getEntryComposition?.(actor.tenantId, normalizedId))
+        : undefined;
+      return { ctx, lines, requested, asOf, balanceCents, params, projectedDailies, legacyRemovalState, exemption };
     });
     const currency = lines[0]?.currency ?? "BRL";
 
@@ -771,6 +775,7 @@ export class ChargeService {
       projection = zeroDailyProjection(balanceCents, ctx.legacyHold);
     }
     return {
+      ...(exemption ? { exemption } : {}),
       legacyRemovalState,
       ...(ctx.legacyHold ? { underReview: true as const } : {}), // LEGACY_HOLD_STATEMENT
       processId: normalizedId,
@@ -1147,7 +1152,8 @@ export class ChargeService {
     // a reciclagem e a liquidação chamam SOB a trava do processo; todos recusam com 409 quando não há estado.
     if (ctx.legacyHold) return undefined; // LEGACY_HOLD_STATE
     const lines = await this.repository.listCharges({ tenantId, processId });
-    return computeReleaseChargeState(ctx, lines, now);
+    const exemption = registeredEntryExemption(await this.repository.getEntryComposition?.(tenantId, processId));
+    return { ...computeReleaseChargeState(ctx, lines, now), ...(exemption ? { exemption: entryExemptionEventReference(exemption) } : {}) };
   }
 
   // Ω5P PR-16 — READ-PORT do owner-portal (BFF público). RESUMO MINIMIZADO §2.8: só o TOTAL DEVIDO (memória

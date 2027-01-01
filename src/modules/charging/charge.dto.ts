@@ -82,6 +82,11 @@ function toInvoiceAmount(charge: ChargeStatement["lines"][number], book: ChargeS
 export function toChargeStatementDto(statement: ChargeStatement, authorNames: ReadonlyMap<string, string> = new Map()) {
   return {
     processId: statement.processId,
+    ...(statement.exemption ? { exemption: {
+      reason: statement.exemption.reason,
+      authorName: authorNames.get(statement.exemption.actorUserId) ?? "Operador registrado",
+      registeredAt: statement.exemption.registeredAt,
+    } } : {}),
     legacyRemovalState: statement.legacyRemovalState,
     currency: statement.currency,
     lines: statement.lines.map((charge) => ({

@@ -87,6 +87,7 @@ export type ChargeCap = {
 export type LegacyRemovalState = "settled_in_legacy" | "unconfirmed" | "needs_correction" | "already_charged" | "not_applicable";
 
 export type ChargeStatementView = {
+  readonly exemption?: { readonly reason: string; readonly authorName: string; readonly registeredAt: string };
   readonly legacyRemovalState?: LegacyRemovalState;
   readonly processId: string;
   readonly currency: string;

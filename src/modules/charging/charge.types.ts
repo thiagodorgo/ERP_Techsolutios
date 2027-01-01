@@ -281,7 +281,18 @@ export type ChargeStatementCap = {
   readonly dailyItemCap: number | null;
 };
 
+/** Isenção validada a partir do recibo imutável de entrada. */
+export type RegisteredEntryExemption = {
+  readonly reason: string;
+  readonly actorUserId: string;
+  readonly clientActionId: string;
+  readonly registeredAt: string;
+};
+
+export type EntryExemptionReference = Omit<RegisteredEntryExemption, "reason">;
+
 export type ChargeStatement = {
+  readonly exemption?: RegisteredEntryExemption;
   readonly legacyRemovalState: LegacyRemovalState | "already_charged";
   // B-LEG-M03-CONFERENCIA-PERIODO — veículo do sistema antigo em conferência: o livro aparece, mas o saldo não está fechado.
   readonly underReview?: true;
@@ -383,6 +394,7 @@ export type SettleResult = {
 // pelo release.service. debtsSettled/reconciliationConsistent alimentam as guardas I5; overAccruedDailyIds guia o
 // estorno do settle; persistedDailyCount/nDueNow alimentam o freeze-retroactive do salto A.
 export type ReleaseChargeState = {
+  readonly exemption?: EntryExemptionReference;
   readonly debtsSettled: boolean; // nenhuma linha exigível (REMOVAL/DAILY/ADDITIONAL) com settled_at NULL
   readonly reconciliationConsistent: boolean; // toda DAILY sobre-acumulada tem estorno ADJUSTMENT
   readonly settledTotal: string; // total do livro, mesma regra (canônico "0.00")

@@ -324,6 +324,12 @@ function GuideBody({
 
       <GuideKpis statement={statement} totalLabel={totalLabel} filter={filter} onFilter={onFilter} />
 
+      {statement.exemption ? (
+        <Alert tone="info" title="Isento — valor zero">
+          <p>{statement.exemption.reason}</p>
+          <p>{`Registrada por ${statement.exemption.authorName} em ${formatDateTime(statement.exemption.registeredAt)}.`}</p>
+        </Alert>
+      ) : null}
       {statement.legacyRemovalState === "settled_in_legacy" ? (
         <Alert tone="info" title="Remoção">Reboque: recebido no sistema antigo</Alert>
       ) : null}
@@ -349,7 +355,9 @@ function GuideBody({
       ) : null}
 
       {statement.lines.length === 0 ? (
-        <EmptyGuide />
+        statement.exemption
+          ? <StatePanel tone="empty" title="Veículo isento" detail="Não há cobranças lançadas. A liberação continua sujeita à conferência dos documentos e das demais exigências." embedded />
+          : <EmptyGuide />
       ) : filtered.length === 0 ? (
         <StatePanel tone="empty" title="Nenhum encargo neste filtro" detail="Limpe o filtro para ver todos os encargos do processo." actions={<StatePanelAction label="Limpar filtro" variant="secondary" onClick={() => onFilter(null)} />} embedded />
       ) : (
