@@ -164,7 +164,11 @@ void main() {
           await t.pumpAndSettle();
           expect(find.text('Guincho leve'), findsWidgets);
           expect(t.takeException(), isNull);
-          await capturar(t, 'inicio-${tema.name}-390-${(scale * 100).round()}');
+          await capturar(
+            t,
+            'inicio-${tema.name}-390-${(scale * 100).round()}',
+            pixelRatio: 1,
+          );
         },
       );
     }

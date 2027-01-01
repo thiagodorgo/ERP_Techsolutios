@@ -13,6 +13,7 @@ import 'package:erp_techsolutions_mobile/core/navigation/navigation_launcher.dar
 import 'package:flutter/services.dart';
 
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
+import 'package:erp_techsolutions_mobile/core/bootstrap/app_entry_provider.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_error.dart';
@@ -139,6 +140,7 @@ class _Arnes {
     _Remote? remote,
     this.permissions = _permissoesTecnico,
     this.offline = false,
+    this.allowExecution = true,
     bool withOrder = true,
     WorkOrder? order,
   }) : remote = remote ?? _Remote(one: _summary()) {
@@ -148,6 +150,7 @@ class _Arnes {
   final _Remote remote;
   final Set<String> permissions;
   final bool offline;
+  final bool allowExecution;
   final queue = InMemorySyncQueueRepository();
   final store = InMemoryWorkOrderLocalStore();
   int kicks = 0;
@@ -185,7 +188,16 @@ class _Arnes {
     );
     return ProviderScope(
       overrides: [
-        towMobileScreenOverride,
+        if (allowExecution)
+          towMobileScreenOverride
+        else
+          mobileScreenAccessProvider.overrideWithValue(
+            MobileScreenAccess.fromFields(
+              towAllowed: true,
+              home: 'mobile.workOrders',
+              screens: ['mobile.workOrders'],
+            ),
+          ),
         bootstrapSessionProvider.overrideWith(
           (_) async => _session(permissions),
         ),
@@ -298,11 +310,25 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    await t.ensureVisible(find.byKey(const Key('dispatch-open-gps')));
+    await t.scrollUntilVisible(
+      find.byKey(const Key('dispatch-open-gps')),
+      200,
+      scrollable: find
+          .descendant(
+            of: find.byKey(const Key('dispatch-body')),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
     await t.tap(find.byKey(const Key('dispatch-open-gps')));
     await t.pumpAndSettle();
-    expect(maps.destination?.endereco, _order().serviceAddress);
-    expect(calls.where((call) => call.method == 'Clipboard.setData'), isEmpty);
+    expect(
+      {
+        'endereco': maps.destination?.endereco,
+        'copiou': calls.any((call) => call.method == 'Clipboard.setData'),
+      },
+      {'endereco': _order().serviceAddress, 'copiou': false},
+    );
   });
 
   for (final execute in [false, true]) {
@@ -318,6 +344,18 @@ void main() {
       expect(find.text(execute ? 'atendimento' : 'detalhe'), findsOneWidget);
     });
   }
+  testWidgets('L1-08 tela sem execução mantém o detalhe', (t) async {
+    final a = _Arnes(
+      remote: _Remote(one: _summary(status: 'accepted')),
+      permissions: {..._permissoesTecnico, 'work_orders:status'},
+      allowExecution: false,
+    );
+    await _markQueued(a, SyncStatus.synced);
+    await a.open(t);
+    await t.tap(find.byKey(const Key('dispatch-open-os')));
+    await t.pumpAndSettle();
+    expect(find.text('detalhe'), findsOneWidget);
+  });
   for (final width in [360.0, 390.0]) {
     for (final entry in {
       'claro': ErpMobileTheme.light(),
@@ -346,7 +384,11 @@ void main() {
         );
         expect(t.takeException(), isNull);
         if (capturasDir != null) {
-          await capturar(t, 'aceite-${entry.key}-${width.toInt()}-150');
+          await capturar(
+            t,
+            'aceite-${entry.key}-${width.toInt()}-150',
+            pixelRatio: 1,
+          );
         }
       });
     }
@@ -627,7 +669,9 @@ void main() {
       testWidgets('${entry.key}: sem estouro e toque ≥ 48', (t) async {
         final a = _Arnes();
         await a.open(t, theme: entry.value);
-        if (capturasDir != null) await capturar(t, 'aceite-${entry.key}-390');
+        if (capturasDir != null) {
+          await capturar(t, 'aceite-${entry.key}-390', pixelRatio: 1);
+        }
         expect(t.takeException(), isNull);
         for (final key in [
           'dispatch-accept',

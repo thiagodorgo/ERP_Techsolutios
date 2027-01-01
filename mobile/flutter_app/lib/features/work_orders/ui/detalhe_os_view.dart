@@ -1318,6 +1318,7 @@ class DetalheOsBarra extends StatelessWidget {
         ),
       DetalheOsAcao.nenhuma || DetalheOsAcao.verHistorico => null,
     };
+    if (acao == null && p.onServiceDoor == null) return const SizedBox.shrink();
     return MobileStickyBar(
       key: const Key('detalhe-os-barra'),
       supportingText: supportingText,

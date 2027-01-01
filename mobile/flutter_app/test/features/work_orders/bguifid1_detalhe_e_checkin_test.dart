@@ -335,23 +335,28 @@ Widget _vista({
     vehicle: vehicle,
     slaDueAt: sla,
   );
-  return MaterialApp.router(
-    debugShowCheckedModeBanner: false,
-    theme: theme ?? ErpMobileTheme.light(),
-    builder: (context, child) => MediaQuery(
-      data: MediaQuery.of(
-        context,
-      ).copyWith(textScaler: TextScaler.linear(scale)),
-      child: child!,
-    ),
-    routerConfig: GoRouter(
-      initialLocation: '/work-orders/$_wo',
-      routes: [
-        GoRoute(
-          path: '/work-orders/:id',
-          builder: (_, _) => DetalheOsView(props: p),
-        ),
-      ],
+  return ProviderScope(
+    overrides: [
+      bootstrapSessionProvider.overrideWith((_) async => _session(_todas)),
+    ],
+    child: MaterialApp.router(
+      debugShowCheckedModeBanner: false,
+      theme: theme ?? ErpMobileTheme.light(),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(
+          context,
+        ).copyWith(textScaler: TextScaler.linear(scale)),
+        child: child!,
+      ),
+      routerConfig: GoRouter(
+        initialLocation: '/work-orders/$_wo',
+        routes: [
+          GoRoute(
+            path: '/work-orders/:id',
+            builder: (_, _) => DetalheOsView(props: p),
+          ),
+        ],
+      ),
     ),
   );
 }
@@ -1064,16 +1069,18 @@ void main() {
       expect(find.byKey(const Key('detalhe-os-local')), findsOneWidget);
     });
 
-    testWidgets('a OS que não muda mais: só "Ver histórico"', (t) async {
+    testWidgets('L1-21 OS terminal sem histórico não mostra ação vazia', (
+      t,
+    ) async {
       _telaAlta(t);
       final m = _Mundo(_order(WorkOrderStatus.completed));
       await t.pumpWidget(m.app());
       await t.pumpAndSettle();
-      expect(find.byKey(const Key('detalhe-os-ver-historico')), findsOneWidget);
+      expect(find.byKey(const Key('detalhe-os-ver-historico')), findsNothing);
       expect(find.byKey(const Key('detalhe-os-iniciar')), findsNothing);
       expect(find.byKey(const Key('checkin-continue')), findsNothing);
-      await _tocar(t, find.byKey(const Key('detalhe-os-ver-historico')));
-      expect(find.text('Nenhum registro ainda.'), findsOneWidget);
+      expect(find.text('Nenhum registro ainda.'), findsNothing);
+      expect(await m.acoes(), isEmpty);
     });
 
     testWidgets('em atendimento: "Continuar atendimento" abre a execução', (

@@ -223,7 +223,7 @@ void main() {
           ),
         );
         await _captura(tester, 'detalhe-os-$nome');
-        expect(find.byKey(const Key('detalhe-os-janela')), findsOneWidget);
+        expect(find.byKey(const Key('detalhe-os-prazo')), findsOneWidget);
         expect(ilegiveis(tester, find.byType(DetalheOsView)), isEmpty);
       });
 

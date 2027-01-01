@@ -107,27 +107,30 @@ void main() {
       expect(find.text('Conflito'), findsNothing);
     });
 
-    testWidgets('2. Card com serviceType=tow exibe badge Guincho', (t) async {
+    testWidgets('2. Card com serviceType=tow oculta tipo único Guincho', (
+      t,
+    ) async {
       await t.pumpWidget(
         _wrap([_wo('a', serviceType: WorkOrderServiceType.tow)]),
       );
       await t.pumpAndSettle();
 
-      expect(find.text('Guincho'), findsOneWidget);
+      expect(find.text('Guincho'), findsNothing);
       expect(find.text('Prestador'), findsNothing);
     });
 
-    testWidgets('3. Card com serviceType=provider exibe badge Prestador', (
-      t,
-    ) async {
-      await t.pumpWidget(
-        _wrap([_wo('a', serviceType: WorkOrderServiceType.provider)]),
-      );
-      await t.pumpAndSettle();
+    testWidgets(
+      '3. Card com serviceType=provider oculta tipo único Prestador',
+      (t) async {
+        await t.pumpWidget(
+          _wrap([_wo('a', serviceType: WorkOrderServiceType.provider)]),
+        );
+        await t.pumpAndSettle();
 
-      expect(find.text('Prestador'), findsOneWidget);
-      expect(find.text('Guincho'), findsNothing);
-    });
+        expect(find.text('Prestador'), findsNothing);
+        expect(find.text('Guincho'), findsNothing);
+      },
+    );
 
     testWidgets('4. Card com syncStatus=pending exibe label A enviar', (
       t,
@@ -168,7 +171,7 @@ void main() {
       expect(find.text('Conflito'), findsNothing);
     });
 
-    testWidgets('8. Card com tipo e sync exibe ambos os badges', (t) async {
+    testWidgets('8. Card de tipo único mantém badge do envio', (t) async {
       await t.pumpWidget(
         _wrap([
           _wo(
@@ -180,7 +183,7 @@ void main() {
       );
       await t.pumpAndSettle();
 
-      expect(find.text('Guincho'), findsOneWidget);
+      expect(find.text('Guincho'), findsNothing);
       expect(find.text('A enviar'), findsOneWidget);
     });
 
@@ -200,8 +203,8 @@ void main() {
         );
         await t.pumpAndSettle();
 
-        expect(find.text('Guincho'), findsOneWidget);
-        expect(find.text('Prestador'), findsOneWidget);
+        expect(find.text('Guincho'), findsNothing);
+        expect(find.text('Prestador'), findsNothing);
         expect(find.text('Falha no envio'), findsOneWidget);
         expect(find.text('A enviar'), findsNothing);
       },

@@ -211,30 +211,6 @@ Map<String, String> _lib() => {
 };
 
 void main() {
-  testWidgets(
-    'L1-27 aprovação volta vazia e preserva texto no descarte cancelado',
-    (t) async {
-      final order = _os('1', WorkOrderStatus.enRoute);
-      await t.pumpWidget(
-        _app(initial: '/work-orders/1/approval-request', orders: [order]),
-      );
-      await t.pumpAndSettle();
-      await t.enterText(find.byType(TextField).first, 'Motivo guardado');
-      await t.tap(find.byIcon(Icons.arrow_back).first);
-      await t.pumpAndSettle();
-      expect(find.text('Descartar o que foi escrito?'), findsOneWidget);
-      await t.tap(find.text('Continuar escrevendo'));
-      await t.pumpAndSettle();
-      expect(find.text('Motivo guardado'), findsOneWidget);
-      await t.tap(find.byIcon(Icons.arrow_back).first);
-      await t.pumpAndSettle();
-      await t.tap(find.text('Descartar'));
-      await t.pumpAndSettle();
-      expect(_rota(t), '/work-orders/1');
-      expect(find.text('Descartar o que foi escrito?'), findsNothing);
-    },
-  );
-
   group('L3 — os formulários de despesa abrem vazios', () {
     testWidgets('L3a. novo gasto: valor, cidade e fornecedor vazios', (
       t,

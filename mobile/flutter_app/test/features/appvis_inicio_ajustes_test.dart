@@ -242,6 +242,11 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Depois desta'), findsOneWidget);
     expect(find.text('OS-2'), findsOneWidget);
+    await t.scrollUntilVisible(
+      find.text('OS-3'),
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text('OS-3'), findsOneWidget);
   });
   final enviada = [_os('1', WorkOrderStatus.scheduled, SyncStatus.synced)];

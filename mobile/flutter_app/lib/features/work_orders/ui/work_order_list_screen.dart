@@ -491,8 +491,7 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
             const Expanded(
               child: PermissionBlockedState(
                 title: 'Acesso não permitido',
-                message:
-                    'Seu perfil não tem permissão para ver ordens de serviço. Fale com o administrador da sua organização.',
+                message: 'Peça acesso ao administrador da organização.',
               ),
             ),
           ],
@@ -596,7 +595,7 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
                       color: context.psCores.texto,
                     ),
                     decoration: InputDecoration(
-                      hintText: 'Buscar OS, cliente ou endereço...',
+                      labelText: 'Buscar OS, cliente ou endereço',
                       hintStyle: TextStyle(
                         color: context.psCores.textoMudo,
                         fontSize: PsLetra.rotulo,

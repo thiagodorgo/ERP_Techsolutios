@@ -261,16 +261,21 @@ void main() {
         await t.pumpWidget(
           RepaintBoundary(
             key: capturaKey,
-            child: MaterialApp.router(
-              debugShowCheckedModeBanner: false,
-              theme: tema.value,
-              builder: (context, child) => MediaQuery(
-                data: MediaQuery.of(
-                  context,
-                ).copyWith(textScaler: const TextScaler.linear(1.3)),
-                child: child!,
+            child: ProviderScope(
+              overrides: [
+                bootstrapSessionProvider.overrideWith((_) async => _session),
+              ],
+              child: MaterialApp.router(
+                debugShowCheckedModeBanner: false,
+                theme: tema.value,
+                builder: (context, child) => MediaQuery(
+                  data: MediaQuery.of(
+                    context,
+                  ).copyWith(textScaler: const TextScaler.linear(1.3)),
+                  child: child!,
+                ),
+                routerConfig: router,
               ),
-              routerConfig: router,
             ),
           ),
         );

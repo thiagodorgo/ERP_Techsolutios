@@ -118,8 +118,7 @@ class _NewWorkOrderScreenState extends ConsumerState<NewWorkOrderScreen> {
         title: 'Nova OS',
         body: const PermissionBlockedState(
           title: 'Ação não permitida',
-          message:
-              'Seu perfil não tem permissão para criar ordens de serviço. Fale com o administrador da sua organização.',
+          message: 'Peça acesso ao administrador da organização.',
         ),
       );
     }
@@ -157,7 +156,6 @@ class _NewWorkOrderScreenState extends ConsumerState<NewWorkOrderScreen> {
                         controller: _titleCtrl,
                         decoration: const InputDecoration(
                           labelText: 'Título *',
-                          hintText: 'Ex: Reboque de veículo leve',
                         ),
                         validator: (v) => (v == null || v.trim().isEmpty)
                             ? 'Campo obrigatório'
@@ -168,7 +166,6 @@ class _NewWorkOrderScreenState extends ConsumerState<NewWorkOrderScreen> {
                         controller: _customerCtrl,
                         decoration: const InputDecoration(
                           labelText: 'Cliente *',
-                          hintText: 'Nome do cliente ou empresa',
                         ),
                         validator: (v) => (v == null || v.trim().isEmpty)
                             ? 'Campo obrigatório'
@@ -179,7 +176,6 @@ class _NewWorkOrderScreenState extends ConsumerState<NewWorkOrderScreen> {
                         controller: _addressCtrl,
                         decoration: const InputDecoration(
                           labelText: 'Endereço de atendimento *',
-                          hintText: 'Rua, número, cidade',
                         ),
                         validator: (v) => (v == null || v.trim().isEmpty)
                             ? 'Campo obrigatório'

@@ -295,7 +295,6 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                         conferido: unsent != null,
                         lastPulledAt: woRepository?.lastPulledAt,
                       ),
-                      const SizedBox(height: 12),
                       if (!online) ...[
                         const PsOfflineBanner(),
                         const SizedBox(height: 10),
@@ -509,14 +508,17 @@ class _UserCard extends StatelessWidget {
       if (lastPulledAt != null) 'Atualizado às ${_hhmm(lastPulledAt!)}',
     ];
     if (parts.isEmpty) return const SizedBox.shrink();
-    return PsCard(
-      onTap: () => context.go('/sync'),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-      child: Text(
-        parts.join(' · '),
-        style: TextStyle(
-          fontSize: PsLetra.legenda,
-          color: context.psCores.texto,
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: PsCard(
+        onTap: () => context.go('/sync'),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        child: Text(
+          parts.join(' · '),
+          style: TextStyle(
+            fontSize: PsLetra.legenda,
+            color: context.psCores.texto,
+          ),
         ),
       ),
     );

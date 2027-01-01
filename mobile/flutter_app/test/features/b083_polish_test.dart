@@ -654,8 +654,8 @@ void main() {
       await tester.pumpAndSettle();
 
       // Sem nome na sessão, não usar o prefixo do e-mail como nome.
-      expect(find.text('Técnico de Campo'), findsOneWidget);
-      expect(find.text(_sessionFull.user.email), findsOneWidget);
+      expect(find.textContaining('Técnico de Campo ·'), findsOneWidget);
+      expect(find.text(_sessionFull.user.email), findsNothing);
       expect(find.text('tecnico'), findsNothing);
     });
 
@@ -712,8 +712,8 @@ void main() {
       await tester.pumpAndSettle();
 
       // COMUM-APP-VISUAL-2412: o cartão-resumo de RDV saiu da home; a porta do RDV é o atalho Despesas.
-      await tester.scrollUntilVisible(find.text('Despesas'), 300);
-      expect(find.text('Despesas'), findsOneWidget);
+      expect(find.byKey(const Key('home-despesas')), findsNothing);
+      expect(find.text('Finanças'), findsOneWidget);
     });
 
     testWidgets('26. acoes rapidas visiveis com permissoes completas', (
@@ -726,10 +726,10 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.scrollUntilVisible(find.text('Despesas'), 300);
-      expect(find.text('Despesas'), findsOneWidget);
+      expect(find.byKey(const Key('home-despesas')), findsNothing);
+      expect(find.text('Finanças'), findsOneWidget);
       expect(find.text('Sincronizar'), findsNothing);
-      expect(find.text('Diagnóstico'), findsOneWidget);
+      expect(find.byTooltip('Diagnóstico'), findsOneWidget);
     });
 
     testWidgets('27. sem permissoes acoes rapidas nao aparecem', (

@@ -111,8 +111,7 @@ class _WorkOrderApprovalRequestScreenState
         title: 'Solicitar Aprovação',
         body: const PermissionBlockedState(
           title: 'Ação não permitida',
-          message:
-              'Seu perfil não tem permissão para solicitar aprovação nesta OS. Fale com o administrador da sua organização.',
+          message: 'Peça acesso ao administrador da organização.',
         ),
       );
     }
@@ -172,7 +171,7 @@ class _WorkOrderApprovalRequestScreenState
                 maxLines: 3,
                 decoration: const InputDecoration(
                   labelText: 'Motivo *',
-                  hintText: 'Descreva o motivo da solicitação de aprovação',
+
                   border: OutlineInputBorder(),
                 ),
                 enabled: !_isLoading,
@@ -183,7 +182,7 @@ class _WorkOrderApprovalRequestScreenState
                 maxLines: 2,
                 decoration: const InputDecoration(
                   labelText: 'Impacto operacional',
-                  hintText: 'Descreva o impacto caso a aprovação seja negada',
+
                   border: OutlineInputBorder(),
                 ),
                 enabled: !_isLoading,
