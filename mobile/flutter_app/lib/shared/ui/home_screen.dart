@@ -67,6 +67,8 @@ class HomeScreen extends ConsumerWidget {
 
     final asyncSession = ref.watch(bootstrapNotifierProvider);
     return asyncSession.when(
+      // Depois de uma falha, tentar de novo mostra que está tentando.
+      skipLoadingOnRefresh: !asyncSession.hasError,
       data: (value) =>
           _HomeContent(session: value, modoDev: modoDev, clock: clock),
       loading: () =>
@@ -934,35 +936,36 @@ class _BootstrapErrorView extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                Icons.cloud_off_outlined,
-                size: 48,
-                color: context.psCores.erro,
-              ),
-              const SizedBox(height: 16),
-              Text(
-                'Erro ao carregar sistema',
-                style: Theme.of(context).textTheme.titleMedium,
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 8),
-              Text(
-                _safeMessage,
-                style: TextStyle(color: context.psCores.textoMudo),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 24),
-              FilledButton.icon(
-                onPressed: onRetry,
-                icon: const Icon(Icons.refresh),
-                label: const Text('Tentar novamente'),
-              ),
-            ],
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              children: [
+                Icon(
+                  Icons.cloud_off_outlined,
+                  size: 48,
+                  color: context.psCores.erro,
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'Erro ao carregar sistema',
+                  style: Theme.of(context).textTheme.titleMedium,
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  _safeMessage,
+                  style: TextStyle(color: context.psCores.textoMudo),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 24),
+                FilledButton.icon(
+                  onPressed: onRetry,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Tentar novamente'),
+                ),
+              ],
+            ),
           ),
         ),
       ),
