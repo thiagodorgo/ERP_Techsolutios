@@ -29,7 +29,7 @@ const rows = [
 ].map((row) => ({ ...row, kind: "RAMPA", supplierId: "supplier", yardId: "yard", createdAt: "2026-12-01T12:00:00Z" }));
 
 type RequestLog = { path: string; method: string; body?: Record<string, unknown> };
-function server(options: { detailFails?: () => boolean; missingDetail?: boolean; rejectWrites?: boolean; failLists?: () => boolean; listStatus?: () => number } = {}) {
+function server(options: { detailFails?: () => boolean; missingDetail?: boolean; rejectWrites?: boolean; failLists?: () => boolean; listStatus?: () => number; detailParents?: boolean } = {}) {
   const calls: RequestLog[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const menu = fixtureMenuResponse(input, init?.method);
@@ -39,8 +39,8 @@ function server(options: { detailFails?: () => boolean; missingDetail?: boolean;
     const json = (body: unknown, status = 200) => Response.json(body, { status });
     const list = (items: unknown[]) => json({ items, pagination: { limit: 100, offset: 0, total: items.length } });
     if (options.rejectWrites && init?.method === "PATCH") return json({ error: { code: "PROVIDER_VEHICLE_UNPROCESSABLE" } }, 422);
-    if (url.pathname === "/api/v1/suppliers") return list([{ id: "supplier", name: "Prestador Central", isActive: true }]);
-    if (url.pathname === "/api/v1/yards") return list([{ id: "yard", name: "Pátio Central", isActive: true }]);
+    if (url.pathname === "/api/v1/suppliers") return list([{ id: "supplier", name: "Prestador Central", isActive: true }, { id: "supplier-current", name: "Prestador Atual", isActive: true }]);
+    if (url.pathname === "/api/v1/yards") return list([{ id: "yard", name: "Pátio Central", isActive: true }, { id: "yard-current", name: "Pátio Atual", isActive: true }]);
     if (url.pathname === "/api/v1/provider-vehicles") {
       const status = options.listStatus?.() ?? 200;
       if (status !== 200) return json({ error: { code: "DENIED" } }, status);
@@ -53,7 +53,7 @@ function server(options: { detailFails?: () => boolean; missingDetail?: boolean;
       if (options.detailFails?.()) return json({ error: { code: "UNAVAILABLE" } }, 503);
       if (options.missingDetail) return json({ data: null });
       const row = rows.find((item) => url.pathname.endsWith(`/${item.id}`));
-      return json({ data: { ...row, brand: "Marca operacional", model: "Modelo operacional", trailerPlate: "REB5E55", transporterPartyId: "owner" } });
+      return json({ data: { ...row, ...(options.detailParents ? { supplierId: "supplier-current", yardId: "yard-current" } : {}), brand: "Marca operacional", model: "Modelo operacional", trailerPlate: "REB5E55", transporterPartyId: "owner" } });
     }
     if (url.pathname === "/api/v1/parties/owner") return json({ data: { displayName: "Proprietário •••" } });
     return list([]);
@@ -273,5 +273,17 @@ test("T-F10: troca de unidade com falha temporária não reutiliza lista do cont
     await page.changeBranch();
     assert.equal(bodyRows(page.container).length, 0, "contexto novo sem resposta não herda os dados anteriores");
     assert.doesNotMatch(text(page.container), /EXP1A11/);
+  } finally { await page.close(); }
+});
+
+test("T-F11: fornecedor e pátio do detalhe vêm do DTO atual, mesmo se a lista estiver antiga", async () => {
+  server({ detailParents: true });
+  const page = await mount();
+  try {
+    await openRow(page.container, "EXP1A11");
+    const detail = elements(page.container, (el) => hasClass(el, "pat-ab-detail-row"))[0];
+    assert.ok(detail);
+    assert.match(text(detail), /Prestador Atual/);
+    assert.match(text(detail), /Pátio Atual/);
   } finally { await page.close(); }
 });
