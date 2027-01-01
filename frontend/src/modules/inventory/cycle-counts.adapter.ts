@@ -14,7 +14,7 @@ import type {
 import type { InventoryPagination, InventorySource } from "./inventory.types";
 
 // ── Situação: token técnico -> rótulo PT-BR + tom do Chip ────────────────────
-// aberta=aviso, concluída=sucesso, cancelada=neutro (muted).
+// aberta/fechando=aviso, concluída=sucesso, cancelada=neutro (muted).
 const CYCLE_COUNT_STATUS_META: Record<CycleCountStatus, { label: string; tone: "warning" | "success" | "default" }> = {
   aberta: { label: "Aberta", tone: "warning" },
   fechando: { label: "Fechando", tone: "warning" },

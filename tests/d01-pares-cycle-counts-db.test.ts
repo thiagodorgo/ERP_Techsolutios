@@ -15,11 +15,11 @@ test("T-PARES-DB-01: Prisma filtra ABC antes da página e devolve progresso do r
   try {
     await assert.rejects(client.$transaction(async (tx) => {
       const tenant = await tx.tenant.create({ data: { name: "Contrato de contagens", slug: `pares-${randomUUID()}` } });
-      const items = await Promise.all(["1", "2"].map((sku) => tx.inventoryItem.create({
-        data: { tenant_id: tenant.id, sku, name: `Item ${sku}`, unit: "un" },
-      })));
       const sessions = [];
       for (const [index, abcClass] of ["A", "A", "B"].entries()) {
+        const items = await Promise.all(["1", "2"].map((suffix) => tx.inventoryItem.create({
+          data: { tenant_id: tenant.id, sku: `${index}-${suffix}`, name: `Item ${index}-${suffix}`, unit: "un" },
+        })));
         sessions.push(await tx.cycleCount.create({ data: {
           tenant_id: tenant.id, abc_class: abcClass, created_at: new Date(Date.UTC(2026, 11, index + 1)),
           entries: { create: items.map((item, itemIndex) => ({
