@@ -83,8 +83,8 @@ test("T-DB-1: operator e legacy_yard_operator autenticados executam a vistoria n
       tenant_id: org.tenantId, name: "Vistoria de chegada", type: "custom", status: "published",
       schema: { vehicleInspectionType: "CAR" }, published_at: new Date(),
       components: { create: [
-        { tenant_id: org.tenantId, component_key: "estado", type: "single_choice", label: "Estado", order_index: 0, config: { options: ["S", "N", "A"] }, validation_rules: {}, visibility_rules: {} },
-        { tenant_id: org.tenantId, component_key: "assinatura", type: "signature", label: "Assinatura", order_index: 1, config: {}, validation_rules: {}, visibility_rules: {} },
+        { component_key: "estado", type: "single_choice", label: "Estado", order_index: 0, config: { options: ["S", "N", "A"] }, validation_rules: {}, visibility_rules: {} },
+        { component_key: "assinatura", type: "signature", label: "Assinatura", order_index: 1, config: {}, validation_rules: {}, visibility_rules: {} },
       ] },
     }, include: { components: true } });
     await h.admin.checklistApplicabilityRule.create({ data: {
@@ -140,7 +140,7 @@ test("T-DB-1: operator e legacy_yard_operator autenticados executam a vistoria n
       tenant_id: otherOrg.tenantId, name: "Outro perfil", scope: "PUBLIC_AGREEMENT",
     } });
     const foreign = await h.admin.impoundProcess.create({ data: {
-      tenant_id: otherOrg.tenantId, profile_id: otherProfile.id, origin_authority: "Órgão de teste",
+      tenant_id: otherOrg.tenantId, profile_id: otherProfile.id, vehicle_plate: "ABC1D25", origin_authority: "Órgão de teste",
       status: "ACTIVE_CUSTODY", entered_at: new Date(), ...regimeOf(otherProfile),
     } });
     const list = await requestJson(h.baseUrl, "/api/v1/mobile/yard-processes", { headers: portador(session.accessToken) });

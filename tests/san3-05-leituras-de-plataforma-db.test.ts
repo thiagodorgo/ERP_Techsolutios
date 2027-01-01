@@ -101,6 +101,9 @@ const SUPERFICIE: ReadonlyMap<string, Superficie> = new Map([
   [`PATCH ${P}/billing/plans/:planId`, S("SEM-FORCE", ["subscription_plans", "subscription_plan_versions"], "catálogo global")],
   [`POST ${P}/billing/plans/:planId/versions`, S("SEM-FORCE", ["subscription_plans", "subscription_plan_versions"], "catálogo global; a ressincronização condicional tem prova própria no B-ASS-02")],
   [`GET ${P}/tenants/:tenantId/vehicle-connect/:environment`, S("FORCE-POR-TENANT", ["platform_payout_share_rates", "vehicle_connect_binding_versions"], "percentual e vínculo da conta sob withTenantRls")],
+  // Modo do mapa do app por grupo econômico: configuração global, só do administrador da plataforma.
+  [`GET ${P}/mobile-navigation`, S("SEM-FORCE", ["economic_groups", "economic_group_navigation_settings"], "configuração global por grupo econômico")],
+  [`PUT ${P}/mobile-navigation/:groupId`, S("SEM-FORCE", ["economic_groups", "economic_group_navigation_settings", "platform_audit_logs"], "grava o modo do grupo e a auditoria global na mesma transação")],
   [`GET ${P}/vehicle-margins`, S("FORCE-POR-TENANT", ["platform_payout_share_rates", "impound_manual_settlements", "impound_processes"], "recebido por fora de uma organização, sob withTenantRls")],
   [`GET ${P}/billing/tenants/:tenantId/subscription`, S("FORCE-POR-TENANT", ["tenant_subscriptions", "tenant_subscription_addons"], "withTenantRls")],
   [`GET ${P}/billing/tenants/:tenantId/subscription/history`, S("FORCE-POR-TENANT", ["tenant_subscriptions", "tenant_subscription_addons"], "withTenantRls")],

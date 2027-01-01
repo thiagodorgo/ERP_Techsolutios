@@ -242,6 +242,8 @@ test("B-MAPA F2 — alocação e carro do chamado por HTTP/JWT", { skip: !proces
       assert.equal(explicit.status, 200); assert.equal(explicit.json.data.towVehicleId, null);
     });
     await t.test("T-24 o carro da OS é o do chamado", async () => {
+      // A tela da OS é de outro módulo: a organização da fixture só tem operação de campo, frota e telemetria.
+      await db.$executeRaw`UPDATE tenants SET modules = array_append(modules, 'work_orders') WHERE id = ${org.tenantId}::uuid`;
       const { wo, dispatch } = await create(a, {}, carA.id);
       assert.equal(dispatch.towVehicleId, carA.id);
       assert.equal((await request("PATCH", `/operations/dispatches/${dispatch.id}/vehicle`, { towVehicleId: carB.id })).status, 200);

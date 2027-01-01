@@ -116,7 +116,8 @@ if (!connectionString) {
         repository.createWithEvent({
           dispatch: {
             tenantId: seeded.tenantA,
-            workOrderId: seeded.workOrderA,
+            // OS sem chamado ativo: a OS A já tem o dela, e um segundo chamado é recusado antes do gancho.
+            workOrderId: seeded.workOrderRollbackA,
             operatorUserId: seeded.operatorA,
             towVehicleId: seeded.untrackedVehicleA,
             status: "assigned",
