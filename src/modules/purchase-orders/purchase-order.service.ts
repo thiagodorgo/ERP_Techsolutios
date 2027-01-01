@@ -15,6 +15,8 @@ export type PurchaseOrderSupplierResolver = (actor: PurchaseOrderActorContext, s
 export type PurchaseOrderDependencies = { readonly resolveSupplier: PurchaseOrderSupplierResolver; readonly accessScopes: UserAccessScopeReader; readonly resolveApprovals: () => Promise<ApprovalService>;
   /** Quem vê o valor da compra; o padrão é a mesma função da resposta (`costsVisible`). */
   readonly resolveCostsVisible?: (actor: PurchaseOrderActorContext) => Promise<boolean>;
+  /** A viatura está no alcance do ator? O padrão é o recorte por pátio de base do cadastro. */
+  readonly resolveVehicle?: (actor: PurchaseOrderActorContext, vehicleId: string) => Promise<boolean>;
 };
 const PENDING_REASON = "Pedido de compra enviado para aprovação.";
 
@@ -38,6 +40,7 @@ export class PurchaseOrderService {
     assertCreationRequirements("purchaseOrder", { yard_id: yardId });
     const scope = await this.scopeOf(actor); if (!canAccessScopedResource(scope, { yardId })) throw purchaseOrderReferenceNotFound("yard_id");
     const supplier = await this.deps.resolveSupplier(actor, supplierId); if (!supplier) throw purchaseOrderReferenceNotFound("supplier_id");
+    if (vehicleId) await this.assertVehicleReach(actor, vehicleId);
     return withReferenceErrors(() => this.repository.withTenant(actor.tenantId, (store) => store.create({ tenantId: actor.tenantId, supplierId: supplier.id, supplierName: supplier.name, vehicleId, yardId, title: parseTitle(body.title), notes: parseOptionalNotes(body.notes) ?? null, requestedBy: actor.userId, items: parseItems(body.items) })));
   }
   async get(actor: PurchaseOrderActorContext, orderId: string): Promise<PurchaseOrder> {
@@ -118,8 +121,18 @@ export class PurchaseOrderService {
     if (!Object.keys(patch).length && supplierId === undefined) throw new PurchaseOrderError(400, "PURCHASE_ORDER_INVALID", "empty_update", "Nada para alterar.");
     const scope = await this.scopeOf(actor); if (patch.yardId !== undefined && !canAccessScopedResource(scope, { yardId: patch.yardId })) throw purchaseOrderReferenceNotFound("yard_id");
     if (supplierId) { const supplier = await this.deps.resolveSupplier(actor, supplierId); if (!supplier) throw purchaseOrderReferenceNotFound("supplier_id"); patch.supplierId = supplier.id; patch.supplierName = supplier.name; }
+    if (patch.vehicleId) {
+      // A viatura já gravada não é julgada de novo: quem muda só o resto do rascunho segue podendo.
+      const current = await this.repository.withTenant(actor.tenantId, (store) => findScoped(store, actor, scope, id));
+      if (current.vehicle_id !== patch.vehicleId) await this.assertVehicleReach(actor, patch.vehicleId);
+    }
     return withReferenceErrors(() => this.repository.withTenant(actor.tenantId, async (store) => { const current = await findScoped(store, actor, scope, id); const next = await store.updateDraft({ tenantId: actor.tenantId, id, ...patch }, new Date()); if (!next) throw notDraft(current.status); return next; }));
   }
+  private async assertVehicleReach(actor: PurchaseOrderActorContext, vehicleId: string): Promise<void> {
+    const withinReach = this.deps.resolveVehicle ?? (await import("../vehicles/vehicle.service.js")).isVehicleWithinReach;
+    if (!(await withinReach(actor, vehicleId))) throw purchaseOrderReferenceNotFound("vehicle_id");
+  }
+
   private scopeOf(actor: PurchaseOrderActorContext): Promise<EffectiveUserAccessScope> { return resolveEffectiveActorAccessScope(this.deps.accessScopes, actor); }
 }
 

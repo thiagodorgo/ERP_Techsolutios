@@ -621,7 +621,8 @@ function createDefaultReferenceResolvers(): InsurancePolicyReferenceResolvers {
     resolveVehicle: async (actor, id) => {
       try {
         const service = await createDefaultVehicleService();
-        await service.get(actor, id);
+        // A viatura tem de estar no alcance de quem registra, como em multa, avaria e manutenção.
+        await service.getVisible(actor, id);
 
         return true;
       } catch {
