@@ -16,8 +16,8 @@ import { completarSegundoFator } from "./helpers/users-seg-desativado-sessao.js"
 // B-DEPLOY-ACESSOS-INICIAIS · F7 (CA-26, CA-27) — aviso e anexo da Frota só para quem tem a tela da Frota liberada.
 //
 // Tudo pela rede, com SESSÃO DE VERDADE: pessoa com senha no banco, `POST /auth/login`, token no pedido, o aplicativo de
-// produção e um papel de banco NOSUPERUSER NOBYPASSRLS. O perfil é o do catálogo e lê multa, seguro, dano e manutenção; a
-// tela só vem da liberação individual (`user_permission_grants`). Nada depende da semente.
+// produção e um papel de banco NOSUPERUSER NOBYPASSRLS. A fonte gravada lê multa, seguro, dano e manutenção;
+// desde D-DONO-0101 o perfil abre telas; este cenário fecha cada tela por negação individual. Nada depende da semente.
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -113,9 +113,15 @@ if (!connectionString) {
 
   async function grant(tenantId: string, userId: string, key: string, effect: "allow" | "deny" = "allow", expired = false): Promise<void> {
     const permission = await ensurePermission(admin, key);
+    if (!expired) await admin.userPermissionGrant.updateMany({
+      where: { tenant_id: tenantId, user_id: userId, permission_id: permission.id, effect: effect === "allow" ? "deny" : "allow", revoked_at: null },
+      data: { revoked_at: new Date() },
+    });
     await admin.$executeRawUnsafe(
       `INSERT INTO user_permission_grants (tenant_id, user_id, permission_id, effect, starts_at, expires_at, reason, created_by, updated_by)
-       VALUES ($1::uuid, $2::uuid, $3::uuid, $4, now() - interval '2 hours', now() + CASE WHEN $5 THEN interval '-1 hour' ELSE interval '1 year' END, 'Arranjo do teste', $2::uuid, $2::uuid)`,
+       VALUES ($1::uuid, $2::uuid, $3::uuid, $4, now() - interval '2 hours', now() + CASE WHEN $5 THEN interval '-1 hour' ELSE interval '1 year' END, 'Arranjo do teste', $2::uuid, $2::uuid)
+       ON CONFLICT (tenant_id, user_id, permission_id, effect)
+       DO UPDATE SET starts_at = EXCLUDED.starts_at, expires_at = EXCLUDED.expires_at, revoked_at = NULL`,
       tenantId,
       userId,
       permission.id,
@@ -157,7 +163,8 @@ if (!connectionString) {
     for (const key of ["manager", "tenant_admin"] as const) {
       roleIds[key] = await one("INSERT INTO roles (tenant_id, key, name, scope) VALUES ($1::uuid, $2, $2, 'tenant')", tenantId, key);
       const fromCatalog = getRolePermissions(key) as readonly string[];
-      for (const screen of SCREENS) assert.ok(!fromCatalog.includes(screen), `${key} não pode ter ${screen} pelo papel`);
+      const defaults: readonly string[] = key === "tenant_admin" ? SCREENS : ["screen:fleet.damages", "screen:fleet.maintenance"];
+      for (const screen of SCREENS) assert.equal(fromCatalog.includes(screen), defaults.includes(screen), `${key}: padrão aprovado de ${screen}`);
       for (const permissionKey of ROLE_PERMISSIONS) {
         const permission = await ensurePermission(admin, permissionKey);
         await admin.$executeRawUnsafe("INSERT INTO role_permissions (role_id, permission_id) VALUES ($1::uuid, $2::uuid)", roleIds[key], permission.id);
@@ -184,7 +191,11 @@ if (!connectionString) {
       await admin.userRoleAssignment.create({ data: { tenant_id: tenantId, user_id: userId, role_id: roleIds[roleKey] } });
       await one("INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, created_by, updated_by) VALUES ($1::uuid, $2::uuid, 'ORGANIZATION', $2::uuid, $2::uuid)", tenantId, userId);
       await credentials.createCredentialForUser({ tenant_id: tenantId, user_id: userId, email, password });
-      for (const screen of screens) await grant(tenantId, userId, screen);
+      const profile = getRolePermissions(roleKey) as readonly string[];
+      for (const screen of SCREENS) {
+        if (screens.includes(screen)) await grant(tenantId, userId, screen);
+        else if (profile.includes(screen)) await grant(tenantId, userId, screen, "deny");
+      }
       return { userId, ...(await signIn(tenantId, email, password)) };
     };
 
@@ -330,6 +341,7 @@ if (!connectionString) {
       assert.equal((await call(manager, "POST", `/notifications/${hidden[0]}/read`)).status, 200);
 
       await admin.$executeRawUnsafe("UPDATE user_permission_grants SET revoked_at = now() WHERE user_id = $1::uuid", manager.userId);
+      for (const screen of SCREENS) await grant(on.tenantId, manager.userId, screen, "deny");
       assert.deepEqual((await listed(manager)).sort(), [...visible].sort());
       assert.equal((await call(manager, "POST", `/notifications/${hidden[0]}/archive`)).status, 404);
       const before = await rows("SELECT count(*)::int AS n FROM notifications WHERE recipient_user_id = $1::uuid", manager.userId);
@@ -427,6 +439,7 @@ if (!connectionString) {
       const list = async () => (await call(former, "GET", "/notifications/scheduled")).body;
       assert.deepEqual((await list()).data.map((item: { id: string }) => item.id), [own]);
       await admin.$executeRawUnsafe("UPDATE user_permission_grants SET revoked_at = now() WHERE user_id = $1::uuid", former.userId);
+      for (const screen of SCREENS) await grant(on.tenantId, former.userId, screen, "deny");
       const after = await list();
       assert.deepEqual({ data: after.data, total: after.pagination.total }, { data: [], total: 0 });
       assert.equal((await call(former, "GET", `/notifications/scheduled/${own}`)).status, 404);

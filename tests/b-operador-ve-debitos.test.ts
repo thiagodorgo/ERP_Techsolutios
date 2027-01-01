@@ -25,7 +25,7 @@ const OPERATOR_ACTIONS = [
   "impound:inspect", "impound:photos_upload_repairs", "impound:read", "impound:read_dashboard", "impound:read_judicial_removals",
   "impound:read_other_destinations", "impound:receive", "impound:transition", "impound:update", "impound:yard_checklist_create", "impound:yard_exit_checklist_execute", "legacy_archive:read",
   "notifications:read", "notifications:update", "parties:create", "parties:external_lookup", "parties:read", "parties:read_personal",
-  "presentation:read", "provider_vehicles:read", "release:process", "reports:yard_in_out", "reports:yard_removals", "tow_drivers:read",
+  "presentation:read", "release:process", "reports:yard_in_out", "reports:yard_removals", "vehicles:read",
 ];
 // Telas de dinheiro do pátio (nome com sublinhado); as telas do menu (`screen:grupo.tela`) têm censo próprio.
 const YARD_MONEY_SCREENS = ["screen:billing_catalog", "screen:financial_receipt_detail", "screen:impound_charges", "screen:impound_online_payment", "screen:impound_settlement"];
@@ -35,8 +35,8 @@ const DEBT_READERS = [
 ].sort();
 // Quem cuida de dinheiro vê também o valor declarado e a venda em leilão.
 const OTHER_MONEY_READERS = [
-  "auditor", "legacy_release_operator", "legacy_unit_authority_manager", "legacy_unit_manager", "legacy_yard_supervisor", "manager",
-  "platform_admin", "super_admin", "tenant_admin",
+  "auditor", "finance", "legacy_finance", "legacy_release_operator", "legacy_unit_authority_manager", "legacy_unit_manager", "legacy_yard_supervisor", "manager",
+  "operator", "platform_admin", "super_admin", "tenant_admin",
 ];
 
 test("operador de patio: perfil tem debito e nada mais de dinheiro", async () => {
@@ -146,6 +146,8 @@ test("debito nao abre valor declarado nem dinheiro do leilao", async () => {
       [OPERATOR, "legacy_unit_manager"],
       [OPERATOR, "legacy_release_operator"],
       [OPERATOR, "legacy_consultation"],
+      ["legacy_finance", "legacy_unit_manager"],
+      ["legacy_finance", "operator"],
     ];
     for (const roles of people) {
       const label = roles.join("+");
@@ -153,7 +155,8 @@ test("debito nao abre valor declarado nem dinheiro do leilao", async () => {
       // B-LEG-M06-06: o compromisso exige as duas chaves (união dos papéis); sem elas, metadados seguros.
       const seesCommitment =
         roles.some((role) => matrix[role]!.includes("parties:read_personal")) &&
-        roles.some((role) => matrix[role]!.includes("reports:money:read"));
+        // D-DONO-0101: a chave do Financeiro antigo vale só em Contas; outro perfil continua sendo fonte própria.
+        roles.some((role) => role !== "legacy_finance" && matrix[role]!.includes("reports:money:read"));
       const compromissoValue = seesOther ? "5000.00" : null;
       const got = await read(roles);
       assert.deepEqual(got.debt, roles.some((role) => DEBT_READERS.includes(role)) ? DEBT : none(DEBT), `${label}: débito`);

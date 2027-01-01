@@ -165,10 +165,22 @@ test("T-R4-G0-03-db e T-R4-G0-04-db: POST exige ato e tela persistidos, com revo
       const screen = await ensurePermission(h.admin, entry.screen);
       const setGrant = async (permissionId: string, enabled: boolean) => {
         const relation = { role_id: role.id, permission_id: permissionId };
+        // O padrão da Frota reaplica telas e ações do Gestor; retirar do papel não as nega.
+        await h.admin.userPermissionGrant.updateMany({
+          where: { tenant_id: tenantId, user_id: operator.userId, permission_id: permissionId, revoked_at: null },
+          data: { revoked_at: new Date() },
+        });
         if (enabled) {
           await h.admin.rolePermission.upsert({ where: { role_id_permission_id: relation }, create: relation, update: {} });
         } else {
           await h.admin.rolePermission.deleteMany({ where: relation });
+          await h.admin.userPermissionGrant.upsert({
+            where: { tenant_id_user_id_permission_id_effect: { tenant_id: tenantId, user_id: operator.userId, permission_id: permissionId, effect: "deny" } },
+            update: { revoked_at: null }, create: {
+            tenant_id: tenantId, user_id: operator.userId, permission_id: permissionId, effect: "deny",
+            starts_at: new Date("2020-01-01T00:00:00.000Z"), reason: "Recusa individual do cenário",
+            created_by: operator.userId, updated_by: operator.userId,
+          } });
         }
       };
       await setGrant(action.id, true);

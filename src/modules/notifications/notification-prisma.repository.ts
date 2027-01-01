@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { applyFleetProfileDefaults } from "../core-saas/permissions/fleet-profile-policy.js";
 import {
   isValidPermission,
   isValidRole,
@@ -158,7 +159,7 @@ export class PrismaNotificationRepository implements NotificationRepository {
             },
           },
         },
-        // Liberações e negações individuais VIGENTES. A tela da Frota só vem por aqui, nunca pelo papel.
+        // Concessões individuais vigentes ajustam o padrão da Frota do papel.
         permission_grants: {
           where: {
             revoked_at: null,
@@ -182,10 +183,10 @@ export class PrismaNotificationRepository implements NotificationRepository {
           roles.add(assignment.role.key as Role);
         }
 
-        for (const rolePermission of assignment.role.role_permissions) {
-          if (isValidPermission(rolePermission.permission.key)) {
-            permissions.add(rolePermission.permission.key as Permission);
-          }
+        // A mesma fonte por papel usada na sessão: remove o padrão antigo antes de unir os papéis.
+        const recorded = assignment.role.role_permissions.map(entry => entry.permission.key);
+        for (const key of applyFleetProfileDefaults(recorded, isValidRole(assignment.role.key) ? [assignment.role.key] : [])) {
+          if (isValidPermission(key)) permissions.add(key as Permission);
         }
       }
 

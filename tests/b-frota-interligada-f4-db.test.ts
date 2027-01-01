@@ -427,6 +427,13 @@ if (!databaseUrl) {
     const statementRead = ["professional_statements:read", "screen:fleet.statement", "screen:fleet.statementDetail"] as const;
     const statementReader = await seedActor("Leitor do extrato", statementRead);
     const fineReader = await seedActor("Leitor de multas", [...statementRead, "fines:read", "screen:fleet.fines"]);
+    // D-DONO-0101: tenant_admin nasce com Multas. A recusa individual mantém o cenário sem essa tela.
+    const fineScreen = await ensurePermission(admin, "screen:fleet.fines");
+    await admin.userPermissionGrant.create({ data: {
+      tenant_id: tenantId, user_id: statementReader.userId, permission_id: fineScreen.id, effect: "deny",
+      starts_at: new Date(Date.now() - 60_000), reason: "Fixture F4 sem Multas",
+      created_by: statementReader.userId, updated_by: statementReader.userId,
+    } });
     await concederOrganizacao(admin, tenantId, statementReader.userId);
     await concederOrganizacao(admin, tenantId, fineReader.userId);
     const input = {

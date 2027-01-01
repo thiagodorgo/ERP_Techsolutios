@@ -22,10 +22,11 @@ test("T-29 os perfis citados no balcão podem alterar reboques", () => {
     if (role.startsWith("legacy_")) assert.equal(label, roleLabel(role).toLocaleLowerCase("pt-BR"));
   }
   // Quem atende o balcão sem essa permissão não pode ler o próprio perfil no texto.
-  for (const role of ["legacy_release_operator", "legacy_yard_operator", "manager"]) {
+  for (const role of ["legacy_release_operator", "legacy_yard_operator"]) {
     assert.equal(permissionsOf(role).includes("provider_vehicles:update"), false, role);
     assert.equal(cited.includes(roleLabel(role).toLocaleLowerCase("pt-BR")), false, role);
   }
+  assert.equal(permissionsOf("manager").includes("provider_vehicles:update"), true, "D-DONO-0101: Gestor altera Reboques");
 });
 
 // DEPENDE do bloco B-GRV-TELA-OPERACAO-PATIO: hoje o servidor só liga a liberação a /patios/liberacoes, e o painel mora na

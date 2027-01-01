@@ -87,8 +87,8 @@ if (!connectionString) {
 
     ({ tenantId: org } = await novaOrganizacao(h, "compra-custo"));
     await admin.$executeRawUnsafe(`UPDATE tenants SET modules = $1::text[] WHERE id = $2::uuid`, [...TODOS_OS_MODULOS], org);
-    // O pedido de compra só é decidido pelo financeiro ou pelo administrador: a pessoa do pátio é do financeiro.
-    for (const chaveDoPapel of ["manager", "finance"]) {
+    // Sem limite de gasto, só a administração decide a cotação (D-DONO-0101).
+    for (const chaveDoPapel of ["manager", "tenant_admin"]) {
       const papel = await admin.role.create({ data: { tenant_id: org, key: chaveDoPapel, name: `Papel ${chaveDoPapel}`, scope: "tenant" } });
       for (const chave of PERMISSION_CATALOG) {
         const permissao = await ensurePermission(admin, chave);
@@ -97,7 +97,7 @@ if (!connectionString) {
     }
     const filial = await admin.branch.create({ data: { tenant_id: org, name: "Filial A", code: `F${randomUUID().slice(0, 6)}`, kind: "SETOR" } });
     patioId = (await admin.yard.create({ data: { tenant_id: org, branch_id: filial.id, name: "Pátio A", address: "Rua Um" } })).id;
-    restrito = await pessoa("compra-patio-a", "finance", { scope_type: "YARD", yard_id: patioId });
+    restrito = await pessoa("compra-patio-a", "tenant_admin", { scope_type: "YARD", yard_id: patioId });
     amplo = await pessoa("compra-empresa", "manager", { scope_type: "ORGANIZATION" });
     fornecedorId = (await ok(amplo, "POST", "/suppliers", {
       name: "Fornecedor sintético", document: "12345678901", phone: "1123456789", accessScopes: [{ type: "BRANCH", resourceId: filial.id }, { type: "YARD", resourceId: patioId }],
