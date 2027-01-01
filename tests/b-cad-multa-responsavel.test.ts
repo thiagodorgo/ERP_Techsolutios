@@ -81,8 +81,9 @@ test("T-33: multa nova exige condutor ou responsável e só o responsável gera 
   };
 
   await t.test("sem os dois campos, retorna 422 e não grava multa nem lançamento", async () => {
-    const rejected = await request("/fines", manager, "manager", { ...fineBody, numero_auto: "T33-SEM" });
-    const fines = await request("/fines", manager, "manager");
+    // D-DONO-0101-FROTA-TABELA-APROVADA: Multas é do Financeiro; o Gestor não a recebe.
+    const rejected = await request("/fines", finance, "finance", { ...fineBody, numero_auto: "T33-SEM" });
+    const fines = await request("/fines", finance, "finance");
     const ledger = await request(ledgerPath, finance, "finance");
 
     assert.equal(fines.status, 200, JSON.stringify(fines.body));
@@ -100,7 +101,7 @@ test("T-33: multa nova exige condutor ou responsável e só o responsável gera 
   });
 
   await t.test("só condutor retorna 201 e mantém o extrato vazio", async () => {
-    const created = await request("/fines", manager, "manager", {
+    const created = await request("/fines", finance, "finance", {
       ...fineBody, numero_auto: "T33-CONDUTOR", driverId: driver.id,
     });
     assert.equal(created.status, 201, JSON.stringify(created.body));
@@ -112,7 +113,7 @@ test("T-33: multa nova exige condutor ou responsável e só o responsável gera 
   });
 
   await t.test("só responsável retorna 201 e lança exatamente um débito da multa", async () => {
-    const created = await request("/fines", manager, "manager", {
+    const created = await request("/fines", finance, "finance", {
       ...fineBody, numero_auto: "T33-RESPONSAVEL", responsible_operator_profile_id: operatorProfileId,
     });
     assert.equal(created.status, 201, JSON.stringify(created.body));

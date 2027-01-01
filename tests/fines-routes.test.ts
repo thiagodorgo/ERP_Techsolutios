@@ -18,7 +18,7 @@ test("POST /fines cria multa e retorna 201 com objeto completo", async () => {
 
     const created = await requestJson(baseUrl, "/api/v1/fines", {
       method: "POST",
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.financeA, "finance"),
       body: {
         vehicle_id: vehicleId,
         driver_id: seed.driverA.id,
@@ -52,18 +52,18 @@ test("GET /fines filtra por viatura, condutor e status", async () => {
     const vehicleV = await createVehicle(baseUrl, seed.tenantA, seed.managerA, "AAA1A11");
     const vehicleW = await createVehicle(baseUrl, seed.tenantA, seed.managerA, "BBB2B22");
 
-    await createFine(baseUrl, seed.tenantA, seed.managerA, { vehicle_id: vehicleV, numero_auto: "F-V1", driver_id: seed.driverA.id });
-    await createFine(baseUrl, seed.tenantA, seed.managerA, { vehicle_id: vehicleV, numero_auto: "F-V2" });
-    await createFine(baseUrl, seed.tenantA, seed.managerA, { vehicle_id: vehicleW, numero_auto: "F-W1" });
+    await createFine(baseUrl, seed.tenantA, seed.financeA, { vehicle_id: vehicleV, numero_auto: "F-V1", driver_id: seed.driverA.id });
+    await createFine(baseUrl, seed.tenantA, seed.financeA, { vehicle_id: vehicleV, numero_auto: "F-V2" });
+    await createFine(baseUrl, seed.tenantA, seed.financeA, { vehicle_id: vehicleW, numero_auto: "F-W1" });
 
     const byVehicle = await requestJson(baseUrl, `/api/v1/fines?vehicle_id=${vehicleV}`, {
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.financeA, "finance"),
     });
     const byDriver = await requestJson(baseUrl, `/api/v1/fines?driver_id=${seed.driverA.id}`, {
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.financeA, "finance"),
     });
     const byStatus = await requestJson(baseUrl, "/api/v1/fines?status=recebida", {
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.financeA, "finance"),
     });
 
     assert.equal(byVehicle.body.pagination.total, 2);
@@ -77,13 +77,13 @@ test("GET /fines filtra por viatura, condutor e status", async () => {
 test("GET /fines/:id retorna a multa; busca cross-tenant retorna 404", async () => {
   await withFinesApi(async ({ baseUrl, seed }) => {
     const vehicleId = await createVehicle(baseUrl, seed.tenantA, seed.managerA, "CCC3C33");
-    const created = await createFine(baseUrl, seed.tenantA, seed.managerA, { vehicle_id: vehicleId, numero_auto: "F-DET", orgao: "PRF" });
+    const created = await createFine(baseUrl, seed.tenantA, seed.financeA, { vehicle_id: vehicleId, numero_auto: "F-DET", orgao: "PRF" });
 
     const detailed = await requestJson(baseUrl, `/api/v1/fines/${created.id}`, {
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.financeA, "finance"),
     });
     const crossTenant = await requestJson(baseUrl, `/api/v1/fines/${created.id}`, {
-      headers: authHeaders(seed.tenantB, seed.managerB, "manager"),
+      headers: authHeaders(seed.tenantB, seed.financeB, "finance"),
     });
 
     assert.equal(detailed.status, 200);
@@ -97,23 +97,23 @@ test("GET /fines/:id retorna a multa; busca cross-tenant retorna 404", async () 
 test("PATCH /fines/:id atualiza campos e desativa logicamente", async () => {
   await withFinesApi(async ({ baseUrl, seed }) => {
     const vehicleId = await createVehicle(baseUrl, seed.tenantA, seed.managerA, "DDD4D44");
-    const created = await createFine(baseUrl, seed.tenantA, seed.managerA, { vehicle_id: vehicleId, numero_auto: "F-UP", orgao: "DETRAN" });
+    const created = await createFine(baseUrl, seed.tenantA, seed.financeA, { vehicle_id: vehicleId, numero_auto: "F-UP", orgao: "DETRAN" });
 
     const updated = await requestJson(baseUrl, `/api/v1/fines/${created.id}`, {
       method: "PATCH",
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.financeA, "finance"),
       body: { orgao: "DER", descricao: "Revisada.", valor: 500 },
     });
     const deactivated = await requestJson(baseUrl, `/api/v1/fines/${created.id}`, {
       method: "PATCH",
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.financeA, "finance"),
       body: { is_active: false },
     });
     const inactiveList = await requestJson(baseUrl, "/api/v1/fines?is_active=false", {
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.financeA, "finance"),
     });
     const activeList = await requestJson(baseUrl, "/api/v1/fines?is_active=true", {
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.financeA, "finance"),
     });
 
     assert.equal(updated.status, 200);
@@ -129,11 +129,11 @@ test("PATCH /fines/:id atualiza campos e desativa logicamente", async () => {
 test("[R3.1] fluxo valido recebida -> em_recurso -> indeferida -> paga", async () => {
   await withFinesApi(async ({ baseUrl, seed }) => {
     const vehicleId = await createVehicle(baseUrl, seed.tenantA, seed.managerA, "FFF6F66");
-    const created = await createFine(baseUrl, seed.tenantA, seed.managerA, { vehicle_id: vehicleId, numero_auto: "F-FSM" });
+    const created = await createFine(baseUrl, seed.tenantA, seed.financeA, { vehicle_id: vehicleId, numero_auto: "F-FSM" });
 
-    const recurso = await patchStatus(baseUrl, seed.tenantA, seed.managerA, "manager", created.id, { status: "em_recurso" });
-    const indeferida = await patchStatus(baseUrl, seed.tenantA, seed.managerA, "manager", created.id, { status: "indeferida" });
-    const paga = await patchStatus(baseUrl, seed.tenantA, seed.managerA, "manager", created.id, { status: "paga" });
+    const recurso = await patchStatus(baseUrl, seed.tenantA, seed.financeA, "finance", created.id, { status: "em_recurso" });
+    const indeferida = await patchStatus(baseUrl, seed.tenantA, seed.financeA, "finance", created.id, { status: "indeferida" });
+    const paga = await patchStatus(baseUrl, seed.tenantA, seed.financeA, "finance", created.id, { status: "paga" });
 
     assert.equal(recurso.body.data.status, "em_recurso");
     assert.equal(indeferida.body.data.status, "indeferida");
@@ -146,28 +146,28 @@ test("[R3.1] cada transicao invalida retorna 422 invalid_status_transition", asy
     const vehicleId = await createVehicle(baseUrl, seed.tenantA, seed.managerA, "GGG7G77");
 
     // recebida -> deferida (pula em_recurso) inválido.
-    const o1 = await createFine(baseUrl, seed.tenantA, seed.managerA, { vehicle_id: vehicleId, numero_auto: "I-1" });
-    const skipDeferida = await patchStatus(baseUrl, seed.tenantA, seed.managerA, "manager", o1.id, { status: "deferida" });
+    const o1 = await createFine(baseUrl, seed.tenantA, seed.financeA, { vehicle_id: vehicleId, numero_auto: "I-1" });
+    const skipDeferida = await patchStatus(baseUrl, seed.tenantA, seed.financeA, "finance", o1.id, { status: "deferida" });
 
     // recebida -> indeferida inválido.
-    const o2 = await createFine(baseUrl, seed.tenantA, seed.managerA, { vehicle_id: vehicleId, numero_auto: "I-2" });
-    const skipIndeferida = await patchStatus(baseUrl, seed.tenantA, seed.managerA, "manager", o2.id, { status: "indeferida" });
+    const o2 = await createFine(baseUrl, seed.tenantA, seed.financeA, { vehicle_id: vehicleId, numero_auto: "I-2" });
+    const skipIndeferida = await patchStatus(baseUrl, seed.tenantA, seed.financeA, "finance", o2.id, { status: "indeferida" });
 
     // em_recurso -> paga inválido (precisa deferir/indeferir antes).
-    const o3 = await createFine(baseUrl, seed.tenantA, seed.managerA, { vehicle_id: vehicleId, numero_auto: "I-3" });
-    await patchStatus(baseUrl, seed.tenantA, seed.managerA, "manager", o3.id, { status: "em_recurso" });
-    const recursoToPaga = await patchStatus(baseUrl, seed.tenantA, seed.managerA, "manager", o3.id, { status: "paga" });
+    const o3 = await createFine(baseUrl, seed.tenantA, seed.financeA, { vehicle_id: vehicleId, numero_auto: "I-3" });
+    await patchStatus(baseUrl, seed.tenantA, seed.financeA, "finance", o3.id, { status: "em_recurso" });
+    const recursoToPaga = await patchStatus(baseUrl, seed.tenantA, seed.financeA, "finance", o3.id, { status: "paga" });
 
     // deferida -> paga inválido (deferida só cancela).
-    const o4 = await createFine(baseUrl, seed.tenantA, seed.managerA, { vehicle_id: vehicleId, numero_auto: "I-4" });
-    await patchStatus(baseUrl, seed.tenantA, seed.managerA, "manager", o4.id, { status: "em_recurso" });
-    await patchStatus(baseUrl, seed.tenantA, seed.managerA, "manager", o4.id, { status: "deferida" });
-    const deferidaToPaga = await patchStatus(baseUrl, seed.tenantA, seed.managerA, "manager", o4.id, { status: "paga" });
+    const o4 = await createFine(baseUrl, seed.tenantA, seed.financeA, { vehicle_id: vehicleId, numero_auto: "I-4" });
+    await patchStatus(baseUrl, seed.tenantA, seed.financeA, "finance", o4.id, { status: "em_recurso" });
+    await patchStatus(baseUrl, seed.tenantA, seed.financeA, "finance", o4.id, { status: "deferida" });
+    const deferidaToPaga = await patchStatus(baseUrl, seed.tenantA, seed.financeA, "finance", o4.id, { status: "paga" });
 
     // paga é terminal.
-    const o5 = await createFine(baseUrl, seed.tenantA, seed.managerA, { vehicle_id: vehicleId, numero_auto: "I-5" });
-    await patchStatus(baseUrl, seed.tenantA, seed.managerA, "manager", o5.id, { status: "paga" });
-    const fromPaga = await patchStatus(baseUrl, seed.tenantA, seed.managerA, "manager", o5.id, { status: "em_recurso" });
+    const o5 = await createFine(baseUrl, seed.tenantA, seed.financeA, { vehicle_id: vehicleId, numero_auto: "I-5" });
+    await patchStatus(baseUrl, seed.tenantA, seed.financeA, "finance", o5.id, { status: "paga" });
+    const fromPaga = await patchStatus(baseUrl, seed.tenantA, seed.financeA, "finance", o5.id, { status: "em_recurso" });
 
     for (const response of [skipDeferida, skipIndeferida, recursoToPaga, deferidaToPaga, fromPaga]) {
       assert.equal(response.status, 422, JSON.stringify(response.body));
@@ -177,14 +177,14 @@ test("[R3.1] cada transicao invalida retorna 422 invalid_status_transition", asy
   });
 });
 
-test("[cancelamento] cancelar exige admin: manager 403; tenant_admin ok", async () => {
+test("[cancelamento] cancelar exige admin: finance 403; tenant_admin ok", async () => {
   await withFinesApi(async ({ baseUrl, seed }) => {
     const vehicleId = await createVehicle(baseUrl, seed.tenantA, seed.managerA, "HHH8H88");
 
-    const forManager = await createFine(baseUrl, seed.tenantA, seed.managerA, { vehicle_id: vehicleId, numero_auto: "C-1" });
-    const byManager = await patchStatus(baseUrl, seed.tenantA, seed.managerA, "manager", forManager.id, { status: "cancelada" });
+    const forManager = await createFine(baseUrl, seed.tenantA, seed.financeA, { vehicle_id: vehicleId, numero_auto: "C-1" });
+    const byManager = await patchStatus(baseUrl, seed.tenantA, seed.financeA, "finance", forManager.id, { status: "cancelada" });
 
-    const forAdmin = await createFine(baseUrl, seed.tenantA, seed.managerA, { vehicle_id: vehicleId, numero_auto: "C-2" });
+    const forAdmin = await createFine(baseUrl, seed.tenantA, seed.financeA, { vehicle_id: vehicleId, numero_auto: "C-2" });
     const byAdmin = await patchStatus(baseUrl, seed.tenantA, seed.adminA, "tenant_admin", forAdmin.id, { status: "cancelada" });
 
     assert.equal(byManager.status, 403, JSON.stringify(byManager.body));
@@ -201,17 +201,17 @@ test("[R3.3] numero_auto duplicado no mesmo tenant retorna 409; mesmo numero em 
 
     const first = await requestJson(baseUrl, "/api/v1/fines", {
       method: "POST",
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.financeA, "finance"),
       body: fineBody({ vehicle_id: vehicleA, numero_auto: "DUP-001", driver_id: seed.driverA.id }),
     });
     const duplicate = await requestJson(baseUrl, "/api/v1/fines", {
       method: "POST",
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.financeA, "finance"),
       body: fineBody({ vehicle_id: vehicleA, numero_auto: "DUP-001", driver_id: seed.driverA.id }),
     });
     const otherTenant = await requestJson(baseUrl, "/api/v1/fines", {
       method: "POST",
-      headers: authHeaders(seed.tenantB, seed.managerB, "manager"),
+      headers: authHeaders(seed.tenantB, seed.financeB, "finance"),
       body: fineBody({ vehicle_id: vehicleB, numero_auto: "DUP-001", driver_id: seed.driverB.id }),
     });
 
@@ -228,7 +228,7 @@ test("[driver] driver_id de outra organizacao retorna 400 invalid_driver_referen
 
     const crossDriver = await requestJson(baseUrl, "/api/v1/fines", {
       method: "POST",
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.financeA, "finance"),
       body: fineBody({ vehicle_id: vehicleId, numero_auto: "DRV-X", driver_id: seed.driverB.id }),
     });
 
@@ -241,12 +241,12 @@ test("[isolamento] lista da organizacao B nunca contem itens da organizacao A", 
   await withFinesApi(async ({ baseUrl, seed }) => {
     const vehicleA = await createVehicle(baseUrl, seed.tenantA, seed.managerA, "AAA1B11");
     const vehicleB = await createVehicle(baseUrl, seed.tenantB, seed.managerB, "BBB1C22");
-    await createFine(baseUrl, seed.tenantA, seed.managerA, { vehicle_id: vehicleA, numero_auto: "ISO-A1" });
-    await createFine(baseUrl, seed.tenantA, seed.managerA, { vehicle_id: vehicleA, numero_auto: "ISO-A2" });
-    await createFine(baseUrl, seed.tenantB, seed.managerB, { vehicle_id: vehicleB, numero_auto: "ISO-B1" });
+    await createFine(baseUrl, seed.tenantA, seed.financeA, { vehicle_id: vehicleA, numero_auto: "ISO-A1" });
+    await createFine(baseUrl, seed.tenantA, seed.financeA, { vehicle_id: vehicleA, numero_auto: "ISO-A2" });
+    await createFine(baseUrl, seed.tenantB, seed.financeB, { vehicle_id: vehicleB, numero_auto: "ISO-B1" });
 
-    const listA = await requestJson(baseUrl, "/api/v1/fines", { headers: authHeaders(seed.tenantA, seed.managerA, "manager") });
-    const listB = await requestJson(baseUrl, "/api/v1/fines", { headers: authHeaders(seed.tenantB, seed.managerB, "manager") });
+    const listA = await requestJson(baseUrl, "/api/v1/fines", { headers: authHeaders(seed.tenantA, seed.financeA, "finance") });
+    const listB = await requestJson(baseUrl, "/api/v1/fines", { headers: authHeaders(seed.tenantB, seed.financeB, "finance") });
 
     assert.equal(listA.body.pagination.total, 2);
     assert.equal(listB.body.pagination.total, 1);
@@ -259,7 +259,7 @@ test("[isolamento] POST forjando tenant_id no corpo e ignorado; registro pertenc
     const vehicleId = await createVehicle(baseUrl, seed.tenantA, seed.managerA, "MMM1M11");
     const created = await requestJson(baseUrl, "/api/v1/fines", {
       method: "POST",
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.financeA, "finance"),
       body: fineBody({
         vehicle_id: vehicleId,
         numero_auto: "FORGE-1",
@@ -270,10 +270,10 @@ test("[isolamento] POST forjando tenant_id no corpo e ignorado; registro pertenc
     });
 
     const fromClaim = await requestJson(baseUrl, `/api/v1/fines/${created.body.data.id}`, {
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.financeA, "finance"),
     });
     const fromForged = await requestJson(baseUrl, `/api/v1/fines/${created.body.data.id}`, {
-      headers: authHeaders(seed.tenantB, seed.managerB, "manager"),
+      headers: authHeaders(seed.tenantB, seed.financeB, "finance"),
     });
 
     assert.equal(created.status, 201);
@@ -288,7 +288,7 @@ test("[isolamento] vehicle_id de outra organizacao retorna 400 invalid_vehicle_r
 
     const crossVehicle = await requestJson(baseUrl, "/api/v1/fines", {
       method: "POST",
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.financeA, "finance"),
       body: fineBody({ vehicle_id: vehicleB, numero_auto: "XV-1" }),
     });
 
@@ -297,7 +297,7 @@ test("[isolamento] vehicle_id de outra organizacao retorna 400 invalid_vehicle_r
   });
 });
 
-test("[rbac] manager e finance criam (201); operator e auditor 403; viewer/anonimo 403", async () => {
+test("[rbac] finance cria (201); manager, operator e auditor 403; viewer/anonimo 403", async () => {
   await withFinesApi(async ({ baseUrl, seed }) => {
     const vehicleId = await createVehicle(baseUrl, seed.tenantA, seed.managerA, "OOO1O11");
 
@@ -328,7 +328,7 @@ test("[rbac] manager e finance criam (201); operator e auditor 403; viewer/anoni
     });
     const anonymous = await requestJson(baseUrl, "/api/v1/fines", { method: "POST", body: fineBody({ vehicle_id: vehicleId, numero_auto: "RBAC-AN" }) });
 
-    // operator and auditor CAN read (RBAC read set).
+    // Só o auditor consulta; o escritório não.
     const operatorRead = await requestJson(baseUrl, "/api/v1/fines", {
       headers: authHeaders(seed.tenantA, seed.operatorA, "operator"),
     });
@@ -336,13 +336,14 @@ test("[rbac] manager e finance criam (201); operator e auditor 403; viewer/anoni
       headers: authHeaders(seed.tenantA, seed.auditorA, "auditor"),
     });
 
-    assert.equal(asManager.status, 201, JSON.stringify(asManager.body));
+    // D-DONO-0101-FROTA-TABELA-APROVADA: Multas é do Financeiro e do administrador; Gestor e escritório não a recebem.
+    assert.equal(asManager.status, 403);
     assert.equal(asFinance.status, 201, JSON.stringify(asFinance.body));
     assert.equal(asOperator.status, 403);
     assert.equal(asAuditor.status, 403);
     assert.equal(asViewer.status, 403);
     assert.equal(anonymous.status, 403);
-    assert.equal(operatorRead.status, 200);
+    assert.equal(operatorRead.status, 403);
     assert.equal(auditorRead.status, 200);
   });
 });
@@ -350,7 +351,7 @@ test("[rbac] manager e finance criam (201); operator e auditor 403; viewer/anoni
 test("[validacao] numero_auto/orgao/valor ausentes e status invalido retornam 400", async () => {
   await withFinesApi(async ({ baseUrl, seed }) => {
     const vehicleId = await createVehicle(baseUrl, seed.tenantA, seed.managerA, "PPP1P11");
-    const headers = authHeaders(seed.tenantA, seed.managerA, "manager");
+    const headers = authHeaders(seed.tenantA, seed.financeA, "finance");
 
     const missingNumero = await requestJson(baseUrl, "/api/v1/fines", {
       method: "POST",
@@ -367,8 +368,8 @@ test("[validacao] numero_auto/orgao/valor ausentes e status invalido retornam 40
       headers,
       body: { vehicle_id: vehicleId, numero_auto: "V-NO-VALOR", data_infracao: DATA_INFRACAO, orgao: "DETRAN" },
     });
-    const created = await createFine(baseUrl, seed.tenantA, seed.managerA, { vehicle_id: vehicleId, numero_auto: "V-ENUM" });
-    const badStatus = await patchStatus(baseUrl, seed.tenantA, seed.managerA, "manager", created.id, { status: "arquivada" });
+    const created = await createFine(baseUrl, seed.tenantA, seed.financeA, { vehicle_id: vehicleId, numero_auto: "V-ENUM" });
+    const badStatus = await patchStatus(baseUrl, seed.tenantA, seed.financeA, "finance", created.id, { status: "arquivada" });
 
     assert.equal(missingNumero.status, 400);
     assert.equal(missingNumero.body.error.reason, "required_field");
@@ -387,19 +388,19 @@ test("[R3.2] filtro due_within_days retorna apenas multas a vencer na janela", a
     const soon = new Date(Date.now() + 3 * MILLIS_PER_DAY).toISOString();
     const far = new Date(Date.now() + 60 * MILLIS_PER_DAY).toISOString();
 
-    const dueSoon = await createFine(baseUrl, seed.tenantA, seed.managerA, {
+    const dueSoon = await createFine(baseUrl, seed.tenantA, seed.financeA, {
       vehicle_id: vehicleId,
       numero_auto: "DUE-SOON",
       prazo_pagamento: soon,
     });
-    await createFine(baseUrl, seed.tenantA, seed.managerA, {
+    await createFine(baseUrl, seed.tenantA, seed.financeA, {
       vehicle_id: vehicleId,
       numero_auto: "DUE-FAR",
       prazo_pagamento: far,
     });
 
     const dueWithin7 = await requestJson(baseUrl, "/api/v1/fines?due_within_days=7", {
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.financeA, "finance"),
     });
 
     assert.equal(dueWithin7.body.pagination.total, 1, JSON.stringify(dueWithin7.body));
@@ -416,7 +417,7 @@ test("[MUL-01] multa com condutor responsável lança débito (fine/debit, amoun
 
     const created = await requestJson(baseUrl, "/api/v1/fines", {
       method: "POST",
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.financeA, "finance"),
       body: fineBody({ vehicle_id: vehicleId, numero_auto: "RSP-1", valor: 250.75, responsible_operator_profile_id: operatorProfileId }),
     });
     assert.equal(created.status, 201, JSON.stringify(created.body));
@@ -441,14 +442,14 @@ test("[MUL-02] limpar o condutor responsável retira o débito do extrato (rever
     const operatorProfileId = await createOperatorProfile(baseUrl, seed.tenantA);
     const created = await requestJson(baseUrl, "/api/v1/fines", {
       method: "POST",
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.financeA, "finance"),
       body: fineBody({ vehicle_id: vehicleId, numero_auto: "RSP-2", valor: 120, responsible_operator_profile_id: operatorProfileId }),
     });
     assert.equal(created.status, 201);
 
     const cleared = await requestJson(baseUrl, `/api/v1/fines/${created.body.data.id}`, {
       method: "PATCH",
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.financeA, "finance"),
       body: { responsible_operator_profile_id: null },
     });
     assert.equal(cleared.status, 200);
@@ -465,7 +466,7 @@ test("[MUL-02] limpar o condutor responsável retira o débito do extrato (rever
 test("[MUL-05] multa → contas a pagar por origem: POST 201 · GET badge · DELETE reversível", async () => {
   await withFinesApi(async ({ baseUrl, seed }) => {
     const vehicleId = await createVehicle(baseUrl, seed.tenantA, seed.managerA, "PAY1A11");
-    const fine = await createFine(baseUrl, seed.tenantA, seed.managerA, { vehicle_id: vehicleId, numero_auto: "PAY-1" });
+    const fine = await createFine(baseUrl, seed.tenantA, seed.financeA, { vehicle_id: vehicleId, numero_auto: "PAY-1" });
 
     const launched = await requestJson(baseUrl, `/api/v1/fines/${fine.id}/payable`, {
       method: "POST",
@@ -503,7 +504,7 @@ test("[MUL-01] either/or: com débito no extrato, lançar em contas a pagar → 
     const operatorProfileId = await createOperatorProfile(baseUrl, seed.tenantA);
     const created = await requestJson(baseUrl, "/api/v1/fines", {
       method: "POST",
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.financeA, "finance"),
       body: fineBody({ vehicle_id: vehicleId, numero_auto: "EOR-1", responsible_operator_profile_id: operatorProfileId }),
     });
     assert.equal(created.status, 201);
@@ -522,7 +523,7 @@ test("[MUL-01] either/or reverso: com contas a pagar, atribuir responsável → 
   await withFinesApi(async ({ baseUrl, seed }) => {
     const vehicleId = await createVehicle(baseUrl, seed.tenantA, seed.managerA, "EOR2A22");
     const operatorProfileId = await createOperatorProfile(baseUrl, seed.tenantA);
-    const fine = await createFine(baseUrl, seed.tenantA, seed.managerA, { vehicle_id: vehicleId, numero_auto: "EOR-2" });
+    const fine = await createFine(baseUrl, seed.tenantA, seed.financeA, { vehicle_id: vehicleId, numero_auto: "EOR-2" });
 
     const payable = await requestJson(baseUrl, `/api/v1/fines/${fine.id}/payable`, {
       method: "POST",
@@ -533,7 +534,7 @@ test("[MUL-01] either/or reverso: com contas a pagar, atribuir responsável → 
 
     const assign = await requestJson(baseUrl, `/api/v1/fines/${fine.id}`, {
       method: "PATCH",
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.financeA, "finance"),
       body: { responsible_operator_profile_id: operatorProfileId },
     });
     assert.equal(assign.status, 409, JSON.stringify(assign.body));
@@ -548,7 +549,7 @@ test("[MUL-03] condutor responsável de OUTRA organização → 400 invalid_oper
 
     const crossResponsible = await requestJson(baseUrl, "/api/v1/fines", {
       method: "POST",
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.financeA, "finance"),
       body: fineBody({ vehicle_id: vehicleId, numero_auto: "XRP-1", responsible_operator_profile_id: profileB }),
     });
     assert.equal(crossResponsible.status, 400, JSON.stringify(crossResponsible.body));
@@ -562,7 +563,7 @@ test("[MUL-07/§2.8] DTO expõe responsibleOperatorProfileId + disposition; nunc
     const operatorProfileId = await createOperatorProfile(baseUrl, seed.tenantA);
     const created = await requestJson(baseUrl, "/api/v1/fines", {
       method: "POST",
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.financeA, "finance"),
       body: fineBody({ vehicle_id: vehicleId, numero_auto: "S28-1", responsible_operator_profile_id: operatorProfileId }),
     });
     assert.equal(created.status, 201);
@@ -575,30 +576,35 @@ test("[MUL-07/§2.8] DTO expõe responsibleOperatorProfileId + disposition; nunc
   });
 });
 
-test("[MUL-esc] manager (fines:create, SEM professional_statements:create) atribui mas o efeito é constrangido", async () => {
+test("[MUL-esc] quem recebeu só multas (fines:create, SEM professional_statements:create) atribui mas o efeito é constrangido", async () => {
   await withFinesApi(async ({ baseUrl, seed }) => {
     const vehicleId = await createVehicle(baseUrl, seed.tenantA, seed.managerA, "ESC1A11");
+    // Nenhum perfil da tabela aprovada tem multas sem extrato: o caso é o Financeiro com o acesso reduzido a multas.
+    const finesOnly = {
+      ...authHeaders(seed.tenantA, seed.financeA, "finance"),
+      "x-permissions": "fines:read,fines:create,screen:fleet.fines,professional_statements:read,screen:fleet.statement",
+    };
     const operatorProfileId = await createOperatorProfile(baseUrl, seed.tenantA);
 
-    // (1) manager NÃO pode escrever no razão diretamente (POST público exige professional_statements:create) → 403.
+    // (1) a pessoa NÃO pode escrever no razão diretamente (POST público exige professional_statements:create) → 403.
     const directWrite = await requestJson(baseUrl, "/api/v1/professional-statements", {
       method: "POST",
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: finesOnly,
       body: { operator_profile_id: operatorProfileId, direction: "debit", description: "arbitrário", amount: 9999, first_due_date: "2026-08-10" },
     });
-    assert.equal(directWrite.status, 403, "manager sem professional_statements:create não escreve débito arbitrário");
+    assert.equal(directWrite.status, 403, "sem professional_statements:create não escreve débito arbitrário");
 
     // (2) MAS pode atribuir o condutor responsável numa multa → o efeito de domínio (typed fine/debit, amount=valor)
     //     grava o débito, sem escalada (nem tipo/valor arbitrários).
     const created = await requestJson(baseUrl, "/api/v1/fines", {
       method: "POST",
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: finesOnly,
       body: fineBody({ vehicle_id: vehicleId, numero_auto: "ESC-1", valor: 77.7, responsible_operator_profile_id: operatorProfileId }),
     });
     assert.equal(created.status, 201);
 
     const ledger = await requestJson(baseUrl, `/api/v1/professional-statements?operatorProfileId=${operatorProfileId}`, {
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"), // manager TEM read
+      headers: finesOnly, // TEM read
     });
     assert.equal(ledger.status, 200);
     assert.equal(ledger.body.items.length, 1);
@@ -616,6 +622,7 @@ type SeedData = {
   readonly managerB: User;
   readonly operatorA: User;
   readonly financeA: User;
+  readonly financeB: User;
   readonly auditorA: User;
   readonly viewerA: User;
   readonly driverA: User;
@@ -703,12 +710,13 @@ function seedCoreSaas(service: {
   const managerB = service.createUser({ tenantId: tenantB.id, name: "Manager B", email: "fine-manager-b@example.com", roles: ["manager"] });
   const operatorA = service.createUser({ tenantId: tenantA.id, name: "Operator A", email: "fine-operator-a@example.com", roles: ["operator"] });
   const financeA = service.createUser({ tenantId: tenantA.id, name: "Finance A", email: "fine-finance-a@example.com", roles: ["finance"] });
+  const financeB = service.createUser({ tenantId: tenantB.id, name: "Finance B", email: "fine-finance-b@example.com", roles: ["finance"] });
   const auditorA = service.createUser({ tenantId: tenantA.id, name: "Auditor A", email: "fine-auditor-a@example.com", roles: ["auditor"] });
   const viewerA = service.createUser({ tenantId: tenantA.id, name: "Viewer A", email: "fine-viewer-a@example.com", roles: ["viewer"] });
   const driverA = service.createUser({ tenantId: tenantA.id, name: "Driver A", email: "fine-driver-a@example.com", roles: ["field_technician"] });
   const driverB = service.createUser({ tenantId: tenantB.id, name: "Driver B", email: "fine-driver-b@example.com", roles: ["field_technician"] });
 
-  return { tenantA, tenantB, adminA, managerA, managerB, operatorA, financeA, auditorA, viewerA, driverA, driverB };
+  return { tenantA, tenantB, adminA, managerA, managerB, operatorA, financeA, financeB, auditorA, viewerA, driverA, driverB };
 }
 
 function fineBody(overrides: Record<string, unknown>): Record<string, unknown> {
@@ -741,7 +749,7 @@ async function createFine(
 ): Promise<{ readonly id: string }> {
   const created = await requestJson(baseUrl, "/api/v1/fines", {
     method: "POST",
-    headers: authHeaders(tenant, user, "manager"),
+    headers: authHeaders(tenant, user, "finance"),
     body: fineBody({ driver_id: user.id, ...body }),
   });
 

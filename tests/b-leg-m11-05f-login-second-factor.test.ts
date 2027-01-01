@@ -124,7 +124,9 @@ test("T-R3 papel obrigatório sem cadastro devolve MFA_ENROLLMENT_REQUIRED sem s
 test("T-R4 papel opcional sem cadastro conserva o corpo de sessão", async () => {
   const harness = await authHarness(null);
   try {
-    const response = await harness.login("operator");
+    // O escritório passou a receber no caixa do balcão (charging:settle), chave que exige segundo fator;
+    // o papel opcional deste caso é o Estoque.
+    const response = await harness.login("inventory");
     const body = await response.json() as { data: Record<string, unknown> };
     assert.equal(response.status, 200);
     assert.equal(body.data.authenticated, true);
