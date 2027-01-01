@@ -12,21 +12,25 @@ Future<void> loadYardCaptureFonts() async {
       File(
         Platform.resolvedExecutable,
       ).parent.parent.parent.parent.parent.parent.path;
-  final font = File(
-    '$root/bin/cache/artifacts/material_fonts/roboto-regular.ttf',
-  );
-  if (!await font.exists()) return;
+  // A letra do aparelho vem do repositório: o SDK do GitHub pode não ter o
+  // arquivo, e a letra de teste mede 1 em por caractere.
   for (final family in ['Roboto', 'Ahem']) {
-    final loader = FontLoader(family)
-      ..addFont(font.readAsBytes().then(ByteData.sublistView));
+    final loader = FontLoader(family);
+    for (final weight in ['regular', 'medium', 'bold']) {
+      loader.addFont(
+        File(
+          'test/assets/fonts/roboto/roboto-$weight.ttf',
+        ).readAsBytes().then(ByteData.sublistView),
+      );
+    }
     await loader.load();
   }
+  final symbols = File(
+    '$root/bin/cache/artifacts/material_fonts/materialicons-regular.otf',
+  );
+  if (!await symbols.exists()) return;
   final icons = FontLoader('MaterialIcons')
-    ..addFont(
-      File(
-        '$root/bin/cache/artifacts/material_fonts/materialicons-regular.otf',
-      ).readAsBytes().then(ByteData.sublistView),
-    );
+    ..addFont(symbols.readAsBytes().then(ByteData.sublistView));
   await icons.load();
 }
 
