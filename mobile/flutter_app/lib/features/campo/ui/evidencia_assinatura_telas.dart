@@ -154,7 +154,7 @@ class RegistroEvidenciaTela extends StatelessWidget {
     return CampoTela(
       situacao: situacao,
       cabecalho: CampoCabecalho(
-        titulo: 'Registro de evidência',
+        titulo: 'Fotos e documentos',
         subtitulo: codigoOs,
         onVoltar: onVoltar,
       ),
@@ -165,22 +165,16 @@ class RegistroEvidenciaTela extends StatelessWidget {
       corpo: [
         if (onAnexar != null)
           CampoBotaoPrincipal(
-            rotulo: 'Anexar evidência',
+            rotulo: 'Anexar',
             icone: Icons.attach_file,
             onPressed: onAnexar,
           ),
-        if (arquivos.isEmpty)
-          const CampoVazio(
-            icone: Icons.attach_file,
-            titulo: 'Nenhuma evidência ainda',
-          ),
+        if (arquivos.isEmpty) const Text('Nada anexado'),
         if (arquivos.isNotEmpty) ...[
           const SizedBox(height: 12),
           const CampoSecao('Evidências anexadas'),
           for (final arquivo in arquivos) _arquivo(context, arquivo),
         ],
-        if (minutosDesdeAtualizacao case final minutos?)
-          CampoLinhaAtualizacao(minutos: minutos),
       ],
     );
   }
@@ -266,7 +260,7 @@ class _DescricaoEvidenciaState extends State<_DescricaoEvidencia> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Descrever evidência'),
+    title: const Text('Descrição'),
     scrollable: true,
     content: _carregando
         ? const Text('Carregando a descrição…')
@@ -288,9 +282,8 @@ class _DescricaoEvidenciaState extends State<_DescricaoEvidencia> {
                     ? 'Não foi possível salvar. Tente novamente.'
                     : null,
               ),
-              validator: (valor) => (valor ?? '').trim().isEmpty
-                  ? 'Informe a descrição da evidência.'
-                  : null,
+              validator: (valor) =>
+                  (valor ?? '').trim().isEmpty ? 'Escreva a descrição' : null,
             ),
           ),
     actions: [

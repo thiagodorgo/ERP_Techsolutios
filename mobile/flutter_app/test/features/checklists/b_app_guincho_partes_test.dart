@@ -571,13 +571,19 @@ void main() {
           ],
         ),
       );
-      expect(find.text('Obrigatórios: 0/1'), findsOneWidget);
-      final lacre = find.widgetWithText(TextField, 'Digite o valor');
+      expect(
+        find.bySemanticsLabel(RegExp('0 de 1 obrigatórios')),
+        findsOneWidget,
+      );
+      final lacre = find.descendant(
+        of: find.ancestor(of: find.text('Lacre'), matching: find.byType(Card)),
+        matching: find.byType(TextField),
+      );
       await tester.enterText(lacre, '10');
       await tester.pumpAndSettle();
       // O foco rola a lista até o campo; o contador fica acima da dobra.
       expect(
-        find.text('Obrigatórios: 1/1', skipOffstage: false),
+        find.bySemanticsLabel(RegExp('1 de 1 obrigatórios')),
         findsOneWidget,
       );
       await _avancar(tester);
@@ -671,7 +677,7 @@ void main() {
       expect(find.text('Km no hodômetro'), findsOneWidget);
       expect(find.text('Quilometragem'), findsNothing);
       expect(find.text('Odômetro'), findsOneWidget);
-      expect(find.text('Obrigatórios: 0/1'), findsOneWidget);
+      expect(find.text('0 de 1'), findsOneWidget);
     });
 
     // D-DONO-2912-CHECKLISTS-UMA-TELA: a ordem montada na web vai em orderIndex.

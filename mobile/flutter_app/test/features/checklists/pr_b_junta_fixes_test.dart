@@ -697,12 +697,12 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Aguardando liberação da vistoria'), findsOneWidget);
+      expect(find.text('Aguardando o pátio liberar'), findsOneWidget);
       expect(
         find.textContaining('não foi liberada para esta OS'),
-        findsOneWidget,
+        findsNothing,
       );
-      expect(find.textContaining('você responder'), findsOneWidget);
+      expect(find.textContaining('você responder'), findsNothing);
 
       await tester.tap(find.widgetWithText(FilledButton, 'Atualizar'));
       await tester.pump();

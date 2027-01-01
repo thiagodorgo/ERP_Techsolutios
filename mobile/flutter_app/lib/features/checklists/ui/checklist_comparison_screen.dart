@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../shared/ui/campo_kit.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
+import '../../../shared/ui/mobile_kit.dart';
 import '../data/checklist_repository.dart';
 import '../domain/checklist_comparison.dart';
 import '../domain/checklist_models.dart';
@@ -168,7 +169,7 @@ class _ChecklistComparisonScreenState
       future: _ensure(repo),
       builder: (context, snapshot) {
         if (snapshot.hasError) {
-          return ErpScaffold(
+          return _scaffold(
             title: 'Comparação',
             body: ErrorState(
               message: 'Não foi possível abrir a comparação das vistorias.',
@@ -179,19 +180,30 @@ class _ChecklistComparisonScreenState
           );
         }
         if (!snapshot.hasData) {
-          return const ErpScaffold(
+          return _scaffold(
             title: 'Comparação',
             body: Center(child: CircularProgressIndicator.adaptive()),
           );
         }
         final data = snapshot.data!;
-        return ErpScaffold(
-          title: 'Coleta x Entrega',
-          body: _body(context, data),
-        );
+        return _scaffold(title: 'Coleta × entrega', body: _body(context, data));
       },
     );
   }
+
+  Widget _scaffold({required String title, required Widget body}) =>
+      ErpScaffold(
+        showAppBar: false,
+        body: Column(
+          children: [
+            MobileScreenHeader(
+              title: title,
+              onBack: () => Navigator.of(context).maybePop(),
+            ),
+            Expanded(child: body),
+          ],
+        ),
+      );
 
   Widget _body(BuildContext context, _ComparisonData data) {
     // Recusa honesta ANTES do estado "faltam vistorias": com ambiguidade,
@@ -222,9 +234,6 @@ class _ChecklistComparisonScreenState
             builder: (_) => const ListTile(
               leading: Icon(Icons.check_circle_outline),
               title: Text('Sem divergências'),
-              subtitle: Text(
-                'A entrega confere com a coleta em todos os itens.',
-              ),
             ),
           ),
         ],
@@ -235,7 +244,9 @@ class _ChecklistComparisonScreenState
       padding: const EdgeInsets.all(16),
       children: [
         Text(
-          '${data.divergences.length} divergência(s) encontrada(s)',
+          data.divergences.length == 1
+              ? '1 diferença'
+              : '${data.divergences.length} diferenças',
           style: Theme.of(context).textTheme.titleSmall,
         ),
         const SizedBox(height: 8),
@@ -279,7 +290,7 @@ class _ChecklistComparisonScreenState
             builder: (_) => const ListTile(
               leading: Icon(Icons.cloud_done_outlined),
               title: Text('Divergências registradas'),
-              subtitle: Text('Enviadas para sincronização.'),
+              subtitle: Text('A enviar'),
             ),
           )
         else

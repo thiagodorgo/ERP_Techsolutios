@@ -113,10 +113,12 @@ class EntregaDiferencasCard extends ConsumerWidget {
     required this.respostas,
     required this.avariasVistas,
     required this.mapaDaColeta,
+    this.onAbrirAvarias,
     super.key,
   });
 
   final String workOrderId;
+  final VoidCallback? onAbrirAvarias;
 
   /// A vistoria de entrega aberta.
   final String runId;
@@ -224,6 +226,20 @@ class EntregaDiferencasCard extends ConsumerWidget {
     final temMapa = _temMapa(schema);
     final n = d.novas.length;
     final nenhuma = d.coletaConcluida && avariasVistas;
+    final abrir = onAbrirAvarias;
+    if (abrir != null) {
+      return TextButton(
+        key: const Key('vistoria-resumo-avarias'),
+        onPressed: abrir,
+        child: Text(
+          !d.comparouAvarias
+              ? 'Avarias: comparação indisponível'
+              : n == 1
+              ? '1 avaria nova'
+              : '$n avarias novas',
+        ),
+      );
+    }
     return PsCard(
       padding: const EdgeInsets.all(PsMedidas.espaco16),
       child: Column(
@@ -234,7 +250,7 @@ class EntregaDiferencasCard extends ConsumerWidget {
           if (temMapa && d.comparouAvarias)
             _Faixa(
               switch (n) {
-                0 when !nenhuma => 'Confira o veículo e marque o que encontrar',
+                0 when !nenhuma => 'Avarias não conferidas',
                 0 => 'Nenhuma avaria nova depois da coleta',
                 1 => '1 avaria nova depois da coleta',
                 _ => '$n avarias novas depois da coleta',

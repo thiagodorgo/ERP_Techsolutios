@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'dart:io';
 // B-APP-GUINCHO-ENXUTO F3 (avarias e diferença coleta × entrega) e a emenda da
 // maquete: passos no alto, OS e cliente, título e botão pela fase, "Tirar foto".
 // A captura no fim só grava com `ERP_CAPTURAS_DIR`.
@@ -12,6 +14,10 @@ import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_loca
 import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_repository.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/domain/checklist_models.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/ui/checklist_damage_map_screen.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/ui/checklist_comparison_screen.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/ui/checklist_available_screen.dart';
+import 'package:erp_techsolutions_mobile/features/campo/ui/evidencia_assinatura_telas.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/domain/checklist_signature_answer.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/ui/checklist_partes.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/ui/checklist_run_screen.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/ui/entrega_diferencas_card.dart';
@@ -23,6 +29,7 @@ import 'package:erp_techsolutions_mobile/shared/theme/ps_cores.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/campo_kit.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/mobile_kit.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -141,8 +148,10 @@ InMemoryChecklistLocalStore _store({
   List<MobileChecklistField>? campos,
   List<MobileChecklistRun> runs = const [],
   List<MobileChecklistMarker> marcas = const [],
+  bool falhaAoConcluir = false,
 }) {
-  final store = InMemoryChecklistLocalStore(
+  final store = _CompletionStore(
+    falhaAoConcluir: falhaAoConcluir,
     templates: const [
       MobileChecklistTemplate(
         id: 'cl-av',
@@ -168,6 +177,23 @@ InMemoryChecklistLocalStore _store({
   return store;
 }
 
+class _CompletionStore extends InMemoryChecklistLocalStore {
+  _CompletionStore({
+    required this.falhaAoConcluir,
+    super.templates,
+    super.schemas,
+  });
+  final bool falhaAoConcluir;
+
+  @override
+  Future<void> saveRun(MobileChecklistRun run) async {
+    if (falhaAoConcluir && run.status == MobileChecklistRunStatus.completed) {
+      throw StateError('falha-interna-privada');
+    }
+    await super.saveRun(run);
+  }
+}
+
 Widget _app(
   InMemoryChecklistLocalStore store, {
   MobileChecklistRunKind kind = MobileChecklistRunKind.collection,
@@ -175,17 +201,36 @@ Widget _app(
   InMemorySyncActionStore? fila,
   String? mapa,
   ThemeData? tema,
+  double escala = 1,
+  bool empilhada = false,
+  Widget? tela,
 }) {
   final router = GoRouter(
-    initialLocation: mapa ?? '/run',
+    initialLocation: mapa ?? (empilhada ? '/base/run' : '/run'),
     routes: [
       GoRoute(
+        path: '/base',
+        builder: (_, _) => const Scaffold(body: Text('Concluída')),
+        routes: [
+          GoRoute(
+            path: 'run',
+            builder: (_, _) => ChecklistRunScreen(
+              checklistId: 'cl-av',
+              workOrderId: 'wo-av',
+              kind: kind,
+            ),
+          ),
+        ],
+      ),
+      GoRoute(
         path: '/run',
-        builder: (_, _) => ChecklistRunScreen(
-          checklistId: 'cl-av',
-          workOrderId: 'wo-av',
-          kind: kind,
-        ),
+        builder: (_, _) =>
+            tela ??
+            ChecklistRunScreen(
+              checklistId: 'cl-av',
+              workOrderId: 'wo-av',
+              kind: kind,
+            ),
       ),
       GoRoute(
         path: '/checklists/:checklistId/run/damage-map',
@@ -213,6 +258,12 @@ Widget _app(
       child: MaterialApp.router(
         debugShowCheckedModeBanner: false,
         theme: tema,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(escala)),
+          child: child!,
+        ),
         themeAnimationDuration: Duration.zero,
         routerConfig: router,
       ),
@@ -256,7 +307,7 @@ Future<void> _avancar(WidgetTester tester) async {
 }
 
 const _naoComparou = 'Não foi possível comparar agora';
-const _confira = 'Confira o veículo e marque o que encontrar';
+const _confira = 'Avarias não conferidas';
 const _aberta = MobileChecklistRunStatus.inProgress;
 
 class _StoreContado extends InMemoryChecklistLocalStore {
@@ -289,6 +340,172 @@ Finder _linha(String descricao) =>
     find.ancestor(of: find.text(descricao), matching: find.byType(Row)).first;
 
 void main() {
+  testWidgets('L3-06 tipo tem um rótulo e continua gravando a escolha', (
+    tester,
+  ) async {
+    final store = _store(
+      campos: [
+        _campo(
+          'f-tipo',
+          MobileChecklistFieldType.vehicleSelector,
+          'Tipo de veículo',
+          0,
+        ),
+        ..._campos,
+      ],
+      runs: [_run(MobileChecklistRunKind.collection, situacao: _aberta)],
+    );
+    final fila = InMemorySyncActionStore([]);
+    await _abrir(tester, _app(store, os: _os(), fila: fila), os: true);
+    await tester.scrollUntilVisible(
+      find.text('Tipo de veículo'),
+      160,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Tipo de veículo'), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is Semantics && w.properties.label == 'Tipo de veículo',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Vista do veículo'), findsNothing);
+    expect(find.byType(Image), findsNothing);
+    expect(await fila.load(), isEmpty);
+    await tester.tap(find.byType(DropdownButton<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sedan').last);
+    await tester.pumpAndSettle();
+    expect(
+      (await store.loadRun('clrun-collection'))!.answers['f-tipo']!.choiceValue,
+      'sedan',
+    );
+  });
+
+  testWidgets('L3-10 última avaria fica acima do botão fixo de 56', (
+    tester,
+  ) async {
+    await _abrir(
+      tester,
+      _app(
+        _store(
+          marcas: [
+            for (var i = 0; i < 20; i++)
+              _marca(MobileChecklistRunKind.collection, 'Avaria $i', 'frente'),
+          ],
+        ),
+        mapa:
+            '/checklists/cl-av/run/damage-map?runId=clrun-collection&componentId=f-mapa',
+      ),
+    );
+    final botao = find.widgetWithText(FilledButton, 'Marcar avaria');
+    expect(tester.getSize(botao).height, 56);
+    expect(find.byType(FloatingActionButton), findsNothing);
+    await tester.scrollUntilVisible(find.text('Avaria 19'), 200);
+    await Scrollable.ensureVisible(
+      tester.element(find.text('Avaria 19')),
+      alignment: 0.5,
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester.getBottomLeft(find.text('Avaria 19')).dy,
+      lessThanOrEqualTo(tester.getTopLeft(botao).dy),
+    );
+    expect(find.byTooltip('Voltar'), findsOneWidget);
+  });
+
+  testWidgets('L3-ENVIO vistoria completa mantém as ações e respostas', (
+    tester,
+  ) async {
+    const fase = MobileChecklistRunKind.collection;
+    final respostas = {
+      'f-km': '58421',
+      'f-mapa': 'marcador-local',
+      'f-foto': 'anexo-foto',
+      'f-assina': const MobileChecklistSignatureAnswer(
+        status: 'signed',
+        role: 'owner',
+        name: 'Cliente',
+        attachmentId: 'anexo-assinatura',
+      ).encode(),
+    };
+    final store = _store(
+      runs: [_run(fase, situacao: _aberta, respostas: respostas)],
+    );
+    final fila = InMemorySyncActionStore([]);
+    await _abrir(
+      tester,
+      _app(store, os: _os(), fila: fila, empilhada: true),
+      os: true,
+    );
+    for (var i = 0; i < 3; i++) {
+      await _avancar(tester);
+    }
+    await tester.tap(find.text('Concluir a coleta'));
+    await tester.pumpAndSettle();
+    expect(find.text('Concluída'), findsOneWidget);
+    final run = await store.loadRun('clrun-collection');
+    expect(run!.status, MobileChecklistRunStatus.completed);
+    expect({
+      for (final e in run.answers.entries) e.key: e.value.textValue,
+    }, respostas);
+    final actions = await fila.load();
+    expect(
+      actions.where((a) => a.type == ChecklistSyncActionTypes.answerUpsert),
+      hasLength(4),
+    );
+    expect(
+      actions.where((a) => a.type == ChecklistSyncActionTypes.runComplete),
+      hasLength(1),
+    );
+    final normalizadas = [
+      for (final a in actions)
+        {
+          'type': a.type,
+          'payload': Map<String, dynamic>.from(a.payload)
+            ..remove('answered_at')
+            ..remove('completed_at'),
+        },
+    ];
+    final dir = capturasDir;
+    if (dir != null) {
+      await tester.runAsync(() async {
+        await Directory(dir).create(recursive: true);
+        await File(
+          '$dir/acoes-vistoria.json',
+        ).writeAsString(jsonEncode(normalizadas));
+      });
+    }
+  });
+
+  testWidgets(
+    'L3-01 falha ao concluir preserva respostas e oculta erro interno',
+    (tester) async {
+      final store = _store(
+        campos: [_campo('f-texto', MobileChecklistFieldType.text, 'Lacre', 1)],
+        runs: [_run(MobileChecklistRunKind.collection, situacao: _aberta)],
+        falhaAoConcluir: true,
+      );
+      await _abrir(tester, _app(store));
+      await tester.enterText(find.byType(TextField), 'LACRE-123');
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Concluir vistoria'));
+      await tester.tap(find.text('Concluir vistoria'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('falha-interna-privada'), findsNothing);
+      expect(
+        find.text(
+          'Não foi possível concluir. As respostas continuam no aparelho. Tente de novo.',
+        ),
+        findsOneWidget,
+      );
+      final run = await store.loadRun('clrun-collection');
+      expect(run!.answers['f-texto']!.textValue, 'LACRE-123');
+      expect(run.status, MobileChecklistRunStatus.inProgress);
+    },
+  );
+
   group('marcar avaria', () {
     const mapa = '/checklists/cl-av/run/damage-map?runId=clrun-collection';
 
@@ -304,9 +521,9 @@ void main() {
       ]) {
         await tester.tap(find.text(vista).first);
         await tester.pumpAndSettle();
-        await tester.tap(find.byType(FloatingActionButton));
+        await tester.tap(find.widgetWithText(FilledButton, 'Marcar avaria'));
         await tester.pumpAndSettle();
-        expect(find.text('Que avaria é essa?'), findsOneWidget);
+        expect(find.text('Avaria'), findsOneWidget);
         expect(find.text('Quebrado'), findsOneWidget);
         await tester.enterText(find.byType(TextField), detalhe);
         await tester.tap(find.widgetWithText(FilledButton, tipo));
@@ -328,14 +545,14 @@ void main() {
     testWidgets('T3-2 sem o campo do mapa não grava e avisa', (tester) async {
       final fila = InMemorySyncActionStore([]);
       await _abrir(tester, _app(_store(), fila: fila, mapa: mapa));
-      await tester.tap(find.byType(FloatingActionButton));
+      await tester.tap(find.widgetWithText(FilledButton, 'Marcar avaria'));
       await tester.pumpAndSettle();
 
       expect(
-        find.textContaining('Não foi possível registrar o dano'),
+        find.textContaining('Abra as avarias pela vistoria.'),
         findsOneWidget,
       );
-      expect(find.text('Que avaria é essa?'), findsNothing);
+      expect(find.text('Avaria'), findsNothing);
       expect(await fila.load(), isEmpty);
     });
 
@@ -349,11 +566,11 @@ void main() {
 
       await tester.tap(find.text('Marcar avaria'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byType(FloatingActionButton));
+      await tester.tap(find.widgetWithText(FilledButton, 'Marcar avaria'));
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(FilledButton, 'Quebrado'));
       await tester.pumpAndSettle();
-      await tester.binding.handlePopRoute();
+      await tester.tap(find.byTooltip('Voltar'));
       await tester.pumpAndSettle();
 
       expect(find.text('2 de 4 · Avarias'), findsOneWidget);
@@ -385,6 +602,12 @@ void main() {
         os: true,
       );
 
+      expect(find.text('1 avaria nova'), findsOneWidget);
+      expect(find.text('Concluir a entrega'), findsNothing);
+      expect(find.text('Marcadas na entrega'), findsNothing);
+      await tester.tap(find.byKey(const Key('vistoria-resumo-avarias')));
+      await tester.pumpAndSettle();
+      expect(find.text('2 de 4 · Avarias'), findsOneWidget);
       expect(find.text('1 avaria nova depois da coleta'), findsOneWidget);
       expect(find.text('Nova'), findsOneWidget);
       expect(
@@ -397,8 +620,7 @@ void main() {
       expect(find.text('Amassado, lado esquerdo'), findsOneWidget);
       expect(find.text('Quilometragem: antes 100, agora 120'), findsOneWidget);
 
-      // Na parte Avarias o quadro volta, sem a lista repetida no campo.
-      await _avancar(tester);
+      // Na parte Avarias não há lista repetida no campo.
       expect(find.text('Risco, frente'), findsOneWidget);
       expect(find.text('Marcar avaria'), findsOneWidget);
     });
@@ -421,9 +643,10 @@ void main() {
         os: true,
       );
 
-      // Antes de abrir a parte Avarias, texto neutro.
-      expect(find.text(_confira), findsOneWidget);
-      expect(find.textContaining('avaria nova'), findsNothing);
+      // Só o resumo, sem afirmar a conferência antes de abrir Avarias.
+      expect(find.text('0 avarias novas'), findsOneWidget);
+      expect(find.text(_confira), findsNothing);
+      expect(find.text('Nenhuma avaria nova depois da coleta'), findsNothing);
       await _avancar(tester);
       expect(find.text('Nenhuma avaria nova depois da coleta'), findsOneWidget);
       expect(find.text(_confira), findsNothing);
@@ -468,6 +691,8 @@ void main() {
           os: true,
         );
 
+        expect(find.text('Avarias: comparação indisponível'), findsOneWidget);
+        await _avancar(tester);
         expect(find.text(_naoComparou), findsOneWidget);
         expect(find.textContaining('avaria nova'), findsNothing);
         expect(find.text('Nova'), findsNothing);
@@ -587,13 +812,13 @@ void main() {
     for (final (kind, titulo, passo, botao) in [
       (
         MobileChecklistRunKind.collection,
-        'Checklist de coleta',
+        'Vistoria de coleta',
         0,
         'Concluir a coleta',
       ),
       (
         MobileChecklistRunKind.delivery,
-        'Checklist de entrega',
+        'Vistoria de entrega',
         2,
         'Concluir a entrega',
       ),
@@ -628,25 +853,13 @@ void main() {
         expect(find.text(titulo), findsOneWidget);
         expect(find.text('Modelo do pátio'), findsNothing);
         expect(find.text('OS-2891 · Seguradora Alfa'), findsOneWidget);
-        expect(find.text('Obrigatórios: 0/1'), findsOneWidget);
-        if (kind == MobileChecklistRunKind.collection) {
-          final tira = tester.widget<CampoPassos>(find.byType(CampoPassos));
-          expect(tira.nomes, [
-            'Início',
-            'Rota coleta',
-            'Coleta',
-            'Rota entrega',
-            'Entrega',
-            'Conclusão',
-          ]);
-          expect(tira.atual, passo + 2);
-        } else {
-          final tira = tester.widget<MobileShortSteps>(
-            find.byType(MobileShortSteps),
-          );
-          expect(tira.labels, ['Coleta', 'Rota', 'Entrega', 'Conclusão']);
-          expect(tira.current, passo);
-        }
+        expect(find.text('Obrigatórios: 0/1'), findsNothing);
+        expect(find.byType(VistoriaParteIndicador), findsOneWidget);
+        expect(find.byType(LinearProgressIndicator), findsNothing);
+        final tira = tester.widget<CampoPassos>(find.byType(CampoPassos));
+        expect(tira.nomes, CampoPassos.guincho);
+        expect(tira.atual, passo + 2);
+        expect(find.byType(MobileBottomNav), findsNothing);
         for (var i = 0; i < 3; i++) {
           await _avancar(tester);
         }
@@ -675,10 +888,10 @@ void main() {
         expect(find.byKey(const Key('vistoria-avancar')), findsNothing);
         expect(find.text('Modelo do pátio'), findsOneWidget);
         expect(find.text('OS-2891 · Seguradora Alfa'), findsNothing);
-        expect(find.text('Obrigatórios: 0/1'), findsOneWidget);
+        expect(find.text('0 de 1'), findsOneWidget);
         expect(find.byType(MobilePill), findsOneWidget);
         await tester.scrollUntilVisible(
-          find.text('Concluir checklist'),
+          find.text('Concluir vistoria'),
           200,
           scrollable: find.byType(Scrollable).first,
         );
@@ -690,7 +903,7 @@ void main() {
       await _abrir(tester, _app(_store()));
       expect(find.byType(MobileShortSteps), findsNothing);
       expect(find.byType(VistoriaParteIndicador), findsNothing);
-      expect(find.text('Obrigatórios: 0/1'), findsOneWidget);
+      expect(find.text('0 de 1'), findsOneWidget);
       expect(find.text('Modelo do pátio'), findsOneWidget);
     });
 
@@ -738,75 +951,209 @@ void main() {
     setUpAll(() async {
       if (skip) return;
       await loadRoboto();
-      await loadMaterialIcons();
+      await (FontLoader(
+        'MaterialIcons',
+      )..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'))).load();
     });
 
     for (final tema in AppThemeMode.values) {
-      for (final kind in [
-        MobileChecklistRunKind.collection,
-        MobileChecklistRunKind.delivery,
-      ]) {
-        final nome = kind == MobileChecklistRunKind.delivery
-            ? 'entrega'
-            : 'coleta';
-        testWidgets('$nome-${tema.name}', skip: skip, (tester) async {
-          const c = MobileChecklistRunKind.collection;
+      for (final escala in [1.0, 1.5]) {
+        for (final kind in [
+          MobileChecklistRunKind.collection,
+          MobileChecklistRunKind.delivery,
+        ]) {
+          final nome = kind == MobileChecklistRunKind.delivery
+              ? 'entrega'
+              : 'coleta';
+          testWidgets('$nome-${tema.name}-fonte-$escala', skip: skip, (
+            tester,
+          ) async {
+            const c = MobileChecklistRunKind.collection;
+            await _abrir(
+              tester,
+              _app(
+                _store(
+                  campos: [
+                    _campo(
+                      'f-tipo',
+                      MobileChecklistFieldType.vehicleSelector,
+                      'Tipo de veículo',
+                      0,
+                    ),
+                    ..._campos,
+                  ],
+                  runs: [
+                    _run(c, respostas: {'f-km': '58421'}),
+                    if (kind != c) _run(kind, respostas: {'f-km': '58433'}),
+                  ],
+                  marcas: [
+                    _marca(c, 'Amassado', 'lado esquerdo'),
+                    if (kind != c) _marca(kind, 'Risco', 'lado esquerdo'),
+                  ],
+                ),
+                kind: kind,
+                os: _os(),
+                tema: _comRoboto(temaDe(tema)),
+                escala: escala,
+              ),
+              os: true,
+            );
+            final partes = ['veiculo', 'avarias', 'fotos', 'assinatura'];
+            for (var i = 0; i < partes.length; i++) {
+              await capturar(
+                tester,
+                '$nome-${i + 1}-${partes[i]}-${tema.name}-390-fonte-$escala',
+                pixelRatio: 1,
+              );
+              if (i < partes.length - 1) await _avancar(tester);
+            }
+          });
+        }
+
+        for (final n in [0, 1, 2]) {
+          testWidgets('comparacao-$n-${tema.name}-fonte-$escala', skip: skip, (
+            tester,
+          ) async {
+            final campos = [
+              _campo('f-a', MobileChecklistFieldType.text, 'Lacre', 0),
+              _campo('f-b', MobileChecklistFieldType.text, 'Condição', 1),
+            ];
+            await _abrir(
+              tester,
+              _app(
+                _store(
+                  campos: campos,
+                  runs: [
+                    _run(
+                      MobileChecklistRunKind.collection,
+                      respostas: {'f-a': '123', 'f-b': 'Sem avarias'},
+                    ),
+                    _run(
+                      MobileChecklistRunKind.delivery,
+                      respostas: {
+                        'f-a': n > 0 ? '456' : '123',
+                        'f-b': n > 1 ? 'Com risco' : 'Sem avarias',
+                      },
+                    ),
+                  ],
+                ),
+                tema: _comRoboto(temaDe(tema)),
+                escala: escala,
+                tela: const ChecklistComparisonScreen(
+                  checklistId: 'cl-av',
+                  workOrderId: 'wo-av',
+                ),
+              ),
+            );
+            await capturar(
+              tester,
+              'comparacao-$n-${tema.name}-390-fonte-$escala',
+              pixelRatio: 1,
+            );
+          });
+        }
+        testWidgets('lista-${tema.name}-fonte-$escala', skip: skip, (
+          tester,
+        ) async {
           await _abrir(
             tester,
             _app(
-              _store(
-                runs: [
-                  _run(c, respostas: {'f-km': '58421'}),
-                  if (kind != c) _run(kind, respostas: {'f-km': '58433'}),
-                ],
-                marcas: [
-                  _marca(c, 'Amassado', 'lado esquerdo'),
-                  if (kind != c) _marca(kind, 'Risco', 'lado esquerdo'),
-                ],
-              ),
-              kind: kind,
-              os: _os(),
+              _store(),
               tema: _comRoboto(temaDe(tema)),
+              escala: escala,
+              tela: const ChecklistAvailableScreen(workOrderId: 'wo-av'),
             ),
-            os: true,
           );
-          final partes = ['veiculo', 'avarias', 'fotos', 'assinatura'];
-          for (var i = 0; i < partes.length; i++) {
+          await capturar(
+            tester,
+            'lista-${tema.name}-390-fonte-$escala',
+            pixelRatio: 1,
+          );
+        });
+        for (final vazio in [true, false]) {
+          testWidgets('anexos-$vazio-${tema.name}-fonte-$escala', skip: skip, (
+            tester,
+          ) async {
+            await _abrir(
+              tester,
+              _app(
+                _store(),
+                tema: _comRoboto(temaDe(tema)),
+                escala: escala,
+                tela: RegistroEvidenciaTela(
+                  codigoOs: 'OS-2891',
+                  minutosDesdeAtualizacao: 2,
+                  arquivos: vazio
+                      ? const []
+                      : const [
+                          ArquivoEvidencia(
+                            id: 'foto',
+                            titulo: 'Foto da placa',
+                            descricao: 'Placa na coleta',
+                            envio: EnvioEvidencia.falha,
+                          ),
+                          ArquivoEvidencia(
+                            id: 'termo',
+                            titulo: 'Documento.pdf',
+                            documento: true,
+                            envio: EnvioEvidencia.armazenado,
+                          ),
+                        ],
+                  onAnexar: () {},
+                  onReenviar: (_) {},
+                  onVoltar: () {},
+                ),
+              ),
+            );
             await capturar(
               tester,
-              '$nome-${i + 1}-${partes[i]}-${tema.name}-390',
+              'anexos-$vazio-${tema.name}-390-fonte-$escala',
+              pixelRatio: 1,
             );
-            if (i < partes.length - 1) await _avancar(tester);
-          }
+          });
+        }
+        testWidgets('marcar-${tema.name}-fonte-$escala', skip: skip, (
+          tester,
+        ) async {
+          // No teste a sombra sai como um anel preto; no aparelho é sombra.
+          debugDisableShadows = false;
+          await _abrir(
+            tester,
+            _app(
+              _store(),
+              mapa:
+                  '/checklists/cl-av/run/damage-map?runId=clrun-collection'
+                  '&componentId=f-mapa',
+              tema: _comRoboto(temaDe(tema)),
+              escala: escala,
+            ),
+          );
+          // Sem isto o desenho do carro pode sair em branco na foto.
+          await tester.runAsync(() async {
+            for (final e in find.byType(Image).evaluate()) {
+              await precacheImage((e.widget as Image).image, e);
+            }
+          });
+          await tester.pumpAndSettle();
+          await capturar(
+            tester,
+            'mapa-${tema.name}-390-fonte-$escala',
+            pixelRatio: 1,
+          );
+          await tester.tap(
+            find.byType(FloatingActionButton).evaluate().isNotEmpty
+                ? find.byType(FloatingActionButton)
+                : find.widgetWithText(FilledButton, 'Marcar avaria'),
+          );
+          await tester.pumpAndSettle();
+          await capturar(
+            tester,
+            'que-avaria-${tema.name}-390-fonte-$escala',
+            pixelRatio: 1,
+          );
+          debugDisableShadows = true;
         });
       }
-
-      testWidgets('marcar-${tema.name}', skip: skip, (tester) async {
-        // No teste a sombra sai como um anel preto; no aparelho é sombra.
-        debugDisableShadows = false;
-        await _abrir(
-          tester,
-          _app(
-            _store(),
-            mapa:
-                '/checklists/cl-av/run/damage-map?runId=clrun-collection'
-                '&componentId=f-mapa',
-            tema: _comRoboto(temaDe(tema)),
-          ),
-        );
-        // Sem isto o desenho do carro pode sair em branco na foto.
-        await tester.runAsync(() async {
-          for (final e in find.byType(Image).evaluate()) {
-            await precacheImage((e.widget as Image).image, e);
-          }
-        });
-        await tester.pumpAndSettle();
-        await capturar(tester, 'mapa-${tema.name}-390');
-        await tester.tap(find.byType(FloatingActionButton));
-        await tester.pumpAndSettle();
-        await capturar(tester, 'que-avaria-${tema.name}-390');
-        debugDisableShadows = true;
-      });
     }
   });
 }

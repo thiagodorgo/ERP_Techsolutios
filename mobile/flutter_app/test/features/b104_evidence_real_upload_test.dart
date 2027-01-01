@@ -34,6 +34,65 @@ import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_evid
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
 void main() {
+  testWidgets('L3-18 falha no reenvio mantém o arquivo no aparelho', (
+    tester,
+  ) async {
+    final database = AppDatabase.openInMemory();
+    addTearDown(database.close);
+    final queue = _FailRetryQueue();
+    final blobs = InMemoryEvidenceBlobStore();
+    final order = _order(serverId: 'os-remota');
+    final store = InMemoryWorkOrderLocalStore([order]);
+    final repository = WorkOrderRepository(
+      session: _session,
+      syncQueue: queue,
+      actionFactory: SyncActionFactory(),
+      localStore: store,
+      evidenceBlobStore: blobs,
+      creationDatabase: database,
+    );
+    addTearDown(repository.dispose);
+    await repository.load();
+    final bytes = Uint8List.fromList([1, 2, 3]);
+    final evidence = await repository.attachEvidence(
+      workOrderLocalId: order.localId,
+      fileName: 'foto.jpg',
+      mimeType: 'image/jpeg',
+      sizeBytes: bytes.length,
+      captureSource: 'camera',
+      bytes: bytes,
+    );
+    final action = (await queue.pendingForTenant(_tenantId)).single;
+    await queue.update(action.copyWith(status: SyncStatus.failed));
+    queue.failUpdate = true;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          bootstrapSessionProvider.overrideWith((_) async => _session),
+          workOrderRepositoryProvider.overrideWithValue(repository),
+        ],
+        child: MaterialApp(
+          home: WorkOrderEvidenceScreen(
+            workOrderId: order.localId,
+            code: order.code,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Reenviar'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Não foi possível reenviar. O arquivo continua no aparelho.'),
+      findsOneWidget,
+    );
+    final saved = (await repository.loadEvidence(order.localId)).single;
+    expect(saved.localId, evidence.localId);
+    expect(await blobs.load(saved.localBlobRef!), bytes);
+    expect(saved.syncStatus, SyncStatus.failed);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   test('migração 28 preserva foto pendente e ação sem descrição', () async {
     final file = await _legacyDatabaseFile(0);
     final db = AppDatabase(NativeDatabase(file));
@@ -224,7 +283,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Anexar evidência'), findsOneWidget);
+    expect(find.text('Anexar'), findsOneWidget);
     await tester.tap(find.text('Rascunho'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextFormField), 'Painel fotografado');
@@ -242,10 +301,7 @@ void main() {
       (await queue.pendingForTenant(_tenantId)).single.clientActionId,
       draft.localId,
     );
-    expect(
-      find.textContaining('atualiza sozinho a cada 15 min'),
-      findsOneWidget,
-    );
+    expect(find.textContaining('atualiza sozinho a cada 15 min'), findsNothing);
     final confirmed = (await repository.loadEvidence(order.localId)).single;
     await store.saveEvidence(
       confirmed.copyWith(uploadStatus: SyncStatus.synced),
@@ -281,7 +337,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Armazenado'), findsOneWidget);
-    expect(find.text('Anexar evidência'), findsNothing);
+    expect(find.text('Anexar'), findsNothing);
   });
 
   for (final column in ['sync_status', 'upload_status']) {
@@ -894,4 +950,13 @@ CREATE TABLE work_order_evidence (
     db.close();
   }
   return file;
+}
+
+class _FailRetryQueue extends InMemorySyncQueueRepository {
+  bool failUpdate = false;
+  @override
+  Future<void> update(SyncAction action) async {
+    if (failUpdate) throw StateError('falha-interna-de-reenvio');
+    await super.update(action);
+  }
 }
