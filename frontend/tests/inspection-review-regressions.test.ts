@@ -6,6 +6,11 @@ import { completionPercent, filterStorageKey, inspectionReviewCsvRows, readRemem
 import { legacyMediaLabel } from "../src/modules/patios/processes/legacy-media.logic";
 
 test("#734-V3: cabeçalhos ordenáveis podem quebrar linha no espaço da coluna", () => {
+  const page = readFileSync(new URL("../src/modules/patios/inspection-review/pages/ConferenciaVistoriasPage.tsx", import.meta.url), "utf8");
+  const columns = page.slice(page.indexOf("const columns:"), page.indexOf("const rows = data.items"));
+  const widths = [...columns.matchAll(/width: "(\d+)%"/g)].map((match) => Number(match[1]));
+  assert.equal(widths.length, 8);
+  assert.equal(widths.reduce((sum, width) => sum + width, 0), 100, "as colunas devem caber no orçamento da tabela");
   const css = readFileSync(new URL("../src/styles/app.css", import.meta.url), "utf8");
   assert.match(css, /\[data-screen="conferencia-vistorias"\] \.dense-sort-btn\s*\{[^}]*white-space:\s*normal/s);
   assert.match(css, /\[data-screen="conferencia-vistorias"\] \.dense-sort-btn > span\s*\{[^}]*min-width:\s*0[^}]*overflow-wrap:\s*anywhere/s);
