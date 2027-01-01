@@ -67,6 +67,7 @@ import '../shared/ui/module_placeholder_screen.dart';
 import '../shared/ui/profile_screen.dart';
 import '../shared/ui/home_screen.dart';
 import '../shared/ui/sync_screen.dart';
+import '../shared/ui/pending_work.dart';
 
 const kRotasForaDoPortao = <String>{
   '/splash',
@@ -385,6 +386,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/authority/request-removal',
         builder: (context, state) => const AuthorityRequestRemovalScreen(),
+        onExit: (context, _) => ref.read(pendingWorkProvider).confirm(context),
       ),
       GoRoute(
         path: '/authority/my-requests',
