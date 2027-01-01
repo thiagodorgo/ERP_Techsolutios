@@ -573,7 +573,7 @@ class _WorkOrderConflictResolutionPanelState
                 Text(
                   'Situação no aparelho: ${detalheOsSituacao(widget.workOrder.status)}',
                 ),
-                Text(safeMessage ?? 'Esta OS mudou na central'),
+                if (safeMessage != null) Text(safeMessage),
                 const SizedBox(height: 12),
                 FilledButton.icon(
                   key: const Key('work-order-conflict-keep-local'),

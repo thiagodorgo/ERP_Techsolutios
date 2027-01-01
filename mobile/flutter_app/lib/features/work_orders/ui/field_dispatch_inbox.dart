@@ -15,7 +15,6 @@ import '../../../core/sync/sync_queue_repository.dart';
 import '../../../shared/theme/ps_cores.dart';
 import '../../../shared/theme/ps_letra.dart';
 import '../data/field_dispatch_repository.dart';
-import '../domain/field_dispatch_models.dart';
 import '../domain/work_order_models.dart';
 import 'field_dispatch_decision_screen.dart';
 

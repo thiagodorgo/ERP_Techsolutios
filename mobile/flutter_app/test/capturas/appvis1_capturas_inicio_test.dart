@@ -22,6 +22,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
 import 'captura_helper.dart';
+import '../support/mobile_access_test_support.dart';
 
 const _tenant = 'tenant-appvis-inicio';
 final _hoje = DateTime(2026, 12, 24);
@@ -99,7 +100,7 @@ final _workOrders = <WorkOrder>[
   ),
 ];
 
-Widget _app(ThemeData theme) {
+Widget _app(ThemeData theme, {double scale = 1}) {
   final router = GoRouter(
     initialLocation: '/',
     routes: [
@@ -115,6 +116,7 @@ Widget _app(ThemeData theme) {
   );
   return ProviderScope(
     overrides: [
+      towMobileScreenOverride,
       bootstrapSessionProvider.overrideWith((_) async => _session()),
       workOrderLocalStoreProvider.overrideWithValue(
         InMemoryWorkOrderLocalStore(_workOrders),
@@ -127,6 +129,12 @@ Widget _app(ThemeData theme) {
       child: MaterialApp.router(
         debugShowCheckedModeBanner: false,
         theme: theme,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(scale)),
+          child: child!,
+        ),
         themeAnimationDuration: Duration.zero,
         routerConfig: router,
       ),
@@ -146,11 +154,19 @@ void main() {
   });
 
   for (final tema in AppThemeMode.values) {
-    testWidgets('inicio-${tema.name}-390', skip: skip != null, (t) async {
-      fixarTela(t, const Size(390, 812));
-      await t.pumpWidget(_app(temaDe(tema)));
-      await t.pumpAndSettle();
-      await capturar(t, 'inicio-${tema.name}-390');
-    });
+    for (final scale in [1.0, 1.5]) {
+      testWidgets(
+        'inicio-${tema.name}-390-${(scale * 100).round()}',
+        skip: skip != null,
+        (t) async {
+          fixarTela(t, const Size(390, 812));
+          await t.pumpWidget(_app(temaDe(tema), scale: scale));
+          await t.pumpAndSettle();
+          expect(find.text('Guincho leve'), findsWidgets);
+          expect(t.takeException(), isNull);
+          await capturar(t, 'inicio-${tema.name}-390-${(scale * 100).round()}');
+        },
+      );
+    }
   }
 }

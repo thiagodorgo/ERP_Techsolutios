@@ -121,7 +121,7 @@ void main() {
       await tester.pumpWidget(_wrapHome(seed: []));
       await tester.pumpAndSettle();
 
-      expect(find.text('Nenhuma OS para você agora'), findsOneWidget);
+      expect(find.text('Nenhuma OS agora'), findsOneWidget);
       await tester.scrollUntilVisible(find.text('OS hoje'), 200);
       expect(find.text('OS hoje'), findsOneWidget);
     });

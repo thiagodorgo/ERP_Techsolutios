@@ -370,6 +370,34 @@ void main() {
   // F1 — a ordem da A e a placa sem o fim
   // -------------------------------------------------------------------------
   group('F1 a ordem da A', () {
+    testWidgets('L1-18/21 código único e histórico vazio oculto', (t) async {
+      _telaAlta(t);
+      await t.pumpWidget(_vista());
+      await t.pumpAndSettle();
+      expect(
+        find.text(_order(WorkOrderStatus.dispatched).code),
+        findsOneWidget,
+      );
+      expect(find.text('Somente leitura'), findsNothing);
+      expect(find.text('Normal'), findsNothing);
+      expect(find.byKey(const Key('detalhe-os-linha-historico')), findsNothing);
+      expect(find.text('Localização'), findsOneWidget);
+    });
+    testWidgets('L1-25 arrived continua sem mudar situação ao abrir', (
+      t,
+    ) async {
+      _telaAlta(t);
+      final m = _Mundo(
+        _order(WorkOrderStatus.arrived, arrivedAt: DateTime(2026, 11, 17, 10)),
+      );
+      await t.pumpWidget(m.app());
+      await t.pumpAndSettle();
+      expect(find.text('Continuar atendimento'), findsOneWidget);
+      await _tocar(t, find.byKey(const Key('checkin-continue')));
+      expect(m.visited.last, '/work-orders/$_wo/execute');
+      expect(await m.acoes(), isEmpty);
+    });
+
     testWidgets(
       'topo com o selo do serviço → etapas → Local (onde e quando) → prazo → Contato → Veículo → barra',
       (t) async {

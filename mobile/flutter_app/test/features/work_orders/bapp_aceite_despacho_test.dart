@@ -102,6 +102,7 @@ WorkOrder _order({String? color = 'Prata'}) => WorkOrder(
   attendedVehiclePlateMasked: 'ABC-***4',
   attendedVehicleModel: 'Sedan',
   attendedVehicleColor: color,
+  slaDueAt: DateTime.utc(2027, 1, 1, 16),
 );
 
 class _Remote implements FieldDispatchRemoteApi {

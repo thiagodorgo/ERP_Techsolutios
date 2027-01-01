@@ -151,7 +151,7 @@ Widget _etapas(WorkOrder wo, {ThemeData? theme, double textScale = 1.0}) {
     wo: wo,
     now: DateTime(2026, 11, 17, 10),
     onBack: () {},
-    onMap: () {},
+
     acao: DetalheOsAcao.iniciar,
     historico: const [],
     localizacao: const SizedBox.shrink(),
@@ -226,7 +226,7 @@ void main() {
                 _wo('1043', serviceType: WorkOrderServiceType.provider),
               ],
               theme: tema.value,
-              textScale: 1.3,
+              textScale: 1.5,
             ),
           ),
         );
@@ -243,7 +243,7 @@ void main() {
           ),
           now: DateTime(2026, 12, 25, 10),
           onBack: () {},
-          onMap: () {},
+
           acao: DetalheOsAcao.iniciar,
           onAcao: () {},
           historico: const [],
@@ -572,6 +572,66 @@ void main() {
     });
   });
 
+  testWidgets('L1-14 dois filtros no ícone e a mesma folha', (t) async {
+    await t.pumpWidget(
+      _wrap([
+        _wo(
+          'a',
+          priority: WorkOrderPriority.high,
+          serviceType: WorkOrderServiceType.tow,
+        ),
+        _wo('b', serviceType: WorkOrderServiceType.provider),
+      ]),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('lista-mais-filtros')));
+    await t.pumpAndSettle();
+    final sheet = find.byType(BottomSheet);
+    await t.tap(find.descendant(of: sheet, matching: find.text('Alta')));
+    await t.tap(find.descendant(of: sheet, matching: find.text('Guincho')));
+    await t.tap(find.byKey(const Key('lista-filtros-ver')));
+    await t.pumpAndSettle();
+    final badge = find.ancestor(
+      of: find.byKey(const Key('lista-mais-filtros')),
+      matching: find.byType(Badge),
+    );
+    expect(
+      find.descendant(of: badge, matching: find.text('2')),
+      findsOneWidget,
+    );
+    expect(
+      t.getSize(find.byKey(const Key('lista-mais-filtros'))),
+      const Size(48, 48),
+    );
+    expect(find.text('OS-a'), findsOneWidget);
+    expect(find.text('OS-b'), findsNothing);
+    await t.tap(find.byTooltip('Filtros'));
+    await t.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsOneWidget);
+  });
+  for (final mixed in [false, true]) {
+    testWidgets(
+      'L1-15 tipo de serviço só em lista mista $mixed e prioridade só alta',
+      (t) async {
+        await t.pumpWidget(
+          _wrap([
+            _wo('a', serviceType: WorkOrderServiceType.tow),
+            _wo(
+              'b',
+              priority: WorkOrderPriority.high,
+              serviceType: mixed
+                  ? WorkOrderServiceType.provider
+                  : WorkOrderServiceType.tow,
+            ),
+          ]),
+        );
+        await t.pumpAndSettle();
+        expect(find.text('Normal'), findsNothing);
+        expect(find.text('Alta'), findsOneWidget);
+        expect(find.text('Guincho'), mixed ? findsOneWidget : findsNothing);
+      },
+    );
+  }
   group('Lista — painel Mais filtros (prioridade e tipo)', () {
     testWidgets('filtra por tipo pelo painel', (t) async {
       await t.pumpWidget(

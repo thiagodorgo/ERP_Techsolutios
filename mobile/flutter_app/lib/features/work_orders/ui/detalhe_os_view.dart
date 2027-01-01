@@ -358,14 +358,9 @@ String detalheOsIniciais(String nome) {
   return '$a$b'.toUpperCase();
 }
 
-const kDetalheOsSemConexao =
-    'Sem conexão. O que você fizer fica salvo no aparelho e é enviado quando '
-    'o sinal voltar.';
-const kDetalheOsPendente =
-    'Esta OS tem alterações salvas no aparelho, aguardando envio.';
-const kDetalheOsDesatualizada =
-    'Não foi possível atualizar esta OS agora. Os dados podem estar '
-    'desatualizados.';
+const kDetalheOsSemConexao = 'Sem conexão · fica guardado no aparelho';
+const kDetalheOsPendente = 'A enviar';
+const kDetalheOsDesatualizada = 'Não foi possível atualizar · tente de novo';
 
 // ---------------------------------------------------------------------------
 // As peças do detalhe

@@ -335,6 +335,7 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                           PsEmptyState(
                             icon: Icons.check_circle_outline,
                             title: 'Nenhuma OS agora',
+                            message: null,
                             action: PsSecondaryButton(
                               label: 'Atualizar',
                               icon: Icons.sync,
