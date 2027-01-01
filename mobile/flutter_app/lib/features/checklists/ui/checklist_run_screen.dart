@@ -1154,37 +1154,34 @@ class _VehicleSelectorField extends StatelessWidget {
     final options = field.options?.isNotEmpty == true
         ? field.options!
         : VehicleAssetHelper.defaultOptions;
-    return Semantics(
-      label: field.label,
-      child: InputDecorator(
-        decoration: const InputDecoration(
-          border: OutlineInputBorder(),
-          contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-        ),
-        child: DropdownButton<String>(
-          value: answer?.choiceValue,
-          isExpanded: true,
-          underline: const SizedBox.shrink(),
-          hint: const Text('Selecione'),
-          items: options
-              .map(
-                (opt) => DropdownMenuItem<String>(
-                  value: opt.value,
-                  child: Text(opt.label),
-                ),
-              )
-              .toList(),
-          onChanged: (v) {
-            if (v == null) return;
-            onAnswer(
-              MobileChecklistAnswer(
-                fieldId: field.id,
-                choiceValue: v,
-                answeredAt: DateTime.now(),
+    return InputDecorator(
+      decoration: const InputDecoration(
+        border: OutlineInputBorder(),
+        contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      ),
+      child: DropdownButton<String>(
+        value: answer?.choiceValue,
+        isExpanded: true,
+        underline: const SizedBox.shrink(),
+        hint: const Text('Selecione'),
+        items: options
+            .map(
+              (opt) => DropdownMenuItem<String>(
+                value: opt.value,
+                child: Text(opt.label),
               ),
-            );
-          },
-        ),
+            )
+            .toList(),
+        onChanged: (v) {
+          if (v == null) return;
+          onAnswer(
+            MobileChecklistAnswer(
+              fieldId: field.id,
+              choiceValue: v,
+              answeredAt: DateTime.now(),
+            ),
+          );
+        },
       ),
     );
   }

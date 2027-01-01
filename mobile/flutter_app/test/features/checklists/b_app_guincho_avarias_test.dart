@@ -364,6 +364,12 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Tipo de veículo'), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is Semantics && w.properties.label == 'Tipo de veículo',
+      ),
+      findsOneWidget,
+    );
     expect(find.text('Vista do veículo'), findsNothing);
     expect(find.byType(Image), findsNothing);
     expect(await fila.load(), isEmpty);
