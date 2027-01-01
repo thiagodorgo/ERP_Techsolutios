@@ -35,8 +35,8 @@ const DEBT_READERS = [
 ].sort();
 // Quem cuida de dinheiro vê também o valor declarado e a venda em leilão.
 const OTHER_MONEY_READERS = [
-  "auditor", "finance", "legacy_finance", "legacy_release_operator", "legacy_unit_authority_manager", "legacy_unit_manager", "legacy_yard_supervisor", "manager",
-  "operator", "platform_admin", "super_admin", "tenant_admin",
+  "auditor", "legacy_release_operator", "legacy_unit_authority_manager", "legacy_unit_manager", "legacy_yard_supervisor", "manager",
+  "platform_admin", "super_admin", "tenant_admin",
 ];
 
 test("operador de patio: perfil tem debito e nada mais de dinheiro", async () => {
