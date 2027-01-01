@@ -1,4 +1,4 @@
-# Volta atrás por organização (M14-11 · F1)
+# Volta atrás por organização (M14-11 · F1 e F2)
 
 ## Solicitação e carimbos
 
@@ -115,7 +115,42 @@ com `clientActionId`, `reasonCode` e `reasonNote` por ato.
    A conferência avisa, e a volta responde `legacy_rollback_remeasure_unavailable:<dimensão>`. Repetir a
    conciliação do mesmo lote devolve o relatório antigo: só uma carga feita desde o começo com esta versão grava os dados.
 
-### Fontes usadas pelo ERP
+### Pacote auditado para reentrada
+
+Depois da captura, a consulta
+`GET /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId`
+entrega `data.reentryPackage`. Antes da captura, o campo é `null`.
+A consulta usa a sessão e a permissão de leitura já exigidas pela rota.
+
+O pacote `legacy_rollback_reentry@1` contém lote, volta, referência e digest da
+captura, digest do último evento do ledger, quantidade de fatos, quantidade de
+destinos confirmados e o total em centavos registrado na captura. Cada fato traz
+sua referência opaca, decisão, instrução e referência de destino, quando confirmada.
+Não contém payload original, dados de pessoa ou credenciais. `integritySha256`
+resume o pacote inteiro, sem o próprio campo, pela serialização canônica
+`stableRollbackEvent`. Uma nova confirmação gera um novo pacote; a captura permanece
+a mesma. Consultar ou exportar não grava evento nem muda o estado da volta.
+
+O operador pode obter o JSON com a sessão em `LEGACY_ROLLBACK_SESSION`:
+
+```sh
+node scripts/legacy-import/rollback.mjs --tenant <organização> --batch <lote> --rollback <volta> --package --api <origem-do-ERP>
+```
+
+`--package --dry-run` só confere o alvo; `--package` não pode ser combinado com
+`--execute`. Sem captura, o comando termina com erro e não imprime um pacote vazio.
+
+- `REENTER_OLD`: o responsável técnico faz a reentrada no sistema antigo e apresenta
+  a referência da prova; o servidor precisa verificá-la antes de confirmar o destino.
+- `KEEP_ERP_CONFIRMED`: preservar o efeito confirmado no ERP, sem repetir pagamento,
+  documento fiscal ou envio. O destino é a própria referência opaca do fato.
+- `FIX_FORWARD_ERP`: tratar a correção no ERP pelo fluxo autorizado do domínio; o
+  pacote não executa a correção nem reapresenta o efeito ao sistema antigo.
+
+O JSON orienta e documenta a reentrada. Não substitui as confirmações verificadas,
+os carimbos vigentes ou a conciliação exigida para finalizar.
+
+### Fontes operacionais
 
 - A alçada vem dos vínculos vigentes: Plataforma, Financeiro e gestor do grupo.
   Plataforma e gestor precisam ser pessoas diferentes, com identidade vinculada

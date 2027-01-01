@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { deriveBusinessDate, deriveCompetencia } from "../../config/business-time.js";
 import { createChargeMoneyUnitRunner, computeReleaseChargeState, publicDueCents } from "../charging/charge.service.js";
-import { summarizeOpenCharges } from "../charging/charge.repository.js";
+import { summarizeCappedCharges } from "../charging/charge.due.js";
 import type { ChargeActorContext, SettlementUnitContext, SettlementUnitRunner } from "../charging/charge.types.js";
 import { resolveSettlementInstant } from "../charging/charge.validators.js";
 import { applyTitlePaymentInUnit, assertTitlePaymentPeriodInUnit } from "../financial-entries/financial-entry.service.js";
@@ -48,7 +48,7 @@ export class AuctionAccountingService {
       const store = storeOf(unit), sale = await store.findSale(actor.tenantId, id);
       const accrual = await unit.charges.loadAccrualContext(actor.tenantId, id);
       const account = yard.yardFinancialAccountId ? await store.findAccount(actor.tenantId, yard.yardFinancialAccountId) : undefined;
-      const dueCents = publicDueCents(book);
+      const dueCents = publicDueCents(book, accrual, this.clock());
       const eligible = sale?.conduct === "AUCTIONEER" && (process.status === "AUCTION_CLOSED" || (process.status === "TRANSFERRED_OUT" && sale.pickupProven));
       return { dueCents, currency: book[0]?.currency ?? "BRL", defaultReceivedOn: deriveBusinessDate(this.clock()), accountConfigured: account?.isActive === true, canReceive: Boolean(eligible && accrual?.frozenAt && !accrual.legacyHold && account?.isActive && dueCents > 0), receipts: receipts.map(publicAccountingReceipt) };
     });
@@ -96,7 +96,7 @@ export class AuctionAccountingService {
       const book = await unit.charges.listCharges({ tenantId: actor.tenantId, processId: id });
       const state = computeReleaseChargeState(accrual, book, now);
       if (state.dailyShortfall > 0 || !state.reconciliationConsistent) refuse(409, "accounting_charges_pending", "Conclua a conferência das diárias da venda antes de receber.");
-      const { dueCents: debtBeforeCents, openCharges } = summarizeOpenCharges(book);
+      const { dueCents: debtBeforeCents, openCharges } = summarizeCappedCharges(accrual, book, now);
       if (!Number.isSafeInteger(debtBeforeCents) || receivedCents > debtBeforeCents) refuse(409, "accounting_amount_exceeds_debt", "O repasse informado supera a dívida pendente do pátio.");
       if (openCharges.some(({ charge }) => charge.currency !== account.currency)) refuse(409, "currency_mismatch", "A moeda da conta deve ser a mesma das cobranças.");
       let toAllocate = receivedCents;

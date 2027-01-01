@@ -66,3 +66,8 @@ O snapshot privado não integra o recibo público. Ausência de prova, erro de l
 ## 6. Rastreabilidade
 
 Censo versionado: `docs/migracao-legado/m09/rastreabilidade.csv` (61 linhas-fonte, colunas `evidence_ref`, `evidence_kind`, `status`). Ensaio registrado: `docs/migracao-legado/m09/ensaio.md` (só hashes, versões, contagens, duração e códigos controlados). Provas nomeadas: T-07C-01..06 em `tests/leg-m09-07-e2e-db.test.ts`; critério A-12 do plano.
+
+A medição de fechamento e os itens ainda sem evidência estão em
+[fechamento.md](fechamento.md). O teste `T-M09-PERSIST-08` confronta o estado do
+censo versionado com a porta de prontidão persistida. Um controle positivo
+sintético com 151 itens fechados não substitui essa conferência.

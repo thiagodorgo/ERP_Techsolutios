@@ -11,6 +11,36 @@ import { toPayoutReconciliation, type PayoutReceiptFact, type PayoutReconciliati
 process.env.LOG_LEVEL = "silent";
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 
+test("T-30 · ingresso Stripe conserva só o digest e não propaga corpo ou assinatura no replay", async () => {
+  const [{ withSignedF1Webhook }, { InMemoryWebhookEventRepository }] = await Promise.all([
+    import("./helpers/m05-03-signed-webhook.js"),
+    import("../src/modules/subscription-billing/webhooks/webhook-events.repository.js"),
+  ]);
+  const digests: string[] = [];
+  for (const privacyCanary of ["private-stripe-body-one", "private-stripe-body-two"]) {
+    const events = new InMemoryWebhookEventRepository();
+    await withSignedF1Webhook({ events, resolveImpoundPaymentReference: async () => null }, {
+      reference: "patio:00000000-0000-4000-8000-000000000001", resourceId: "pi_privacy", chargeId: "ch_privacy",
+      ledgerReference: "pcl_privacy", paidAt: new Date("2026-12-28T12:00:00Z"),
+      receivedAt: new Date("2026-12-28T12:01:00Z"), privacyCanary,
+    }, async ({ post, drain, eventId, bodyDigest, signature, logs, responses }) => {
+      assert.equal(await post(false), 401);
+      assert.deepEqual(events.all(), []);
+      assert.equal(await post(true), 200);
+      assert.equal(await post(true), 200);
+      assert.equal(events.all().length, 1);
+      assert.equal((await events.find("stripe", eventId))?.bodyDigest, bodyDigest);
+      assert.equal(await drain(), "pending_reconciliation", "sem consumidor financeiro, o aviso permanece pendente");
+      assert.ok(logs.length >= responses.length);
+      const persisted = JSON.stringify({ rows: events.all(), logs, responses });
+      for (const value of [privacyCanary, signature]) assert.equal(persisted.includes(value), false);
+      digests.push(bodyDigest);
+    });
+  }
+  assert.equal(digests.length, 2);
+  assert.notEqual(digests[0], digests[1], "corpos distintos produzem digests distintos");
+});
+
 const intentId = randomUUID(), payoutId = randomUUID();
 const receipt = (changes: Partial<PayoutReceiptFact> = {}): PayoutReceiptFact => ({
   ownPayment: true, channel: "NEW", kind: "PRIMARY", expectedCents: 10_250n, accumulatedCents: 10_250n,

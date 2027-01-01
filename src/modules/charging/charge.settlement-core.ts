@@ -11,7 +11,7 @@ import {
   allocateOnlineIngress, onlineDate,
 } from "../impound-payments/impound-payment.online-money.js";
 import { ChargeError } from "./charge.types.js";
-import { buildAccrualParams, effectiveAsOf, computeDuePeriods, summarizeAccrual } from "./charge.accrual.js";
+import { buildAccrualParams, effectiveAsOf, computeDuePeriods, summarizeAccrual, type AccrualParamsSource } from "./charge.accrual.js";
 import { chargePaidCents, dailiesLeavingQueue, dailyNetCents, dailyQueue, isExigibleCharge, summarizeOpenCharges } from "./charge.repository.js";
 import type {
   AccrualContext,
@@ -99,14 +99,13 @@ export async function postSettlementMoneyInUnit(
     [...new Set(selection.lines.map((line) => line.charge.serviceCatalogId).filter((id): id is string => Boolean(id)))],
   );
   const ownerName = sources.ownerName?.trim() || process.ownerName?.trim();
-  if (input.origin === "counter") {
-    try {
-      assertOpeningRequirements({ ...sources.process, ownerName });
-    } catch (error) {
-      if (!(error instanceof ImpoundError) || error.reason !== "creation_requirement_missing") throw error;
-      throw new ChargeError(409, "CHARGE_RECEIPT_IDENTITY_INCOMPLETE", "receipt_identity_incomplete",
-        "Complete o nome do proprietário, a placa, o modelo e a cor antes de receber.");
-    }
+  // Os critérios de nascimento do recibo valem no balcão e no pagamento online.
+  try {
+    assertOpeningRequirements({ ...sources.process, ownerName });
+  } catch (error) {
+    if (!(error instanceof ImpoundError) || error.reason !== "creation_requirement_missing") throw error;
+    throw new ChargeError(409, "CHARGE_RECEIPT_IDENTITY_INCOMPLETE", "receipt_identity_incomplete",
+      "Complete o nome do proprietário, a placa, o modelo e a cor antes de emitir o recibo.");
   }
   const payer = resolveReceiptPayer(sources, process);
   const partyName = payer.name;
@@ -226,7 +225,7 @@ export async function postSettlementMoneyInUnit(
     issuedAt: issuedAt.toISOString(),
     letterhead,
     payer,
-    ...(input.origin === "counter" && ownerName ? { ownerName } : {}),
+    ...(ownerName ? { ownerName } : {}),
     entry: formatEntryInTimezone(sources.process.enteredAt, sources.yardTimezone ?? accrual.timezone ?? BUSINESS_TIMEZONE),
     call: {
       origin: sources.process.originAuthority,
@@ -536,4 +535,23 @@ export async function withdrawFromAuctionIfNothingDue(
   if (!state.debtsSettled || state.dailyShortfall > 0) return []; // AUCTION_WITHDRAW_NOTHING_DUE_AFTER_ACT
   const { lotIds } = await unit.withdrawFromAuctionAfterFullSettlement({ ...input, occurredAt: withdrawnAt });
   return lotIds;
+}
+
+export type ChargeDueContext = AccrualParamsSource & { readonly frozenAt?: Date | null; readonly legacyHold?: boolean };
+
+// Leitura do teto, sem gravar estorno. A guia mantém o livro; os leitores da dívida não cobram a sobra.
+// A escolha das linhas é a mesma da correção e da quitação, incluindo o recebido parcialmente pelo leiloeiro.
+export function overCapDailyIds(ctx: ChargeDueContext | undefined, lines: readonly ProcessCharge[], now: Date, limit?: number): ReadonlySet<string> {
+  if (!ctx?.enteredAt || ctx.legacyHold) return new Set();
+  const params = buildAccrualParams(ctx, effectiveAsOf(ctx.frozenAt, now));
+  const summary = summarizeAccrual(params);
+  const itemCap = params.dailyItemCap && params.dailyItemCap > 0 ? params.dailyItemCap : Infinity;
+  const cap = Math.min(summary.capCount ?? Infinity, itemCap, limit ?? Infinity);
+  if (!Number.isFinite(cap)) return new Set();
+  const vacancies = Math.max(0, cap - summary.legacyCoveredCount);
+  // Livro que cabe nas vagas não tem sobra: a lista do estoque não refaz o calendário de cada processo.
+  if (lines.filter((line) => line.kind === "DAILY").length <= vacancies) return new Set();
+  const dueDates = new Set(computeDuePeriods(params).map((period) => period.refDate));
+  const queue = dailyQueue(lines, dueDates);
+  return new Set(dailiesLeavingQueue(queue, vacancies, lines).map((line) => line.id));
 }

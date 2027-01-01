@@ -1,5 +1,5 @@
 import type { CustodyDocumentType } from "../attachments/attachment.types.js";
-import { summarizeOpenCharges } from "../charging/charge.repository.js";
+import { summarizeCappedCharges, type ChargeDueContext } from "../charging/charge.due.js";
 import type { ProcessCharge, ReleaseChargeState } from "../charging/charge.types.js";
 import { centsToMoney } from "../charging/charge.validators.js";
 import { parseApproval } from "../release/release-approval.js";
@@ -154,11 +154,11 @@ export function assertConfirmedDebt(confirmed: string | undefined, actual: strin
 }
 
 /** Retrato da saída judicial (EM-3b): SEM overAccruedDailyIds (ids internos) e sem valor de linha. */
-export function judicialDebtSnapshot(state: ReleaseChargeState): CanonicalValue {
+export function judicialDebtSnapshot(state: ReleaseChargeState, totalCents?: number): CanonicalValue {
   return {
     debtsSettled: state.debtsSettled,
     reconciliationConsistent: state.reconciliationConsistent,
-    settledTotal: state.settledTotal,
+    settledTotal: totalCents === undefined ? state.settledTotal : centsToMoney(totalCents),
     persistedDailyCount: state.persistedDailyCount,
     nDueNow: state.nDueNow,
     nAccrueAtFreeze: state.nAccrueAtFreeze,
@@ -237,8 +237,8 @@ export type ExitDebt = {
 };
 
 /** A conta de quitado da liberação: nenhuma cobrança exigível em aberto e ao menos uma lançada. O valor é o do extrato. */
-export function summarizeExitDebt(lines: readonly ProcessCharge[], legacyPaidInFull: boolean): ExitDebt {
-  const { dueCents, openCount, exigibleCount } = summarizeOpenCharges(lines);
+export function summarizeExitDebt(lines: readonly ProcessCharge[], legacyPaidInFull: boolean, ctx?: ChargeDueContext, now: Date = new Date()): ExitDebt {
+  const { dueCents, openCount, exigibleCount } = summarizeCappedCharges(ctx, lines, now);
   return {
     isSettled: openCount === 0,
     nothingPosted: exigibleCount === 0 && !legacyPaidInFull,

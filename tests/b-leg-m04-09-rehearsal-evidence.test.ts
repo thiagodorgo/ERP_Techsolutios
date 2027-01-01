@@ -4,6 +4,7 @@ import test from "node:test";
 
 import {
   evaluateFinancialCutover,
+  financialCutoverPublicReportHash,
   isValidFinancialCutoverPublicReport,
 } from "../src/modules/legacy-import/financial-cutover-gate.js";
 import {
@@ -19,7 +20,7 @@ const EXPECTED = JSON.parse(
   readFileSync(new URL("./fixtures/legacy-import/m04-rehearsal-1.expected.json", import.meta.url), "utf8"),
 ) as FinancialCutoverPublicReport;
 
-const FORBIDDEN = ["tenantId", "path", "rawSource", "differenceCents", "productionOpenAuthorized", "beneficiaryRef", "groupRef"];
+const FORBIDDEN = ["tenantId", "path", "rawSource", "differenceCents", "productionOpenAuthorized", "beneficiaryRef", "groupRef", "sourceSnapshotSha256", "manifestSha256"];
 const SHA256 = /^[0-9a-f]{64}$/;
 
 test("T-E1: relatório do ensaio 1 segue o contrato público sanitizado", () => {
@@ -31,8 +32,7 @@ test("T-E1: relatório do ensaio 1 segue o contrato público sanitizado", () => 
 
   assert.equal(ACTUAL.mode, "rehearsal1");
   assert.equal(ACTUAL.overall, "ready");
-  assert.match(ACTUAL.sourceSnapshotSha256, SHA256);
-  assert.match(ACTUAL.manifestSha256, SHA256);
+  assert.match(financialCutoverPublicReportHash(ACTUAL), SHA256);
   assert.ok(ACTUAL.rehearsalSeconds.length >= 1);
   for (const seconds of ACTUAL.rehearsalSeconds) {
     assert.ok(seconds.restore > 0);

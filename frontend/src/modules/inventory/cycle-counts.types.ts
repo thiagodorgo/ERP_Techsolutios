@@ -4,7 +4,7 @@
 // movimentos de AJUSTE para as variâncias (relatório de variância).
 import type { InventoryAbcClass, InventoryPagination, InventorySource } from "./inventory.types";
 
-export type CycleCountStatus = "aberta" | "concluida" | "cancelada";
+export type CycleCountStatus = "aberta" | "fechando" | "concluida" | "cancelada";
 
 export type CycleCountEntry = {
   readonly id: string;

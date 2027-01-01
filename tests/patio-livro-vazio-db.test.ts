@@ -346,6 +346,7 @@ if (!connectionString) {
       await tx.$executeRawUnsafe(`DELETE FROM release_requirement_checks WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM impound_releases WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM attachments WHERE tenant_id = '${tenantId}'::uuid`);
+      await tx.chargeEntryReceipt.deleteMany({ where: { tenant_id: tenantId } });
       await tx.$executeRawUnsafe(`DELETE FROM process_charges WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM impound_outbox_events WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM custody_events WHERE tenant_id = '${tenantId}'::uuid`);
@@ -517,6 +518,49 @@ if (!connectionString) {
       await teardownTenant(ctx.tenantId);
     }
   });
+
+  for (const pending of [false, true]) {
+    test(`D01-DB: isenção registrada com livro ${pending ? "em aberto recusa sem saída" : "vazio libera sem pagamento"}`, async () => {
+      const ctx = await seedActiveCustody(`D01-${randomUUID()}`, new Date(Date.now() - 3_600_000));
+      const release = await createDefaultReleaseService();
+      try {
+        const { PrismaChargeRepository } = await import("../src/modules/charging/charge-prisma.repository.js");
+        const reason = "Isenção administrativa documentada";
+        const registered = await withTenantRls(client, ctx.tenantId, tx => new PrismaChargeRepository(tx).registerEntryComposition({
+          tenantId: ctx.tenantId, processId: ctx.processId, actorUserId: ctx.userId,
+          clientActionId: randomUUID(), requestHash: "a".repeat(64), exemptionReason: reason, charges: [],
+        }));
+        const who = actor(ctx.tenantId, ctx.userId);
+        await release.start(who, ctx.processId, { ...recipientForStart, recipient_name: "Retirante" });
+        await release.approve(who, ctx.processId, { authority_reference: "AUT-ISENTO", ...(await attachReleaseDocument(who, ctx.processId, client)) });
+        if (pending) await addRemoval(ctx.tenantId, ctx.processId, false);
+        const before = await withTenantRls(client, ctx.tenantId, tx => tx.custodyEvent.count({ where: { tenant_id: ctx.tenantId, process_id: ctx.processId } }));
+        if (pending) {
+          await assert.rejects(release.consume(who, ctx.processId), (e: any) => e.reason === "release_debts_unsettled");
+        } else {
+          const result = await release.consume(who, ctx.processId);
+          assert.equal(result.release.status, "COMPLETED");
+          assert.equal(result.release.settledTotal, "0.00");
+        }
+        await withTenantRls(client, ctx.tenantId, async tx => {
+          const process = await tx.impoundProcess.findUniqueOrThrow({ where: { id: ctx.processId } });
+          assert.equal(process.status, pending ? "RELEASE_IN_PROGRESS" : "RELEASED");
+          assert.equal(await tx.impoundManualSettlement.count({ where: { tenant_id: ctx.tenantId, process_id: ctx.processId } }), 0);
+          const events = await tx.custodyEvent.findMany({ where: { tenant_id: ctx.tenantId, process_id: ctx.processId }, orderBy: { seq: "asc" } });
+          if (pending) assert.equal(events.length, before);
+          else {
+            assert.equal(await tx.processCharge.count({ where: { tenant_id: ctx.tenantId, process_id: ctx.processId } }), 0);
+            assert.deepEqual((events.at(-1)?.payload as any).exemption, {
+              clientActionId: registered.receipt.clientActionId, actorUserId: ctx.userId, registeredAt: registered.receipt.createdAt.toISOString(),
+            });
+          }
+        });
+        await assertChainValid(ctx.tenantId, ctx.processId);
+      } finally {
+        await teardownTenant(ctx.tenantId);
+      }
+    });
+  }
 
   test("E: teto de 30 diárias com 40 dias -> start lança exatamente 30 e quitadas libera", async () => {
     const ctx = await seedActiveCustody(`E-${Date.now()}`, new Date(Date.now() - 40 * MS_PER_DAY), "THIRTY_DAYS_LEGACY");

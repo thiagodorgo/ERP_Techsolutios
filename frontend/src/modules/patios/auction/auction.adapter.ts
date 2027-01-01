@@ -483,6 +483,7 @@ export function adaptAuctionView(response: unknown): AuctionView | null {
     directRecyclingEnabled: dataRecord.directRecyclingEnabled === true,
     internalConductEnabled: dataRecord.internalConductEnabled === true,
     samePersonExceptionAvailable: dataRecord.samePersonExceptionAvailable === true,
+    pickupReplacementBlockedForReader: dataRecord.pickupReplacementBlockedForReader !== false,
     pickupAuthorization: adaptPickupAuthorization(payload.pickupAuthorization),
     pickup: adaptPickup(payload.pickup),
   };

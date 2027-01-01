@@ -3949,3 +3949,10 @@ O campo UOP usa o cadastro Órgãos e unidades. O contrato mantém os nomes: `uo
   tipo, 400 `invalid_unit_kind`; inativa, 422 `uop_inactive`. O id de uma UOP de filial ainda é aceito, com a regra antiga.
 - Relatório de entradas e saídas: a unidade como filtro só estreita o alcance da pessoa. A UOP de filial sem concessão
   continua respondendo 403 `scope_forbidden`.
+
+## Guia de débitos do processo: isenção registrada na entrada (01/01/2027)
+
+A guia de débitos do processo ganha o campo opcional `exemption: { reason, authorName, registeredAt }`. Ele só aparece
+quando a entrada foi registrada como isenta, e é lido do recibo da entrada, que não muda. O processo isento sem cobrança
+em aberto é liberado com valor zero. Com cobrança em aberto, a saída continua recusada. Nenhuma rota, permissão ou
+tabela nova.

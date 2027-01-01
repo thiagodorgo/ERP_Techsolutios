@@ -12,6 +12,7 @@ import type {
   PayoutLedgerSummary,
   PayoutLedgerView,
   PayoutPartStatus,
+  YardMonthlyPayout,
 } from "./payout-ledger.types.js";
 
 // B-LEG-M05-10 (F1) — o livro de repasses lido por SQL. O livro nasce junto com a cobrança, antes de alguém pagar: só
@@ -20,7 +21,8 @@ import type {
 
 const money = (expression: Prisma.Sql) => Prisma.sql`(COALESCE(${expression}, 0)::numeric(16,2))::text`;
 
-function paidCharges(reach: PayoutLedgerReach, now: Date): Prisma.Sql {
+function paidCharges(reach: PayoutLedgerReach, now: Date, recentMonthsOnly = false): Prisma.Sql {
+  const yardMonth = Prisma.sql`date_trunc('month', ${now}::timestamptz AT TIME ZONE y."timezone")`;
   const yards = reach.yardIds === undefined ? Prisma.empty : Prisma.sql`AND c."yard_id"::text = ANY(${[...reach.yardIds]}::text[])`;
   return Prisma.sql`
     SELECT c."id", c."intent_id", c."yard_id", y."name" AS "yard_name", y."timezone", p."vehicle_plate", p."removal_document_number",
@@ -33,7 +35,8 @@ function paidCharges(reach: PayoutLedgerReach, now: Date): Prisma.Sql {
            i."paid_amount", i."settled_at",
            CASE WHEN cardinality(i."methods") = 1 THEN i."methods"[1] END AS "payment_method",
            date_trunc('month', i."settled_at" AT TIME ZONE y."timezone") AS "month",
-           date_trunc('month', i."settled_at" AT TIME ZONE y."timezone") = date_trunc('month', ${now}::timestamptz AT TIME ZONE y."timezone") AS "this_month"
+           date_trunc('month', i."settled_at" AT TIME ZONE y."timezone") = ${yardMonth} AS "this_month",
+           ${yardMonth} AS "current_month"
     FROM "payout_charges" c
     JOIN "impound_payment_intents" i ON i."tenant_id" = c."tenant_id" AND i."id" = c."intent_id"
     LEFT JOIN LATERAL (
@@ -46,7 +49,9 @@ function paidCharges(reach: PayoutLedgerReach, now: Date): Prisma.Sql {
     JOIN "impound_processes" p ON p."tenant_id" = c."tenant_id" AND p."id" = c."process_id"
     JOIN "yards" y ON y."tenant_id" = c."tenant_id" AND y."id" = c."yard_id"
     WHERE c."tenant_id" = ${reach.tenantId}::uuid AND i."status" = 'settled' AND i."settled_at" IS NOT NULL
-      AND c."status" NOT IN ('CANCELLED', 'REVERSED') ${yards}`;
+      AND c."status" NOT IN ('CANCELLED', 'REVERSED') ${yards}
+      ${recentMonthsOnly ? Prisma.sql`AND i."settled_at" <= ${now}::timestamptz
+        AND i."settled_at" >= ((${yardMonth} - INTERVAL '6 months') AT TIME ZONE y."timezone")` : Prisma.empty}`;
 }
 
 /** As partes dos recebedores e o que está retido. O que fica com a organização e a margem só aparecem na memória. */
@@ -71,6 +76,27 @@ const VIEW_SQL: Readonly<Record<PayoutLedgerView, Prisma.Sql>> = {
   month_fees: Prisma.sql`AND paid."this_month" AND paid."payer_fee_amount" > 0`,
   month_taxes: Prisma.sql`AND paid."this_month" AND paid."taxes" > 0`,
 };
+
+type YardMonthlyPayoutRecord = {
+  yard_id: string;
+  month: string;
+  closed: boolean;
+  amount_cents: string;
+  previous_amount_cents: string | null;
+};
+
+function mapYardMonthlyPayout(row: YardMonthlyPayoutRecord): YardMonthlyPayout {
+  const previous = BigInt(row.previous_amount_cents ?? "0");
+  const current = BigInt(row.amount_cents);
+  return {
+    yardId: row.yard_id,
+    month: row.month,
+    closed: row.closed,
+    payoutCents: row.amount_cents,
+    previousPayoutCents: row.previous_amount_cents,
+    dropAlert: row.closed && previous > 0n && (previous - current) * 100n >= previous * 20n,
+  };
+}
 
 type PartRecord = {
   id: string; kind: "share" | "hold"; recipient_name: string | null; percentage: string | null;
@@ -156,6 +182,28 @@ export class RlsPrismaPayoutLedgerReader implements PayoutLedgerReader {
         GROUP BY paid."month" ORDER BY paid."month" DESC LIMIT 6`);
       const yards = await tx.$queryRaw<{ id: string; name: string }[]>(Prisma.sql`
         SELECT DISTINCT paid."yard_id" AS "id", paid."yard_name" AS "name" FROM (${paid}) paid ORDER BY "name", "id"`);
+      const yardMonthlyPayouts = await tx.$queryRaw<YardMonthlyPayoutRecord[]>(Prisma.sql`
+        WITH monthly AS (
+          SELECT paid."yard_id", paid."month", paid."current_month",
+                 trunc(COALESCE(SUM(part."amount"), 0) * 100) AS "amount_cents"
+          FROM (${paidCharges(reach, now, true)}) paid
+          LEFT JOIN (${partsOf(reach.tenantId)}) part
+            ON part."charge_id" = paid."id" AND part."kind" = 'share' AND ${OPEN_PART}
+          GROUP BY paid."yard_id", paid."month", paid."current_month"
+        ), months AS (
+          SELECT "yard_id", "month", "current_month" FROM monthly
+          UNION
+          SELECT "yard_id", "month" + INTERVAL '1 month', "current_month" FROM monthly WHERE "amount_cents" > 0
+        )
+        SELECT m."yard_id", to_char(m."month", 'YYYY-MM') AS "month",
+               m."month" < m."current_month" AS "closed",
+               COALESCE(cur."amount_cents", 0)::text AS "amount_cents",
+               prev."amount_cents"::text AS "previous_amount_cents"
+        FROM months m
+        LEFT JOIN monthly cur ON cur."yard_id" = m."yard_id" AND cur."month" = m."month"
+        LEFT JOIN monthly prev ON prev."yard_id" = m."yard_id" AND prev."month" = m."month" - INTERVAL '1 month'
+        WHERE m."month" BETWEEN m."current_month" - INTERVAL '5 months' AND m."current_month"
+        ORDER BY m."yard_id", m."month"`);
       const totalOf = (bucket: string) => {
         const row = parts.find((part) => part.bucket === bucket && part.whole);
         return { amount: row?.amount ?? "0.00", count: row?.count ?? 0 };
@@ -169,8 +217,9 @@ export class RlsPrismaPayoutLedgerReader implements PayoutLedgerReader {
         retainedByReason: parts.flatMap((part) => (part.bucket === "retained" && !part.whole && part.reason ? [{ reason: part.reason, amount: part.amount, count: part.count }] : [])),
         months: months.reverse().map(({ platform_margin: platformMargin, ...month }) => ({ ...month, platformMargin })),
         yards,
+        yardMonthlyPayouts: yardMonthlyPayouts.map(mapYardMonthlyPayout),
       };
-    });
+    }, { isolationLevel: "RepeatableRead" });
   }
 
   async find(reach: PayoutLedgerReach, payoutId: string): Promise<PayoutLedgerDetail | null> {

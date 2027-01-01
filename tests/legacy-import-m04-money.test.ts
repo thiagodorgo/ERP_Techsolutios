@@ -840,12 +840,13 @@ test("T-08D-PAR planner monetário arquiva o par fechado comprovado sem espera b
     [["m04_par_incompleto"], ["m04_par_incompleto"]]);
 });
 
-test("T-53/T-54: atendimento e custo sem prova de situação ficam no acervo e em espera financeira", async () => {
+test("T-53/T-54: decisão de 30/12 mantém atendimento e custo somente no histórico", async () => {
   const { prepare } = await portaPar();
   const base = pacotePar([]);
   const cases = [
     ["atendimento_seguradora", { at_valor_cliente: "12.34" }],
     ["veiculos_custo", { vc_id: "007", vc_id_veic: "81", vc_valor: "52.10", vc_apagado: "N" }],
+    ["veiculos_custo", { vc_id: "007", vc_id_veic: null, vc_valor: "52.10", vc_apagado: "N" }],
   ] as const;
   for (const [table, row] of cases) {
     const input = {
@@ -859,7 +860,21 @@ test("T-53/T-54: atendimento e custo sem prova de situação ficam no acervo e e
     }, provePar);
     const entry = finance.units[0]?.[0];
     assert.deepEqual(entry?.record, archive.units[0]?.[0]?.record, table);
-    assert.deepEqual(entry?.money, { kind: "hold", motive: "status_desconhecido" }, table);
+    assert.deepEqual(entry?.money, { kind: "history" }, table);
+    assert.deepEqual(entry?.issues, [], table);
+    const { reconcileM04MoneyAllocation, readM04PrivatePayload } = await import("../src/modules/legacy-import/importers/m04.import.js");
+    const allocation = reconcileM04MoneyAllocation({
+      ...input, ...lotePar, sourceSystem: "synthetic-m04-origins", prepared: finance,
+      importBatchId: "00000000-0000-4000-8000-000000000001",
+    }, finance.units.flat().map(({ origin, record, issues }) => ({
+      ...origin, payload: readM04PrivatePayload(rows, record.sourceTable, record.payloadSchemaVersion, record.payload),
+      retentionReasons: issues.map(({ reason }) => reason),
+    })), { source: [], target: [] });
+    assert.equal(allocation.unexplained, 0, table);
+    assert.equal(allocation.totals.length, 1, table);
+    assert.deepEqual(allocation.totals.map(({ importedCents, historicalCents, heldCents, differenceCents }) =>
+      [importedCents, historicalCents, heldCents, differenceCents]),
+    [["0", table === "atendimento_seguradora" ? "1234" : "5210", "0", "0"]], table);
     assert.equal(archive.units[0]?.[0]?.money, undefined, table);
   }
 });

@@ -89,6 +89,7 @@ export class CycleCountService {
   async list(actor: CycleCountActorContext, query: RawRecord): Promise<ListCycleCountsResult> {
     const input: ListCycleCountsInput = {
       tenantId: actor.tenantId,
+      abcClass: parseOptionalAbcClass(query.abc_class ?? query.abcClass),
       status: parseOptionalStatus(query.status),
       isActive: readOptionalBoolean(query.is_active ?? query.isActive),
       limit: parseLimit(query.limit),

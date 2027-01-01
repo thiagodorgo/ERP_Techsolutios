@@ -62,6 +62,26 @@ test("F11c D-2 rejeita grupo incoerente e indica excesso para espera", () => {
   }
 });
 
+test("T-D01-C01 crédito já visto continua na conferência do bruto do pagamento seguinte", () => {
+  const repeated = [...payment];
+  repeated[1] = "payment-2";
+  const additional = [...repeated];
+  additional.splice(5, 3, "recipient-2", "credit-2", "5000");
+  const [first, second] = parse([payment, repeated, additional, repeated]);
+  assert.ok(first?.kind === "payment" && second?.kind === "payment");
+  assert.equal(first.holdReason, undefined);
+  assert.equal(second.holdReason, "MONEY_UNEXPLAINED");
+  assert.deepEqual(second.credits, [{ recipientRef: "recipient-2", creditRef: "credit-2", cents: 5000n }]);
+  additional[7] = "4000";
+  const valid = parse([payment, repeated, additional, repeated])[1];
+  assert.ok(valid?.kind === "payment");
+  assert.equal(valid.holdReason, undefined, "a mesma linha repetida não soma crédito duas vezes");
+  repeated[4] = "5000";
+  const smaller = parse([payment, repeated])[1];
+  assert.ok(smaller?.kind === "payment");
+  assert.equal(smaller.holdReason, "MONEY_UNEXPLAINED", "até um crédito todo reutilizado precisa caber no bruto");
+});
+
 test("F11c moeda ISO rejeita ZZQ e aceita o código ISO de fundos CLF", () => {
   const row = [...payment];
   row[3] = "ZZQ";
@@ -83,7 +103,7 @@ test("T-11C-04 · crédito da mesma conta sob outro pagamento conta uma vez e re
   assert.deepEqual(first.credits, [{ recipientRef: "recipient-1", creditRef: "credit-1", cents: 6000n }]);
   assert.deepEqual(second.credits, [{ recipientRef: "recipient-2", creditRef: "credit-2", cents: 5000n }]);
   assert.deepEqual(second.recipientTotals, [{ recipientRef: "recipient-2", currency: "BRL", cents: 5000n }]);
-  assert.equal(second.holdReason, undefined);
+  assert.equal(second.holdReason, "MONEY_UNEXPLAINED", "6000 reutilizados + 5000 novos excedem o bruto de 10000");
   for (const [index, value] of [[3, "USD"], [5, "recipient-2"], [7, "6001"]] as const) {
     const different = [...alternative];
     different[index] = value;

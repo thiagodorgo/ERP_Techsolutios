@@ -40,7 +40,18 @@ export type PayoutMonth = {
   readonly gross: string;
 };
 
+/** Comparação mensal calculada pelo servidor, no fuso do pátio. */
+export type PayoutMonthlyChange = {
+  readonly yardId: string;
+  readonly month: string;
+  readonly closed: boolean;
+  readonly amount: string;
+  readonly previousAmount: string | null;
+  readonly dropAlert: boolean;
+};
+
 export type PayoutSummary = {
+  readonly yardMonthlyPayouts: readonly PayoutMonthlyChange[];
   readonly toPay: PayoutTotal;
   readonly settled: PayoutTotal;
   readonly retained: PayoutTotal;

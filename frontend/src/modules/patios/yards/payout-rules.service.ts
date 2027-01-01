@@ -109,8 +109,8 @@ export async function createPayoutRuleDraft(context: YardsApiContext, yardId: st
  * recusa a troca. Reenviar a mesma ativação é seguro: ele devolve a regra que ela já criou.
  * `effectiveFrom` só vai na confirmação de regra trazida sem data.
  */
-export async function activatePayoutRule(context: YardsApiContext, yardId: string, ruleId: string, reason: string, expectedActiveRuleId: string | null, effectiveFrom?: string): Promise<void> {
-  await apiRequest<unknown>(`${basePath(yardId)}/rules/${encodeURIComponent(ruleId)}/activate`, { ...context, method: "POST", body: { reason, expectedActiveRuleId, ...(effectiveFrom ? { effectiveFrom } : {}) } });
+export async function activatePayoutRule(context: YardsApiContext, yardId: string, ruleId: string, reason: string, expectedActiveRuleId: string | null, effectiveFrom?: string, yardPercentage?: string): Promise<void> {
+  await apiRequest<unknown>(`${basePath(yardId)}/rules/${encodeURIComponent(ruleId)}/activate`, { ...context, method: "POST", body: { reason, expectedActiveRuleId, ...(effectiveFrom ? { effectiveFrom } : {}), ...(yardPercentage !== undefined ? { yardPercentage } : {}) } });
 }
 
 /** `confirmable` só vale com o `true` do servidor: rascunho sem essa resposta não ganha botão. */
@@ -132,6 +132,7 @@ function adaptRule(input: unknown): PayoutRule {
   const common = {
     id: requiredText(item.id), version: typeof item.version === "number" ? item.version : null,
     effectiveFrom: optionalText(item.effectiveFrom), example: adaptExample(item.example),
+    yardPercentage: item.yardPercentage == null ? null : adaptPercentage(item.yardPercentage),
   };
   if (!recipientId && optionalText(item.profileId)) return { ...common, share: { kind: "shared", parts: adaptParts(item.shares) } };
   if (!recipientId || typeof item.percentage !== "string" || !SERVER_PERCENTAGE.test(item.percentage)) return unexpected();
@@ -139,7 +140,7 @@ function adaptRule(input: unknown): PayoutRule {
 }
 
 function adaptPercentage(value: unknown): string {
-  return typeof value === "string" && SERVER_PERCENTAGE.test(value) ? value : unexpected();
+  return typeof value === "string" && SERVER_PERCENTAGE.test(value) && parsePayoutPercentage(value) !== null ? value : unexpected();
 }
 
 function adaptExample(input: unknown): PayoutRuleExample | null {
@@ -249,6 +250,8 @@ const REFUSALS: Readonly<Record<string, string>> = {
   payout_rule_vigency_required: "Informe o início da vigência da regra.",
   payout_rule_vigency_not_started: "A vigência ainda não começou. Use hoje ou uma data anterior.",
   payout_active_rule_changed: "A regra em vigor mudou enquanto esta janela estava aberta.",
+  payout_yard_percentage_required: "Informe o percentual do pátio.",
+  payout_yard_percentage_changed: "Esta regra já foi confirmada com outro percentual do pátio. Feche a janela e confira a regra em vigor.",
   payout_rule_superseded: "A sua regra entrou em vigor e depois foi trocada por outra. Feche a janela para ver a atual.",
   recipient_not_eligible: "O recebedor precisa estar ativo e com a conta conferida.",
   payout_rule_history_not_confirmable: "Há uma regra em vigor: a regra do sistema antigo não pode substituí-la.",

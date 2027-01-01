@@ -1,3 +1,4 @@
+import { summarizeCappedCharges } from "../charging/charge.due.js";
 import { Prisma, type PrismaClient, type ProcessLegalRestriction as DbLegalRestriction, type ProcessOperationalProfile as DbOperationalProfile } from "@prisma/client";
 
 import { randomUUID } from "node:crypto";
@@ -3202,36 +3203,29 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     return debt;
   }
 
-  private async readOpenDebtTx(input: { readonly tenantId: string; readonly processId: string }): Promise<ExitDebt> {
+  private async readOpenDebtTx(input: { readonly tenantId: string; readonly processId: string; readonly recordedAt: Date }): Promise<ExitDebt> {
     const { isLegacyPaidInFull, readLegacyBilledPeriodTx } = await import("../release/release-legacy-billed-period.js");
-    const rows = await this.client.processCharge.findMany({
-      where: { tenant_id: input.tenantId, process_id: input.processId },
-      select: { id: true, kind: true, total_amount: true, currency: true, settled_at: true, client_action_id: true, adjustment_of_charge_id: true },
-    });
-    // Só os campos que a conta do extrato lê.
-    const lines = rows.map((row) => ({
-      id: row.id,
-      kind: row.kind,
-      totalAmount: row.total_amount.toFixed(2),
-      currency: row.currency,
-      settledAt: row.settled_at ?? undefined,
-      clientActionId: row.client_action_id ?? undefined,
-      adjustmentOfChargeId: row.adjustment_of_charge_id ?? undefined,
-    })) as unknown as readonly ProcessCharge[];
+    const { PrismaChargeRepository } = await import("../charging/charge-prisma.repository.js");
+    const charges = new PrismaChargeRepository(this.client);
+    const lines = await charges.listCharges(input);
+    const context = await charges.loadAccrualContext(input.tenantId, input.processId);
     const legacy = await readLegacyBilledPeriodTx(this.client as Prisma.TransactionClient, input.tenantId, input.processId);
     const dailyCount = lines.filter((line) => line.kind === "DAILY").length;
-    return summarizeExitDebt(lines, isLegacyPaidInFull(legacy, dailyCount));
+    return summarizeExitDebt(lines, isLegacyPaidInFull(legacy, dailyCount), context, input.recordedAt);
   }
 
   // Saldo e retrato da saída judicial, lidos DEPOIS da trava do processo (quem lança cobrança trava o mesmo processo).
   private async readJudicialDebtTx(input: JudicialExitInput): Promise<{ readonly amount: string; readonly snapshot: JudicialExitInput["debtSnapshot"] }> {
-    const { createLockedChargeReader } = await import("../charging/charge-locked-reader.js");
-    const reader = createLockedChargeReader(this.client);
-    const summary = await reader.getPublicSummary(input.tenantId, input.processId);
-    const state = await reader.getReleaseChargeState(input.tenantId, input.processId, input.recordedAt);
+    const { PrismaChargeRepository } = await import("../charging/charge-prisma.repository.js");
+    const { computeReleaseChargeState } = await import("../charging/charge.settlement-core.js");
+    const charges = new PrismaChargeRepository(this.client);
+    const context = await charges.loadAccrualContext(input.tenantId, input.processId);
+    const lines = await charges.listCharges(input);
+    const summary = summarizeCappedCharges(context, lines, input.recordedAt);
+    const state = context && !context.legacyHold ? computeReleaseChargeState(context, lines, input.recordedAt) : undefined;
     return {
-      amount: centsToMoney(summary.totalDueCents), // JUDICIAL_DEBT_AFTER_LOCK
-      snapshot: state ? judicialDebtSnapshot(state) : input.debtSnapshot,
+      amount: centsToMoney(summary.dueCents), // JUDICIAL_DEBT_AFTER_LOCK
+      snapshot: state ? judicialDebtSnapshot(state, summary.totalCents) : input.debtSnapshot,
     };
   }
 

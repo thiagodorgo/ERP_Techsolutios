@@ -203,6 +203,8 @@ test("T-E01 venda no repositório Prisma chama o estorno antes de fotografar a d
     },
     impoundProcess: { update: async () => undefined },
     impoundOutboxEvent: { create: async () => undefined },
+    // Entrada sem composição registrada: o processo não é isento.
+    chargeEntryReceipt: { findUnique: async () => null },
   };
   const auction = new PrismaAuctionRepository(tx as never);
   Object.assign(tx, { $queryRaw: async () => [{ entered_at: entry, owner_ar_at: entry, owner_notified: true, registered_notice: true, eligible_days: 60, timezone }] });

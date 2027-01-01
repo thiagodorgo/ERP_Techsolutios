@@ -135,3 +135,17 @@ test("só aceita as tabelas do legado e um retrato da carga ainda sem o M03", ()
   assert.throws(() => buildM03ReconciliationSnapshot({ ...done, base: buildM03ReconciliationSnapshot(done) }), /base_invalid/);
   assert.throws(() => buildM03ReconciliationSnapshot({ ...done, base: { ...done.base, reportVersion: LEGACY_RECONCILIATION_M06_VERSION } }), /base_invalid/);
 });
+
+test("T-D01-D01 contas listadas na carga exigem evidência monetária mesmo quando o bloco bills foi omitido", () => {
+  for (const sourceTable of ["contas", "m04fin__contas"]) {
+    const item = input();
+    item.base = { ...item.base, tables: [...item.base.tables, {
+      sourceTable, sourceKeys: ["bill-1"], preservedKeys: ["bill-1"], heldKeys: [], structureOnlyKeys: [],
+    }] };
+    assert.equal(m03Blocked(item), "blocked", sourceTable);
+    assert.deepEqual(listM03ReconciliationHolds(item), [
+      { side: "source", table: "contas", key: "bill-1", reason: "row_missing" },
+    ]);
+  }
+  assert.equal(m03Blocked(input()), "ready", "lote sem contas permanece compatível");
+});

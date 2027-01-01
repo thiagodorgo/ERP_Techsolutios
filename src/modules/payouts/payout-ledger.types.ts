@@ -91,7 +91,19 @@ export type PayoutLedgerDetail = {
 
 export type PayoutLedgerTotal = { readonly amount: string; readonly count: number };
 
+export type YardMonthlyPayout = {
+  readonly yardId: string;
+  /** Mês civil no fuso do pátio, AAAA-MM. */
+  readonly month: string;
+  readonly closed: boolean;
+  /** Centavos inteiros em texto decimal para preservar a precisão no JSON. */
+  readonly payoutCents: string;
+  readonly previousPayoutCents: string | null;
+  readonly dropAlert: boolean;
+};
+
 export type PayoutLedgerSummary = {
+  readonly yardMonthlyPayouts: readonly YardMonthlyPayout[];
   readonly toPay: PayoutLedgerTotal;
   readonly settled: PayoutLedgerTotal;
   readonly retained: PayoutLedgerTotal;
@@ -125,7 +137,7 @@ export class EmptyPayoutLedgerReader implements PayoutLedgerReader {
 
   async summary(): Promise<PayoutLedgerSummary> {
     const none = { amount: "0.00", count: 0 };
-    return { toPay: none, settled: none, retained: none, monthFees: none, monthTaxes: none, retainedByReason: [], months: [], yards: [] };
+    return { toPay: none, settled: none, retained: none, monthFees: none, monthTaxes: none, retainedByReason: [], months: [], yards: [], yardMonthlyPayouts: [] };
   }
 
   async find() {

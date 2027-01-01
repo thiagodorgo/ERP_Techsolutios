@@ -507,7 +507,7 @@ export function AuctionPickupPanel({ process, auction, activeHold, context, onCh
   const blockedByCourt = pickupState.hasActiveCourtOrder;
   const canOperate = can("auction:pickup") && can("impound:transition") && Boolean(auction.saleWinner) && auction.saleWinner?.blockedForReader !== true;
   // Estas duas chaves nascem bloqueadas até para o administrador: valem só se estiverem escritas na sessão.
-  const canReplace = canOperate && permissions.includes("auction:pickup_authorization_revoke");
+  const canReplace = canOperate && permissions.includes("auction:pickup_authorization_revoke") && auction.pickupReplacementBlockedForReader === false;
   const canHold = permissions.includes("impound:hold");
   const canPickup = canOperate && !blockedByCourt;
   const needsOwnReason = auction.samePersonExceptionAvailable === true || problem?.reason === "same_person_reason_required";

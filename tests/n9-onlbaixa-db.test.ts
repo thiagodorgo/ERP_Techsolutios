@@ -47,8 +47,8 @@ async function fixture(direct = false) {
       VALUES (${tenantId}::uuid, 'Perfil', 'PUBLIC_AGREEMENT', 'ROLLING_24H', 'SIX_MONTHS') RETURNING id
     `;
     const [process] = await tx.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO impound_processes (tenant_id, profile_id, yard_id, origin_authority, vehicle_unidentified, unidentified_reason, status)
-      VALUES (${tenantId}::uuid, ${profile.id}::uuid, ${yard.id}::uuid, 'Autoridade', true, 'Aguardando vistoria', 'ACTIVE_CUSTODY') RETURNING id
+      INSERT INTO impound_processes (tenant_id, profile_id, yard_id, owner_name, vehicle_plate, vehicle_model, vehicle_color, origin_authority, vehicle_unidentified, unidentified_reason, status)
+      VALUES (${tenantId}::uuid, ${profile.id}::uuid, ${yard.id}::uuid, 'Pessoa proprietaria', 'ABC1D23', 'Modelo sintetico', 'Prata', 'Autoridade', true, 'Aguardando vistoria', 'ACTIVE_CUSTODY') RETURNING id
     `;
     const [connection] = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO payment_connections (tenant_id, provider, scope, methods)
@@ -165,6 +165,33 @@ function afterPreRead(runner: SettlementUnitRunner, change: () => Promise<void>)
   return wrapped;
 }
 
+for (const field of ["owner_name", "vehicle_plate", "vehicle_model", "vehicle_color"] as const) {
+  test(`M03-07 CA-RECIBO-db: sem ${field} não há recibo nem título quitado`, async () => {
+    const w = await fixture();
+    await withTenantRls(db, w.tenantId, tx => tx.impoundProcess.updateMany({
+      where: { tenant_id: w.tenantId, id: w.process.id }, data: { [field]: " " },
+    }));
+    const result = await applyOnlinePayment(w.runner, w.input);
+    assert.ok(result.outcome === "applied" && result.kind === "held", JSON.stringify(result));
+    const state = await w.rows();
+    assert.equal(state.acts.length, 0);
+    assert.equal(state.titles.length, 0);
+    assert.equal(state.intent?.status, "funds_held");
+    assert.equal(state.intent?.held_reason, "settlement_blocked");
+    assert.equal(state.entries.length, 1, "preserva o ingresso já recebido");
+    const charges = await withTenantRls(db, w.tenantId, tx => tx.processCharge.findMany({
+      where: { tenant_id: w.tenantId, process_id: w.process.id },
+    }));
+    assert.ok(charges.length > 0);
+    assert.ok(charges.every(row => row.settled_at === null));
+    await applyOnlinePayment(w.runner, w.input);
+    const replay = await w.rows();
+    assert.deepEqual(replay.acts, state.acts);
+    assert.deepEqual(replay.titles, state.titles);
+    assert.deepEqual(replay.entries, state.entries);
+  });
+}
+
 test("T-2-db: janeiro intacto, trava da intenção, replay simultâneo e duplicado", async () => {
   const w = await fixture();
   const january = (await w.periods.close(w.periodActor, "2027-01", {})).record.snapshot;
@@ -177,6 +204,9 @@ test("T-2-db: janeiro intacto, trava da intenção, replay simultâneo e duplica
   assert.ok(simultaneous.some(result => result.outcome === "applied" && result.kind === "replay" && result.receiptId === first.receiptId));
   assert.equal(first.receipt.paidAt, paidAt.toISOString());
   assert.equal(first.receipt.postingDate, "2027-02-01");
+  assert.equal(first.receipt.ownerName, "Pessoa proprietaria");
+  assert.deepEqual([first.receipt.vehicle.plate, first.receipt.vehicle.model, first.receipt.vehicle.color],
+    ["ABC1D23", "Modelo sintetico", "Prata"]);
   await w.runner.run(w.tenantId, async unit => {
     assert.ok(await unit.onlinePayments.read(w.input, true));
     await assert.rejects(withTenantRls(db, w.tenantId, tx => tx.$queryRaw`

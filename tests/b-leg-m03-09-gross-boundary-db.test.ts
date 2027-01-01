@@ -58,9 +58,9 @@ async function fixture(t: TestContext, options: {
       VALUES (${tenantId}::uuid, 'Perfil', 'PUBLIC_AGREEMENT', 'ROLLING_24H', 'SIX_MONTHS') RETURNING id
     `;
     const [process] = await tx.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO impound_processes (tenant_id, profile_id, yard_id, origin_authority,
+      INSERT INTO impound_processes (tenant_id, profile_id, yard_id, owner_name, vehicle_plate, vehicle_model, vehicle_color, origin_authority,
         vehicle_unidentified, unidentified_reason, status)
-      VALUES (${tenantId}::uuid, ${profile.id}::uuid, ${yard.id}::uuid, 'Autoridade',
+      VALUES (${tenantId}::uuid, ${profile.id}::uuid, ${yard.id}::uuid, 'Pessoa proprietaria', 'ABC1D23', 'Modelo sintetico', 'Prata', 'Autoridade',
         true, 'Aguardando vistoria', 'ACTIVE_CUSTODY') RETURNING id
     `;
     const [connection] = await tx.$queryRaw<Array<{ id: string }>>`

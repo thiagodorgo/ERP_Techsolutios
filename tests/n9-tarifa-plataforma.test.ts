@@ -32,7 +32,7 @@ async function world(paidAt = created, dueCents = 10000, tenantId = randomUUID()
   const actor = { userId: randomUUID(), tenantId, roles: ["tenant_admin" as const], permissions: [] };
   const process = await impound.openFromRemovalAtomic({
     tenantId, actorId: actor.userId, serviceOrderId: randomUUID(), profileId: randomUUID(), completedAt: paidAt,
-    originAuthority: "Autoridade", unidentifiedReason: "Aguardando vistoria",
+    ownerName: "Pessoa proprietaria", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintetico", vehicleColor: "Prata", originAuthority: "Autoridade", unidentifiedReason: "Aguardando vistoria",
   });
   impound.seedProcessForTests({ ...process, status: "ACTIVE_CUSTODY" });
   const accounts = getMemoryFinancialAccountRepositoryForTests();

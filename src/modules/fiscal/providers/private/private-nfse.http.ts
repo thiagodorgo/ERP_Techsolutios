@@ -25,7 +25,9 @@ export function createPrivateNfseTransport(options: { readonly enabled?: boolean
         const seconds = /^\d{1,6}$/.test(value) ? Number(value) : undefined;
         return { status: 429, ...(seconds === undefined ? {} : { retryAfterMs: seconds * 1000 }) };
       }
-      if (response.status >= 400) return { status: response.status };
+      // Focus distingue referência já usada de rejeição fiscal no corpo do 422.
+      // O adaptador classifica a resposta; a leitura continua limitada abaixo.
+      if (response.status >= 400 && !(request.provider === "FOCUSNFE" && response.status === 422)) return { status: response.status };
       const limit = 10 * 1024 * 1024;
       const length = Number(response.headers.get("content-length"));
       if (length > limit) throw new PrivateNfseFailure("private_response_too_large");

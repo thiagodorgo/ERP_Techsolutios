@@ -34,8 +34,8 @@ async function fixtures(prisma: PrismaClient) {
       VALUES (${tenantId}::uuid, 'Perfil', 'PUBLIC_AGREEMENT', 'ROLLING_24H', 'SIX_MONTHS') RETURNING id
     `);
     const processId = await id(Prisma.sql`
-      INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified, unidentified_reason, status)
-      VALUES (${tenantId}::uuid, ${profileId}::uuid, 'Autoridade', true, 'Aguardando vistoria', 'ACTIVE_CUSTODY')
+      INSERT INTO impound_processes (tenant_id, profile_id, owner_name, vehicle_plate, vehicle_model, vehicle_color, origin_authority, vehicle_unidentified, unidentified_reason, status)
+      VALUES (${tenantId}::uuid, ${profileId}::uuid, 'Pessoa proprietaria', 'ABC1D23', 'Modelo sintetico', 'Prata', 'Autoridade', true, 'Aguardando vistoria', 'ACTIVE_CUSTODY')
       RETURNING id
     `);
     const connectionId = await id(Prisma.sql`

@@ -132,3 +132,181 @@ test("F8: a liberação nominal continua abrindo as telas de localização, só 
     }
   }
 });
+
+// CA-28 / T-28: execute os handlers reais da rota em ordem, incluindo os dois
+// portões RBAC e o controlador. O contexto vem do resolvedor de permissões;
+// o login e a persistência ficam no teste da janela, não são simulados aqui.
+import type { Permission } from "../src/modules/core-saas/permissions/catalog.js";
+import type { TelemetryService } from "../src/modules/telemetry/telemetry.service.js";
+
+const locationRoutes = [
+  { path: "/telemetry/track", screen: "screen:telemetry.rastreamento" },
+  { path: "/telemetry/km", screen: "screen:telemetry.quilometragem" },
+] as const;
+
+type RouteOutcome = { status: number; body?: { data?: unknown; error?: { reason: string } } };
+async function runLocationRoute(
+  path: string,
+  context: { tenantId: string; userId: string; roles: Role[]; permissions: readonly Permission[] },
+  showsVehicles: (tenantId: string) => Promise<boolean>,
+) {
+  let reads = 0;
+  const read = async () => { reads++; return []; };
+  const service = { getTrack: read, getKm: read, getAccess: read, getRefusals: read, getDevices: read };
+  const router = createTelemetryRouter(async () => service as unknown as TelemetryService, showsVehicles);
+  const route = router.stack.find((layer) => layer.route?.path === path)?.route;
+  assert.ok(route, path);
+  const outcome: RouteOutcome = { status: 200 };
+  const response = {
+    status(value: number) { outcome.status = value; return this; },
+    json(body: RouteOutcome["body"]) { outcome.body = body; return this; },
+  } as unknown as Response;
+  const request = {
+    method: "GET", baseUrl: "/api/v1", path, originalUrl: `/api/v1${path}`,
+    route, tenantContext: context, query: {},
+  } as unknown as Request;
+  for (const layer of route.stack) {
+    let continued = false;
+    await layer.handle(request, response, ((error?: unknown) => {
+      assert.equal(error, undefined);
+      continued = true;
+    }) as NextFunction);
+    if (!continued) break;
+  }
+  return { ...outcome, reads };
+}
+
+for (const role of ["tenant_admin", "manager", "field_dispatcher", "auditor"] as const) {
+  for (const { path, screen } of locationRoutes) {
+    test(`T-28 / CA-28: ${role} ${path}, oito combinações de Frota, contrato e liberação`, async () => {
+      const tenantId = randomUUID();
+      const userId = randomUUID();
+      for (const fleet of [false, true]) {
+        for (const contracted of [false, true]) {
+          for (const granted of [false, true]) {
+            const authorization = new PersistentAuthorizationService(
+              { listByUserForTenant: async () => [{ role: { id: role, key: role } }] },
+              { listPermissionsByRoleId: async () => ROLE_PERMISSIONS[role].map((permission) => ({ permission: { key: permission } })) },
+              { findStatusForTenant: async () => ({ status: "active" }) },
+              { listByUserForTenant: async () => granted ? [{
+                effect: "allow" as const, starts_at: new Date("2026-01-01T00:00:00Z"),
+                expires_at: null, revoked_at: null, permission: { key: screen },
+              }] : [] },
+              () => new Date("2027-01-01T00:00:00Z"),
+              async () => ["vehicles", "telemetry"],
+            );
+            const resolved = await authorization.resolveForActor({ tenantId, userId });
+            const context = { tenantId, userId, roles: [role], permissions: resolved.permissions };
+            const result = await runLocationRoute(path, context, async (tenant) => {
+              assert.equal(tenant, tenantId);
+              return fleet && contracted;
+            });
+            const opens = fleet && contracted && granted;
+            const label = JSON.stringify({ fleet, contracted, granted });
+            assert.equal(result.status, opens ? 200 : 403, label);
+            assert.equal(result.reads, opens ? 1 : 0, label);
+            if (opens) assert.deepEqual(result.body, { data: [] });
+            else assert.equal(result.body?.error?.reason, granted ? "tracking_not_contracted" : "permission_required", label);
+          }
+        }
+      }
+    });
+  }
+}
+
+test("T-28 / CA-28: liberação é de uma tela; ação continua obrigatória e leitura indisponível fecha", async () => {
+  for (const { path, screen } of locationRoutes) {
+    const other = keys.find((key) => key !== screen)! as Permission;
+    const context = { tenantId: randomUUID(), userId: randomUUID(), roles: ["manager"] as Role[], permissions: ["telemetry:read", other] as Permission[] };
+    const notGranted = await runLocationRoute(path, context, async () => true);
+    assert.equal(notGranted.status, 403);
+    assert.equal(notGranted.reads, 0);
+    assert.equal(notGranted.body?.error?.reason, "permission_required");
+    const withoutAction = await runLocationRoute(path, { ...context, permissions: [screen] }, async () => true);
+    assert.equal(withoutAction.status, 403);
+    assert.equal(withoutAction.reads, 0);
+    const unavailable = await runLocationRoute(path, { ...context, permissions: ["telemetry:read", screen] }, async () => { throw Error("unavailable"); });
+    assert.equal(unavailable.status, 403);
+    assert.equal(unavailable.reads, 0);
+    assert.equal(unavailable.body?.error?.reason, "tracking_not_contracted");
+  }
+});
+
+test("T-28 / CA-28: Acessos, Recusas e Dispositivos mantêm leitura sem contratação ou liberação nominal", async () => {
+  const context = { tenantId: randomUUID(), userId: randomUUID(), roles: ["manager"] as Role[], permissions: ["telemetry:read"] as Permission[] };
+  for (const path of ["/telemetry/access", "/telemetry/refusals", "/telemetry/devices"]) {
+    let contractReads = 0;
+    const result = await runLocationRoute(path, context, async () => { contractReads++; return false; });
+    assert.equal(result.status, 200, path);
+    assert.equal(result.reads, 1, path);
+    assert.equal(contractReads, 0, path);
+    assert.deepEqual(result.body, { data: [] });
+  }
+});
+
+import { createNavigationRouter } from "../src/modules/navigation/navigation.routes.js";
+
+test("T-28 / CA-28: menu e metadados ocultam a tela sem módulo, contrato ou liberação", async () => {
+  const tenantId = randomUUID();
+  const userId = randomUUID();
+  for (const modules of [["vehicles", "telemetry"], ["vehicles"], ["telemetry"], []]) {
+    for (const contracted of [false, true, "unavailable"] as const) {
+      for (const screen of [undefined, ...keys]) {
+        const permissions = ["telemetry:read", ...(screen ? [screen] : [])];
+        const router = createNavigationRouter({ getTenantForActor: async () => ({ modules }) } as never, {
+          showsVehicles: async (tenant) => {
+            assert.equal(tenant, tenantId);
+            if (contracted === "unavailable") throw Error("unavailable");
+            return contracted;
+          },
+        });
+        const route = router.stack.find((layer) => layer.route?.path === "/menu")?.route;
+        assert.ok(route);
+        let status = 0;
+        let body: { data: unknown; metadata: { allowedScreenPermissions: string[]; allowedScreenIds: string[] } } | undefined;
+        const request = {
+          actor: { tenantId, userId, roles: ["manager"], authType: "jwt" },
+          tenantContext: { tenantId, userId, roles: ["manager"], permissions }, query: {},
+        } as unknown as Request;
+        const response = {
+          status(code: number) { status = code; return this; },
+          json(value: typeof body) { body = value; },
+        } as unknown as Response;
+        await route.stack[0].handle(request, response, (() => {}) as NextFunction);
+        assert.equal(status, 200);
+        assert.ok(body);
+        for (const key of keys) {
+          const visible = contracted === true && modules.includes("vehicles") && modules.includes("telemetry") && screen === key;
+          const id = key.replace("screen:", "");
+          assert.equal(JSON.stringify(body.data).includes(`"id":"${id}"`), visible, `${modules} ${contracted} ${screen} ${key}`);
+          assert.equal(body.metadata.allowedScreenIds.includes(id), visible);
+          // O gate contratual remove as permissões; o gate por módulo governa os ids/menu.
+          assert.equal(body.metadata.allowedScreenPermissions.includes(key), contracted === true && screen === key);
+        }
+      }
+    }
+  }
+});
+
+test("T-28 / CA-28: contrato considera início/fim da assinatura e do adicional de rastreamento", async () => {
+  const tenantId = randomUUID();
+  const now = new Date("2027-01-01T00:00:00Z");
+  const validAt = { valid_from: { lte: now }, OR: [{ valid_to: null }, { valid_to: { gt: now } }] };
+  for (const subscription of [null, { addons: [] }, { addons: [{ id: "tracking" }] }]) {
+    const client = { $transaction: async (work: (tx: unknown) => unknown) => work({
+      $executeRaw: async () => 0,
+      tenant: { findUnique: async () => ({ modules: ["vehicles", "telemetry"] }) },
+      tenantSubscription: { findFirst: async (args: unknown) => {
+        assert.deepEqual(args, {
+          where: { tenant_id: tenantId, ...validAt }, orderBy: { valid_from: "desc" },
+          select: { addons: {
+            where: { tenant_id: tenantId, ...validAt, plan: { kind: "addon_tracking" } },
+            select: { id: true }, take: 1,
+          } },
+        });
+        return subscription;
+      } },
+    }) };
+    assert.equal(await organizationShowsVehicles(tenantId, { prisma: client as never, now }), subscription === null || subscription.addons.length > 0);
+  }
+});

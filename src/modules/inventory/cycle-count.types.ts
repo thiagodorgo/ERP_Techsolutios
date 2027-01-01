@@ -105,14 +105,20 @@ export type CreateCycleCountInput = {
 
 export type ListCycleCountsInput = {
   readonly tenantId: string;
+  readonly abcClass?: InventoryAbcClass;
   readonly status?: CycleCountStatus;
   readonly isActive?: boolean;
   readonly limit: number;
   readonly offset: number;
 };
 
+export type CycleCountListItem = CycleCount & {
+  readonly totalCount: number;
+  readonly countedCount: number;
+};
+
 export type ListCycleCountsResult = {
-  readonly items: readonly CycleCount[];
+  readonly items: readonly CycleCountListItem[];
   readonly total: number;
   readonly limit: number;
   readonly offset: number;

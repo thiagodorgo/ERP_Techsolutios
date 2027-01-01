@@ -1,0 +1,186 @@
+{
+  "schemaVersion": 1,
+  "id": "zzzz-trem-ai-0101-t13",
+  "reason": "Trem AI de 01/01: prova do recibo antigo compartilhada com o estoque e rótulos da cadeia de chamadas.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/release/legacy-receipt-proof.ts\t-.readLegacyReceiptProofsTx\ttx\tRAW-SQL($queryRaw)\thistorical_record_versions\tPARAMETRO(tx)\t×1",
+      "reason": "A consulta não saiu: o texto dela foi para a função compartilhada legacyReceiptProofRows, no mesmo arquivo; ver a linha nova neste evento."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/release/legacy-receipt-proof.ts\t-.readLegacyReceiptProofsTx\ttx\tRAW-SQL($queryRaw)\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "A consulta não saiu: o texto dela foi para a função compartilhada legacyReceiptProofRows, no mesmo arquivo; ver a linha nova neste evento."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/release/legacy-receipt-proof.ts\t-.readLegacyReceiptProofsTx\ttx\tRAW-SQL($queryRaw)\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "A consulta não saiu: o texto dela foi para a função compartilhada legacyReceiptProofRows, no mesmo arquivo; ver a linha nova neste evento."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/release/legacy-receipt-proof.ts\t-.readLegacyReceiptProofsTx\ttx\tRAW-SQL($queryRaw)\tlegacy_billed_period_checks\tPARAMETRO(tx)\t×1",
+      "reason": "A consulta não saiu: o texto dela foi para a função compartilhada legacyReceiptProofRows, no mesmo arquivo; ver a linha nova neste evento."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/release/legacy-receipt-proof.ts\t-.readLegacyReceiptProofsTx\ttx\tRAW-SQL($queryRaw)\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "A consulta não saiu: o texto dela foi para a função compartilhada legacyReceiptProofRows, no mesmo arquivo; ver a linha nova neste evento."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/checklists/checklist-prisma.repository.ts\tnew PrismaChecklistApplicabilityRepository(this.clientasunknownasPrismaTypes.Transa)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "Mesma construção, no mesmo arquivo e na mesma transação: só mudou qual chamador a guarda cita primeiro na cadeia. Nenhum acesso novo nem retirado."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaImpoundChecklistLinkRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.presentation-prisma.repository.ts:new PrismaImpoundRepository(this.client) INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx)))\t×1",
+      "reason": "Mesma construção, no mesmo arquivo e na mesma transação: só mudou qual chamador a guarda cita primeiro na cadeia. Nenhum acesso novo nem retirado."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaVehicleIdentityRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.presentation-prisma.repository.ts:new PrismaImpoundRepository(this.client) INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx)))\t×2",
+      "reason": "Mesma construção, no mesmo arquivo e na mesma transação: só mudou qual chamador a guarda cita primeiro na cadeia. Nenhum acesso novo nem retirado."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaYardRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.presentation-prisma.repository.ts:new PrismaImpoundRepository(this.client) INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx)))\t×1",
+      "reason": "Mesma construção, no mesmo arquivo e na mesma transação: só mudou qual chamador a guarda cita primeiro na cadeia. Nenhum acesso novo nem retirado."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/impound/impound.document-prisma.repository.ts\tnew PrismaBranchRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaImpoundDocumentRepository(this.client) INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaAuctionSettledWithdrawal(tx) PARAMETRO(tx)))\t×1",
+      "reason": "Mesma construção, no mesmo arquivo e na mesma transação: só mudou qual chamador a guarda cita primeiro na cadeia. Nenhum acesso novo nem retirado."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/impound/impound.document-prisma.repository.ts\tnew PrismaPresentationRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaImpoundDocumentRepository(this.client) INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaAuctionSettledWithdrawal(tx) PARAMETRO(tx)))\t×1",
+      "reason": "Mesma construção, no mesmo arquivo e na mesma transação: só mudou qual chamador a guarda cita primeiro na cadeia. Nenhum acesso novo nem retirado."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/impound/impound.presentation-prisma.repository.ts\tnew PrismaImpoundRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×3",
+      "reason": "Mesma construção, no mesmo arquivo e na mesma transação: só mudou qual chamador a guarda cita primeiro na cadeia. Nenhum acesso novo nem retirado."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew PrismaChecklistRepository(this.clientasunknownasConstructorParamet)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "Mesma construção, no mesmo arquivo e na mesma transação: só mudou qual chamador a guarda cita primeiro na cadeia. Nenhum acesso novo nem retirado."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew PrismaImpoundRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×2",
+      "reason": "Mesma construção, no mesmo arquivo e na mesma transação: só mudou qual chamador a guarda cita primeiro na cadeia. Nenhum acesso novo nem retirado."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew PrismaPresentationRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×2",
+      "reason": "Mesma construção, no mesmo arquivo e na mesma transação: só mudou qual chamador a guarda cita primeiro na cadeia. Nenhum acesso novo nem retirado."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew PrismaProcessPartyRoleRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "Mesma construção, no mesmo arquivo e na mesma transação: só mudou qual chamador a guarda cita primeiro na cadeia. Nenhum acesso novo nem retirado."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew PrismaYardRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "Mesma construção, no mesmo arquivo e na mesma transação: só mudou qual chamador a guarda cita primeiro na cadeia. Nenhum acesso novo nem retirado."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew YardTransferReader(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×3",
+      "reason": "Mesma construção, no mesmo arquivo e na mesma transação: só mudou qual chamador a guarda cita primeiro na cadeia. Nenhum acesso novo nem retirado."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/release/legacy-receipt-proof.ts\t-.readLegacyReceiptProofsTx\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "A mesma consulta, só leitura, com tenant_id em todas as tabelas, passou a ser montada por função compartilhada com o relatório de estoque; a guarda não enxerga o texto dentro da função (P-TETO-LEITORES)."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/checklists/checklist-prisma.repository.ts\tnew PrismaChecklistApplicabilityRepository(this.clientasunknownasPrismaTypes.Transa)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaReleaseRepository(executor) PARAMETRO(executor))\t×1",
+      "reason": "Mesma construção, no mesmo arquivo e na mesma transação: só mudou qual chamador a guarda cita primeiro na cadeia. Nenhum acesso novo nem retirado.",
+      "reabre": "zz-trem-ag-origens-3012-t13"
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaChargeRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.presentation-prisma.repository.ts:new PrismaImpoundRepository(this.client) INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaReleaseRepository(executor) PARAMETRO(executor)))\t×2",
+      "reason": "Saída do pátio: a dívida passa a ser lida pelo repositório de cobrança, só leitura, com o cliente da mesma transação travada e tenant_id no filtro, para respeitar o teto de diárias (P-TETO-LEITORES)."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaImpoundChecklistLinkRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.presentation-prisma.repository.ts:new PrismaImpoundRepository(this.client) INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaReleaseRepository(executor) PARAMETRO(executor)))\t×1",
+      "reason": "Mesma construção, no mesmo arquivo e na mesma transação: só mudou qual chamador a guarda cita primeiro na cadeia. Nenhum acesso novo nem retirado.",
+      "reabre": "zz-trem-ag-origens-3012-t13"
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaVehicleIdentityRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.presentation-prisma.repository.ts:new PrismaImpoundRepository(this.client) INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaReleaseRepository(executor) PARAMETRO(executor)))\t×2",
+      "reason": "Mesma construção, no mesmo arquivo e na mesma transação: só mudou qual chamador a guarda cita primeiro na cadeia. Nenhum acesso novo nem retirado.",
+      "reabre": "zz-trem-ag-origens-3012-t13"
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaYardRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.presentation-prisma.repository.ts:new PrismaImpoundRepository(this.client) INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaReleaseRepository(executor) PARAMETRO(executor)))\t×1",
+      "reason": "Mesma construção, no mesmo arquivo e na mesma transação: só mudou qual chamador a guarda cita primeiro na cadeia. Nenhum acesso novo nem retirado.",
+      "reabre": "zz-trem-ag-origens-3012-t13"
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound.document-prisma.repository.ts\tnew PrismaBranchRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaImpoundDocumentRepository(executor) PARAMETRO(executor))\t×1",
+      "reason": "Mesma construção, no mesmo arquivo e na mesma transação: só mudou qual chamador a guarda cita primeiro na cadeia. Nenhum acesso novo nem retirado.",
+      "reabre": "zz-trem-ag-origens-3012-t13"
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound.document-prisma.repository.ts\tnew PrismaPresentationRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaImpoundDocumentRepository(executor) PARAMETRO(executor))\t×1",
+      "reason": "Mesma construção, no mesmo arquivo e na mesma transação: só mudou qual chamador a guarda cita primeiro na cadeia. Nenhum acesso novo nem retirado.",
+      "reabre": "zz-trem-ag-origens-3012-t13"
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound.presentation-prisma.repository.ts\tnew PrismaImpoundRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaReleaseRepository(executor) PARAMETRO(executor))\t×3",
+      "reason": "Mesma construção, no mesmo arquivo e na mesma transação: só mudou qual chamador a guarda cita primeiro na cadeia. Nenhum acesso novo nem retirado.",
+      "reabre": "zz-trem-ag-origens-3012-t13"
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew PrismaChecklistRepository(this.clientasunknownasConstructorParamet)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaReleaseRepository(executor) PARAMETRO(executor))\t×1",
+      "reason": "Mesma construção, no mesmo arquivo e na mesma transação: só mudou qual chamador a guarda cita primeiro na cadeia. Nenhum acesso novo nem retirado.",
+      "reabre": "zz-trem-ag-origens-3012-t13"
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew PrismaImpoundRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaReleaseRepository(executor) PARAMETRO(executor))\t×2",
+      "reason": "Mesma construção, no mesmo arquivo e na mesma transação: só mudou qual chamador a guarda cita primeiro na cadeia. Nenhum acesso novo nem retirado.",
+      "reabre": "zz-trem-ag-origens-3012-t13"
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew PrismaPresentationRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaReleaseRepository(executor) PARAMETRO(executor))\t×2",
+      "reason": "Mesma construção, no mesmo arquivo e na mesma transação: só mudou qual chamador a guarda cita primeiro na cadeia. Nenhum acesso novo nem retirado.",
+      "reabre": "zz-trem-ag-origens-3012-t13"
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew PrismaProcessPartyRoleRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaReleaseRepository(executor) PARAMETRO(executor))\t×1",
+      "reason": "Mesma construção, no mesmo arquivo e na mesma transação: só mudou qual chamador a guarda cita primeiro na cadeia. Nenhum acesso novo nem retirado.",
+      "reabre": "zz-trem-ag-origens-3012-t13"
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew PrismaYardRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaReleaseRepository(executor) PARAMETRO(executor))\t×1",
+      "reason": "Mesma construção, no mesmo arquivo e na mesma transação: só mudou qual chamador a guarda cita primeiro na cadeia. Nenhum acesso novo nem retirado.",
+      "reabre": "zz-trem-ag-origens-3012-t13"
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew YardTransferReader(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaReleaseRepository(executor) PARAMETRO(executor))\t×3",
+      "reason": "Mesma construção, no mesmo arquivo e na mesma transação: só mudou qual chamador a guarda cita primeiro na cadeia. Nenhum acesso novo nem retirado.",
+      "reabre": "zz-trem-ag-origens-3012-t13"
+    }
+  ]
+}

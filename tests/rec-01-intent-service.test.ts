@@ -391,7 +391,7 @@ test("T-DOM-12c · (g)/(h) com o runtime de memória: intenção pending no valo
   assert.equal((await service.getLive(actor(tenantId), processId))?.id, intent.id);
 });
 
-test("T-DOM-24 · N8: o devido capado ao teto exclui a diária sobre-acumulada não reconciliada; o resumo público não muda", async () => {
+test("T-DOM-24 · N8: o devido capado ao teto exclui a diária sobre-acumulada não reconciliada, também no resumo público", async () => {
   resetAll();
   const tenantId = randomUUID();
   const processId = await overAccruedReleaseInProgress(tenantId);
@@ -399,7 +399,8 @@ test("T-DOM-24 · N8: o devido capado ao teto exclui a diária sobre-acumulada n
   const due = await charges.getSettleableDueCents(tenantId, processId);
   assert.equal(due?.dueCents, 35_000, `expected 35000, got ${due?.dueCents}`);
   assert.equal(due?.overAccruedUnreconciled, true);
-  assert.equal((await charges.getPublicSummary(tenantId, processId)).totalDueCents, 38_000, "getPublicSummary mudou");
+  // Decisão do dono (30/12/2026): ninguém é cobrado acima do teto de diárias, nem na consulta pública. O livro fica intacto.
+  assert.equal((await charges.getPublicSummary(tenantId, processId)).totalDueCents, 35_000, "a consulta pública cobrou acima do teto");
 });
 
 test("T-DOM-25 · L16: criar com diária acima do teto não reconciliada → 422 reconciliation_pending", async () => {

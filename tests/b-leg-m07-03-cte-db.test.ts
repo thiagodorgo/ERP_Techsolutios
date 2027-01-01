@@ -156,6 +156,58 @@ test("P-03-9 DB: a rota recusa desconto acima do líquido sem alterar o encargo 
   }
 });
 
+test("P-CTE-VALOR-LIQUIDO DB grava líquido no documento e item; zero não consome número nem grava", async () => {
+  assert.ok(process.env.DATABASE_URL, "DATABASE_URL é obrigatória");
+  const kit = await openPrismaKit(process.env.DATABASE_URL, "cte_invoice_net");
+  try {
+    const { owner } = kit;
+    const { key, makeRequest, userId } = await seedCteSeries(owner);
+    const positive = await makeRequest("TSQ7A01", "100.01");
+    const zero = await makeRequest("TSQ7A02", "100.00");
+    for (const [request, discount] of [[positive, "-20.00"], [zero, "-100.00"]] as const) {
+      const where = { tenant_id: key.tenantId, process_id: request.identity.processId };
+      const charge = await owner.processCharge.findFirstOrThrow({ where: { ...where, kind: "REMOVAL" } });
+      const paidAt = new Date(charge.created_at.getTime() + 1000);
+      await owner.processCharge.update({ where: { id: charge.id }, data: { settled_at: paidAt, updated_at: paidAt } });
+      await owner.processCharge.create({ data: {
+        ...where, kind: "ADJUSTMENT", adjustment_of_charge_id: charge.id,
+        unit_amount: discount.slice(1), total_amount: discount, currency: charge.currency,
+        created_at: new Date(paidAt.getTime() - 1000), updated_at: paidAt,
+      } });
+    }
+    const profile = await owner.fiscalCteProfile.findFirstOrThrow({ where: { tenant_id: key.tenantId } });
+    await withTenantRls(kit.role.client, key.tenantId, (tx) => initializeCteSequenceInTx(tx, {
+      key, profileId: profile.id, actorId: userId, confirmedLastNumber: 6, now: new Date(),
+    }));
+    const repository = new PrismaCteReservationRepository(kit.role.client);
+    const where = { tenant_id: key.tenantId };
+    const state = async () => ({
+      sequences: await owner.fiscalSequence.findMany({ where, orderBy: { series: "asc" } }),
+      documents: await owner.fiscalCteDocument.findMany({ where, orderBy: { id: "asc" } }),
+      items: await owner.fiscalCteItem.findMany({ where, orderBy: { id: "asc" } }),
+      uses: await owner.fiscalChargeUse.findMany({ where, orderBy: { charge_id: "asc" } }),
+      charges: await owner.processCharge.findMany({ where, orderBy: { id: "asc" } }),
+    });
+    const beforeZero = await state();
+    await assert.rejects(repository.reserve(zero.identity, zero.steps),
+      { statusCode: 422, reason: "cte_without_billable_transport" });
+    assert.deepEqual(await state(), beforeZero);
+
+    const reserved = await repository.reserve(positive.identity, positive.steps);
+    assert.equal(reserved.document.total_amount.toFixed(2), "80.01");
+    assert.equal(reserved.document.number, 7);
+    const items = await owner.fiscalCteItem.findMany({ where: { ...where, document_id: reserved.document.id } });
+    assert.equal(items.length, 1);
+    assert.equal(items[0]!.amount_snapshot.toFixed(2), "80.01");
+    const afterReserve = await state();
+    assert.deepEqual(afterReserve.charges, beforeZero.charges);
+    assert.equal((await repository.reserve(positive.identity, positive.steps)).replayed, true);
+    assert.deepEqual(await state(), afterReserve);
+  } finally {
+    await kit.close();
+  }
+});
+
 test("T-06/T-07/T-08 DB: série exige confirmação, reverte reserva e preserva o número após rejeição do penúltimo", async () => {
   const url = process.env.DATABASE_URL;
   assert.ok(url, "DATABASE_URL é obrigatória");

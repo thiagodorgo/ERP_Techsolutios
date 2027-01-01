@@ -101,9 +101,13 @@ test("G1 Stripe recusa débito antes da reconsulta ou criação e anuncia os tr�
   assert.deepEqual([...adapter.supportedMethods()].sort(), ["boleto", "credit_card", "pix"]);
 });
 
-test("T-F2-03 split nativo desligado falha tipado antes da rede", async () => {
+test("T-F2-03 split nativo desligado falha tipado antes da rede", async (t) => {
   const http = new FakeHttpClient();
-  const adapter = new StripePaymentAdapter(http as never, async () => "test-secret");
+  let secretReads = 0;
+  const adapter = new StripePaymentAdapter(http as never, async () => {
+    secretReads++;
+    throw new Error("Credencial não configurada para operação desligada.");
+  });
   const input = {
     tenantId: "tenant-interno",
     intentId: "intent-interno",
@@ -119,26 +123,42 @@ test("T-F2-03 split nativo desligado falha tipado antes da rede", async () => {
     platformMarginPercentage: null,
   };
 
-  await assert.rejects(adapter.createSplitCharge(input), SplitCapabilityError);
-  await assert.rejects(adapter.getSplitStatus("pi_test"), SplitCapabilityError);
-  await assert.rejects(
-    adapter.transferBetweenRecipients({
+  const operations = [
+    ["criação do split", () => adapter.createSplitCharge(input)],
+    ["confirmação por recebedor", () => adapter.getSplitStatus("pi_test")],
+    ["acerto da retenção", () => adapter.transferBetweenRecipients({
       tenantId: "tenant-interno",
       fromRecipientRef: "from",
       toRecipientRef: "to",
       amountCents: 1,
       idempotencyKey: "opaque-key",
-    }),
-    SplitCapabilityError,
-  );
-  await assert.rejects(adapter.getTransferStatus("tr_test"), SplitCapabilityError);
-  await assert.rejects(
-    adapter.refundSplit({ tenantId: "tenant-interno", chargeId: "pi_test", refundCents: 1, idempotencyKey: "opaque-key" }),
-    SplitCapabilityError,
-  );
-  await assert.rejects(adapter.getRefundStatus("pi_test", "opaque-key"), SplitCapabilityError);
-  assert.equal(http.requests.length, 0);
-  assert.equal(adapter.describeSplitCapabilities().split, false);
+    })],
+    ["confirmação do acerto", () => adapter.getTransferStatus("tr_test")],
+    ["reversão por recebedor", () => adapter.refundSplit({
+      tenantId: "tenant-interno", chargeId: "pi_test", refundCents: 1, idempotencyKey: "opaque-key",
+    })],
+    ["confirmação da reversão", () => adapter.getRefundStatus("pi_test", "opaque-key")],
+  ] as const;
+  for (const [name, operation] of operations) {
+    await t.test(name, async () => {
+      await assert.rejects(operation, (error: unknown) => {
+        assert.ok(error instanceof SplitCapabilityError);
+        assert.equal(error.code, "split_capability_unavailable");
+        assert.equal(error.message, "The provider did not prove the required split capability: native_split_disabled_mvp.");
+        return true;
+      });
+      assert.equal(secretReads, 0);
+      assert.equal(http.requests.length, 0);
+    });
+  }
+  assert.deepEqual(adapter.describeSplitCapabilities(), {
+    provider: "stripe",
+    split: false,
+    perRecipientConfirmation: false,
+    transferBetweenRecipients: false,
+    proportionalRefund: false,
+    pendingHomologation: ["native_split_disabled_mvp"],
+  });
 });
 
 /** Falso por operação: cada `op` tem a sua resposta e chamada inesperada derruba o teste. */

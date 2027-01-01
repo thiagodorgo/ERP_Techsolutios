@@ -1,3 +1,4 @@
+import { entryExemptionEventReference } from "../charging/charge.entry.js";
 import { recipientWasChanged } from "./release-recipient-change.js";
 import type { Prisma, PrismaClient } from "@prisma/client";
 
@@ -1010,9 +1011,12 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     if (consumeDailyCount < input.chargeBasis.expectedDailyCount) {
       throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_daily_charges_missing", "Required daily charges are still missing from the ledger.");
     }
-    // Quem pagou tudo no sistema antigo e sai no mesmo dia tem zero cobrança no ERP: é o único caso que sai assim.
+    // Livro vazio exige pagamento legado integral ou isenção registrada, relida na mesma transação do processo.
     const legacyPaidInFull = isLegacyPaidInFull(legacyBilledPeriod, input.chargeBasis.expectedDailyCount);
-    if (consumeExigibleCount === 0 && !legacyPaidInFull) {
+    const releaseExemption = consumeExigibleCount === 0
+      ? (await createLockedChargeReader(this.client).getReleaseChargeState(input.tenantId, input.processId, input.occurredAt))?.exemption
+      : undefined;
+    if (consumeExigibleCount === 0 && !legacyPaidInFull && !releaseExemption) {
       throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_no_charges_posted", "At least one charge must be posted before releasing the vehicle.");
     }
     if (unsettledCount > 0) {
@@ -1023,7 +1027,9 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     const releaseHead = (await this.lockProcess(input.tenantId, input.processId))!; // as diárias lançadas acima avançaram a cadeia
     const appended = await this.appendEventTx(input.tenantId, input.processId, releaseHead, {
       type: "RELEASE",
-      payload: input.eventPayload,
+      payload: releaseExemption
+        ? { ...(input.eventPayload as Record<string, CanonicalValue>), exemption: entryExemptionEventReference(releaseExemption) }
+        : input.eventPayload,
       occurredAt: input.occurredAt,
       actorId: input.actorId,
     });

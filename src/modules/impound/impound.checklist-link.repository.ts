@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import { getMemoryAuthorityUnitRepository } from "../authority/authority-unit.repository.js";
 import type { ChecklistTransactionToken } from "../checklists/checklist.repository.js";
 import type { ChecklistRunSummary, CreateChecklistLinkInput, ImpoundProcessChecklistLink } from "./impound.checklist-link.types.js";
 import type { YardChecklistRole, YardVehicleInspectionType } from "../checklists/yard-checklist.types.js";
@@ -35,6 +36,7 @@ export type YardExitRecipientContext = {
 export type YardProcessLocation = {
   readonly branchId?: string;
   readonly uopId?: string;
+  readonly authorityUnitId?: string;
   readonly yardId?: string;
   readonly profileId?: string;
 };
@@ -257,7 +259,7 @@ export class InMemoryImpoundChecklistLinkRepository implements ImpoundChecklistL
       .filter((process) => yardProcessInScope(process, query.scope))
       .filter((process) => (query.statuses ? query.statuses.includes(process.status) : true))
       .filter((process) => (query.branchId ? process.branchId === query.branchId : true))
-      .filter((process) => (query.uopId ? process.uopId === query.uopId : true))
+      .filter((process) => (query.uopId ? process.authorityUnitId === query.uopId || process.uopId === query.uopId : true))
       .filter((process) => (query.yardId ? process.yardId === query.yardId : true))
       .filter((process) =>
         query.search ? (process.vehiclePlate ?? "").toUpperCase().includes(query.search.toUpperCase()) : true,
@@ -322,12 +324,14 @@ export class InMemoryImpoundChecklistLinkRepository implements ImpoundChecklistL
   }
 
   /** Nomes lidos por id DENTRO da organização do ator; sem cadastro, o nome fica ausente (nunca inventado). */
-  private withYardLocationNames(tenantId: string, process: YardProcessSummary): YardProcessSummary {
+  private async withYardLocationNames(tenantId: string, process: YardProcessSummary): Promise<YardProcessSummary> {
     const branchName = process.branchId ? this.branchNames.get(`${tenantId}:${process.branchId}`) : undefined;
-    const uopName = process.uopId ? this.branchNames.get(`${tenantId}:${process.uopId}`) : undefined;
+    const unit = process.authorityUnitId ? await getMemoryAuthorityUnitRepository().findById(tenantId, process.authorityUnitId) : undefined;
+    const uopName = process.authorityUnitId ? unit?.name : process.uopId ? this.branchNames.get(`${tenantId}:${process.uopId}`) : undefined;
     const yardName = process.yardId ? this.yardNames.get(`${tenantId}:${process.yardId}`) : undefined;
     return {
       ...process,
+      ...(process.authorityUnitId === undefined ? {} : { uopId: process.authorityUnitId }),
       ...(branchName === undefined ? {} : { branchName }),
       ...(uopName === undefined ? {} : { uopName }),
       ...(yardName === undefined ? {} : { yardName }),
@@ -425,6 +429,7 @@ export class InMemoryImpoundChecklistLinkRepository implements ImpoundChecklistL
       profileId: details.profileId ?? randomUUID(),
       branchId: details.branchId,
       uopId: details.uopId,
+      authorityUnitId: details.authorityUnitId,
       vehiclePlate: details.vehiclePlate,
       vehicleUnidentified: !details.vehiclePlate,
       status: "ACTIVE_CUSTODY",
@@ -443,6 +448,7 @@ export class InMemoryImpoundChecklistLinkRepository implements ImpoundChecklistL
       ...(details.vehiclePlate === undefined ? {} : { vehiclePlate: details.vehiclePlate }),
       ...(details.branchId === undefined ? {} : { branchId: details.branchId }),
       ...(details.uopId === undefined ? {} : { uopId: details.uopId }),
+      ...(details.authorityUnitId === undefined ? {} : { authorityUnitId: details.authorityUnitId }),
       ...(details.yardId === undefined ? {} : { yardId: details.yardId }),
       ...(details.profileId === undefined ? {} : { profileId: details.profileId }),
       ...(details.enteredAt === undefined ? {} : { enteredAt: details.enteredAt }),

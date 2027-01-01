@@ -414,7 +414,7 @@ export function dailiesLeavingQueue(
   queue: readonly ProcessCharge[],
   vacancies: number,
   lines: readonly ProcessCharge[],
-  isPaid: (line: ProcessCharge) => boolean = (line) => line.settledAt !== undefined,
+  isPaid: (line: ProcessCharge) => boolean = (line) => line.settledAt !== undefined || chargePaidCents(line, lines) !== 0,
 ): readonly ProcessCharge[] {
   const kept = queue.slice(0, Math.max(0, vacancies));
   const beyond = queue.slice(Math.max(0, vacancies));

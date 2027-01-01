@@ -157,6 +157,14 @@ export const EVENT_LABELS: Record<PresentationEventKind, string> = {
 };
 const VERSION_KINDS: Record<string, PresentationEventKind> = { ORIGINAL: "CREATED", LEGACY_IMPORT: "IMPORTED", CORRECTION: "CORRECTED" };
 const ACT_KINDS = ["NOTIFIED", "PRESENTED", "VOIDED"] as const;
+export const PRESENTATION_HISTORY_FIELDS = {
+  vehiclePlate: "Placa", vehicleBrand: "Marca", vehicleModel: "Modelo", vehicleColor: "Cor",
+  vehicleChassis: "Chassi", vehicleRenavam: "RENAVAM", ownerName: "Proprietário",
+  ownerDocument: "CPF/CNPJ", ownerCnh: "CNH", ownerPhone: "Telefone", ownerPostalCode: "CEP",
+  ownerStreet: "Endereço", ownerNumber: "Número", ownerComplement: "Complemento",
+  ownerNeighborhood: "Bairro", ownerCity: "Cidade", ownerState: "UF",
+  releasedAt: "Data de saída", dueAt: "Prazo de apresentação", repair: "Reparos", note: "Observação",
+} as const;
 const records = (value: unknown): Raw[] => Array.isArray(value) ? value.map(asRecord).filter((row): row is Raw => row !== null) : [];
 
 /** `GET …/history` → os fatos, do mais antigo ao mais novo. Contrato ilegível → null (a tela mostra erro, nunca histórico vazio). */
@@ -164,9 +172,13 @@ export function adaptPresentationHistory(response: unknown): readonly Presentati
   const data = asRecord(asRecord(response)?.data);
   if (!data || !Array.isArray(data.versions) || !Array.isArray(data.acts)) return null;
   const events: PresentationEvent[] = [];
-  for (const row of records(data.versions)) {
-    const kind = VERSION_KINDS[String(row.kind)];
+  for (const value of data.versions) {
+    const row = asRecord(value);
+    if (!row || typeof row.kind !== "string" || !Object.hasOwn(VERSION_KINDS, row.kind)) return null;
+    const kind = VERSION_KINDS[row.kind];
     const authorName = text(row.authorName);
+    const snapshot = presentationHistorySnapshot(row.snapshot);
+    if (snapshot === null) return null;
     if (kind) events.push({
       kind,
       at: text(row.recordedAt),
@@ -174,17 +186,35 @@ export function adaptPresentationHistory(response: unknown): readonly Presentati
       dueAt: text(asRecord(row.snapshot)?.dueAt),
       version: typeof row.version === "number" ? row.version : null,
       proofId: null,
+      ...(snapshot ? { snapshot } : {}),
       ...(authorName ? { authorName } : {}),
       ...(kind === "IMPORTED" ? { originLabel: "importado do sistema antigo" } : {}),
     });
   }
-  for (const row of records(data.acts)) {
+  for (const value of data.acts) {
+    const row = asRecord(value);
+    if (!row) return null;
     const kind = oneOf(row.kind, ACT_KINDS);
+    if (!kind) return null;
     const originLabel = text(row.originLabel);
     const authorName = text(row.authorName);
     if (kind) events.push({ kind, at: text(row.occurredAt), reason: text(row.reason), dueAt: null, version: null, proofId: text(row.proofId), ...(originLabel ? { originLabel } : {}), ...(authorName ? { authorName } : {}) });
   }
   return events.sort((a, b) => (a.at ?? "").localeCompare(b.at ?? ""));
+}
+
+function presentationHistorySnapshot(value: unknown): PresentationEvent["snapshot"] | null {
+  if (value == null) return undefined;
+  const source = asRecord(value);
+  if (!source) return null;
+  const snapshot: Record<string, string | null> = {};
+  for (const field of Object.keys(PRESENTATION_HISTORY_FIELDS)) {
+    if (!Object.hasOwn(source, field)) continue;
+    const content = source[field];
+    if (content !== null && typeof content !== "string") return null;
+    snapshot[field] = content;
+  }
+  return snapshot;
 }
 
 /** As fotos de reparo DESTA obrigação, das que a vistoria do processo devolve (só as válidas). */

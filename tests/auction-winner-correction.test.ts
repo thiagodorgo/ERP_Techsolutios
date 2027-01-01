@@ -65,6 +65,23 @@ test("corrigir o arrematante preserva a versão anterior, o motivo e o autor", a
   } finally { await ctx.close(); }
 });
 
+test("L19 — leitura identifica a própria autorização sem expor o autorizador no DTO", async () => {
+  const ctx = await fixture();
+  const actor = (userId: string) => ({ tenantId: ctx.tenantId, userId, roles: ["manager"] as const, permissions: ["impound:read", "impound:transition", "auction:record_result", "auction:pickup"] as const });
+  try {
+    await ctx.service.recordWinner(actor(ctx.actorId), ctx.processId, { winner_party_id: ctx.first.id, reason: "Conferência do retorno" });
+    await ctx.service.authorizePickup(actor(ctx.otherId), ctx.processId, { winner_party_id: ctx.first.id, collector_party_id: ctx.first.id });
+    const own = await ctx.service.get(actor(ctx.otherId), ctx.processId);
+    const another = await ctx.service.get(actor(ctx.actorId), ctx.processId);
+    assert.equal(Reflect.get(own, "pickupReplacementBlockedForReader"), true);
+    assert.equal(Reflect.get(another, "pickupReplacementBlockedForReader"), false);
+    const { toAuctionViewDto } = await import("../src/modules/auction/auction.dto.js");
+    const dto = toAuctionViewDto(own);
+    assert.equal(Reflect.get(dto.data, "pickupReplacementBlockedForReader"), true);
+    assert.equal(JSON.stringify(dto).includes(ctx.otherId), false);
+  } finally { await ctx.close(); }
+});
+
 test("quem informou o arrematante não autoriza e a autorização anterior não entrega após a correção", async () => {
   const ctx = await fixture();
   const actor = (userId: string) => ({ tenantId: ctx.tenantId, userId, roles: ["manager"] as const, permissions: ["impound:read", "impound:transition", "auction:record_result", "auction:pickup"] as const });

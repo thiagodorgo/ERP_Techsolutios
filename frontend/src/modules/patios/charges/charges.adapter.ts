@@ -191,6 +191,12 @@ export function adaptStatement(response: unknown): ChargeStatementView | null {
   const projectedTotal = readMoney(record, ["projectedTotal"]);
   const projectedBalance = readMoney(record, ["projectedBalance"]);
   if (projected && (projectedTotal === undefined || projectedBalance === undefined)) return null;
+  const exemptionRecord = readRecord(record.exemption);
+  const reason = readString(exemptionRecord, ["reason"]);
+  const authorName = readString(exemptionRecord, ["authorName"]);
+  const registeredAt = readString(exemptionRecord, ["registeredAt"]);
+  const exemption = reason && authorName && registeredAt && lines.length === 0 && total === "0.00" && balance === "0.00"
+    ? { reason, authorName, registeredAt } : undefined;
   const removalState = record.legacyRemovalState;
   const legacyRemovalState = removalState === "settled_in_legacy" || removalState === "unconfirmed" ||
     removalState === "needs_correction" || removalState === "already_charged" || removalState === "not_applicable"
@@ -200,6 +206,7 @@ export function adaptStatement(response: unknown): ChargeStatementView | null {
     processId,
     currency,
     ...(legacyRemovalState === undefined ? {} : { legacyRemovalState }),
+    ...(exemption ? { exemption } : {}),
     lines: lines as ChargeLine[],
     subtotals: subtotals as ChargeSubtotal[],
     total: readMoney(record, ["total"]) ?? null,

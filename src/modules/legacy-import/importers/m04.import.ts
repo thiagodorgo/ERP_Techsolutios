@@ -1190,7 +1190,8 @@ export function prepareM04Archive(
         : unprovenKey ? { kind: "hold", motive: "par_incompleto" }
         : projectMoney ? prepareM04Money(plan, origin, source.row, sourceProof)
         : input.financialMoney && (table === "atendimento_seguradora" || table === "veiculos_custo")
-          ? { kind: "hold", motive: "status_desconhecido" }
+          // D-DONO-3012-CARGA-FINANCEIRA-SO-HISTORICO: estas fontes nunca geram dinheiro.
+          ? { kind: "history" }
           : undefined;
       const record: LegacyHistoricalRecordInput = {
         sourceSystem,
@@ -1210,7 +1211,10 @@ export function prepareM04Archive(
           origin, record,
           // A conta que vai só para o histórico não deixa pendência de valor nem de vínculo: ela tem um destino só.
           issues: projectMoney && money?.kind === "history"
-            ? issues.filter(({ reason }) => reason !== "m04_valor_invalido" && reason !== "m04_par_incompleto") : [...issues, ...pairIssues],
+            ? issues.filter(({ reason }) => reason !== "m04_valor_invalido" && reason !== "m04_par_incompleto")
+            // Custo somente histórico não exige vínculo operacional com veículo.
+            : table === "veiculos_custo" && money?.kind === "history"
+              ? issues.filter(({ reason }) => reason !== "m04_par_incompleto") : [...issues, ...pairIssues],
           missingReferences, money, yardSourceKey: sourceProof.yardSourceKey,
           ...(!unknownColumn && table === "financeiras" && institutions && { institution: institutions.get(source.sourceKey) }),
           ...(!unknownColumn && classifications?.has(m04OriginKey(origin)) && { classification: classifications.get(m04OriginKey(origin)) }),

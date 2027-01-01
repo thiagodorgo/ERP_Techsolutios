@@ -1,3 +1,4 @@
+import { overCapDailyIds, summarizeCappedCharges, type ChargeDueContext } from "./charge.due.js";
 import { getMemoryAuctionAccountingStoreForTests } from "../auction/auction-accounting.memory.js";
 import { randomUUID } from "node:crypto";
 
@@ -26,7 +27,7 @@ import { NO_CURRENT_TARIFF_WARNING, NO_DAILY_SERVICE_WARNING, type EntryTariffWa
 import { createMemoryResolveTariff, resolveDailyTariff, type TariffResolver } from "../tariffs/tariff-resolution.js";
 import { getMemoryTariffRepositoryForTests } from "../tariffs/tariff.service.js";
 import type { EntryChargeOptionPorts } from "./charge.entry-options.js";
-import { ChargeEntryItemError, canonicalEntryRequestHash, validateEntryComposition, type ResolvedEntryItem } from "./charge.entry.js";
+import { ChargeEntryItemError, canonicalEntryRequestHash, entryExemptionEventReference, registeredEntryExemption, validateEntryComposition, type ResolvedEntryItem } from "./charge.entry.js";
 import { buildAccrualParams, computeDuePeriods, effectiveAsOf, localWallClock, summarizeAccrual, type DuePeriod } from "./charge.accrual.js";
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
 import {
@@ -715,7 +716,7 @@ export class ChargeService {
     await this.assertProcessInScope(actor, normalizedId); // recorte-patio-03r statement
     // B-LEG-M03-03r — contexto e ledger lidos numa unidade com processo, pátio e ator travados e o recorte decidido
     // nela: revogado ou movido entre o portão e a consulta = 404, sem dinheiro na resposta.
-    const { ctx, lines, requested, asOf, balanceCents, params, projectedDailies, legacyRemovalState } = await this.withActorReadUnit(actor, normalizedId, processNotFoundError, async (scope) => {
+    const { ctx, lines, requested, asOf, balanceCents, params, projectedDailies, legacyRemovalState, exemption } = await this.withActorReadUnit(actor, normalizedId, processNotFoundError, async (scope) => {
       await scope.assertActorInScope(); // recorte-patio-03r read-statement
       const ctx = await scope.charges.loadAccrualContext(actor.tenantId, normalizedId);
       if (!ctx) {
@@ -734,7 +735,11 @@ export class ChargeService {
         )
         : undefined;
       const legacyRemovalState = await scope.readLegacyRemovalState?.() ?? "not_applicable";
-      return { ctx, lines, requested, asOf, balanceCents, params, projectedDailies, legacyRemovalState };
+      // Só a guia realmente vazia e sem diária devida recebe a indicação de saída isenta.
+      const exemption = !ctx.legacyHold && lines.length === 0 && computeReleaseChargeState(ctx, lines, asOf).dailyShortfall === 0
+        ? registeredEntryExemption(await scope.charges.getEntryComposition?.(actor.tenantId, normalizedId))
+        : undefined;
+      return { ctx, lines, requested, asOf, balanceCents, params, projectedDailies, legacyRemovalState, exemption };
     });
     const currency = lines[0]?.currency ?? "BRL";
 
@@ -771,6 +776,7 @@ export class ChargeService {
       projection = zeroDailyProjection(balanceCents, ctx.legacyHold);
     }
     return {
+      ...(exemption ? { exemption } : {}),
       legacyRemovalState,
       ...(ctx.legacyHold ? { underReview: true as const } : {}), // LEGACY_HOLD_STATEMENT
       processId: normalizedId,
@@ -1147,7 +1153,8 @@ export class ChargeService {
     // a reciclagem e a liquidação chamam SOB a trava do processo; todos recusam com 409 quando não há estado.
     if (ctx.legacyHold) return undefined; // LEGACY_HOLD_STATE
     const lines = await this.repository.listCharges({ tenantId, processId });
-    return computeReleaseChargeState(ctx, lines, now);
+    const exemption = registeredEntryExemption(await this.repository.getEntryComposition?.(tenantId, processId));
+    return { ...computeReleaseChargeState(ctx, lines, now), ...(exemption ? { exemption: entryExemptionEventReference(exemption) } : {}) };
   }
 
   // Ω5P PR-16 — READ-PORT do owner-portal (BFF público). RESUMO MINIMIZADO §2.8: só o TOTAL DEVIDO (memória
@@ -1155,11 +1162,11 @@ export class ChargeService {
   // linhas EXIGÍVEIS (REMOVAL/DAILY/ADDITIONAL) AINDA NÃO quitadas (settled_at NULL), cada uma somada aos seus
   // ADJUSTMENTs (dailyNetCents é genérico p/ qualquer encargo). Tudo quitado → 0,00. Centavo EXATO (sem float).
   // Veículo do sistema antigo em conferência traz `underReview`: o portal troca o valor por "Em conferência".
-  async getPublicSummary(tenantId: string, processId: string): Promise<{ totalDueCents: number; currency: string; underReview?: true }> {
+  async getPublicSummary(tenantId: string, processId: string, now: Date = new Date()): Promise<{ totalDueCents: number; currency: string; underReview?: true }> {
     const ctx = await this.repository.loadAccrualContext(tenantId, processId);
     const lines = await this.repository.listCharges({ tenantId, processId });
     const currency = lines.find((line) => line.kind !== "ADJUSTMENT")?.currency ?? lines[0]?.currency ?? "BRL";
-    return { totalDueCents: publicDueCents(lines), currency, ...(ctx?.legacyHold ? { underReview: true as const } : {}) };
+    return { totalDueCents: publicDueCents(lines, ctx, now), currency, ...(ctx?.legacyHold ? { underReview: true as const } : {}) };
   }
 
   // Ω5P PR-17 — READ-PORT do owner-portal (dossiê, débitos ITEMIZADOS §2.8 / RN-POR-02). A "memória de cálculo
@@ -1184,11 +1191,13 @@ export class ChargeService {
     readonly underReview?: true;
   }> {
     const lines = await this.repository.listCharges({ tenantId, processId });
+    const debtContext = await this.repository.loadAccrualContext(tenantId, processId);
+    const excluded = overCapDailyIds(debtContext, lines, now);
     const currency = lines.find((line) => line.kind !== "ADJUSTMENT")?.currency ?? lines[0]?.currency ?? "BRL";
     const kinds: ReadonlyArray<Exclude<ChargeKind, "ADJUSTMENT">> = ["REMOVAL", "DAILY", "ADDITIONAL"];
     const items: Array<{ kind: Exclude<ChargeKind, "ADJUSTMENT">; subtotalCents: number; count: number }> = [];
     for (const kind of kinds) {
-      const dueLines = lines.filter((line) => line.kind === kind && !line.settledAt);
+      const dueLines = lines.filter((line) => line.kind === kind && !line.settledAt && !excluded.has(line.id));
       const removalExitAdjustments = kind === "REMOVAL"
         ? lines.filter((line) => isRemovalExitAdjustment(line) && !line.settledAt)
         : [];
@@ -1204,7 +1213,7 @@ export class ChargeService {
     // TOTAL DEVIDO byte-idêntico ao da CONSULTA (getPublicSummary): MESMO clamp GLOBAL — max(0, Σ líquido de TODAS as
     // exigíveis). REUSA getPublicSummary; NUNCA soma subtotais clampados por-kind (com um kind de líquido negativo daria
     // REMOVAL +150,00 · ADDITIONAL −0,20 → 150,00 no dossiê × 149,80 na consulta — MÉDIA-1/R-omega5p-pr17).
-    const { totalDueCents: dueNowCents, underReview: legacyReview } = await this.getPublicSummary(tenantId, processId);
+    const { totalDueCents: dueNowCents, underReview: legacyReview } = await this.getPublicSummary(tenantId, processId, now);
     let totalDueCents = dueNowCents;
     let underReview = legacyReview;
     // capReached: reusa o motor de acumulação (mesma projeção do getStatement) — asOf congelado quando frozen.
@@ -1694,9 +1703,9 @@ function scanErrorReason(error: unknown): string {
   return error instanceof Error ? error.name : "error";
 }
 
-// A guia e o resumo público consultam o mesmo saldo em aberto da autorização de saída.
-export function publicDueCents(lines: readonly ProcessCharge[]): number {
-  return summarizeOpenCharges(lines).dueCents;
+// O contexto aplica o teto à dívida. A guia chama sem contexto para preservar o livro até a reconciliação.
+export function publicDueCents(lines: readonly ProcessCharge[], ctx?: ChargeDueContext, now: Date = new Date()): number {
+  return summarizeCappedCharges(ctx, lines, now).dueCents;
 }
 
 function centsToMoneyString(cents: number): string {

@@ -515,12 +515,12 @@ export function isValidFinancialCutoverPublicReport(candidate: unknown): boolean
   if (!publicKeySetMatches(candidate)) return false;
   const parsed = financialCutoverPublicReportSchema.safeParse(candidate);
   if (!parsed.success) return false;
-  const { blockers, counts, credentialRemoved, head, manifestSha256, mode, oldGatewayCalls, overall, sourceSnapshotSha256, states, utcAt } = parsed.data;
+  const { blockers, counts, credentialRemoved, head, mode, oldGatewayCalls, overall, states, utcAt } = parsed.data;
   if (overall === "blocked") return blockers.length > 0;
   return (
     blockers.length === 0 &&
     Object.values(states).every((state) => state === "ready") &&
-    [head, manifestSha256, mode, sourceSnapshotSha256, utcAt].every((value) => value !== FINANCIAL_CUTOVER_UNPROVEN) &&
+    [head, mode, utcAt].every((value) => value !== FINANCIAL_CUTOVER_UNPROVEN) &&
     Object.values(counts).every((items) => items > 0) &&
     oldGatewayCalls === 0 &&
     credentialRemoved
@@ -554,8 +554,6 @@ function publishFinancialCutoverReport(
   const candidate: FinancialCutoverPublicReport = {
     version: FINANCIAL_CUTOVER_CONTRACT_VERSION,
     head: published(() => evidence.approvedHead, FINANCIAL_CUTOVER_UNPROVEN),
-    sourceSnapshotSha256: published(() => evidence.sourceSnapshotSha256, FINANCIAL_CUTOVER_UNPROVEN),
-    manifestSha256: published(() => evidence.manifestSha256, FINANCIAL_CUTOVER_UNPROVEN),
     publicRunId: context.success ? context.data.publicRunId : FINANCIAL_CUTOVER_UNPROVEN,
     utcAt: context.success ? context.data.utcAt : FINANCIAL_CUTOVER_UNPROVEN,
     mode: published(() => evidence.mode, FINANCIAL_CUTOVER_UNPROVEN),

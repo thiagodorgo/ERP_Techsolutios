@@ -66,6 +66,7 @@ type TabKey = "itens" | "movimentacoes" | "contagem";
 const CYCLE_COUNT_STATUS_OPTIONS: readonly { value: CycleCountStatusFilter; label: string }[] = [
   { value: "all", label: "Todas as situações" },
   { value: "aberta", label: "Aberta" },
+  { value: "fechando", label: "Fechando" },
   { value: "concluida", label: "Concluída" },
   { value: "cancelada", label: "Cancelada" },
 ];
@@ -719,7 +720,7 @@ function CycleCountsTab({
 }
 
 function isCycleCountStatusFilter(value: string | null): value is CycleCountStatusFilter {
-  return value === "all" || value === "aberta" || value === "concluida" || value === "cancelada";
+  return value === "all" || value === "aberta" || value === "fechando" || value === "concluida" || value === "cancelada";
 }
 
 function isCycleCountClassFilter(value: string | null): value is CycleCountClassFilter {
