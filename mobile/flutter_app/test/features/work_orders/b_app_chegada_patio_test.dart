@@ -404,7 +404,11 @@ void main() {
       final chegada = (await _chegadas(fila)).single;
       expect(chegada.status, SyncStatus.pending);
       expect(find.text(_hora(chegada)), findsOneWidget);
-      expect(_aviso, findsOneWidget);
+      expect(_aviso, findsNothing);
+      expect(
+        find.text('Sem conexão · fica guardado no aparelho'),
+        findsOneWidget,
+      );
       expect(find.text('Envio: há itens na fila'), findsNothing);
       expect((await _chegadas(fila)).single.status, SyncStatus.pending);
 
@@ -478,7 +482,11 @@ void main() {
     await _abrir(t, _os(depois, aparelho));
 
     expect(find.text(_hora(chegada)), findsOneWidget);
-    expect(_aviso, findsOneWidget);
+    expect(_aviso, findsNothing);
+    expect(
+      find.text('Sem conexão · fica guardado no aparelho'),
+      findsOneWidget,
+    );
     final servidor = _Servidor();
     await _enviar(depois, servidor);
     expect(servidor.acoes.single['client_action_id'], chegada.clientActionId);

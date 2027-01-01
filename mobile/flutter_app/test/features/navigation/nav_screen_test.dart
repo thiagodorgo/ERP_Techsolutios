@@ -22,7 +22,7 @@ import 'package:go_router/go_router.dart';
 
 import 'nav_test_doubles.dart';
 import '../../capturas/captura_helper.dart'
-    show capturaKey, capturar, loadRoboto, temaDe;
+    show capturaKey, capturar, loadRoboto, temaDe, loadMaterialIcons;
 
 WorkOrder order() => WorkOrder(
   localId: 'order-test',
@@ -157,6 +157,7 @@ void main() {
     for (final scale in [1.0, 1.5]) {
       testWidgets('captura L2 navegação ${theme.name} $scale', (tester) async {
         await tester.runAsync(loadRoboto);
+        await tester.runAsync(loadMaterialIcons);
         tester.platformDispatcher.textScaleFactorTestValue = scale;
         addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
         await mount(tester, theme: temaDe(theme));

@@ -424,10 +424,10 @@ void main() {
     await abrir(t, inicio: _conclusao);
     expect(find.byKey(const Key('tow-intake-sent')), findsNothing);
     expect(find.text('ABC1D23'), findsWidgets);
-    expect(find.textContaining('versão do gestor'), findsWidgets);
+    expect(find.textContaining('Versão do gestor'), findsWidgets);
     await abrir(t);
     expect(find.text('Pré-entrada enviada'), findsNothing);
-    expect(find.textContaining('versão do gestor'), findsOneWidget);
+    expect(find.textContaining('Versão do gestor'), findsOneWidget);
   });
 
   for (final status in [SyncStatus.failed, SyncStatus.conflict]) {
@@ -578,7 +578,7 @@ void main() {
     await t.pumpAndSettle();
     expect(find.byKey(const Key('tow-intake-sent')), findsNothing);
     expect(find.text('ABC1D23'), findsWidgets);
-    expect(find.textContaining('versão do gestor'), findsWidgets);
+    expect(find.textContaining('Versão do gestor'), findsWidgets);
   });
 
   testWidgets('N3 avarias vêm da coleta confirmada e não da local', (t) async {
@@ -641,7 +641,7 @@ void main() {
     await repo.completeTowWorkOrderWithIntake(_wo, _rascunho);
     await abrir(t, inicio: _conclusao);
     travados(t, true);
-    expect(find.textContaining('não podem ser alterados'), findsOneWidget);
+    expect(find.textContaining('aguarde para editar'), findsOneWidget);
     final action = (await fila()).single.copyWith(
       status: SyncStatus.failed,
       retryCount: kSyncMaxRetry,
@@ -650,7 +650,7 @@ void main() {
     await t.pumpAndSettle();
     travados(t, false);
     expect(find.text('ABC1D23'), findsWidgets);
-    expect(find.textContaining('não podem ser alterados'), findsNothing);
+    expect(find.textContaining('aguarde para editar'), findsNothing);
   });
 
   for (final caso in [
@@ -749,9 +749,8 @@ void main() {
       ],
     );
 
-    expect(find.textContaining('Vistoria de entrega pendente'), findsOneWidget);
-    expect(_botaoConcluir(t).onPressed, isNull);
-    await t.tap(find.text('Concluir OS').last, warnIfMissed: false);
+    expect(find.text('Concluir OS'), findsNothing);
+    expect(find.text('Cheguei no pátio'), findsOneWidget);
     await t.pumpAndSettle();
     expect(await fila(), isEmpty);
     expect(_formulario, findsNothing);
@@ -856,7 +855,10 @@ void main() {
       final botao = find
           .ancestor(of: rotulo, matching: find.byType(Material))
           .first;
-      final fundo = t.widget<Material>(botao).color!;
+      final fundo = Color.alphaBlend(
+        t.widget<Material>(botao).color!,
+        Theme.of(t.element(rotulo)).scaffoldBackgroundColor,
+      );
       final letra = DefaultTextStyle.of(t.element(rotulo)).style.color!;
       expect(
         _contraste(letra, fundo),

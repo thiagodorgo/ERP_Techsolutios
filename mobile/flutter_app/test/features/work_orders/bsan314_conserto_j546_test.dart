@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:erp_techsolutions_mobile/core/bootstrap/app_entry_provider.dart';
+import 'package:erp_techsolutions_mobile/core/location/gps_service.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/evidence/evidence_blob_store_contract.dart';
@@ -275,6 +276,7 @@ Widget _app(
   );
   return ProviderScope(
     overrides: [
+      gpsAvailableProvider.overrideWith((_) async => false),
       // A execução do guincho abre a seção "Vistorias" só com o acesso de
       // vistoria do guincho; o arnês deste teste monta a tela direto (sem o
       // roteador do app), então o portão entra aqui, aberto.
@@ -376,8 +378,12 @@ void main() {
       expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(find.text('Vistorias'), findsOneWidget);
       expect(_inDeliveryCard('Não iniciada'), findsOneWidget);
-      expect(find.text('Concluir OS'), findsWidgets);
-      expect(_concluir(t).onPressed, isNull, reason: 'a trava segue');
+      expect(find.text('Concluir OS'), findsNothing);
+      expect(
+        find.text('Cheguei no pátio'),
+        findsOneWidget,
+        reason: 'a conclusão espera a entrega',
+      );
 
       // A pré-carga desiste: a tela continua de pé e avisa que os dados podem
       // estar desatualizados (estado 10 da opção A).
@@ -871,13 +877,13 @@ void main() {
       );
       await t.pumpAndSettle();
       await t.scrollUntilVisible(
-        find.text('Localização desligada'),
+        find.byKey(const ValueKey('rota-patio')),
         200,
         scrollable: find.byType(Scrollable).first,
       );
       await t.pumpAndSettle();
       expect(t.takeException(), isNull);
-      expect(find.text('Localização desligada'), findsOneWidget);
+      expect(find.byKey(const ValueKey('rota-patio')), findsOneWidget);
       expect(find.text('Abrir mapa'), findsNothing);
     });
   }
@@ -894,7 +900,7 @@ void main() {
           await guinchoApp(GuinchoCenario.of('rota'), theme: temaDe(tema)),
         );
         await t.pumpAndSettle();
-        await t.ensureVisible(find.text('Localização operacional'));
+        await t.ensureVisible(find.byKey(const ValueKey('rota-patio')));
         await t.pumpAndSettle();
         expect(find.text('Abrir mapa'), findsNothing);
         await capturar(t, 'eacampo-2812-execucao-${tema.name}', pixelRatio: 1);

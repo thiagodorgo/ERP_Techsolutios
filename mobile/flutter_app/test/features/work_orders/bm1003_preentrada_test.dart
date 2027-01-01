@@ -39,7 +39,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../support/mobile_access_test_support.dart';
 import '../../capturas/captura_helper.dart'
-    show capturaKey, capturar, fixarTela, temaDe, loadRoboto;
+    show capturaKey, capturar, fixarTela, temaDe, loadRoboto, loadMaterialIcons;
 
 const _tenant = 'tenant-m1003';
 const _localId = 'wo-tow';
@@ -398,10 +398,12 @@ void main() {
         t,
       ) async {
         await t.runAsync(loadRoboto);
+        await t.runAsync(loadMaterialIcons);
         fixarTela(t, const Size(390, 812));
         final session = _session(permissions: _fullPerms());
         final repo = _repo(
           session: session,
+          localStore: InMemoryWorkOrderLocalStore([_wo()]),
           draftStore: InMemoryTowIntakeDraftStore(),
         );
         await t.pumpWidget(
@@ -412,6 +414,7 @@ void main() {
         );
         await t.pumpAndSettle();
         expect(t.takeException(), isNull);
+        expect(find.byType(TowIntakeForm), findsOneWidget);
         await capturar(
           t,
           '${Platform.environment['L2_CAPTURE_PHASE'] ?? 'depois'}-preentrada-completa-${theme.name}-$scale',
@@ -424,7 +427,11 @@ void main() {
   testWidgets('L2-32 aguarda gravacao antes de sair', (t) async {
     final session = _session(permissions: _fullPerms());
     final store = _SlowDraftStore();
-    final repo = _repo(session: session, draftStore: store);
+    final repo = _repo(
+      session: session,
+      draftStore: store,
+      localStore: InMemoryWorkOrderLocalStore([_wo()]),
+    );
     await t.pumpWidget(_wrap(repo, session));
     await t.pumpAndSettle();
     final plate = find.byWidgetPredicate(
@@ -446,7 +453,11 @@ void main() {
   testWidgets('L2-32 voltar pelo topo preserva o texto digitado', (t) async {
     final session = _session(permissions: _fullPerms());
     final store = InMemoryTowIntakeDraftStore();
-    final repo = _repo(session: session, draftStore: store);
+    final repo = _repo(
+      session: session,
+      draftStore: store,
+      localStore: InMemoryWorkOrderLocalStore([_wo()]),
+    );
     await t.pumpWidget(_wrap(repo, session));
     await t.pumpAndSettle();
     final plate = find.byWidgetPredicate(

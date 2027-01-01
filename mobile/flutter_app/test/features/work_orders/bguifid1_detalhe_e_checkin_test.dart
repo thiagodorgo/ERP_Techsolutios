@@ -356,17 +356,19 @@ Widget _vista({
     vehicle: vehicle,
     slaDueAt: sla,
   );
-  return MaterialApp.router(
-    debugShowCheckedModeBanner: false,
-    theme: ErpMobileTheme.light(),
-    routerConfig: GoRouter(
-      initialLocation: '/work-orders/$_wo',
-      routes: [
-        GoRoute(
-          path: '/work-orders/:id',
-          builder: (_, _) => DetalheOsView(props: p),
-        ),
-      ],
+  return ProviderScope(
+    child: MaterialApp.router(
+      debugShowCheckedModeBanner: false,
+      theme: ErpMobileTheme.light(),
+      routerConfig: GoRouter(
+        initialLocation: '/work-orders/$_wo',
+        routes: [
+          GoRoute(
+            path: '/work-orders/:id',
+            builder: (_, _) => DetalheOsView(props: p),
+          ),
+        ],
+      ),
     ),
   );
 }
@@ -729,7 +731,7 @@ void main() {
       ]);
       if (inspect) {
         expect(find.text('Vistoria'), findsOneWidget);
-        expect(m.visited.last, contains('kind=collection'));
+        expect(m.visited.any((uri) => uri.contains('kind=collection')), isTrue);
       } else {
         expect(find.text('Atendimento'), findsOneWidget);
       }

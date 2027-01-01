@@ -313,14 +313,22 @@ class CheckinChegadaTela extends StatelessWidget {
             botao: botaoGps,
           ),
         if (localizacaoDesligada || etapa == CheckinEtapa.semLocalizacao)
-          CampoFaixa(
-            tom: CampoTom.erro,
-            icone: Icons.gps_off,
-            texto: 'Localização desligada',
-            acao: etapa == CheckinEtapa.semLocalizacao
-                ? null
-                : 'Ativar localização',
-            onAcao: onAtivarLocalizacao,
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const CampoFaixa(
+                tom: CampoTom.erro,
+                icone: Icons.gps_off,
+                texto: 'Localização desligada',
+              ),
+              if (etapa != CheckinEtapa.semLocalizacao)
+                TextButton.icon(
+                  style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                  onPressed: onAtivarLocalizacao,
+                  icon: const Icon(Icons.gps_fixed),
+                  label: const Text('Ativar localização'),
+                ),
+            ],
           ),
         ?cartaoEtapa,
         CampoCartao(

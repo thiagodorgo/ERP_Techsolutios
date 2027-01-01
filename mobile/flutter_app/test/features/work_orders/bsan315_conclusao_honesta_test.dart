@@ -348,7 +348,12 @@ void main() {
         ),
       );
       await h.pump(t);
-      expect(find.text('—'), findsOneWidget, reason: 'antes de concluir');
+      expect(
+        find.text('Tempo'),
+        findsNothing,
+        reason: 'sem duração antes de concluir',
+      );
+      expect(find.text('—'), findsNothing);
 
       await t.tap(h.concluir);
       await t.pumpAndSettle();

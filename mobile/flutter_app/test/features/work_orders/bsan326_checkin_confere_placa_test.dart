@@ -233,15 +233,12 @@ void main() {
           ),
           findsNothing,
         );
-        expect(
-          find.text('Informe os 2 últimos dígitos da placa do veículo'),
-          findsOneWidget,
-        );
+        expect(find.text('2 últimos caracteres da placa'), findsOneWidget);
 
         await t.enterText(find.byKey(const Key('plate-input')), '42');
         await t.pumpAndSettle();
         expect(
-          find.text('Os dígitos não conferem com a placa do veículo.'),
+          find.text('Placa não confere · confira os caracteres'),
           findsOneWidget,
         );
         expect(_confirmButton(t).onPressed, isNull);
@@ -250,7 +247,7 @@ void main() {
         await t.enterText(find.byKey(const Key('plate-input')), '23');
         await t.pumpAndSettle();
         expect(
-          find.text('Os dígitos não conferem com a placa do veículo.'),
+          find.text('Placa não confere · confira os caracteres'),
           findsNothing,
         );
         await t.tap(find.byKey(const Key('plate-confirm')));
@@ -408,7 +405,7 @@ void main() {
         await t.enterText(find.byKey(const Key('plate-input')), '42');
         await t.pumpAndSettle();
         expect(
-          find.text('Os dígitos não conferem com a placa do veículo.'),
+          find.text('Placa não confere · confira os caracteres'),
           findsNothing,
         );
         await t.tap(find.byKey(const Key('plate-confirm')));

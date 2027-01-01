@@ -11,7 +11,10 @@ import 'package:flutter_test/flutter_test.dart';
 import '../../capturas/captura_helper.dart';
 
 void main() {
-  setUpAll(loadRoboto);
+  setUpAll(() async {
+    await loadRoboto();
+    await loadMaterialIcons();
+  });
   test('L2-27 resumo usa placa, nunca código da OS', () {
     final wo = guinchoOrder().copyWith(
       attendedVehiclePlateMasked: 'ABC1D**',
