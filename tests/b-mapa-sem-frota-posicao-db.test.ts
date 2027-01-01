@@ -56,7 +56,13 @@ test("B-MAPA F1 — técnico, contrato e posição mínima", { skip: !process.en
       const binding = await h.db.vehicleTrackingBinding.create({ data: { tenant_id: h.org.tenantId, vehicle_id: car.id, instance_key: `mapa-${randomUUID()}`, external_device_key: randomUUID() } });
       await h.db.$executeRaw`INSERT INTO vehicle_last_positions (tenant_id,vehicle_id,binding_id,latitude,longitude,fix_time,received_at)
         VALUES (${h.org.tenantId}::uuid,${car.id}::uuid,${binding.id}::uuid,-23,-46,now(),now())`;
-      assert.equal((await h.request("GET", "/operations/vehicle-positions")).json.items.length, 1);
+      const otherOrg = await h.db.tenant.create({ data: { name: "Outra organização", slug: `mapa-other-${randomUUID()}`, modules: ["vehicles", "telemetry"] } });
+      const otherCar = await h.db.vehicle.create({ data: { tenant_id: otherOrg.id, plate: "OTH1A11", model: "Outro guincho" } });
+      const otherBinding = await h.db.vehicleTrackingBinding.create({ data: { tenant_id: otherOrg.id, vehicle_id: otherCar.id, instance_key: randomUUID(), external_device_key: randomUUID() } });
+      await h.db.$executeRaw`INSERT INTO vehicle_last_positions (tenant_id,vehicle_id,binding_id,latitude,longitude,fix_time,received_at)
+        VALUES (${otherOrg.id}::uuid,${otherCar.id}::uuid,${otherBinding.id}::uuid,-24,-47,now(),now())`;
+      const isolated = await h.request("GET", "/operations/vehicle-positions");
+      assert.deepEqual(isolated.json.items.map((item: { vehicleId: string }) => item.vehicleId), [car.id]);
       const branch = await h.db.branch.create({ data: { tenant_id: h.org.tenantId, name: "Outra filial", code: randomUUID() } });
       const yard = await h.db.yard.create({ data: { tenant_id: h.org.tenantId, branch_id: branch.id, name: "Outro pátio", address: "Local teste" } });
       await h.db.vehicle.update({ where: { id: car.id }, data: { base_yard_id: yard.id } });

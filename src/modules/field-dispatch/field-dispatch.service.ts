@@ -83,6 +83,10 @@ import {
 
 type RawRecord = Record<string, unknown>;
 
+function vehicleChoiceRequired(current: FieldDispatch, fixedOfNew: { id?: string }) {
+  return new FieldDispatchVehicleChoiceError({ currentTowVehicleId: current.towVehicleId ?? null, fixedTowVehicleId: fixedOfNew.id ?? null });
+}
+
 // B-APP-ACEITE-DESPACHO — a entrada e o desfecho da decisão do técnico (ver `decideAsTechnician`).
 export type TechnicianDispatchDecisionInput = {
   readonly dispatchId: string;
@@ -682,10 +686,11 @@ export class FieldDispatchService {
     const { workOrderId, operatorUserId, towVehicleId, status } = request;
     const { dispatch: existing, original } = found;
     if (!original) throw idempotencyRetryError();
+    const vehicleDiffers = towVehicleId !== undefined && original.towVehicleId !== (towVehicleId ?? undefined);
     if (
       original.workOrderId !== workOrderId ||
       original.operatorUserId !== operatorUserId ||
-      (towVehicleId !== undefined && (original.towVehicleId ?? null) !== towVehicleId) ||
+      vehicleDiffers ||
       original.status !== status
     ) {
       throw new FieldDispatchError(
@@ -989,23 +994,29 @@ export class FieldDispatchService {
     return new FieldDispatchError(422, "FIELD_DISPATCH_TOW_VEHICLE_UNAVAILABLE", "tow_vehicle_unavailable", "Este veículo não está disponível.");
   }
 
-  private async dispatchVehicleAvailable(actor: FieldDispatchActorContext, vehicleId: string): Promise<boolean> {
+  private async vehicleInMaintenance(actor: FieldDispatchActorContext, vehicleId: string): Promise<boolean> {
     const { createDefaultMaintenanceOrderService } = await import("../maintenance-orders/maintenance-order.service.js");
+    return (await createDefaultMaintenanceOrderService()).hasActiveMaintenance(actor, vehicleId);
+  }
+
+  private async dispatchVehicleAvailable(actor: FieldDispatchActorContext, vehicleId: string): Promise<"available" | "unavailable"> {
     try {
       const vehicle = await (await createDefaultVehicleService()).getVisible(actor, vehicleId);
-      return vehicle.isActive && !(await (await createDefaultMaintenanceOrderService()).hasActiveMaintenance(actor, vehicleId));
-    } catch { return false; }
+      if (!vehicle.isActive) return "unavailable";
+      if (await this.vehicleInMaintenance(actor, vehicleId)) return "unavailable";
+      return "available";
+    } catch { return "unavailable"; }
   }
 
   private async resolveDispatchVehicle(actor: FieldDispatchActorContext, operatorUserId: string, requestedTowVehicleId: string | null | undefined): Promise<{ id?: string; skipped: boolean; source: "fixed" | "chosen" | "none" }> {
     if (requestedTowVehicleId !== undefined) {
       if (requestedTowVehicleId === null) return { skipped: false, source: "none" };
-      if (!(await this.dispatchVehicleAvailable(actor, requestedTowVehicleId))) throw this.towVehicleUnavailable();
+      if ((await this.dispatchVehicleAvailable(actor, requestedTowVehicleId)) !== "available") throw this.towVehicleUnavailable();
       return { id: requestedTowVehicleId, skipped: false, source: "chosen" };
     }
     const fixed = await (await getVehicleAssignmentRepository()).fixedForOperator(actor.tenantId, operatorUserId);
     if (!fixed) return { skipped: false, source: "none" };
-    if (!(await this.dispatchVehicleAvailable(actor, fixed.vehicleId))) return { skipped: true, source: "none" };
+    if ((await this.dispatchVehicleAvailable(actor, fixed.vehicleId)) !== "available") return { skipped: true, source: "none" };
     return { id: fixed.vehicleId, skipped: false, source: "fixed" };
   }
 
@@ -1070,8 +1081,8 @@ export class FieldDispatchService {
 
     const fixedOfNew = await this.resolveDispatchVehicle(actor, operatorUserId, undefined);
     const vehicleSource = current.metadata.vehicleSource ?? "fixed";
-    if (vehicleSource === "chosen" && requested === undefined) throw new FieldDispatchVehicleChoiceError({ currentTowVehicleId: current.towVehicleId, fixedTowVehicleId: fixedOfNew.id ?? null });
-    const reassignedVehicleId = requested === undefined ? fixedOfNew.id : requested ?? undefined;
+    if (vehicleSource === "chosen" && requested === undefined) throw vehicleChoiceRequired(current, fixedOfNew);
+    const reassignedVehicleId = requested === undefined ? fixedOfNew?.id : requested ?? undefined;
     const chosen = requested === undefined ? fixedOfNew : await this.resolveDispatchVehicle(actor, operatorUserId, requested);
     const towVehicleId = reassignedVehicleId ?? null;
 

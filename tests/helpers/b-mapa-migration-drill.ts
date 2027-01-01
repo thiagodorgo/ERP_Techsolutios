@@ -4,11 +4,12 @@ import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
+import { requireMapaDatabaseUrl } from "./b-mapa-db.js";
 
 // Executado só na janela com CREATE DATABASE; nunca reaplica DDL na base compartilhada.
 export async function mapaMigrationDrill(migration: string, table: "vehicle_operator_assignments" | "vehicle_last_positions") {
   const { createPrismaClient } = await import("../../src/database/pg-connection.js");
-  const source = process.env.DATABASE_URL!;
+  const source = requireMapaDatabaseUrl();
   const admin = createPrismaClient(source);
   const name = `mapa_drill_${randomUUID().replaceAll("-", "")}`;
   const target = new URL(source); target.pathname = `/${name}`;

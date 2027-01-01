@@ -22,7 +22,7 @@ g.window.dispatchEvent ??= () => true;
 const DISPATCHES_DIR = new URL("../src/modules/operations/", import.meta.url);
 const readSrc = (rel: string) => readFileSync(fileURLToPath(new URL(rel, DISPATCHES_DIR)), "utf8");
 
-test("T-24 trocar viatura, inclusive para nenhuma, muda a intenção; omitir é diferente de null", async () => {
+test("T-16 trocar viatura, inclusive para nenhuma, muda a intenção; omitir é diferente de null", async () => {
   const { createDispatchIntentKeySource } = await import("../src/modules/operations/dispatches/useDispatchIntentKey");
   let sequence = 0;
   const source = createDispatchIntentKeySource(() => `vehicle-intent-${++sequence}`);

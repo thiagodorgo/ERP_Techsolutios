@@ -17,7 +17,8 @@ export function createVehicleTrackRouter(): Router {
   router.get("/telemetry/vehicle-options", requirePermission("telemetry:read"), requirePermission(TRACKING_SCREEN_PERMISSION), handleAsyncRoute(async (request, response) => {
     const actor = requireTenantContext(request);
     response.setHeader("Cache-Control", "private, no-store");
-    if (!(await organizationShowsVehicles(actor.tenantId))) throw trackingNotContracted();
+    const enabled = await organizationShowsVehicles(actor.tenantId);
+    if (!enabled) throw trackingNotContracted();
     const { prisma } = await import("../../database/prisma.js");
     response.json({ data: await new VehicleTrackRepository(prisma).options(actor) });
   }));

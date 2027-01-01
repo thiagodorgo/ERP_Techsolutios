@@ -120,7 +120,7 @@ export function OperationsMapLibreCanvas({
         element.setAttribute("aria-label", label);
         element.title = label;
         element.textContent = "🚙";
-        Object.assign(element.style, { width: "44px", height: "44px", borderRadius: "10px", background: "var(--surface)", color: "var(--text-primary)", border: "2px solid var(--color-status-info)", cursor: "pointer", fontSize: "24px" });
+        Object.assign(element.style, { width: "44px", height: "44px", borderRadius: "10px", background: "var(--surface-panel)", color: "var(--text-primary)", border: "2px solid var(--color-status-info)", cursor: "pointer", fontSize: "24px" });
         const popup = new library.Popup({ closeButton: true, maxWidth: "280px" }).setText(label);
         const marker = new library.Marker({ element }).setLngLat([vehicle.longitude, vehicle.latitude]).setPopup(popup).addTo(map);
         cleanup.push(() => { marker.remove(); popup.remove(); });

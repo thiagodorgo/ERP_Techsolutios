@@ -8,6 +8,7 @@ import { DenseListPagination, DenseTable, useDenseList } from "../../../componen
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../components/patterns";
 import { Card, Select, Skeleton } from "../../../components/ui";
 import { useTenantContext } from "../../../providers/TenantProvider";
+import { usePermissions } from "../../../providers/PermissionProvider";
 import { ProfessionalPicker } from "../components/ProfessionalPicker";
 import { VehiclePicker } from "../components/VehiclePicker";
 import { TelemetryPeriodPanel, TelemetryPeriodToggle } from "../components/TelemetryPeriodFilter";
@@ -106,6 +107,7 @@ function matchesFilter(row: PointRow, filter: string | null, average: number | n
 // a caption, a lista e o resto da tela NUNCA carregam lat/lng; sem CSV de coordenada; sem cor por velocidade (diferida).
 export function RastreamentoPage() {
   const { activeContext } = useTenantContext();
+  const { can } = usePermissions();
   const [professionalId, setProfessionalId] = useState("");
   const [vehicleId, setVehicleId] = useState("");
   const [trackKind, setTrackKind] = useState<"technician" | "vehicle">("technician");
@@ -113,7 +115,9 @@ export function RastreamentoPage() {
   const [periodOpen, setPeriodOpen] = useState(false);
   const [forbidden, setForbidden] = useState(false);
   // Cada consulta tem o seu resultado: ao trocar, a resposta anterior (mesmo atrasada) não aparece sob o filtro novo.
-  const queryKey = [activeContext?.tenantId, activeContext?.branchId, trackKind, professionalId, vehicleId, period.from, period.to].join("|");
+  const queryKey = [activeContext?.tenantId, activeContext?.branchId, activeContext?.role, activeContext?.permissions?.join(","), trackKind, professionalId, vehicleId, period.from, period.to].join("|");
+
+  if (!can("telemetry:read") || !can("screen:telemetry.rastreamento")) return <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não inclui Rastreamento." />;
 
   return (
     <section className="page-stack work-orders-page">

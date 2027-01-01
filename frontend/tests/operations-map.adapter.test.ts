@@ -91,6 +91,8 @@ const FULL_PERMISSIONS = [
   "field_dispatch:read",
   "maintenance_orders:read",
   "insurance_policies:read",
+  "screen:fleet.maintenance",
+  "screen:fleet.insurance",
 ];
 
 test("D-007: modo mock → dataset VAZIO, sem fetch e sem pins fabricados", async () => {

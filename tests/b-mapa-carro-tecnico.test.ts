@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
+import { randomUUID } from "node:crypto";
+import type { ICoreSaasService } from "../src/modules/core-saas/services/core-saas-service.interface.js";
+import { VehicleAssignmentService } from "../src/modules/vehicle-assignments/vehicle-assignment.service.js";
+import { resolveUserAccessScope } from "../src/modules/core-saas/access-scope/user-access-scope.js";
 import { effectiveVehicleHistory, InMemoryVehicleAssignmentRepository, type VehicleAssignment } from "../src/modules/vehicle-assignments/vehicle-assignment.repository.js";
 import type { FieldDispatch, FieldDispatchEvent, VehicleCallHistory } from "../src/modules/field-dispatch/field-dispatch.types.js";
 
@@ -91,4 +95,25 @@ test("CA-08 histórico antigo sem eventos suficientes não atribui dinheiro a um
   assert.equal(result.length, 1);
   assert.equal(result[0]!.source, "unknown");
   assert.equal(result[0]!.operatorUserId, null);
+});
+
+test("T-11 fixar exige permissão, técnico com pátio e alcance canônico; falha não grava", async () => {
+  const { getMemoryVehicleRepositoryForTests } = await import("../src/modules/vehicles/vehicle.service.js");
+  const tenantId = randomUUID(), userId = randomUUID(), techId = randomUUID(), yard = randomUUID();
+  const vehicle = await getMemoryVehicleRepositoryForTests().create({ tenantId, plate: "AAA1A11", model: "Guincho", baseYardId: yard, isActive: true });
+  const actorScope = resolveUserAccessScope([{ type: "YARD", resourceId: yard }]);
+  let targetScope = resolveUserAccessScope([{ type: "YARD", resourceId: randomUUID() }]);
+  const repository = new InMemoryVehicleAssignmentRepository();
+  const core = { getUserForTenant: async () => ({ id: techId, tenantId, name: "Técnico", roles: ["technician"], status: "active" }) } as unknown as ICoreSaasService;
+  const service = new VehicleAssignmentService(repository, core, undefined, async () => ({ actorScope, scopeOf: () => targetScope }));
+  const context = { tenantId, userId, roles: ["manager"] as const, permissions: ["field_dispatch:create"] as const };
+  const request = { operatorUserId: techId };
+  await assert.rejects(service.fix({ ...context, permissions: ["field_dispatch:read"] }, vehicle.id, request), { statusCode: 403 });
+  await assert.rejects(service.fix(context, vehicle.id, request), { reason: "technician_not_found", statusCode: 404 });
+  targetScope = resolveUserAccessScope([]);
+  await assert.rejects(service.fix(context, vehicle.id, request), { reason: "technician_not_found", statusCode: 404 });
+  assert.equal((await repository.history(context, vehicle.id)).length, 0);
+  targetScope = actorScope;
+  assert.equal((await service.fix(context, vehicle.id, request)).operatorUserId, techId);
+  assert.equal((await repository.history(context, vehicle.id)).length, 1);
 });

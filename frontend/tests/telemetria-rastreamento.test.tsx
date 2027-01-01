@@ -12,6 +12,33 @@ import { buildSidebarNav } from "../src/layouts/appSidebarNav";
 import { adaptTrack } from "../src/modules/telemetry/telemetry.adapter";
 import { buildTelemetryQuery, getTelemetryTrack } from "../src/modules/telemetry/telemetry.service";
 import { classifyTrackDisplay, TRACK_EMPTY_MESSAGE } from "../src/modules/telemetry/pages/RastreamentoPage";
+import { getTelemetryVehicleTrack, listTelemetryVehicles } from "../src/modules/telemetry/telemetry.service";
+
+test("CA-18 trajeto do veículo usa o endpoint próprio, projeta os campos e fecha no 403", async () => {
+  process.env.VITE_USE_MOCKS = "false";
+  const original = globalThis.fetch;
+  const calls: string[] = [];
+  let denied = false;
+  globalThis.fetch = (async (url: string | URL | Request) => {
+    calls.push(String(url));
+    const data = String(url).includes("vehicle-options") ? [{ id: "car", plate: "AAA1A11", model: "Guincho", speed: 80 }]
+      : [{ capturedAt: "2027-01-01T00:00:00Z", lat: -23, lng: -46, accuracyM: 5, deviceId: "hidden", speedKmh: 80 }];
+    return new Response(JSON.stringify(denied ? { error: { reason: "tracking_not_contracted" } } : { data }), { status: denied ? 403 : 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  try {
+    const query = { vehicleId: "car", period: { from: "2027-01-01T00:00:00Z", to: "2027-01-01T01:00:00Z" } };
+    const context = { token: "test", permissions: ["telemetry:read", "screen:telemetry.rastreamento"] };
+    const result = await getTelemetryVehicleTrack(context, query);
+    assert.equal(result.source, "api"); assert.equal(result.items.length, 1);
+    assert.deepEqual(Object.keys(result.items[0]!).sort(), ["accuracyM", "capturedAt", "lat", "lng"]);
+    assert.match(calls[0]!, /\/telemetry\/vehicle-track\?vehicleId=car/); assert.doesNotMatch(calls[0]!, /professionalId/);
+    const options = await listTelemetryVehicles(context, new AbortController().signal);
+    assert.deepEqual(options.items, [{ id: "car", plate: "AAA1A11", model: "Guincho", type: null }]);
+    denied = true;
+    const closed = await getTelemetryVehicleTrack(context, query);
+    assert.equal(closed.source, "forbidden"); assert.deepEqual(closed.items, []);
+  } finally { globalThis.fetch = original; }
+});
 
 // Ω4C PR-15 (Junta de Mapas J-MAPAS-9) — Rastreamento (mapa do trajeto, GET /telemetry/track). Prova:
 // (a) §2.8/LGPD — a coordenada crua é exibida SÓ no mapa; o adapter projeta o allowlist {capturedAt,lat,lng,
@@ -252,19 +279,20 @@ async function renderRastreamento(permissions: readonly string[]): Promise<strin
   const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
   const { AuthProvider } = await import("../src/providers/AuthProvider");
   const { TenantProvider } = await import("../src/providers/TenantProvider");
-  const { PermissionProvider } = await import("../src/providers/PermissionProvider");
+  const { PermissionSnapshotProvider } = await import("../src/providers/PermissionProvider");
   const { RastreamentoPage } = await import("../src/modules/telemetry/pages/RastreamentoPage");
 
-  setStoredAuthSession(mockSessionForEmail("gestor.web@techsolutions.example"));
+  const session = mockSessionForEmail("gestor.web@techsolutions.example");
+  setStoredAuthSession({ ...session, user: { ...session.user, permissions: [...permissions] } });
   seedContext(permissions);
 
   const html = renderToString(
     <MemoryRouter initialEntries={["/telemetria/rastreamento"]}>
       <AuthProvider>
         <TenantProvider>
-          <PermissionProvider>
+          <PermissionSnapshotProvider navigation={{ allowedScreenPermissions: permissions.filter(permission => permission.startsWith("screen:")), loading: false, error: null, refetch: async () => {} }}>
             <RastreamentoPage />
-          </PermissionProvider>
+          </PermissionSnapshotProvider>
         </TenantProvider>
       </AuthProvider>
     </MemoryRouter>,
@@ -274,7 +302,7 @@ async function renderRastreamento(permissions: readonly string[]): Promise<strin
 }
 
 test("rastreamento (render): PT-BR, breadcrumb Telemetria, seletor obrigatório, sem coordenada no DOM", async () => {
-  const html = await renderRastreamento(["telemetry:read"]);
+  const html = await renderRastreamento(["telemetry:read", "screen:telemetry.rastreamento"]);
   assert.match(html, /Rastreamento/);
   assert.match(html, /Controle/);
   assert.match(html, /Telemetria/);
@@ -287,4 +315,10 @@ test("rastreamento (render): PT-BR, breadcrumb Telemetria, seletor obrigatório,
   assert.doesNotMatch(html, /\btenant_id\b/i);
   // Sem seleção o mapa NÃO é montado (needs_professional) → nem trajeto nem "Sem pontos".
   assert.doesNotMatch(html, /Sem pontos de localização/);
+});
+
+test("CA-18 sem tela nominal não monta seletor, período nem mapa, mesmo com leitura", async () => {
+  const html = await renderRastreamento(["telemetry:read"]);
+  assert.match(html, /Acesso não permitido/);
+  assert.doesNotMatch(html, /<select|Filtrar|telemetry-track-map__canvas/);
 });

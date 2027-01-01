@@ -158,6 +158,10 @@ import {
 
 type RawRecord = Record<string, unknown>;
 
+function vehicleManagedByDispatch() {
+  return new WorkOrderError(409, "WORK_ORDER_VEHICLE_MANAGED", "vehicle_managed_by_dispatch", "Troque o carro no chamado.");
+}
+
 function parseRequestContact(body: RawRecord) {
   const raw = body.requestSource;
   if (raw === undefined || raw === null || raw === "") return {};
@@ -1192,8 +1196,9 @@ export class WorkOrderService {
       if (env.CORE_SAAS_PERSISTENCE === "prisma") throw new WorkOrderError(503, "WORK_ORDER_UNAVAILABLE", "dispatch_vehicle_unavailable", "Não foi possível conferir a viatura agora.");
       return;
     }
-    const selected = (await this.references.vehicleOfWorkOrders(actor.tenantId, [workOrderId])).get(workOrderId);
-    if (selected?.managed) throw new WorkOrderError(409, "WORK_ORDER_VEHICLE_MANAGED", "vehicle_managed_by_dispatch", "Troque o carro no chamado.");
+    const vehicleId = body.vehicleId !== undefined ? body.vehicleId : body.vehicle_id;
+    const openDispatchVehicle = (await this.references.vehicleOfWorkOrders(actor.tenantId, [workOrderId])).get(workOrderId) ?? { managed: false };
+    if (openDispatchVehicle.managed && vehicleId !== undefined) throw vehicleManagedByDispatch();
   }
 
   /**

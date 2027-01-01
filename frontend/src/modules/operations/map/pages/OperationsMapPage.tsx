@@ -85,7 +85,7 @@ export function OperationsMapPage() {
   } = useOperationsMap();
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  const { can } = usePermissions();
+  const { can, permissions } = usePermissions();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -113,9 +113,9 @@ export function OperationsMapPage() {
       tenantId: activeContext?.tenantId,
       branchId: activeContext?.branchId,
       role: activeContext?.role,
-      permissions: activeContext?.permissions,
+      permissions,
     }),
-    [activeContext, session?.accessToken],
+    [activeContext, session?.accessToken, permissions],
   );
 
   // Deep-link ?workOrderId — preservado (divergência 8: os DEMAIS params de filtro saíram).
@@ -436,7 +436,7 @@ export function OperationsMapPage() {
   );
 
   const hasMapContent =
-    workOrderContextLocations.length > 0 || visibleWorkOrderPins.length > 0 || visibleWorkOrdersWithoutLocation.length > 0;
+    workOrderContextLocations.length > 0 || visibleWorkOrderPins.length > 0 || visibleWorkOrdersWithoutLocation.length > 0 || (vehiclePositions.enabled && vehiclePositions.items.length > 0);
   const showEmptyState = !loading && locations.length === 0 && !hasMapContent && source !== "fallback";
   const showContextEmptyState =
     !loading && locations.length > 0 && workOrderContextLocations.length === 0 && Boolean(workOrderContextId);

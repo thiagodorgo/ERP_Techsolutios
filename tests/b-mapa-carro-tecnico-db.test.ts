@@ -46,6 +46,30 @@ test("B-MAPA F2 — alocação e carro do chamado por HTTP/JWT", { skip: !proces
       assert.equal(denied.status, 422); assert.deepEqual(absent.json, denied.json);
       assert.equal(await db.fieldDispatch.count({ where: { tenant_id: org.tenantId, work_order_id: wo.id } }), 0);
       await db.vehicle.update({ where: { id: carB.id }, data: { is_active: true } });
+      const branch = await db.branch.create({ data: { tenant_id: org.tenantId, name: "Outra base", code: randomUUID() } });
+      const yard = await db.yard.create({ data: { tenant_id: org.tenantId, branch_id: branch.id, name: "Outra base", address: "Local teste" } });
+      const outside = await h.vehicle();
+      await db.vehicle.update({ where: { id: outside.id }, data: { base_yard_id: yard.id } });
+      const inactive = await h.vehicle();
+      await db.vehicle.update({ where: { id: inactive.id }, data: { is_active: false } });
+      const workshop = await h.vehicle();
+      await db.$executeRaw`INSERT INTO maintenance_orders (tenant_id,vehicle_id,type,status,description)
+        VALUES (${org.tenantId}::uuid,${workshop.id}::uuid,'corretiva','em_execucao','Oficina teste')`;
+      const foreignOrg = await db.tenant.create({ data: { name: "Organização distinta", slug: `mapa-${randomUUID()}` } });
+      const foreignCar = await db.vehicle.create({ data: { tenant_id: foreignOrg.id, plate: "OTH1B22", model: "Guincho" } });
+      await db.$executeRaw`UPDATE user_access_scopes SET scope_type='YARD',yard_id=${h.yard.id}::uuid WHERE tenant_id=${org.tenantId}::uuid AND user_id=${org.userId}::uuid`;
+      const current = await create(a, { towVehicleId: carA.id });
+      for (const towVehicleId of [outside.id, inactive.id, workshop.id, foreignCar.id, randomUUID()]) {
+        const empty = await h.workOrder();
+        const first = await request("POST", "/operations/dispatches", { workOrderId: empty.id, operatorUserId: a, towVehicleId });
+        const swap = await request("PATCH", `/operations/dispatches/${current.dispatch.id}/vehicle`, { towVehicleId });
+        const reassign = await request("PATCH", `/operations/dispatches/${current.dispatch.id}/reassign`, { operatorUserId: b, towVehicleId });
+        for (const failure of [first, swap, reassign]) { assert.equal(failure.status, 422); assert.deepEqual(failure.json, denied.json); }
+        assert.equal(await db.fieldDispatch.count({ where: { tenant_id: org.tenantId, work_order_id: empty.id } }), 0);
+        const unchanged = await db.fieldDispatch.findUniqueOrThrow({ where: { id: current.dispatch.id } });
+        assert.equal(unchanged.operator_user_id, a); assert.equal(unchanged.tow_vehicle_id, carA.id);
+      }
+      await db.$executeRaw`UPDATE user_access_scopes SET scope_type='ORGANIZATION',yard_id=NULL WHERE tenant_id=${org.tenantId}::uuid AND user_id=${org.userId}::uuid`;
     });
     await t.test("T-11 só quem aloca fixa, e só no próprio alcance", async () => {
       const denied = await request("PUT", `/operations/vehicle-assignments/${carA.id}`, { operatorUserId: a }, a, "field_technician");
@@ -54,6 +78,28 @@ test("B-MAPA F2 — alocação e carro do chamado por HTTP/JWT", { skip: !proces
       assert.equal(absent.status, 404); assert.equal(absent.json.error.reason, "technician_not_found");
       const list = await request("GET", "/operations/vehicle-assignments");
       assert.deepEqual(Object.keys(list.json.items[0]).sort(), ["holder", "id", "model", "plate", "type"]);
+      const branch = await db.branch.create({ data: { tenant_id: org.tenantId, name: "Filial distante", code: randomUUID() } });
+      const yard = await db.yard.create({ data: { tenant_id: org.tenantId, branch_id: branch.id, name: "Pátio distante", address: "Local teste" } });
+      const distant = await h.user("Técnico distante");
+      await db.$executeRaw`UPDATE user_access_scopes SET yard_id=${yard.id}::uuid WHERE tenant_id=${org.tenantId}::uuid AND user_id=${distant}::uuid`;
+      assert.equal((await fix(carB.id, distant)).status, 200);
+      await db.$executeRaw`UPDATE user_access_scopes SET scope_type='YARD',yard_id=${h.yard.id}::uuid WHERE tenant_id=${org.tenantId}::uuid AND user_id=${org.userId}::uuid`;
+      const outOfReach = await fix(carA.id, distant, true);
+      assert.equal(outOfReach.status, 404); assert.deepEqual(outOfReach.json, absent.json);
+      const masked = await request("GET", "/operations/vehicle-assignments");
+      assert.deepEqual(masked.json.items.find((row: { id: string }) => row.id === carB.id).holder, { hidden: true });
+      const periods = await request("GET", `/operations/vehicle-assignments/${carB.id}/history`);
+      assert.equal(periods.status, 200); assert.ok(periods.json.items.some((row: { holder: { hidden?: boolean } }) => row.holder.hidden));
+      assert.doesNotMatch(JSON.stringify(periods.json), /Técnico distante/);
+      await db.vehicle.update({ where: { id: carB.id }, data: { base_yard_id: yard.id } });
+      for (const method of ["DELETE", "GET"] as const) {
+        const suffix = method === "GET" ? "/history" : "";
+        const otherYard = await request(method, `/operations/vehicle-assignments/${carB.id}${suffix}`);
+        const missing = await request(method, `/operations/vehicle-assignments/${randomUUID()}${suffix}`);
+        assert.equal(otherYard.status, 404); assert.deepEqual(otherYard.json, missing.json);
+      }
+      await db.vehicle.update({ where: { id: carB.id }, data: { base_yard_id: h.yard.id } });
+      await db.$executeRaw`UPDATE user_access_scopes SET scope_type='ORGANIZATION',yard_id=NULL WHERE tenant_id=${org.tenantId}::uuid AND user_id=${org.userId}::uuid`;
     });
     await t.test("T-12 desativar o técnico ou o carro encerra o vínculo", async () => {
       await fix(carB.id, b);
@@ -76,6 +122,19 @@ test("B-MAPA F2 — alocação e carro do chamado por HTTP/JWT", { skip: !proces
       const events = await db.fieldDispatchEvent.findMany({ where: { tenant_id: org.tenantId, dispatch_id: dispatch.id, event_type: "field_dispatch_vehicle_changed" } });
       assert.equal(events.length, 1);
       assert.equal((events[0]?.metadata as Record<string, unknown>).previousTowVehicleId, carA.id);
+      // Relógio lógico da fixture: testa o predicado temporal sem sleep nem depender do milissegundo do HTTP.
+      const anchor = Date.now();
+      const acceptance = new Date(anchor + 86_400_000), changeAt = new Date(anchor + 3 * 86_400_000);
+      await db.fieldDispatch.update({ where: { id: dispatch.id }, data: { accepted_at: acceptance } });
+      await db.fieldDispatchEvent.create({ data: { tenant_id: org.tenantId, dispatch_id: dispatch.id, work_order_id: dispatch.workOrderId,
+        event_type: "field_dispatch_vehicle_changed", from_status: "accepted", to_status: "accepted", actor_user_id: org.userId,
+        message: "Troca na linha do tempo de teste", created_at: changeAt, metadata: { previousTowVehicleId: carA.id, towVehicleId: carB.id } } });
+      const { withTenantRls } = await import("../src/database/rls.js");
+      const { findOperatorsForVehicleAt } = await import("../src/modules/field-dispatch/field-dispatch-prisma.repository.js");
+      const beforeChange = await withTenantRls(db, org.tenantId, tx => findOperatorsForVehicleAt(tx, { tenantId: org.tenantId, vehicleId: carB.id, at: new Date(anchor + 2 * 86_400_000) }));
+      assert.deepEqual(beforeChange, { kind: "history_ambiguous" });
+      const afterChange = await withTenantRls(db, org.tenantId, tx => findOperatorsForVehicleAt(tx, { tenantId: org.tenantId, vehicleId: carB.id, at: new Date(anchor + 4 * 86_400_000) }));
+      assert.deepEqual(afterChange, { kind: "single", operatorUserId: a });
     });
     await t.test("T-14 reenviar o chamado sem carro escrito devolve o mesmo", async () => {
       const key = `mapa-${randomUUID()}`;

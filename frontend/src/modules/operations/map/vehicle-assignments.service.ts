@@ -1,6 +1,9 @@
 import { isMockMode } from "../../../config/env";
 import { apiRequest } from "../../../services/api/client";
 import type { OperationsMapApiContext } from "./operations-map.types";
+import { listDispatchesFromApi } from "../dispatches/dispatches.service";
+import type { DispatchListItem } from "../dispatches/dispatches.types";
+import { readAllPages } from "../../../services/api/read-all-pages";
 
 export type OperationalVehiclePosition = {
   readonly vehicleId: string; readonly plate: string; readonly model: string; readonly type: string | null;
@@ -13,6 +16,14 @@ export type AllocationVehicle = { readonly id: string; readonly plate: string; r
   readonly holder: { readonly operatorUserId: string; readonly name: string } | { readonly hidden: true } | null };
 export type VehicleResponsibilityPeriod = { readonly id: string; readonly source: string; readonly startedAt: string; readonly endedAt: string | null;
   readonly holder: { readonly name: string } | { readonly hidden: true } | { readonly unknown: true } };
+
+export async function getOpenVehicleCalls(context: OperationsMapApiContext, signal?: AbortSignal): Promise<{ items: DispatchListItem[]; error?: string }> {
+  if (isMockMode() || !context.permissions?.includes("field_dispatch:read") || !context.permissions.includes("field_dispatch:create")) return { items: [] };
+  const requestContext = { ...context, signal };
+  const result = await readAllPages(page => listDispatchesFromApi(requestContext, {}, { enrich: false, pagination: page }));
+  if (result.source !== "api") return { items: [], error: "Não foi possível conferir os chamados em andamento." };
+  return { items: result.items.filter(item => Boolean(item.towVehicleId) && ["assigned", "reassigned", "accepted", "on_route", "arrived", "in_service"].includes(item.status)) };
+}
 
 export async function listAllocationVehicles(context: OperationsMapApiContext, signal?: AbortSignal): Promise<AllocationVehicle[]> {
   if (isMockMode()) return [];
