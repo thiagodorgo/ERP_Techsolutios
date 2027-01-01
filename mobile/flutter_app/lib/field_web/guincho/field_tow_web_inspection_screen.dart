@@ -503,7 +503,7 @@ class _InspectionState extends State<FieldTowWebInspectionScreen> {
               onPressed: locked || _draft.isNotEmpty
                   ? null
                   : () => _send(() => widget.api.completeInspection(data)),
-              child: const Text('Concluir vistoria'),
+              child: const Text('Concluir checklist'),
             ),
           if (data.pendingAcknowledgement && widget.api.canAcknowledge)
             for (final field

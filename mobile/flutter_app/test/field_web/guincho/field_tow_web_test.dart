@@ -1148,7 +1148,7 @@ void main() {
     expect(find.text('internal-photo-reference'), findsNothing);
     expect(find.text('Tirar foto'), findsNothing);
     expect(find.text('Escolher arquivo'), findsNothing);
-    expect(find.text('Concluir vistoria'), findsNothing);
+    expect(find.text('Concluir checklist'), findsNothing);
   });
 
   for (final status in [401, 403, 404, 409, 422, 503]) {
