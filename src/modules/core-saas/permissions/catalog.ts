@@ -1042,6 +1042,13 @@ const legacyAccessRolePermissions = Object.fromEntries(
     role,
     [
       ...LEGACY_ACCESS_ROLE_PERMISSIONS[role],
+      // D-DONO-0101: execução da vistoria de chegada; o alcance continua validado por objeto.
+      ...(role === "legacy_yard_operator" ? [
+        "impound:yard_checklist_create",
+        "checklist_runs:acknowledge",
+        "checklist_runs:update",
+        "checklist_runs:complete",
+      ] as const : []),
       ...(PARTY_PERMISSIONS_BY_LEGACY_ROLE[role as keyof typeof PARTY_PERMISSIONS_BY_LEGACY_ROLE] ?? []),
       ...(M09_FOUNDATION_PERMISSIONS_BY_LEGACY_ROLE[role as keyof typeof M09_FOUNDATION_PERMISSIONS_BY_LEGACY_ROLE] ?? []),
       ...(EXTERNAL_LOOKUP_PERMISSIONS_BY_LEGACY_ROLE[role as keyof typeof EXTERNAL_LOOKUP_PERMISSIONS_BY_LEGACY_ROLE] ?? []),
@@ -1731,6 +1738,9 @@ const BASE_ROLE_PERMISSIONS = {
   ],
   platform_admin: ADMIN_ROLE_PERMISSIONS_UNGATED.platform_admin.filter((permission) => isAdminPermissionAllowedForRole("platform_admin", permission)),
   operator: [
+    // D-DONO-0101: somente estas duas concessões novas para o operador.
+    "impound:yard_checklist_create",
+    "checklist_runs:acknowledge",
     "faq:read",
     "authority_removals:read",
     "authority_removals:receive",

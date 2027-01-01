@@ -17,6 +17,8 @@ import { createDefaultImpoundChecklistLinkService } from "../impound/impound.che
 import { createDefaultInventoryService } from "../inventory/inventory.service.js";
 import { createDefaultWorkOrderService } from "../work-orders/work-order.service.js";
 import { buildMobileAccess, MOBILE_TOW_APP_PERMISSION } from "./mobile-access.js";
+import { resolveMobileYardAccess, type MobileYardContextReader } from "./mobile-yard-access.js";
+import { readMobileYardContext } from "./mobile-yard-access-reader.js";
 import {
   resolveMobileTowAccess,
   type MobileTowDeps,
@@ -64,6 +66,7 @@ const MOBILE_CATALOG_VERSION = "mobile-catalogs:v1";
 type MobileRouterOptions = {
   readonly resolveAuthorization?: PersistentAuthorizationResolver;
   readonly resolveNavigationService?: () => Promise<NavigationService>;
+  readonly readYardContext?: MobileYardContextReader;
 };
 
 export function createMobileRouter(
@@ -139,6 +142,7 @@ export function createMobileRouter(
       // profile_without_tow_app; com permissão → resolve o vínculo único (ou ambiguous/not_linked).
       const towResolution = await resolveTowAccessForActor(actor, await resolveTowReaderDeps());
       const navigation = await (await resolveNavigationService()).settings.bootstrap(actor.tenantId);
+      const yardAccess = await resolveMobileYardAccess(actor, tenant.modules, options.readYardContext ?? readMobileYardContext);
 
       response.json({
         data: {
@@ -189,7 +193,7 @@ export function createMobileRouter(
           access: buildMobileAccess(actor.permissions, towResolution, {
             roles: actor.roles,
             adminEntry: env.MOBILE_APP_ADMIN_ENTRY,
-          }),
+          }, yardAccess),
           catalogs: buildCatalogs(tenant.modules, actor, expenseCategories),
           expenseCategories,
           serverTime: serverTime.toISOString(),

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 import express from "express";
+import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
 
 import { InMemoryChecklistRepository } from "../src/modules/checklists/checklist.repository.js";
 import { createChecklistRouter } from "../src/modules/checklists/checklist.routes.js";
@@ -20,13 +21,15 @@ const missingRun = {
   message: "Checklist run not found.",
 };
 
-async function setup(role: "custody_yard" | "custody_exit", actorRole: "manager" | "field_technician") {
+async function setup(role: "custody_yard" | "custody_exit", actorRole: "manager" | "field_technician" | "operator" | "legacy_yard_operator") {
   const tenantId = randomUUID();
   const actor = {
     tenantId,
     userId: randomUUID(),
     roles: [actorRole] as const,
-    permissions: ["impound:yard_checklist_create", "checklist_runs:update", "checklist_runs:complete"] as const,
+    permissions: actorRole === "operator" || actorRole === "legacy_yard_operator"
+      ? ROLE_PERMISSIONS[actorRole]
+      : ["impound:yard_checklist_create", "checklist_runs:update", "checklist_runs:complete"] as const,
     explicitPermissions: true,
   };
   const organization = { ...actor, userId: randomUUID(), roles: ["manager"] as const };
@@ -111,8 +114,9 @@ test("CA-04W-2 leitura da entrada do próprio pátio preserva o alcance e a escr
     const before = await repository.getRun(actor.tenantId, a.id);
     const input = { answers: [{ componentId, value: "Nota editada" }] };
     assert.equal((await call("/mobile/checklist-runs", "POST", { checklistId: a.templateId, answers: [] })).status, 403);
-    assert.equal((await call(runPath, "PATCH", input)).status, 403);
-    assert.equal((await call(runPath + "/complete", "POST", {})).status, 403);
+    // O operador agora preenche e conclui; a testemunha sem escrita continua sendo viewer.
+    assert.equal((await call(runPath, "PATCH", input, "viewer")).status, 403);
+    assert.equal((await call(runPath + "/complete", "POST", {}, "viewer")).status, 403);
     assert.deepEqual(await repository.getRun(actor.tenantId, a.id), before);
 
     const created = await call("/mobile/checklist-runs", "POST", { checklistId: a.templateId, answers: [] }, "legacy_yard_supervisor");
@@ -130,7 +134,9 @@ test("CA-04W-2 leitura da entrada do próprio pátio preserva o alcance e a escr
 });
 
 for (const role of ["custody_yard", "custody_exit"] as const) {
-  for (const actorRole of ["manager", "field_technician"] as const) {
+  for (const actorRole of role === "custody_yard"
+    ? ["manager", "field_technician", "operator", "legacy_yard_operator"] as const
+    : ["manager", "field_technician"] as const) {
     const suffix = `${role} / ${actorRole}`;
     test(`T-F12-SVC/read ${suffix}`, async () => {
       const { service, actor, organization, a, b } = await setup(role, actorRole);

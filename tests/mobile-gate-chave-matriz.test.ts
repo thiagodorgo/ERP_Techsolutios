@@ -488,16 +488,16 @@ test("T2-G6 — a lista de pátio abre para quem tem impound:read; finance não 
   assert.equal(brutos.finance.G6.reason, "permission_required");
 });
 
-test("T2-G7 — só quem tem impound:yard_checklist_create cria; operator é recusado na ação", async () => {
+test("T2-G7 — só quem tem impound:yard_checklist_create cria; operator autorizado pelo dono", async () => {
   const { matriz, brutos } = await medir();
   assert.equal(matriz.papeis.field_technician.libera.G7, true, "field_technician: G7");
   assert.equal(matriz.papeis.tenant_admin.libera.G7, true, "tenant_admin: G7");
-  assert.equal(matriz.papeis.operator.libera.G7, false, "operator: G7");
+  assert.equal(matriz.papeis.operator.libera.G7, true, "operator: G7");
   assert.equal(brutos.field_technician.G7.status, 200);
   assert.equal(brutos.field_technician.G7.balde, "accepted");
   assert.equal(brutos.operator.G7.status, 200);
-  assert.equal(brutos.operator.G7.balde, "rejected");
-  assert.equal(brutos.operator.G7.motivoDaAcao, "permission_required");
+  assert.equal(brutos.operator.G7.balde, "accepted");
+  assert.equal(brutos.operator.G7.motivoDaAcao, "");
 });
 
 // ── J-561, C3-01: o arnês do `platform_admin` da prova com perfil real (Emenda 2, E2.2) está no repositório ────────
