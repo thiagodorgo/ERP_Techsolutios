@@ -1839,6 +1839,10 @@ const BASE_ROLE_PERMISSIONS = {
     ...PRESENTATION_PERMISSIONS_BY_ROLE.operator,
   ],
   finance: [
+    // D-DONO-0101-FINANCEIRO-CONSULTA-FICHA — consulta da ficha e da cobrança, sem escrita.
+    "impound:read",
+    "charging:read",
+    "screen:impound_charges",
     "faq:read",
     "screen:ajuda:duvidas",
     "screen:ajuda:manuais",

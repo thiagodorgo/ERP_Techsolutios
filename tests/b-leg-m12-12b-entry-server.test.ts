@@ -337,7 +337,7 @@ test("B-LEG-M12-12b: HTTP — o modal e a lista leem as opções com impound:rea
     assert.deepEqual(corpo.data.uops, [{ id: uop, name: "UOP 02" }], "a opção não carrega endereço, documento nem contato");
     assert.equal(corpo.data.defaultUopId, uop);
 
-    const consulta = await fetch(`${base}/impound-processes/branch-options`, { headers: headers("finance") });
+    const consulta = await fetch(`${base}/impound-processes/branch-options`, { headers: headers("inventory") });
     assert.equal(consulta.status, 403, "quem não lê processos não lê as listas");
 
     const criado = await fetch(`${base}/impound-processes`, {

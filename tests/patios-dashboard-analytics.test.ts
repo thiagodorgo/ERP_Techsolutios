@@ -263,16 +263,18 @@ test("T-06 · dashboard_permission_matrix", async () => {
   const withDashboard = Object.keys(ROLE_PERMISSIONS)
     .filter((role) => (ROLE_PERMISSIONS[role as keyof typeof ROLE_PERMISSIONS] as readonly string[]).includes("impound:read_dashboard"))
     .sort();
-  assert.deepEqual(withDashboard, withRead, "a chave da tela espelha impound:read (Q25 = A), sem alargar ninguém");
+  const financeReaders = ["finance", "legacy_finance"];
+  assert.deepEqual(withDashboard, withRead.filter((role) => !financeReaders.includes(role)), "D-DONO-0101: Financeiro consulta a ficha sem ganhar o painel");
   const legacyReadRoles = Object.entries(LEGACY_ACCESS_ROLE_PERMISSIONS)
     .filter(([, permissions]) => permissions.includes("impound:read"))
     .map(([role]) => role);
   assert.ok(legacyReadRoles.length > 0, "o catálogo legado tem papéis leitores de pátio");
-  assert.ok(
-    legacyReadRoles.every((role) => LEGACY_ACCESS_ROLE_PERMISSIONS[role as keyof typeof LEGACY_ACCESS_ROLE_PERMISSIONS].includes("impound:read_dashboard")),
-    "todo papel legado que lê pátio também lê o painel (COMMON_READ)",
+  assert.deepEqual(
+    legacyReadRoles.filter((role) => !LEGACY_ACCESS_ROLE_PERMISSIONS[role as keyof typeof LEGACY_ACCESS_ROLE_PERMISSIONS].includes("impound:read_dashboard")),
+    ["legacy_finance"],
+    "só a consulta financeira nova fica fora dos leitores do painel",
   );
-  for (const role of ["finance", "inventory", "support"]) {
+  for (const role of ["finance", "legacy_finance", "inventory", "support"]) {
     assert.equal(
       (ROLE_PERMISSIONS[role as keyof typeof ROLE_PERMISSIONS] as readonly string[]).includes("impound:read_dashboard"),
       false,
