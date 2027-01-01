@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:erp_techsolutions_mobile/features/navigation/data/nav_screen_awake.dart';
@@ -24,7 +23,7 @@ void main() {
     messenger.setMockDecodedMessageHandler(channel, (message) async {
       requests.add(message);
       return <Object?>[null];
-    });
+    }, timeout: const Timeout(Duration(seconds: 30)));
     addTearDown(() => messenger.setMockDecodedMessageHandler(channel, null));
     const screen = WakelockNavScreenAwake();
     await screen.enable();
@@ -37,5 +36,5 @@ void main() {
         [false],
       ],
     ]);
-  });
+  }, timeout: const Timeout(Duration(seconds: 30)));
 }

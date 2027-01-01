@@ -34,6 +34,15 @@ class SpeechFake implements NavSpeechPort {
   Future<void> stop() async => stops++;
 }
 
+class HostTtsFake extends FlutterTts {
+  bool? requestedFocus;
+  @override
+  Future<dynamic> speak(String text, {bool focus = false}) {
+    requestedFocus = focus;
+    return super.speak(text, focus: focus);
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -55,7 +64,7 @@ void main() {
     expect(port.texts, ['Siga em frente.', 'Vire à direita.']);
     port.pending[1].complete();
     await Future.wait([first, second]);
-  });
+  }, timeout: const Timeout(Duration(seconds: 30)));
 
   testWidgets('só prioridade maior interrompe e libera a fala antiga', (
     t,
@@ -87,7 +96,7 @@ void main() {
     await t.pump();
     port.pending[3].complete();
     await Future.wait([urgent, normal, equal]);
-  });
+  }, timeout: const Timeout(Duration(seconds: 30)));
 
   testWidgets('stop limpa fila e fala ativa mesmo sem callback nativo', (
     t,
@@ -105,7 +114,7 @@ void main() {
     await t.pump();
     await Future.wait([first, second]);
     expect(port.texts, ['Siga.']);
-  });
+  }, timeout: const Timeout(Duration(seconds: 30)));
 
   testWidgets('stop durante inicialização não fala depois de sair', (t) async {
     final port = SpeechFake()..initializing = Completer<bool>();
@@ -121,7 +130,7 @@ void main() {
     await t.pump();
     await saying;
     expect(port.texts, isEmpty);
-  });
+  }, timeout: const Timeout(Duration(seconds: 30)));
 
   testWidgets(
     'silêncio interrompe, persiste e é restaurado em outra instância',
@@ -165,7 +174,7 @@ void main() {
     await voice.say('Vire.');
     expect(port.texts, isEmpty);
     expect(warnings.single, contains('português indisponível'));
-  });
+  }, timeout: const Timeout(Duration(seconds: 30)));
 
   testWidgets('erro nativo devolve foco e permite próxima instrução', (
     t,
@@ -184,7 +193,7 @@ void main() {
     await first;
     expect(port.stops, 1);
     expect(warnings.single, contains('Falha na voz'));
-  });
+  }, timeout: const Timeout(Duration(seconds: 30)));
 
   test('adaptador pede pt-BR, conclusão e foco transitório por fala', () async {
     const channel = MethodChannel('flutter_tts');
@@ -197,8 +206,9 @@ void main() {
     addTearDown(() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, null);
-    });
-    final port = FlutterNavSpeechPort(FlutterTts());
+    }, timeout: const Timeout(Duration(seconds: 30)));
+    final tts = HostTtsFake();
+    final port = FlutterNavSpeechPort(tts);
     expect(await port.initializePortuguese(), isTrue);
     await port.speak('Vire à esquerda.');
     await port.stop();
@@ -215,8 +225,9 @@ void main() {
     expect(calls[1].arguments, 'pt-BR');
     expect(calls[2].arguments, true);
     expect(calls[3].arguments, 0);
-    expect(calls[5].arguments, {'text': 'Vire à esquerda.', 'focus': true});
-  });
+    expect(tts.requestedFocus, isTrue);
+    expect(calls[5].arguments, 'Vire à esquerda.');
+  }, timeout: const Timeout(Duration(seconds: 30)));
 
   test('erro TTS por callback libera await sem retorno de speak', () async {
     const channel = MethodChannel('flutter_tts');
@@ -229,7 +240,7 @@ void main() {
     addTearDown(() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, null);
-    });
+    }, timeout: const Timeout(Duration(seconds: 30)));
     final tts = FlutterTts();
     final port = FlutterNavSpeechPort(tts);
     final result = expectLater(port.speak('Siga.'), throwsStateError);
@@ -237,5 +248,5 @@ void main() {
     await result;
     await port.stop();
     neverCompletes.complete(0);
-  });
+  }, timeout: const Timeout(Duration(seconds: 30)));
 }

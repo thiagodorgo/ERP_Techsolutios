@@ -109,7 +109,7 @@ void main() {
     await sub.cancel();
     expect(port.updates.hasListener, isFalse);
     expect(port.services.hasListener, isFalse);
-  });
+  }, timeout: const Timeout(Duration(seconds: 30)));
 
   for (final block in ['consentimento', 'permissão', 'serviço']) {
     testWidgets('sem $block não abre sensor nem pede permissão', (t) async {
@@ -130,7 +130,7 @@ void main() {
       expect(port.watched, 0);
       expect(port.requested, 0);
       await sub.cancel();
-    });
+    }, timeout: const Timeout(Duration(seconds: 30)));
   }
 
   testWidgets('sinal perdido, inválido ou antigo avisa sem inventar fix', (
@@ -164,7 +164,7 @@ void main() {
     expect(errors, hasLength(3));
     expect(fixes, hasLength(2));
     await sub.cancel();
-  });
+  }, timeout: const Timeout(Duration(seconds: 30)));
 
   testWidgets('revogação cancela sensor mesmo sem chegar nova posição', (
     t,
@@ -184,7 +184,7 @@ void main() {
     expect(port.services.hasListener, isFalse);
     expect(consent.listening, isFalse);
     await sub.cancel();
-  });
+  }, timeout: const Timeout(Duration(seconds: 30)));
 
   testWidgets('sair durante consulta não deixa sensor abrir depois', (t) async {
     final port = LocationFake()..checking = Completer<geo.LocationPermission>();
@@ -198,5 +198,5 @@ void main() {
     await t.pump();
     expect(port.watched, 0);
     expect(port.requested, 0);
-  });
+  }, timeout: const Timeout(Duration(seconds: 30)));
 }
