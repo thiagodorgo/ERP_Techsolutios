@@ -533,8 +533,11 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
     assert.equal(ROLE_PERMISSIONS[role].includes("impound:read"), true);
     assert.equal(ROLE_PERMISSIONS[role].includes("yard:read"), true);
   }
-  // Espelha yard/jurisdiction: finance/inventory/support NÃO leem Custódia.
-  for (const role of ["finance", "inventory", "support"] as const) {
+  // D-DONO-0101: Financeiro consulta a ficha; Estoque e Suporte continuam sem leitura.
+  for (const role of ["finance", "legacy_finance"] as const) {
+    assert.equal(ROLE_PERMISSIONS[role].includes("impound:read"), true);
+  }
+  for (const role of ["inventory", "support"] as const) {
     assert.equal(ROLE_PERMISSIONS[role].includes("impound:read"), false);
   }
   // create/update/transition = gestão+admins (manager + tenant_admin/super_admin/platform_admin), NUNCA os demais.
@@ -588,7 +591,10 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
     assert.equal(ROLE_PERMISSIONS[role].includes("charging:read"), true);
     assert.equal(ROLE_PERMISSIONS[role].includes("impound:read"), true);
   }
-  for (const role of ["finance", "inventory", "support"] as const) {
+  for (const role of ["finance", "legacy_finance"] as const) {
+    assert.equal(ROLE_PERMISSIONS[role].includes("charging:read"), true);
+  }
+  for (const role of ["inventory", "support"] as const) {
     assert.equal(ROLE_PERMISSIONS[role].includes("charging:read"), false);
   }
   for (const role of ["manager", "tenant_admin", "super_admin", "platform_admin"] as const) {

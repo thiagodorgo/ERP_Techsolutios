@@ -39,7 +39,7 @@ test("T-47-1: somente os dois perfis financeiros ganham leitura da ficha e da co
   for (const role of FINANCE_ROLES) {
     const permissions = resolvePermissionsForRoles([role]);
     for (const key of ["impound:read", "charging:read", "screen:impound_charges"] as const) assert.ok(permissions.includes(key), `${role}: ${key}`);
-    for (const key of ["impound:create", "impound:update", "impound:transition", "impound:void", "impound:allocate", "impound:receive", "charging:create", "charging:settle", "charging:entry_items"] as const) {
+    for (const key of ["impound:create", "impound:update", "impound:transition", "impound:void", "impound:allocate", "impound:receive", "impound:read_dashboard", "charging:create", "charging:settle", "charging:entry_items"] as const) {
       assert.equal(permissions.includes(key), false, `${role}: ${key}`);
     }
     const menu = getMenuForCurrentUser({ tenantId: randomUUID(), roles: [role], permissions, enabledModules: ["patios"], scope: "tenant" });

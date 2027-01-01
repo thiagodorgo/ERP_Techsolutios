@@ -1,11 +1,5 @@
 # ERP Techsolutions — RBAC Matrix
 
-## Consulta da ficha pelo Financeiro (D-DONO-0101-FINANCEIRO-CONSULTA-FICHA)
-
-Os perfis `finance` e `legacy_finance` consultam a ficha do veículo em `/patios/processos/:processId` por `impound:read`, com entrada em Processos na barra lateral de produção. Para conferir a cobrança, recebem também `charging:read` e `screen:impound_charges`. A concessão é apenas de leitura: não inclui criar, editar, anular, receber, movimentar vaga, alterar vistoria, lançar encargo, quitar ou liberar o veículo. Os controles dessas ações ficam ocultos sem as permissões próprias e as rotas de escrita continuam respondendo 403.
-
-O alcance continua sendo a organização e os pátios concedidos à pessoa, com 404 uniforme fora deles. Dados pessoais da ficha seguem `parties:read_personal`: quem não tem essa chave recebe nomes mascarados e endereço omitido. Essa chave não é concedida por esta decisão; `legacy_finance` preserva sua concessão anterior. Nenhum outro papel recebe ou perde permissões. A migração aditiva entrega os três grants aos dois papéis globais sem exigir uma nova semente.
-
 ## Scope
 Baseline authorization matrix for the ERP Techsolutions multi-tenant SaaS ERP. This matrix should support the agent mission of preserving operational clarity, tenant isolation, traceability, and continuity across product, architecture, UX, execution, and audit.
 
@@ -454,3 +448,9 @@ O menu, a busca lateral, a preferência de tela inicial e os endereços das tela
 
 ## Localização — liberação nominal (F8)
 Rastreamento e Quilometragem exigem `telemetry:read`, a concessão pessoal da respectiva tela pelo administrador da plataforma e Frota com rastreamento contratado. Nenhum papel herda as duas telas. Falta de contratação ou falha de leitura fecha as rotas e oculta as entradas do menu. As outras telas de Telemetria preservam suas regras. A migração não revoga concessões pessoais.
+
+## Consulta da ficha pelo Financeiro (D-DONO-0101-FINANCEIRO-CONSULTA-FICHA)
+
+Os perfis `finance` e `legacy_finance` consultam a ficha do veículo em `/patios/processos/:processId` por `impound:read`, com entrada em Processos na barra lateral de produção. Para conferir a cobrança, recebem também `charging:read` e `screen:impound_charges`. A concessão é apenas de leitura: não inclui criar, editar, anular, receber, movimentar vaga, alterar vistoria, lançar encargo, quitar ou liberar o veículo. Os controles dessas ações ficam ocultos sem as permissões próprias e as rotas de escrita continuam respondendo 403.
+
+O alcance continua sendo a organização e os pátios concedidos à pessoa, com 404 uniforme fora deles. Dados pessoais da ficha seguem `parties:read_personal`: quem não tem essa chave recebe nomes mascarados e endereço omitido. Essa chave não é concedida por esta decisão; `legacy_finance` preserva sua concessão anterior. Nenhum outro papel recebe ou perde permissões. A migração aditiva entrega os três grants aos dois papéis globais sem exigir uma nova semente.
