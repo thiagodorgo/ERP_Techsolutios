@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-aj-0101-finance-process-read-rbac",
+  "reason": "O Financeiro passa a consultar a ficha do processo e a cobrança, sem nenhuma escrita.",
+  "decisionRef": "D-DONO-0101-FINANCEIRO-CONSULTA-FICHA",
+  "operations": [
+    { "kind": "grant", "role": "finance", "permission": "impound:read", "after": null },
+    { "kind": "grant", "role": "finance", "permission": "charging:read", "after": "impound:read" },
+    { "kind": "grant", "role": "finance", "permission": "screen:impound_charges", "after": "charging:read" },
+    { "kind": "grant", "role": "legacy_finance", "permission": "impound:read", "after": null },
+    { "kind": "grant", "role": "legacy_finance", "permission": "charging:read", "after": "impound:read" },
+    { "kind": "grant", "role": "legacy_finance", "permission": "screen:impound_charges", "after": "charging:read" }
+  ]
+}

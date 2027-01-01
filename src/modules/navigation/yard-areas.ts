@@ -328,6 +328,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /auth/mfa/challenge/confirm",
     "POST /auth/mfa/enroll",
     "POST /auth/mfa/confirm",
+    "POST /auth/mfa/recovery-codes",
     "POST /auth/mfa/verify",
     "GET /auth/identity-links",
     "POST /auth/identity-links",
@@ -1043,6 +1044,14 @@ export const YARD_AREAS: readonly YardArea[] = [
   }, [
     "GET /reports/cash-flow-projection",
     "GET /reports/cash-flow-projection/items",
+  ]),
+  // Resultado do mês (B-LEG-M13-07): mesmas duas chaves e o alcance da pessoa; sem fonte aprovada responde 503.
+  ...area({
+    area: "relatorios-do-patio", class: "SEPARA", owner: null,
+    reach: ["reports:money:read", "reports:read"],
+    evidence: "tests/b-leg-m13-07-result-route.test.ts",
+  }, [
+    "GET /reports/financial-result",
   ]),
   ...area({
     area: "relatorios-do-patio", class: "SEPARA", owner: null,

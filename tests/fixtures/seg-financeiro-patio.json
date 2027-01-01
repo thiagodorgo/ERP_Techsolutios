@@ -77,6 +77,7 @@
     "GET /api/v1/professional-statements/:groupId": {"classe": "OUTRO_DONO", "bloco": "B-SEG-USUARIO-ALVO"},
     "GET /api/v1/reports/cash-flow-projection": {"classe": "PATIO"},
     "GET /api/v1/reports/cash-flow-projection/items": {"classe": "PATIO"},
+    "GET /api/v1/reports/financial-result": {"classe": "OUTRO_DONO", "bloco": "B-LEG-M13-07"},
     "GET /api/v1/reports/exports/:exportJobId": {"classe": "PATIO"},
     "GET /api/v1/reports/financial-titles": {"classe": "PATIO"},
     "GET /api/v1/reports/financial-titles/export": {"classe": "PATIO"},

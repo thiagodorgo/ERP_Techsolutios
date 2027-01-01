@@ -196,6 +196,7 @@ export const ROUTE_MODULE_OVERRIDES: readonly RouteOverride[] = [
   { pattern: "/reports/scopes", nucleo: true },
   { pattern: "/reports/financial-titles", modules: ["finance"] },
   { pattern: "/reports/cash-flow-projection", modules: ["finance"] },
+  { pattern: "/reports/financial-result", modules: ["finance"] },
   { pattern: "/reports/process-movements", modules: ["patios"] },
   { pattern: "/reports/removals", modules: ["patios"] },
   { pattern: "/reports/release-queue", modules: ["patios"] },

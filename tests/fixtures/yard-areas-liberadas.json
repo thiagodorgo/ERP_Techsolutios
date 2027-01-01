@@ -269,6 +269,7 @@
   "POST /auth/mfa/challenge/enroll",
   "POST /auth/mfa/confirm",
   "POST /auth/mfa/enroll",
+  "POST /auth/mfa/recovery-codes",
   "POST /auth/mfa/verify",
   "POST /auth/password",
   "POST /auth/password-recovery/complete",
