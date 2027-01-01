@@ -38,10 +38,28 @@ Future<void> fillRequest(WidgetTester t) async {
   expect(find.byType(Image), findsWidgets);
 }
 
-void expectRequest() {
-  expect(find.text('ABC1D23'), findsOneWidget);
-  expect(find.text('Rua de teste, 10'), findsOneWidget);
-  expect(find.text('Estacionamento irregular'), findsOneWidget);
+void expectRequest(WidgetTester t) {
+  expect(
+    t
+        .widget<TextField>(find.byKey(const Key('authority-plate')))
+        .controller!
+        .text,
+    'ABC1D23',
+  );
+  expect(
+    t
+        .widget<TextField>(find.byKey(const Key('authority-location')))
+        .controller!
+        .text,
+    'Rua de teste, 10',
+  );
+  expect(
+    t
+        .widget<TextField>(find.byKey(const Key('authority-reason')))
+        .controller!
+        .text,
+    'Estacionamento irregular',
+  );
   expect(find.byType(Image), findsWidgets);
 }
 
@@ -99,7 +117,7 @@ void main() {
         expect(find.byType(AlertDialog), findsOneWidget);
         await t.tap(find.textContaining(RegExp(r'^(Continuar|Ficar aqui)$')));
         await t.pumpAndSettle();
-        expectRequest();
+        expectRequest(t);
         expect(tab.session.authenticated, isTrue);
         expect(tab.session.session!.user.tenantId, 'org-test');
         await t.pumpWidget(const SizedBox.shrink());
@@ -141,9 +159,17 @@ void main() {
       expect(find.byType(AlertDialog), findsOneWidget);
       await t.tap(find.textContaining(RegExp(r'^(Continuar|Ficar aqui)$')));
       await t.pumpAndSettle();
-      expectRequest();
+      expectRequest(t);
       expect(find.byType(AuthorityRequestRemovalScreen), findsOneWidget);
       if (back != null) await back;
+      if (target != 'Voltar') {
+        await t.tap(find.text(target).last);
+        await t.pumpAndSettle();
+        await t.tap(find.text('Descartar'));
+        await t.pumpAndSettle();
+        expect(find.byType(AuthorityRequestRemovalScreen), findsNothing);
+        expect(container.read(pendingWorkProvider).hasPending, isFalse);
+      }
       await t.pumpWidget(const SizedBox.shrink());
     });
   }
