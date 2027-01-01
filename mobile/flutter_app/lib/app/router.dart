@@ -49,6 +49,8 @@ import '../features/prestador/domain/prestador_flow.dart';
 import '../features/prestador/ui/estoque_tecnico_screen.dart';
 import '../features/prestador/ui/materiais_usados_screen.dart';
 import '../features/prestador/ui/prestador_atendimento_screen.dart';
+import '../features/navigation/ui/nav_screen.dart';
+import '../features/navigation/domain/nav_contract.dart';
 import '../features/work_orders/data/work_order_repository.dart';
 import '../features/work_orders/ui/field_dispatch_decision_screen.dart';
 import '../features/work_orders/ui/new_work_order_screen.dart';
@@ -91,6 +93,7 @@ const _mobileScreensByRoute = {
   '/work-orders/:workOrderId/approval-request': MobileScreen.workOrders,
   fieldVehicleQrRoutePath: MobileScreen.workOrders,
   '/field-map': MobileScreen.workOrders,
+  '/work-orders/:workOrderId/navigate': MobileScreen.towExecution,
   '/work-orders/:workOrderId/execute': MobileScreen.towExecution,
   '/work-orders/:workOrderId/service': MobileScreen.towExecution,
   '/work-orders/:workOrderId/conclusion': MobileScreen.towExecution,
@@ -401,6 +404,17 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: _mobileScreenBuilder(
           (context, state) => WorkOrderDetailScreen(
             workOrderId: state.pathParameters['workOrderId']!,
+          ),
+        ),
+      ),
+      GoRoute(
+        path: '/work-orders/:workOrderId/navigate',
+        builder: _mobileScreenBuilder(
+          (context, state) => NavScreen(
+            workOrderId: state.pathParameters['workOrderId']!,
+            leg: state.uri.queryParameters['leg'] == 'dropoff'
+                ? NavLeg.dropoff
+                : NavLeg.pickup,
           ),
         ),
       ),

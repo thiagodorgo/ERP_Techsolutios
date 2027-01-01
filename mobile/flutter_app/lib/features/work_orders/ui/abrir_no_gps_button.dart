@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart' hide NavigationDestination;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../../core/bootstrap/bootstrap_repository.dart';
+import '../../navigation/application/nav_providers.dart';
 
 import '../../../core/navigation/navigation_launcher.dart';
 import '../../../shared/theme/ps_letra.dart';
@@ -42,11 +46,13 @@ class AbrirNoGpsBotao extends ConsumerStatefulWidget {
     required this.wo,
     this.entrega = false,
     this.compacto = false,
+    this.mostrarNavegar = true,
     super.key,
   });
 
   /// `true`: o botão de texto ao lado da distância (tela de chegada).
   final bool compacto;
+  final bool mostrarNavegar;
 
   final WorkOrder wo;
 
@@ -81,6 +87,35 @@ class _AbrirNoGpsBotaoState extends ConsumerState<AbrirNoGpsBotao> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.mostrarNavegar && ref.watch(navAndroidProvider)) {
+      final session = ref.watch(bootstrapSessionProvider).asData?.value;
+      final settings = ref.watch(navSettingsProvider);
+      if ((widget.entrega
+              ? abrirGpsDaEntrega(widget.wo, coletaConcluida: true)
+              : abrirGpsNoDetalhe(widget.wo.status)) &&
+          session != null &&
+          canNavigate(widget.wo, session, android: true, settings: settings)) {
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(child: _gps(context)),
+            const SizedBox(width: 8),
+            TextButton.icon(
+              style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+              onPressed: () => context.push(
+                '/work-orders/${Uri.encodeComponent(widget.wo.localId)}/navigate?leg=${widget.entrega ? 'dropoff' : 'pickup'}',
+              ),
+              icon: const Icon(Icons.directions),
+              label: const Text('Navegar'),
+            ),
+          ],
+        );
+      }
+    }
+    return _gps(context);
+  }
+
+  Widget _gps(BuildContext context) {
     final destino = widget.destino;
     final semDestino = !destino.temDestino;
     if (widget.compacto) {
