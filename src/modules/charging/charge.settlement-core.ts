@@ -548,7 +548,10 @@ export function overCapDailyIds(ctx: ChargeDueContext | undefined, lines: readon
   const itemCap = params.dailyItemCap && params.dailyItemCap > 0 ? params.dailyItemCap : Infinity;
   const cap = Math.min(summary.capCount ?? Infinity, itemCap, limit ?? Infinity);
   if (!Number.isFinite(cap)) return new Set();
+  const vacancies = Math.max(0, cap - summary.legacyCoveredCount);
+  // Livro que cabe nas vagas não tem sobra: a lista do estoque não refaz o calendário de cada processo.
+  if (lines.filter((line) => line.kind === "DAILY").length <= vacancies) return new Set();
   const dueDates = new Set(computeDuePeriods(params).map((period) => period.refDate));
   const queue = dailyQueue(lines, dueDates);
-  return new Set(dailiesLeavingQueue(queue, Math.max(0, cap - summary.legacyCoveredCount), lines).map((line) => line.id));
+  return new Set(dailiesLeavingQueue(queue, vacancies, lines).map((line) => line.id));
 }

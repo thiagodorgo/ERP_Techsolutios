@@ -80,8 +80,8 @@ async function fixture(chargeAmount = 10, seedPayoutCharge = false) {
       VALUES (${tenantId}::uuid, 'Perfil', 'PUBLIC_AGREEMENT', 'ROLLING_24H', 'SIX_MONTHS') RETURNING id
     `;
     const [process] = await tx.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO impound_processes (tenant_id, profile_id, yard_id, origin_authority, vehicle_unidentified, unidentified_reason, status)
-      VALUES (${tenantId}::uuid, ${profile.id}::uuid, ${yard.id}::uuid, 'Autoridade', true, 'Aguardando vistoria', 'ACTIVE_CUSTODY') RETURNING id
+      INSERT INTO impound_processes (tenant_id, profile_id, yard_id, owner_name, vehicle_plate, vehicle_model, vehicle_color, origin_authority, vehicle_unidentified, unidentified_reason, status)
+      VALUES (${tenantId}::uuid, ${profile.id}::uuid, ${yard.id}::uuid, 'Pessoa proprietaria', 'ABC1D23', 'Modelo sintetico', 'Prata', 'Autoridade', true, 'Aguardando vistoria', 'ACTIVE_CUSTODY') RETURNING id
     `;
     const [connection] = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO payment_connections (tenant_id, provider, scope, methods)
@@ -240,8 +240,8 @@ test("T-2 DB · recorte, rollback antes do commit e recuperação da projeção 
     `;
     await tx.yard.updateMany({ where: { tenant_id: w.tenantId, id: w.yard.id }, data: { branch_id: w.branch.id } });
     const [process] = await tx.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO impound_processes (tenant_id, profile_id, yard_id, origin_authority, vehicle_unidentified, unidentified_reason, status)
-      SELECT tenant_id, profile_id, ${yard.id}::uuid, origin_authority, vehicle_unidentified, unidentified_reason, status
+      INSERT INTO impound_processes (tenant_id, profile_id, yard_id, owner_name, vehicle_plate, vehicle_model, vehicle_color, origin_authority, vehicle_unidentified, unidentified_reason, status)
+      SELECT tenant_id, profile_id, ${yard.id}::uuid, owner_name, vehicle_plate, vehicle_model, vehicle_color, origin_authority, vehicle_unidentified, unidentified_reason, status
       FROM impound_processes WHERE tenant_id = ${w.tenantId}::uuid AND id = ${w.process.id}::uuid RETURNING id
     `;
     const [intent] = await tx.$queryRaw<Array<{ id: string }>>`

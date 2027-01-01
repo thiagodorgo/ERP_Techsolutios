@@ -499,8 +499,8 @@ async function seedOnlinePayment(org: Organization) {
       INSERT INTO jurisdiction_profiles (tenant_id, name, scope, daily_model, daily_cap)
       VALUES (${tenantId}::uuid, 'Perfil on-line', 'PUBLIC_AGREEMENT', 'ROLLING_24H', 'SIX_MONTHS') RETURNING id`;
     const [process] = await tx.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO impound_processes (tenant_id, profile_id, yard_id, origin_authority, vehicle_unidentified, unidentified_reason, status)
-      VALUES (${tenantId}::uuid, ${profile!.id}::uuid, ${yardId}::uuid, 'Autoridade', true, 'Aguardando vistoria', 'ACTIVE_CUSTODY') RETURNING id`;
+      INSERT INTO impound_processes (tenant_id, profile_id, yard_id, owner_name, vehicle_plate, vehicle_model, vehicle_color, origin_authority, vehicle_unidentified, unidentified_reason, status)
+      VALUES (${tenantId}::uuid, ${profile!.id}::uuid, ${yardId}::uuid, 'Pessoa proprietaria', 'ABC1D23', 'Modelo sintetico', 'Prata', 'Autoridade', true, 'Aguardando vistoria', 'ACTIVE_CUSTODY') RETURNING id`;
     const [connection] = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO payment_connections (tenant_id, provider, scope, methods)
       VALUES (${tenantId}::uuid, 'stripe', 'organization', ARRAY['pix']) RETURNING id`;
