@@ -356,6 +356,7 @@ export type FinancialResultEffect = {
   readonly cents: bigint;
   readonly tenantId: string;
   readonly yardId: string;
+  readonly branchId?: string;
   readonly competence: string;
   readonly currency: string;
   readonly source: "live" | "historical";
@@ -368,6 +369,33 @@ export type FinancialResultScope = {
   readonly yardIds: ReadonlySet<string>;
   readonly competence: string;
   readonly currency: string;
+  readonly branchId?: string;
+  readonly reach?: { readonly branchIds: ReadonlySet<string>; readonly yardIds: ReadonlySet<string> };
+};
+
+export type FinancialResultFilters = {
+  readonly competence: string;
+  readonly currency: string;
+  readonly branchId?: string;
+  readonly yardId?: string;
+};
+
+export type FinancialResultQuery = FinancialResultFilters & {
+  readonly tenantId: string;
+  readonly organizationWide: boolean;
+  readonly allowedBranchIds: readonly string[];
+  readonly allowedYardIds: readonly string[];
+};
+
+/** Produzido pelo predecessor somente após classificação, ponte do leilão, fechamento e reconciliação aprovados.
+ * Efeitos e fechamento pertencem à mesma leitura e ao mesmo recorte; o mapa histórico já está consolidado.
+ */
+export type FinancialResultSnapshot = { readonly ready: false } | {
+  readonly ready: true;
+  readonly yardIds: readonly string[];
+  readonly effects: readonly FinancialResultEffect[];
+  readonly policy: FinancialResultPolicy;
+  readonly expectedNetCents?: bigint;
 };
 
 export type FinancialResultPolicy = {

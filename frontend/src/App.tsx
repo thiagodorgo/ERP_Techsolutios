@@ -7,6 +7,7 @@ import { PersonalDataGate } from "./modules/personal-data/PersonalDataGate";
 import { AppProviders } from "./providers/AppProviders";
 import { useAuth } from "./providers/AuthProvider";
 import { usePermissions } from "./providers/PermissionProvider";
+import { FINANCIAL_RESULT_PERMISSIONS } from "./modules/finance/reports/financial-result.service";
 import { canAccessExitQueue, canAccessFinancialClassifications, canAccessLeiloes, canAccessProcessReport, canReactivateLegacyAccounts } from "./layouts/appSidebarNav";
 import { TariffsRouteGuard } from "./guards/TariffsRouteGuard";
 import { ErrorState } from "./components/ui";
@@ -240,6 +241,18 @@ const PlatformTenantsPage = lazy(() =>
     default: m.PlatformTenantsPage,
   })),
 );
+
+// Resultado usa a mesma conjunção do servidor, sem conceder acesso ao dashboard por essas chaves.
+export function FinanceiroRouteGuard({ children }: { readonly children: ReactNode }) {
+  const [search] = useSearchParams();
+  const { can } = usePermissions();
+  const tab = search.get("aba");
+  const isResult = tab === "resultado" || tab === "res";
+  return <PermissionGuard
+    permissions={isResult ? [...FINANCIAL_RESULT_PERMISSIONS] : ["financial_entries:read", "financial_accounts:read", "finance:read", "financial_titles:read", "financial_receivables:read", "financial_payables:read"]}
+    navigationAllowed={isResult ? FINANCIAL_RESULT_PERMISSIONS.every((permission) => can(permission)) : undefined}
+  >{children}</PermissionGuard>;
+}
 
 // B-LEG-M11-08b (G1) — a entrada do acervo: `legacy_archive:read_yard` OU a concessão individual das TRÊS chaves de
 // pessoas (`legacy_archive:read` E `legacy_archive:read_people` E `users.read`), a mesma interseção que o servidor já
@@ -1105,11 +1118,10 @@ export function App() {
             <Route
               path="/finance"
               element={
-                // Dashboard financeiro: gate REAL do backend (o /financial-summary exige financial_entries:read).
-                // finance:read fica como fallback de compat (permissão só-de-UI/demo; era órfã p/ não-admins).
-                <PermissionGuard permissions={["financial_entries:read", "financial_accounts:read", "finance:read", "financial_titles:read", "financial_receivables:read", "financial_payables:read"]}>
+                // Resultado exige as duas chaves do relatório; as demais abas conservam o gate financeiro.
+                <FinanceiroRouteGuard>
                   <FinanceiroPage />
-                </PermissionGuard>
+                </FinanceiroRouteGuard>
               }
             />
             <Route
