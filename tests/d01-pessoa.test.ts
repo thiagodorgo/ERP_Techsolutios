@@ -123,6 +123,41 @@ test("T-14 · gestor de unidade concede o acesso que possui sem mudar o perfil",
   assert.deepEqual(service.getUserForTenant(target.id, tenant.id).roles, ["operator"]);
 });
 
+test("T-15 · Ver recebe 403 ao gravar na rota real; Usar grava a mesma entrada", async () => {
+  const [{ default: express }, { createInventoryItemRouter }, { InventoryService }, { InMemoryInventoryRepository },
+    { MemoryCoreSaasAdapter }, { getBaseUrl, closeServer }] = await Promise.all([
+    import("express"), import("../src/modules/inventory/inventory.routes.js"),
+    import("../src/modules/inventory/inventory.service.js"), import("../src/modules/inventory/inventory.repository.js"),
+    import("../src/modules/core-saas/services/memory-core-saas.adapter.js"), import("./helpers/auth-identity-fixture.js"),
+  ]);
+  const { service, tenant, target } = fixture();
+  const inventory = new InventoryService(new InMemoryInventoryRepository());
+  const app = express();
+  app.use(express.json(), createInventoryItemRouter(new MemoryCoreSaasAdapter(service), async () => inventory));
+  const server = app.listen(0, "127.0.0.1");
+  const base = await getBaseUrl(server);
+  const view = await resolve();
+  // No arnês de memória, o cabeçalho carrega o snapshot do resolvedor acima.
+  // JWT e persistência reais são medidos separadamente na janela -db.
+  const post = (authorization: typeof view) => fetch(`${base}/inventory-items`, {
+    method: "POST", headers: { "content-type": "application/json", "x-tenant-id": tenant.id,
+      "x-user-id": target.id, "x-role": authorization.roles.join(","), "x-permissions": authorization.permissions.join(",") },
+    body: JSON.stringify({ sku: "D01-CONSULTA", name: "Item de teste", unit: "un" }),
+  });
+  const list = () => inventory.listItems({ tenantId: tenant.id, userId: target.id, roles: view.roles, permissions: view.permissions }, {});
+  try {
+    const refused = await post(view);
+    assert.equal(refused.status, 403, await refused.text());
+    assert.equal((await list()).items.length, 0, "403 não cria item");
+    const use = await resolve({ access_policy: { mode: "use", allow: ["inventory_items:read", "inventory_items:create"], deny: [] } });
+    const created = await post(use);
+    assert.equal(created.status, 201, await created.text());
+    assert.equal((await list()).items.length, 1, "controle: entrada válida chega ao serviço em Usar");
+  } finally {
+    await closeServer(server);
+  }
+});
+
 const simulations: readonly [string, Role, string, string, string][] = [
   ["operador de pátio + financeiro", "legacy_yard_operator", "Gestor Operacional", "financial_entries:read", "/finance"],
   ["operador de pátio + cheques", "legacy_yard_operator", "Gestor Operacional", "cheques:read", "/finance/cheques"],

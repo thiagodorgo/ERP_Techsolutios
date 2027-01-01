@@ -95,8 +95,8 @@ async function mount(role = "tenant_admin", manageable = true, failPost?: { stat
   };
 }
 
-test("Acessos por tela · só o administrador da empresa vê o botão", async () => {
-  for (const [role, count] of [["tenant_admin", 1], ["manager", 0]] as const) {
+test("Acessos por tela · administrador e gestores de unidade veem o botão", async () => {
+  for (const [role, count] of [["tenant_admin", 1], ["legacy_unit_manager", 1], ["legacy_unit_authority_manager", 1], ["manager", 0]] as const) {
     const page = await mount(role);
     try { assert.equal(page.buttons("Acessos por tela").length, count, role); }
     finally { await page.unmount(); }
