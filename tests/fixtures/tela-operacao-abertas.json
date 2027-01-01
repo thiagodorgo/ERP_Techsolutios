@@ -58,11 +58,13 @@
       "legacy_unit_manager"
     ],
     "GET /api/v1/yard-cash-sessions": [
+      "legacy_finance",
       "legacy_release_operator",
       "legacy_unit_manager",
       "legacy_yard_supervisor"
     ],
     "GET /api/v1/yard-cash-sessions/:cashSessionId": [
+      "legacy_finance",
       "legacy_release_operator",
       "legacy_unit_manager",
       "legacy_yard_supervisor"
@@ -76,11 +78,13 @@
       "legacy_yard_supervisor"
     ],
     "GET /api/v1/yard-cash-sessions/history": [
+      "legacy_finance",
       "legacy_release_operator",
       "legacy_unit_manager",
       "legacy_yard_supervisor"
     ],
     "GET /api/v1/yard-cash-sessions/movements": [
+      "legacy_finance",
       "legacy_release_operator",
       "legacy_unit_manager",
       "legacy_yard_supervisor"
@@ -121,6 +125,7 @@
       "legacy_finance"
     ],
     "POST /api/v1/impound-processes/:processId/charges/settle": [
+      "legacy_finance",
       "legacy_release_operator",
       "legacy_unit_manager",
       "legacy_yard_supervisor"
@@ -212,6 +217,7 @@
       "legacy_yard_supervisor"
     ],
     "POST /api/v1/yard-cash-sessions/:cashSessionId/close": [
+      "legacy_finance",
       "legacy_release_operator",
       "legacy_unit_manager",
       "legacy_yard_supervisor"
@@ -239,6 +245,7 @@
       "legacy_yard_supervisor"
     ],
     "POST /api/v1/yard-cash-sessions/open": [
+      "legacy_finance",
       "legacy_release_operator",
       "legacy_unit_manager",
       "legacy_yard_supervisor"
