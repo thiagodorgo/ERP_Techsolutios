@@ -35,7 +35,8 @@ capacidade, não garantia. Não copie os dados para o repositório.
    configurações. A opção **Mapa aberto (com rota
    aberta)** aparece habilitada. Selecione o grupo, informe o motivo e confirme.
    O app recebe a escolha no próximo bootstrap. Sem URL, o modo aberto permanece
-   indisponível. Sem tetos positivos, as solicitações de rota são recusadas.
+   indisponível. Sem tetos positivos, as solicitações de rota são recusadas com
+   limite de uso (429), sem alterar o modo escolhido e sem chamar o fornecedor.
 
 O servidor não deve ter access log de corpos ou URLs contendo pedidos `/route`:
 esses pedidos carregam localização. Restrinja o acesso à rede do backend. Não

@@ -21,13 +21,12 @@ function validOpenUrl(value: string): boolean {
 export class NavigationSettingsService {
   constructor(private readonly store: NavigationSettingsStore, readonly config: NavigationConfig) {}
   options() {
-    const quotasReady = this.config.dailyTenantCap > 0 && this.config.dailyGlobalCap > 0 && this.config.minIntervalSeconds > 0;
-    const openReady = validOpenUrl(this.config.openRoutingBaseUrl) && quotasReady;
-    const awsReady = Boolean(quotasReady && this.config.awsRoutesEnabled && this.config.awsServerKey && this.config.awsMobileMapKey && this.config.awsServerKey !== this.config.awsMobileMapKey && /^[a-z]{2}-[a-z]+-\d+$/.test(this.config.awsRegion));
+    const openReady = validOpenUrl(this.config.openRoutingBaseUrl);
+    const awsReady = Boolean(this.config.awsRoutesEnabled && this.config.awsServerKey && this.config.awsMobileMapKey && this.config.awsServerKey !== this.config.awsMobileMapKey && /^[a-z]{2}-[a-z]+-\d+$/.test(this.config.awsRegion));
     return [
       { mode: "off" as const, label: "Desligado", enabled: true, reason: null, effect: "O app mantém somente Abrir no GPS.", usage: "Sem consultas de mapa ou rota pelo ERP." },
-      { mode: "open" as const, label: "Mapa aberto (com rota aberta)", enabled: openReady, reason: openReady ? null : !validOpenUrl(this.config.openRoutingBaseUrl) ? "Servidor aberto ainda não configurado." : "Configure os tetos de uso no servidor.", effect: "No Android, mapa e rota usam dados abertos.", usage: "Cada uso consome processamento, disco e tráfego do servidor próprio." },
-      { mode: "aws" as const, label: "Tudo AWS", enabled: awsReady, reason: awsReady ? null : !quotasReady ? "Configure os tetos de uso no servidor." : "Configure o serviço de rotas e uma chave exclusiva de mapa do app.", effect: "No Android, mapa e rota usam a AWS juntos.", usage: "Consultas de mapa e cálculos de rota geram custo por uso, dentro dos tetos do servidor." },
+      { mode: "open" as const, label: "Mapa aberto (com rota aberta)", enabled: openReady, reason: openReady ? null : "Servidor aberto ainda não configurado.", effect: "No Android, mapa e rota usam dados abertos.", usage: "Cada uso consome processamento, disco e tráfego do servidor próprio." },
+      { mode: "aws" as const, label: "Tudo AWS", enabled: awsReady, reason: awsReady ? null : "Configure o serviço de rotas e uma chave exclusiva de mapa do app.", effect: "No Android, mapa e rota usam a AWS juntos.", usage: "Consultas de mapa e cálculos de rota geram custo por uso, dentro dos tetos do servidor." },
     ];
   }
   effectiveMode(mode: NavigationMode): NavigationMode { return this.options().find(option => option.mode === mode)?.enabled ? mode : "off"; }
