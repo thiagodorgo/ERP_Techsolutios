@@ -85,15 +85,18 @@ for (const [name, read, shape, returnsArray] of completeLists) {
       const old = globalThis.fetch;
       const offsets: number[] = [];
       globalThis.fetch = (async (input) => {
-        const offset = Number(new URL(String(input), "http://localhost").searchParams.get("offset") ?? 0);
+        const url = new URL(String(input), "http://localhost");
+        const offset = Number(url.searchParams.get("offset") ?? 0);
+        const limit = Number(url.searchParams.get("limit") ?? (name === "caixa de notificações" ? 50 : 20));
         offsets.push(offset);
         if (offset && fail) return new Response("{}", { status: 503 });
-        const items = Array.from({ length: Math.min(100, 131 - offset) }, (_, i) => ({
+        const items = Array.from({ length: Math.min(limit, 131 - offset) }, (_, i) => ({
           id: `row-${offset + i}`, workOrderId: `wo-${offset + i}`, operatorUserId: "operator",
           period: `${2000 + Math.floor((offset + i) / 12)}-${String((offset + i) % 12 + 1).padStart(2, "0")}`,
-          status: name === "fechamentos" ? "closed" : "pending", subject: "Exemplo", answer: "Resposta",
+          status: name === "fechamentos" ? "closed" : name === "caixa de notificações" ? "unread" : name === "despachos completos" ? "assigned" : "pending", subject: "Exemplo", answer: "Resposta",
+          type: "checklist_run.completed", title: "Exemplo", message: "Exemplo", severity: "info", metadata: {},
         }));
-        return Response.json({ [shape]: items, pagination: { total: 131, limit: 100, offset } });
+        return Response.json({ [shape]: items, pagination: { total: 131, limit, offset } });
       }) as typeof fetch;
       try {
         const pending = read(context);
@@ -133,28 +136,33 @@ for (const view of ["mapa", "console"] as const) {
     const calls = new Map<string, number[]>();
     globalThis.fetch = (async (input) => {
       const url = new URL(String(input), "http://localhost");
-      if (url.pathname.endsWith("/field-locations/latest")) return Response.json({ data: [{ id: "location", latitude: -10, longitude: -50, userId: "operator" }] });
+      if (url.pathname.endsWith("/field-locations/latest")) return Response.json({ data: Array.from({ length: 131 }, (_, i) => ({ id: `location-${i}`, latitude: -10, longitude: -50, userId: `operator-${i}` })) });
       const offset = Number(url.searchParams.get("offset") ?? 0);
       const route = url.pathname.endsWith("/work-orders") ? "OS" : "despachos";
-      calls.set(route, [...calls.get(route) ?? [], offset]);
+      calls.set(route, [...(calls.get(route) ?? []), offset]);
       const items = Array.from({ length: Math.min(100, 131 - offset) }, (_, i) => ({
-        id: `row-${offset + i}`, workOrderId: `wo-${offset + i}`, operatorUserId: "operator", status: "open",
+        id: route === "OS" ? `wo-${offset + i}` : `dispatch-${offset + i}`, workOrderId: `wo-${offset + i}`, operatorUserId: `operator-${offset + i}`,
+        assignedOperatorId: `operator-${offset + i}`, status: route === "OS" ? "open" : "assigned",
         title: "Exemplo", code: `OS-${offset + i}`, serviceLatitude: -10, serviceLongitude: -50,
       }));
       return Response.json({ items, pagination: { total: 131, limit: 100, offset } });
     }) as typeof fetch;
     try {
-      const permissions = ["work_orders:read", "field_dispatch:read"];
+      const permissions = ["work_orders:read", "field_dispatch:read", "field_location:read"];
       if (view === "mapa") {
         const { getLatestFieldLocations } = await import("../src/modules/operations/map/operations-map.service");
         const data = await getLatestFieldLocations({ ...context, permissions });
         assert.equal(data.workOrderPins?.length, 131);
         assert.equal(data.workOrdersTruncated, false);
+        assert.equal(data.locations.find((item) => item.id === "location-130")?.currentDispatch?.id, "dispatch-130");
+        assert.equal(data.locations.find((item) => item.id === "location-130")?.currentWorkOrder?.id, "wo-130");
       } else {
         const { loadDispatchConsole } = await import("../src/modules/dispatch/dispatch-console.service");
         const data = await loadDispatchConsole({ ...context, permissions }, (permission) => permissions.includes(permission));
         assert.equal(data.workOrders.kind, "ok");
         if (data.workOrders.kind === "ok") assert.equal(data.workOrders.data.items.length, 131);
+        assert.equal(data.locations.kind, "ok");
+        if (data.locations.kind === "ok") assert.equal(data.locations.data.find((item) => item.id === "location-130")?.currentDispatch?.id, "dispatch-130");
       }
       assert.deepEqual(calls.get("OS"), [0, 100]);
       assert.deepEqual(calls.get("despachos"), [0, 100]);
@@ -172,7 +180,7 @@ test("despacho paginado recebe o detalhe da OS 131 sem ampliar sua própria pág
     if (url.pathname.endsWith("/operations/dispatches")) {
       dispatchCalls++;
       assert.equal(url.searchParams.get("limit"), "20");
-      return Response.json({ items: [{ id: "dispatch", workOrderId: "wo-130", operatorUserId: "operator", status: "pending" }], pagination: { limit: 20, offset: 0, total: 1 } });
+      return Response.json({ items: [{ id: "dispatch", workOrderId: "wo-130", operatorUserId: "operator", status: "assigned" }], pagination: { limit: 20, offset: 0, total: 1 } });
     }
     orderOffsets.push(offset);
     return Response.json({ items: Array.from({ length: Math.min(100, 131 - offset) }, (_, i) => ({ id: `wo-${offset + i}`, code: `OS-${offset + i}`, title: "Atendimento" })), pagination: { limit: 100, offset, total: 131 } });
@@ -229,9 +237,9 @@ function pages(fail = false) {
 }
 
 for (const [name, read] of [
-  ["remunerações gerais", () => fetchCommissionCalculations(context, { from: "2026-12-01" })],
-  ["remunerações próprias", () => fetchMyCommissionCalculations(context, { from: "2026-12-01" })],
-  ["extrato profissional", () => getProfessionalStatement(context, "professional", { from: "2026-12-01" })],
+  ["remunerações gerais", () => fetchCommissionCalculations(context, { from: "2026-12-01", limit: 100 })],
+  ["remunerações próprias", () => fetchMyCommissionCalculations(context, { from: "2026-12-01", limit: 100 })],
+  ["extrato profissional", () => getProfessionalStatement(context, "professional", { from: "2026-12-01", limit: 100 })],
 ] as const) {
   test(`${name}: alcança o 131º registro e conserva os filtros`, async () => {
     const mock = pages();

@@ -85,6 +85,7 @@ test("/users respeita páginas disjuntas, total visível e valida os limites", a
     const a = await read("?limit=10&offset=0");
     const b = await read("?limit=10&offset=10");
     const c = await read("?limit=10&offset=20");
+    assert.equal(a.data.length, 10, "limit=10 deve devolver dez usuários, não a lista inteira");
     assert.deepEqual([a.data.length, b.data.length, c.data.length], [10, 10, 5]);
     assert.equal(new Set([...a.data, ...b.data, ...c.data].map((u) => u.id)).size, 25);
     assert.deepEqual(b.pagination, { total: 25, limit: 10, offset: 10 });
