@@ -257,7 +257,7 @@ void main() {
     'avisos': 'Marcar todas lidas',
     'peças compartilhadas e vistoria': 'Aguardando envio',
     'início da autoridade': 'ABC1D23',
-    'pedir remoção': 'Informe os dados do veículo a ser removido.',
+    'pedir remoção': 'Placa do veículo',
     'perfil da autoridade (sem fila)': 'Sair',
   };
 

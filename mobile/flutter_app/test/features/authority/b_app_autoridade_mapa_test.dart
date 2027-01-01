@@ -165,7 +165,10 @@ void main() {
       expect(find.text('Você está aqui'), findsOneWidget);
       expect(find.text(endereco), findsOneWidget);
       expect(find.text('Pedir remoção aqui'), findsOneWidget);
-      expect(find.byTooltip('Centralizar na minha posição'), findsOneWidget);
+      expect(
+        find.widgetWithIcon(IconButton, Icons.my_location),
+        findsOneWidget,
+      );
       expect(find.text(kAuthorityMapAttribution), findsOneWidget);
       expect(mundo.mapa.ultimo!.showPosition, isTrue);
       expect(mundo.mapa.ultimo!.center.accuracy, 18);
@@ -191,7 +194,7 @@ void main() {
       addTearDown(t.view.reset);
       final mundo = Mundo();
       final atribuicao = find.text(kAuthorityMapAttribution);
-      final botao = find.byTooltip('Centralizar na minha posição');
+      final botao = find.widgetWithIcon(IconButton, Icons.my_location);
 
       for (final tamanho in [const Size(360, 640), const Size(390, 812)]) {
         t.view.physicalSize = tamanho;
@@ -259,7 +262,7 @@ void main() {
       await _abre(t, mundo, _inicio());
       final antes = mundo.mapa.ultimo!.recenter;
 
-      await t.tap(find.byTooltip('Centralizar na minha posição'));
+      await t.tap(find.widgetWithIcon(IconButton, Icons.my_location));
       await t.pumpAndSettle();
 
       expect(mundo.mapa.ultimo!.recenter, antes + 1);
@@ -298,7 +301,10 @@ void main() {
       final mundo = Mundo(offline: true);
       await _abre(t, mundo, _inicio());
 
-      expect(find.text('Sem internet'), findsOneWidget);
+      expect(
+        find.text('Sem internet · seu ponto continua certo'),
+        findsOneWidget,
+      );
       expect(find.text('Sem conexão'), findsOneWidget);
       expect(mundo.mapa.ultimo!.showPosition, isTrue);
       expect(mundo.servidor.consultas, isEmpty);
@@ -359,7 +365,7 @@ void main() {
       expect(mundo.servidor.consultas, hasLength(2));
 
       mundo.gps.leitura = const AuthorityPositionReading.at(outroLocal);
-      await t.tap(find.byTooltip('Centralizar na minha posição'));
+      await t.tap(find.widgetWithIcon(IconButton, Icons.my_location));
       await t.pumpAndSettle();
       expect(mundo.mapa.ultimo!.recenter, 0);
       expect(mundo.mapa.ultimo!.center.latitude, center.latitude);
@@ -421,7 +427,7 @@ void main() {
       await t.pumpAndSettle();
 
       expect(
-        find.text('O mapa não carregou. O pedido funciona normalmente.'),
+        find.text('Mapa indisponível · tente centralizar de novo'),
         findsOneWidget,
       );
       expect(find.text(endereco), findsOneWidget);
@@ -481,7 +487,7 @@ void main() {
       );
       await _abre(t, mundo, _inicio());
 
-      const falha = 'O mapa não carregou. O pedido funciona normalmente.';
+      const falha = 'Mapa indisponível · tente centralizar de novo';
       map.onStyleLoadedCallback!();
       await t.pump(const Duration(seconds: 5));
       expect(find.text(falha), findsNothing);
@@ -491,7 +497,7 @@ void main() {
       expect(find.text(falha), findsOneWidget);
       expect(find.text('Pedir remoção aqui'), findsOneWidget);
 
-      await t.tap(find.byTooltip('Centralizar na minha posição'));
+      await t.tap(find.widgetWithIcon(IconButton, Icons.my_location));
       await t.pumpAndSettle();
       map.onStyleLoadedCallback!();
       map.onMapIdle!();
@@ -535,7 +541,7 @@ void main() {
       expect(mundo.mapa.ultimo, isNull);
       expect(mundo.gps.leituras, isEmpty);
       expect(
-        find.text('Placa, local e motivo. O envio precisa de internet.'),
+        find.widgetWithText(PsPrimaryButton, 'Pedir remoção'),
         findsOneWidget,
       );
     });
@@ -548,7 +554,7 @@ void main() {
 
       expect(_escrito(t), endereco);
       expect(
-        find.text('Preenchido pela posição do celular. Toque para corrigir.'),
+        find.text('Local do celular · toque para corrigir'),
         findsOneWidget,
       );
       await _envia(t);
@@ -559,6 +565,10 @@ void main() {
       final mundo = Mundo();
       mundo.servidor.resposta = null;
       await _abre(t, mundo, const AuthorityRequestRemovalScreen());
+      expect(
+        find.text('Local do celular · toque para corrigir'),
+        findsOneWidget,
+      );
 
       expect(
         _escrito(t),
@@ -578,7 +588,10 @@ void main() {
       await _le(t, AuthorityRequestRemovalScreen);
 
       expect(_escrito(t), 'Portão 3 do terminal');
-      expect(find.textContaining('Preenchido pela posição'), findsNothing);
+      expect(
+        find.textContaining('Local do celular · toque para corrigir'),
+        findsNothing,
+      );
     });
 
     testWidgets('campo apagado fica vazio e não impede o envio', (t) async {
