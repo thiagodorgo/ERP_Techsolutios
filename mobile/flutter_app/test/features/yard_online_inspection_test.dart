@@ -41,7 +41,8 @@ class _Api {
   bool refusePatch = false;
   bool refuseUpload = false;
   Map<String, dynamic>? patch;
-  final patchSeen = Completer<void>();
+  // O PATCH pode chegar em runAsync; não agende o sinal na zona fake de criação.
+  final patchSeen = Completer<void>.sync();
   int get writes => calls.where((r) => r.method == 'PATCH').length;
   void _handle(RequestOptions o, RequestInterceptorHandler handler) {
     calls.add(o);
@@ -315,7 +316,8 @@ void main() {
     await tester.pumpAndSettle();
     final start = tester.getCenter(find.byType(SignaturePad));
     final gesture = await tester.startGesture(start);
-    await gesture.moveBy(const Offset(30, 10));
+    // Ultrapassa o limiar de pan por toque (36 px); 30 x 10 não inicia traço.
+    await gesture.moveBy(const Offset(60, 10));
     await gesture.up();
     await tester.pump();
     expect(
@@ -328,7 +330,13 @@ void main() {
     await tester.ensureVisible(find.text('Enviar respostas'));
     await tester.pumpAndSettle();
     await tester.runAsync(() async {
-      await tester.tap(find.text('Enviar respostas'));
+      // Inicia o handler na zona real: PNG e Dio precisam do loop assíncrono,
+      // enquanto o despacho de gestos do binding usa a zona fake do teste.
+      tester
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'Enviar respostas'),
+          )
+          .onPressed!();
       await api.patchSeen.future.timeout(const Duration(seconds: 10));
     });
     await tester.pumpAndSettle();
@@ -342,6 +350,11 @@ void main() {
     expect(metadata['signatureRole'], 'inspector');
     expect(metadata['signatureStatus'], 'signed');
     expect(form.files.single.value.contentType!.mimeType, 'image/png');
+    final png = await form.files.single.value.finalize().fold<BytesBuilder>(
+      BytesBuilder(),
+      (bytes, chunk) => bytes..add(chunk),
+    );
+    expect(png.takeBytes().take(8), [137, 80, 78, 71, 13, 10, 26, 10]);
     final answer = (api.patch!['answers'] as List).singleWhere(
       (a) => a['componentId'] == 'signature',
     );

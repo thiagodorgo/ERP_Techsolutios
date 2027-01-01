@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
@@ -108,7 +109,7 @@ class _YardArrivalPhotosScreenState
     return SizedBox(
       height: 180,
       child: ListView.builder(
-        cacheExtent: 0,
+        scrollCacheExtent: const ScrollCacheExtent.pixels(0),
         scrollDirection: Axis.horizontal,
         itemCount: photos.length,
         itemBuilder: (context, index) {
