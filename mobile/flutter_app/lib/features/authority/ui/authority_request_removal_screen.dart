@@ -249,7 +249,7 @@ class _AuthorityRequestRemovalScreenState
       children: [
         const PsSectionTitle('Fotos (se quiser)'),
         if (_photos.isEmpty)
-          Text('Nenhuma foto. Até $_maxPhotos fotos.', style: muted)
+          Text('0 de $_maxPhotos fotos', style: muted)
         else
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
@@ -287,7 +287,7 @@ class _AuthorityRequestRemovalScreenState
             ),
           )
         else
-          Text('O pedido já tem $_maxPhotos fotos.', style: muted),
+          Text('$_maxPhotos de $_maxPhotos fotos', style: muted),
         const SizedBox(height: 12),
       ],
     );
@@ -372,19 +372,13 @@ class _AuthorityRequestRemovalScreenState
           AuthorityNotice(
             icon: Icons.wifi_off_outlined,
             message: queue
-                ? 'Sem conexão. Pode pedir: o pedido fica no aparelho e vai '
-                      'quando a internet voltar.'
+                ? 'Sem conexão · seu pedido fica no aparelho'
                 : 'Sem conexão. O pedido só sai com internet. O que você '
                       'escreveu fica nesta tela: quando a internet voltar, '
                       'toque em Pedir remoção.',
           ),
         if (_unconfirmed case final failure?)
           AuthorityNotice(message: _unconfirmedMessage(failure)),
-        Text(
-          'Informe os dados do veículo a ser removido.',
-          style: TextStyle(fontSize: PsLetra.corpo, color: c.textoMudo),
-        ),
-        const SizedBox(height: 12),
         _field(
           key: const Key('authority-plate'),
           controller: _plate,
@@ -401,7 +395,7 @@ class _AuthorityRequestRemovalScreenState
           maxLength: 500,
           onTyped: () => _locationTyped = true,
         ),
-        if (_locationHint(offline) case final hint?)
+        if (_locationHint() case final hint?)
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: Text(
@@ -417,11 +411,12 @@ class _AuthorityRequestRemovalScreenState
           lines: 3,
         ),
         if (missing.isNotEmpty)
-          AuthorityNotice(
-            icon: Icons.info_outline,
-            message:
-                'Falta: ${missing.join(', ')}. Pode enviar assim mesmo; o '
-                'pátio completa depois.',
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text(
+              'Falta: ${missing.join(', ')}. Pode enviar assim.',
+              style: TextStyle(fontSize: PsLetra.rotulo, color: c.textoMudo),
+            ),
           ),
         if (ref.watch(
           authorityAuthStateProvider.select(
@@ -444,30 +439,19 @@ class _AuthorityRequestRemovalScreenState
             onPressed: submit,
           ),
         ),
-        const SizedBox(height: 8),
-        Text(
-          'O órgão é identificado pela sua credencial.',
-          style: TextStyle(fontSize: PsLetra.legenda, color: c.textoMudo),
-        ),
       ],
     );
   }
 
   /// De onde veio o que está no local (só enquanto for o da posição).
-  String? _locationHint(bool offline) {
+  String? _locationHint() {
     final position = ref.watch(authorityPositionProvider);
     if (_locationTyped ||
         position.suggestion == null ||
         _location.text != position.suggestion) {
       return null;
     }
-    if (position.address != null) {
-      return 'Preenchido pela posição do celular. Toque para corrigir.';
-    }
-    return offline
-        ? 'Posição do celular guardada. O endereço aparece quando a internet '
-              'voltar.'
-        : 'Posição do celular encontrada. Toque para corrigir.';
+    return 'Local do celular · toque para corrigir';
   }
 
   static String _unconfirmedMessage(AuthoritySendFailure failure) =>
@@ -541,15 +525,7 @@ class _AuthorityRequestRemovalScreenState
                   'pedidos".'
             : 'Nada foi registrado. Confira os dados e peça de novo.',
       ),
-      _ => (
-        Icons.check_circle_outline,
-        'Pedido enviado',
-        queue
-            ? 'O servidor recebeu o pedido. Quando o pátio aceitar, "Meus '
-                  'pedidos" mostra que ele aguarda o guincho.'
-            : 'O seu pedido chegou. Quando o pátio aceitar, "Meus pedidos" '
-                  'mostra que ele aguarda o guincho.',
-      ),
+      _ => (Icons.check_circle_outline, 'Pedido enviado', null),
     };
     final missing = done.draft.missingLabels;
     final pendingPhotos = state.pendingPhotos[done.id] ?? 0;
@@ -588,9 +564,7 @@ class _AuthorityRequestRemovalScreenState
           const SizedBox(height: 8),
           const AuthorityNotice(
             icon: Icons.info_outline,
-            message:
-                'Já havia um pedido seu em andamento para esta placa. As '
-                'informações foram juntadas a ele.',
+            message: 'Dados juntados ao pedido em andamento desta placa.',
           ),
         ],
         if (photosNotSaved > 0) ...[
