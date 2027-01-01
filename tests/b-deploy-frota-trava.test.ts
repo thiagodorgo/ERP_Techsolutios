@@ -1,3 +1,8 @@
+import express from "express";
+import { attachAuthenticatedActor } from "../src/modules/auth/middleware/authenticated-actor.middleware.js";
+import { tenantContextMiddleware } from "../src/modules/core-saas/middleware/tenant-context.middleware.js";
+import { createPersistentRbacContextMiddleware } from "../src/modules/core-saas/middleware/persistent-rbac-context.middleware.js";
+import { createUsersRouter } from "../src/modules/core-saas/routes/users.routes.js";
 import { addIndividualGrantWriterFixture } from "./helpers/individual-grant-writer-fixture.js";
 // D01-PESSOA · decisões de 01/01: quem concede precisa possuir a tela. O administrador da
 // organização sem a tela pode fechar/revogar; abrir ou reabrir exige posse. Sem banco: a rota usa sessão (Bearer) sobre o serviço em
@@ -30,6 +35,7 @@ const PLATFORM_ONLY_KEYS = [
   "screen:fleet.fuel",
   "screen:fleet.maintenance",
   "screen:fleet.purchase-orders",
+  "screen:fleet.purchase-quotes",
   "screen:fleet.fines",
   "screen:fleet.insurance",
   "screen:fleet.damages",
@@ -79,8 +85,8 @@ function seedAllow(core: CoreSaasRegistry, tenantId: string, userId: string, per
   return grant;
 }
 
-test("T-18 as 11 chaves de Frota e localização existem no catálogo", () => {
-  assert.equal(new Set(PLATFORM_ONLY_KEYS).size, 11);
+test("T-18 as 12 chaves de Frota e localização existem no catálogo", () => {
+  assert.equal(new Set(PLATFORM_ONLY_KEYS).size, 12);
   const catalog = new Set<string>(PERMISSION_CATALOG);
   assert.deepEqual(PLATFORM_ONLY_KEYS.filter((key) => !catalog.has(key)), []);
   // Tela nova de Frota ou de localização sem linha acima fica vermelha: ou entra na trava, ou se explica.
@@ -244,9 +250,16 @@ async function withRoute(
     call(method: string, path: string, body: unknown): Promise<Reply>;
   }) => Promise<void>,
 ): Promise<void> {
-  const { createApp } = await import("../src/app.js");
   const { core, tenantId, adminId, adminEmail, userId } = memoryWorld();
-  const server = createApp(new MemoryCoreSaasAdapter(core)).listen(0, "127.0.0.1");
+  // O perfil novo ja possui Frota: a fixture sem acesso precisa de negações explicitas.
+  const app = express();
+  app.use(express.json());
+  app.use("/api/v1/users", attachAuthenticatedActor(), tenantContextMiddleware,
+    createPersistentRbacContextMiddleware({ resolveAuthorization: async () => ({
+      roles: ["tenant_admin"], permissions: adminOf(tenantId, adminId).permissions,
+      deniedPermissions: [...PLATFORM_ONLY_KEYS], source: "persistent_rbac",
+    }) }), createUsersRouter(new MemoryCoreSaasAdapter(core)));
+  const server = app.listen(0, "127.0.0.1");
   try {
     if (!server.listening) await new Promise<void>((resolve) => server.once("listening", () => resolve()));
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -320,6 +333,12 @@ function prismaDouble(tenantId: string, userId: string, actorUserId: string) {
     },
   };
   addIndividualGrantWriterFixture(tx, adminOf(tenantId, actorUserId).permissions);
+  const existingGrants = tx.userPermissionGrant.findMany;
+  tx.userPermissionGrant.findMany = async () => [
+    ...await existingGrants(),
+    ...PLATFORM_ONLY_KEYS.map((key) => ({ permission: { key }, effect: "deny",
+      starts_at: new Date("2000-01-01"), expires_at: null, revoked_at: null })),
+  ];
   const client = {
     $transaction: async <T>(work: (inner: typeof tx) => Promise<T>) => {
       log.push("transação");
