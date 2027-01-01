@@ -143,6 +143,7 @@ test("T-11 JWT nas rotas reais: administrador chega Ã s treze telas; consulta nÃ
   const service = async () => {
     serviceCalls++;
     return {
+      currentTime: () => new Date("2027-01-01T00:00:00Z"),
       list: async () => ({ items: [], total: 0, limit: 20, offset: 0 }),
       totalsForOrders: async () => new Map(),
       getKm: async () => [], getTrack: async () => [],
