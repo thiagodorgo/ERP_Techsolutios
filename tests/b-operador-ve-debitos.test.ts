@@ -146,6 +146,8 @@ test("debito nao abre valor declarado nem dinheiro do leilao", async () => {
       [OPERATOR, "legacy_unit_manager"],
       [OPERATOR, "legacy_release_operator"],
       [OPERATOR, "legacy_consultation"],
+      ["legacy_finance", "legacy_unit_manager"],
+      ["legacy_finance", "operator"],
     ];
     for (const roles of people) {
       const label = roles.join("+");
@@ -153,7 +155,8 @@ test("debito nao abre valor declarado nem dinheiro do leilao", async () => {
       // B-LEG-M06-06: o compromisso exige as duas chaves (união dos papéis); sem elas, metadados seguros.
       const seesCommitment =
         roles.some((role) => matrix[role]!.includes("parties:read_personal")) &&
-        roles.some((role) => matrix[role]!.includes("reports:money:read"));
+        // D-DONO-0101: a chave do Financeiro antigo vale só em Contas; outro perfil continua sendo fonte própria.
+        roles.some((role) => role !== "legacy_finance" && matrix[role]!.includes("reports:money:read"));
       const compromissoValue = seesOther ? "5000.00" : null;
       const got = await read(roles);
       assert.deepEqual(got.debt, roles.some((role) => DEBT_READERS.includes(role)) ? DEBT : none(DEBT), `${label}: débito`);
