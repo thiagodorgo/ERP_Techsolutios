@@ -154,3 +154,28 @@ test("B-LEG-M05-10 (F1): o livro só conta o que foi pago, com organização e p
   assert.equal((await reader.summary({ tenantId: other.tenantId }, now)).retained.amount, "0.00");
   assert.equal(await reader.find({ tenantId: other.tenantId }, ruled.chargeId), null);
 });
+
+test("T-GAVREP-02: resumo agrupa o repasse pelo mês civil do pátio e só compara meses fechados consecutivos", async () => {
+  const org = await seedOrganization();
+  const yardId = await org.yard("Pátio das quedas");
+  const rule = await seedRule(org, yardId);
+  for (const [count, settledAt] of [[5, "2026-07-01T01:00:00Z"], [4, "2026-08-01T01:00:00Z"]] as const) {
+    for (let index = 0; index < count; index++) {
+      const charge = await seedCharge(org, yardId, "ABC1D23", rule);
+      await charge.settle(settledAt);
+    }
+  }
+  const reader = new RlsPrismaPayoutLedgerReader(role.client);
+  const reach = { tenantId: org.tenantId, yardIds: [yardId] };
+  const open = await reader.summary(reach, new Date("2026-08-01T02:59:59Z"));
+  assert.deepEqual(open.yardMonthlyPayouts?.slice(-2), [
+    { yardId, month: "2026-06", closed: true, payoutCents: "23250", previousPayoutCents: null, dropAlert: false },
+    { yardId, month: "2026-07", closed: false, payoutCents: "18600", previousPayoutCents: "23250", dropAlert: false },
+  ]);
+
+  const closed = await reader.summary(reach, new Date("2026-09-01T03:00:00Z"));
+  assert.deepEqual(closed.yardMonthlyPayouts.slice(-2), [
+    { yardId, month: "2026-07", closed: true, payoutCents: "18600", previousPayoutCents: "23250", dropAlert: true },
+    { yardId, month: "2026-08", closed: true, payoutCents: "0", previousPayoutCents: "18600", dropAlert: true },
+  ]);
+});
