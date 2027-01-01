@@ -12,7 +12,7 @@ import { decodeQr, modulesFromPath } from "./helpers/qr-decode";
 //   T-Q5 código errado diz o que conferir e limpa o campo;
 //   T-Q6 o cadastro não oferece códigos de reserva;
 //   T-Q7 no login inteiro, o prazo e o motivo da recusa chegam à tela do cadastro;
-//   T-Q8 a chave sai também do ESTADO da página ao vencer, ao voltar e ao passar para os códigos de recuperação;
+//   T-Q8 a chave sai também do ESTADO da página ao vencer, ao voltar e ao concluir o cadastro;
 //   T-Q9 o atalho do celular leva exatamente o endereço do servidor, só enquanto a etapa vale, e a chave não chega à URL
 //        da página nem ao armazenamento;
 //   T-Q10 o botão da alternativa anuncia se está aberta e vem antes do Copiar na ordem do Tab.

@@ -3,7 +3,7 @@
 O segundo fator é o código de 6 números que o aplicativo do celular mostra e que o sistema pede depois da senha.
 Serve qualquer aplicativo de códigos: Google Authenticator, Microsoft Authenticator, Authy e outros.
 
-Este documento descreve o que o código faz em 28/12/2026. As linhas citadas são dessa data.
+O fluxo de ativação e criação de códigos foi atualizado em 01/01/2027. As referências de linha das demais regras são de 28/12/2026.
 
 ## Quem é obrigado
 
@@ -152,7 +152,7 @@ A chave aparece num endereço só: o link **Abrir neste celular** (`otpauth://`)
 ler o QR**. Ele tem o mesmo conteúdo do QR code, é entregue ao aplicativo de códigos do próprio aparelho e não passa pela
 rede. Quem copia esse link copia a chave.
 
-A auditoria registra o cadastro (`auth.mfa.activated`), o pedido do segundo fator na entrada
+A auditoria registra o cadastro (`auth.mfa.activated`), a criação explícita dos códigos (`auth.mfa.recovery_codes.created`, só a quantidade), o pedido do segundo fator na entrada
 (`auth.login.second_factor_required`) e a redefinição, sem chave nem código.
 
 ## Variáveis de ambiente
@@ -183,7 +183,7 @@ A auditoria registra o cadastro (`auth.mfa.activated`), o pedido do segundo fato
 - Tela: `frontend/src/pages/login/SecondFactorEnrollmentStep.tsx` (cadastro) e `SecondFactorStep.tsx` (entrada).
 - QR code: `frontend/src/components/QrCode.tsx`, o componente único do sistema.
 - Rotas em `/api/v1/auth`: `mfa/challenge/enroll`, `mfa/challenge/confirm`, `mfa/verify`, `mfa/enroll` e `mfa/confirm`, com
-  contrato em `API_CONTRACTS.md`.
+  contrato em `API_CONTRACTS.md`. `POST mfa/recovery-codes` exige sessão, senha atual e código do aplicativo; aceita saldo zero e substitui os códigos anteriores em transação, com auditoria.
 - Redefinição: `users/:userId/reset-second-factor`, também em `/api/v1/auth`. Ainda não tem contrato próprio em
   `API_CONTRACTS.md`, que só a cita na linha de `reset-password`, pela mesma regra de hierarquia. Até lá, vale o código:
   `auth.routes.ts:1317` e `resetSecondFactorByAdmin` em `identity-link.service.ts`.

@@ -309,8 +309,30 @@ test("D01-T3 rota exige sessão, senha atual e código do aplicativo", async () 
   }
 });
 
+test("D01-T6 criação preserva bloqueio e reconfere senha antes de consumir TOTP", async () => {
+  const { service, repository } = fixture();
+  const started = await service.startMfaEnrollment({ tenantId: TENANT, userId: USER, email: "usuario@example.test" });
+  const code = generateTotp(started.secret, NOW).code;
+  const input = { tenantId: TENANT, userId: USER, code, passwordVerifiedAt: NOW.getTime() };
+  await assert.rejects(() => service.createMfaRecoveryCodes(input), (error: unknown) => error instanceof AccountSecurityError && error.reason === "invalid_mfa_code");
+  await service.confirmMfaEnrollment({ tenantId: TENANT, userId: USER, code });
+  Object.assign(repository, { recheckPasswordUnchanged: async (tenantId: string, userId: string, since: number) => {
+    assert.deepEqual([tenantId, userId, since], [TENANT, USER, NOW.getTime()]);
+    return false;
+  } });
+  await assert.rejects(() => service.createMfaRecoveryCodes(input), (error: unknown) => error instanceof AccountSecurityError && error.reason === "invalid_credentials");
+  assert.equal(repository.lastStep, null);
+  assert.equal(repository.recoveryCodes.size, 0);
+  Object.assign(repository, { recheckPasswordUnchanged: async () => true });
+  repository.enrollment = { ...repository.enrollment!, lockedUntil: new Date(NOW.getTime() + 60_000) };
+  await assert.rejects(() => service.createMfaRecoveryCodes(input), (error: unknown) => error instanceof AccountSecurityError && error.reason === "second_factor_locked");
+  assert.equal(repository.lastStep, null);
+  assert.equal(repository.recoveryCodes.size, 0);
+});
+
 
 test("D01-T5 reiniciar cadastro remove códigos antigos pelo repositório real", async () => {
+  process.env.DATABASE_URL ??= "postgresql://test:test@127.0.0.1:1/not_connected";
   const { PrismaAccountSecurityRepository } = await import("../src/modules/auth/repositories/account-security.repository.js");
   const hashes = new Set([hashOpaqueValue("ABCD1234ABCD1234ABCD")]);
   const tx = {

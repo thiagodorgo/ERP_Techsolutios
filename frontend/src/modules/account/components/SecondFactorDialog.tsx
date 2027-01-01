@@ -76,13 +76,13 @@ export function SecondFactorDialog({ context, onClose, onEnabled }: { readonly c
             </div>
             <label className="ui-field">
               <span>2. Digite o código que o aplicativo mostrar</span>
-              <input className="ui-input" data-foco="" inputMode="numeric" autoComplete="one-time-code" maxLength={10} value={code} onChange={(event) => setCode(event.target.value)} />
+              <input className="ui-input" data-foco="" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))} />
             </label>
           </div>
           {alert}
           <div className="cfg-janela__acoes">
             <button type="button" className="pat-btn" disabled={busy} onClick={close}>Cancelar</button>
-            <button type="submit" className="pat-btn pat-btn--primary" disabled={busy || !code.trim()}>{busy ? "Confirmando…" : "Confirmar"}</button>
+            <button type="submit" className="pat-btn pat-btn--primary" disabled={busy || code.length !== 6}>{busy ? "Confirmando…" : "Confirmar"}</button>
           </div>
         </form>
       </AccountDialog>

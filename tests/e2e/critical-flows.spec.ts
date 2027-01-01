@@ -259,6 +259,10 @@ test.describe("entrada pela tela", () => {
   expect(login.status()).toBe(401);
   await expect(page.getByText("Proteja sua conta", { exact: true })).toBeVisible();
 
+  for (const width of [924, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await test.info().attach(`d01-cadastro-${width}`, { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
+  }
   await page.getByRole("button", { name: "Não consigo ler o QR", exact: true }).click();
   const secret = (await page.locator(".ps-login__form code").first().innerText()).replace(/\s+/g, "");
   expect(secret.length).toBeGreaterThan(0);
@@ -276,6 +280,30 @@ test.describe("entrada pela tela", () => {
 
   await expect(page).toHaveURL(/\/select-context$/);
   guardarSegredoTotp(DEMO_EMAIL, secret);
+  await escolherOrganizacaoDemo(page);
+  await page.goto("/minhas-configuracoes");
+  await page.getByRole("button", { name: "Segurança", exact: true }).click();
+  await expect(page.getByText("Nenhum código de reserva", { exact: true })).toBeVisible();
+  for (const width of [924, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await test.info().attach(`d01-seguranca-sem-codigos-${width}`, { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
+  }
+  await page.getByRole("button", { name: "Criar códigos de reserva", exact: true }).click();
+  await page.getByLabel("Senha atual", { exact: true }).fill(DEMO_PASSWORD);
+  await page.getByLabel("Código do aplicativo", { exact: true }).fill(generateTotp(secret).code);
+  const criacao = page.waitForResponse((response) => response.url().endsWith("/api/v1/auth/mfa/recovery-codes") && response.request().method() === "POST");
+  await page.getByRole("button", { name: "Criar códigos", exact: true }).click();
+  expect((await criacao).status()).toBe(200);
+  await expect(page.locator(".cfg-codigos li")).toHaveCount(10);
+  await page.getByRole("checkbox", { name: "Guardei os códigos em um lugar seguro", exact: true }).check();
+  await page.getByRole("button", { name: "Concluir", exact: true }).click();
+  await expect(page.getByText("10 códigos de reserva", { exact: true })).toBeVisible();
+  for (const width of [924, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await test.info().attach(`d01-seguranca-com-codigos-${width}`, { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
+  }
+  // O pedido consumiu este TOTP; o próximo teste começa com um cadastro novo, sem depender dos 30 segundos.
+  await resetDemoAuthState();
   });
 });
 
