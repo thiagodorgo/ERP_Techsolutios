@@ -1,3 +1,4 @@
+import { recordRequestAuditBestEffort } from "../audit/audit-request-context.js";
 import type { RequestHandler } from "express";
 import { SCREEN_ACCESS_CATALOG, composeEffectiveScreenPermissions, type ScreenAccessEntry } from "../../navigation/screen-access.registry.js";
 import { NAVIGATION_REGISTRY } from "../../navigation/navigation.registry.js";
@@ -37,8 +38,14 @@ function refusal(reason: string, message: string): never {
   throw new CoreSaasError(403, "FORBIDDEN", reason, message);
 }
 
-export const requireIndividualGrantRole: RequestHandler = (request, response, next) => {
+export const requireIndividualGrantRole: RequestHandler = async (request, response, next) => {
   if (!request.tenantContext?.roles.some((role) => grantingRoles.has(role))) {
+    await recordRequestAuditBestEffort(request, {
+      action: "permission.denied", resourceType: "http_route", resourceId: `${request.method} ${request.path}`,
+      outcome: "denied", severity: "warning",
+      metadata: { reason: "individual_grant_role_required", requiredPermissions: [],
+        roles: request.tenantContext?.roles ?? [], permissions: request.tenantContext?.permissions ?? [] },
+    });
     response.status(403).json({ error: { code: "FORBIDDEN", reason: "individual_grant_role_required",
       message: "Só o administrador ou o gestor de unidade pode alterar acessos individuais." } });
     return;

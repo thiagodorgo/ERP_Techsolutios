@@ -446,7 +446,8 @@ export function createUsersRouter(
     handleAsyncRoute(async (request, response) => {
       const actor = authenticatedWriter(request);
       const requestedId = readRouteParam(request.params.userId);
-      const target = await service.getUserForTenant(requestedId, actor.tenantId);
+      const target = await requireUserInTenant(service, requestedId, actor.tenantId);
+      await assertSees(actor, target, requestedId, userNotFound);
       if (env.CORE_SAAS_PERSISTENCE !== "prisma" && !isSamePerson(actor.userId, target.id)) await assertManages(actor, target, requestedId); // USR-PATIO:liberacoes-da
       const body = request.body as Record<string, unknown>;
       const startsAt = typeof body.startsAt === "string" ? new Date(body.startsAt) : undefined;
@@ -491,7 +492,8 @@ export function createUsersRouter(
       }
       // Resolve o usuário no mesmo tenant antes de revogar: id de outro tenant nunca vira oráculo.
       const requestedId = readRouteParam(request.params.userId);
-      const target = await service.getUserForTenant(requestedId, actor.tenantId);
+      const target = await requireUserInTenant(service, requestedId, actor.tenantId);
+      await assertSees(actor, target, requestedId, userNotFound);
       if (env.CORE_SAAS_PERSISTENCE !== "prisma" && !isSamePerson(actor.userId, target.id)) await assertManages(actor, target, requestedId); // USR-PATIO:liberacoes-tira
       const grantId = readRouteParam(request.params.grantId);
       // A liberação tem de ser desta pessoa; a de outra responde como a que não existe. O serviço confere de novo.

@@ -43,9 +43,9 @@ test("D01-DB · rota individual, política persistida, gestor vigente e históri
     const actor = await db.user.create({ data: { tenant_id: tenant.id, name: "Administrador de teste", email: `${randomUUID()}@example.test`, status: "active" } });
     const target = await db.user.create({ data: { tenant_id: tenant.id, name: "Operador de teste", email: `${randomUUID()}@example.test`, status: "active" } });
     const outside = await db.user.create({ data: { tenant_id: other.id, name: "Pessoa externa de teste", email: `${randomUUID()}@example.test`, status: "active" } });
-    const role = await db.role.create({ data: { tenant_id: tenant.id, key: "tenant_admin", name: "Administrador de teste" } });
+    const role = await db.role.create({ data: { tenant_id: tenant.id, key: "tenant_admin", scope: "tenant", name: "Administrador de teste" } });
     roleIds.push(role.id);
-    const targetRole = await db.role.create({ data: { tenant_id: tenant.id, key: "operator", name: "Operador de teste" } });
+    const targetRole = await db.role.create({ data: { tenant_id: tenant.id, key: "operator", scope: "tenant", name: "Operador de teste" } });
     roleIds.push(targetRole.id);
     const keys = ["users.read", "users.manage", "inventory_items:read", "inventory_items:create", "screen:inventory.items"];
     for (const key of keys) {

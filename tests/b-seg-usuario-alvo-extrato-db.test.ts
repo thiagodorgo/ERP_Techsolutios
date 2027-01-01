@@ -84,7 +84,7 @@ before(async () => {
   `;
   assert.deepEqual(posture, { rolsuper: false, rolbypassrls: false });
   tenantId = (await novaOrganizacao(h, "extrato", { roleKey: "viewer" })).tenantId;
-  await h.admin.tenant.update({ where: { id: tenantId }, data: { modules: ["finance"] } });
+  await h.admin.tenant.update({ where: { id: tenantId }, data: { modules: ["finance", "vehicles"] } });
   const other = await novaOrganizacao(h, "extrato-externo", { roleKey: "viewer" });
   foreign = await profile(other.tenantId, []);
   const branchId = await insertFilialSql(h.admin, tenantId);
@@ -97,14 +97,30 @@ before(async () => {
   rt = await actor("tenant_admin", [yardA.id]);
   wide = await actor("finance", []);
 
-  // A área comissoes-e-extrato ainda é FECHADA. Exercita o roteador com JWT, RBAC e Prisma
-  // reais separadamente do app completo, cuja trava tem um teste próprio abaixo.
+  // A área e a política de Frota fecham o HTTP ao alcance limitado. Os testes de alvo
+  // exercitam controlador e serviço reais, isolando esses portões, provados abaixo.
   const { default: express } = await import("express");
   const { attachAuthenticatedActor } = await import("../src/modules/auth/index.js");
   const { createProfessionalStatementRouter } = await import("../src/modules/professional-statements/index.js");
   const app = express();
   app.use(express.json());
-  app.use("/api/v1", attachAuthenticatedActor(), createProfessionalStatementRouter());
+  const { ProfessionalStatementController } = await import("../src/modules/professional-statements/professional-statement.controller.js");
+  const { createDefaultProfessionalStatementService } = await import("../src/modules/professional-statements/professional-statement.service.js");
+  const { tenantContextMiddleware } = await import("../src/modules/core-saas/middleware/tenant-context.middleware.js");
+  const { handleAsyncRoute } = await import("../src/modules/core-saas/routes/http.js");
+  const controller = new ProfessionalStatementController(createDefaultProfessionalStatementService);
+  // Mantém o roteador de produção acessível para provar a recusa anterior ao objeto.
+  app.use("/guarded/api/v1", attachAuthenticatedActor(), createProfessionalStatementRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), tenantContextMiddleware);
+  for (const [method, path, action] of [
+    ["get", "", "list"], ["get", "/:groupId", "get"], ["post", "", "create"],
+    ["patch", "/:groupId", "update"], ["delete", "/:groupId", "delete"],
+  ] as const) {
+    app[method]("/api/v1/professional-statements" + path, handleAsyncRoute(async (request, response) => {
+      const result = await controller[action](request);
+      response.status("status" in result ? result.status : 200).json("body" in result ? result.body : { data: result.data });
+    }));
+  }
   server = app.listen(0, "127.0.0.1");
   baseUrl = await getBaseUrl(server);
 });
@@ -245,5 +261,17 @@ test("T-USR-62 · RF e RT não editam nem retiram B ou AB", async () => {
       assert.equal(accepted.body.data.description, "Alterado");
     }
     hidden(await call(token, "GET", "/" + groupA), "statement_group_not_found");
+  }
+});
+
+// D-DONO-0101-FROTA-TABELA-APROVADA não abre área sem origem segura de pátio.
+test("T-USR-63 · política de Frota recusa o alcance limitado sem revelar o profissional", async () => {
+  for (const token of [rf, rt]) {
+    const missing = await call(token, "POST", "", adjustment(randomUUID()), baseUrl + "/guarded");
+    assert.equal(missing.status, 403);
+    assert.equal(missing.body.error.reason, "permission_required");
+    for (const target of [a, b, ab, foreign]) {
+      assert.deepEqual(await call(token, "POST", "", adjustment(target.id), baseUrl + "/guarded"), missing);
+    }
   }
 });

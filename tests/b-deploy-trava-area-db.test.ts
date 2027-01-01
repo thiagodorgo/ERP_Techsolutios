@@ -323,7 +323,6 @@ if (!connectionString) {
     assert.deepEqual(revisaoFrota, [
       "GET /fines/payable-review",
       "GET /fuel-logs/payable-review",
-      "GET /insurance-policies/payable-review",
       "GET /maintenance-orders/payable-review",
       "POST /fines/payable-review",
       "POST /fuel-logs/payable-review",

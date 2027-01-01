@@ -593,10 +593,10 @@ export class PrismaCoreSaasService {
 
     return withTenantRls(client, normalized.tenantId, async (tx) => {
       const authority = await this.individualGrantWriter(tx, actor, normalized.userId);
+      if (!authority.groupManager) await this.assertManagesGrantTargetInTx(tx, authority.actor, normalized.userId);
       const accessPolicy = buildIndividualGrantPolicy(normalized, authority.actor, authority.groupManager);
       const permission = await tx.permission.findUnique({ where: { key: normalized.permission } });
       if (!permission) throw new CoreSaasError(400, "BAD_REQUEST", "unknown_permission", "Unknown permission.");
-      if (!authority.groupManager) await this.assertManagesGrantTargetInTx(tx, authority.actor, normalized.userId);
       const writer = {
         tenantId: normalized.tenantId,
         actor: actor.authenticatedActor,
@@ -684,6 +684,7 @@ export class PrismaCoreSaasService {
     await withTenantRls(client, tenantId, async (tx) => {
       if (userId === undefined) throw notFound("grant_not_found", "Grant not found.");
       const authority = await this.individualGrantWriter(tx, actor, userId);
+      if (!authority.groupManager) await this.assertManagesGrantTargetInTx(tx, authority.actor, userId);
       const before = await tx.userPermissionGrant.findFirst({
         where: { id: grantId, tenant_id: tenantId, revoked_at: null },
         include: { permission: true },
@@ -691,7 +692,6 @@ export class PrismaCoreSaasService {
       // B-USUARIOS-POR-PATIO — a liberação tem de ser da pessoa do pedido; sem `userId` não há como conferir
       // a titularidade, e de outra pessoa responde como a inexistente (fail-closed).
       if (userId === undefined || before?.user_id !== userId) throw notFound("grant_not_found", "Grant not found."); // USR-PATIO:liberacao-da-pessoa-servico
-      if (!authority.groupManager) await this.assertManagesGrantTargetInTx(tx, authority.actor, before.user_id);
       if (before.effect === "deny") {
         assertIndividualPermissionHeld(authority.actor, before.permission.key, authority.groupManager);
       }
