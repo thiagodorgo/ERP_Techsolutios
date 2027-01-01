@@ -804,8 +804,9 @@ void main() {
         t.widget<FilledButton>(button).onPressed,
         locked ? isNull : isNotNull,
       );
-      if (locked)
+      if (locked) {
         expect(find.text('Vistoria de coleta pendente'), findsOneWidget);
+      }
       expect(await m.acoes(), isEmpty);
     });
   }
