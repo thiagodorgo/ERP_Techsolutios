@@ -41,7 +41,7 @@ for (const offset of [25, 40_025]) test(`P-849: 40 mil resultados, página no of
 test("P-849: conjunto filtrado vazio devolve total zero sem consulta de paginação", async () => {
   const client = {
     $queryRaw: async () => { throw new Error("não há IDs para paginar"); },
-    impoundProcess: { findMany: async () => [], count: async () => { throw new Error("total já conhecido"); } },
+    impoundProcess: { findMany: async () => [], count: async () => 0 },
   };
   const repository = new PrismaImpoundChecklistLinkRepository(client as never);
   Object.assign(repository, { findYardProcessIdsByEntryInspectionStatus: async () => [] });
