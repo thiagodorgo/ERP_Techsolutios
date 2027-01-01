@@ -91,11 +91,13 @@ class WorkOrderConflictResolutionService {
   const WorkOrderConflictResolutionService({
     required SyncQueueRepository queue,
     required WorkOrderLocalStore store,
+    this.fetchServerOrder,
   }) : _queue = queue,
        _store = store;
 
   final SyncQueueRepository _queue;
   final WorkOrderLocalStore _store;
+  final Future<WorkOrder> Function(String)? fetchServerOrder;
 
   Future<List<SyncAction>> conflictsForWorkOrder({
     required String tenantId,
@@ -145,6 +147,26 @@ class WorkOrderConflictResolutionService {
         if (serverId == null) {
           throw StateError(
             'Estado remoto insuficiente para aceitar com seguranca.',
+          );
+        }
+        final remote = await fetchServerOrder?.call(serverId);
+        if (remote != null) {
+          final orders = await _store.loadWorkOrders();
+          final current = orders.firstWhere(
+            (o) => o.localId == localId && o.tenantId == tenantId,
+          );
+          if (remote.tenantId != tenantId)
+            throw StateError(
+              'Não foi possível atualizar a OS. Tente novamente.',
+            );
+          await _store.saveWorkOrder(
+            current.copyWith(
+              status: remote.status,
+              arrivedAt: remote.arrivedAt,
+              startedAt: remote.startedAt,
+              clearArrivedAt: remote.arrivedAt == null,
+              clearStartedAt: remote.startedAt == null,
+            ),
           );
         }
         for (final action in conflicts) {

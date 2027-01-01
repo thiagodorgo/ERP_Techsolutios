@@ -1,3 +1,4 @@
+import '../../features/work_orders/data/work_order_repository.dart';
 import '../bootstrap/bootstrap_repository.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -354,6 +355,7 @@ final inventorySyncReplayServiceProvider = Provider<InventorySyncReplayService>(
 final workOrderConflictResolutionServiceProvider =
     Provider<WorkOrderConflictResolutionService>((ref) {
       return WorkOrderConflictResolutionService(
+        fetchServerOrder: ref.watch(workOrderRemoteApiProvider)?.fetchWorkOrder,
         queue: ref.watch(replaySyncQueueRepositoryProvider),
         store: DriftWorkOrderLocalStore(ref.watch(appDatabaseProvider)),
       );

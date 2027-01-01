@@ -131,6 +131,43 @@ WorkOrderSyncReplayService _replay(
 }
 
 void main() {
+  test(
+    'p01 Da central restaura situação antes de concluir a decisão',
+    () async {
+      final store = InMemoryWorkOrderLocalStore();
+      await store.saveWorkOrder(
+        _order(
+          serverId: 'server-1',
+          syncStatus: SyncStatus.conflict,
+        ).copyWith(status: WorkOrderStatus.arrived),
+      );
+      final queue = InMemorySyncQueueRepository();
+      await queue.enqueue(
+        _createAction(
+          status: SyncStatus.conflict,
+          extra: {'server_id': 'server-1'},
+        ),
+      );
+      final service = WorkOrderConflictResolutionService(
+        queue: queue,
+        store: store,
+        fetchServerOrder: (_) async => _order(
+          serverId: 'server-1',
+          syncStatus: SyncStatus.synced,
+        ).copyWith(status: WorkOrderStatus.dispatched),
+      );
+      await service.resolve(
+        tenantId: _tenantId,
+        localId: _localId,
+        resolution: WorkOrderConflictResolution.acceptServer,
+      );
+      expect(
+        (await store.loadWorkOrders()).single.status,
+        WorkOrderStatus.dispatched,
+      );
+    },
+  );
+
   group('B-107 remote create codec and repository', () {
     test('OS local-only gera action work_order.create', () async {
       final queue = InMemorySyncQueueRepository();
