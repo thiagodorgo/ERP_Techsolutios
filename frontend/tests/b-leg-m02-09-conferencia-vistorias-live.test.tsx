@@ -38,11 +38,7 @@ const act: ActFn = (callback) => {
   return reactAct(callback);
 };
 const settle = async () => {
-  for (let round = 0; round < 8; round += 1) {
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-  }
+  await act(async () => {});
 };
 
 const SETS = [
@@ -112,10 +108,11 @@ const RESPONSE = {
 };
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+let reviewReply: () => Response = () => json(200, RESPONSE);
 
 globalThis.fetch = (async (input: RequestInfo | URL) => {
   const url = String(input);
-  if (url.includes("/impound-inspection-review")) return json(200, RESPONSE);
+  if (url.includes("/impound-inspection-review")) return reviewReply();
   return json(599, { error: { code: "SEM_ROTA", reason: "sem_rota", message: url } });
 }) as typeof fetch;
 
@@ -132,7 +129,8 @@ const CONTEXT = {
   scope: "tenant",
 };
 
-async function mountPage() {
+async function mountPage(reply: () => Response = () => json(200, RESPONSE)) {
+  reviewReply = reply;
   dom.storage.clear();
   dom.intervals.length = 0;
   setStoredSessionPermissions({ ...mockSession, user: { ...mockSession.user, roles: [] } }, PERMISSIONS);
@@ -212,4 +210,70 @@ test("V2: o valor por pátio usa a fonte do sistema com algarismos tabulares, n�
   assert.match(winner.body, /font-family\s*:\s*var\(--font-sans\)/, "a fonte do sistema vence a monoespaçada nesta tela");
   assert.ok(winner.selector.includes('[data-screen="conferencia-vistorias"]'), "o recorte é desta tela: as outras telas seguem como estavam");
   assert.ok(applicable.some((rule) => /font-variant-numeric\s*:\s*tabular-nums/.test(rule.body)), "algarismos tabulares no valor");
+});
+
+const statePanels = (root: MiniDomElement, state: string) => elements(root, (el) => el.getAttribute("data-state") === state);
+const retryButton = (root: MiniDomElement) => elements(root, (el) => el.localName === "button" && text(el) === "Tentar novamente")[0];
+const failure = (status: number) => json(status, { error: { code: "INSPECTION_UNAVAILABLE", reason: "inspection_unavailable", message: "Resposta sintética" } });
+
+test("P-734-E1: resposta vazia renderiza o estado vazio sem tabela ou veículos inventados", async () => {
+  const { container, unmount } = await mountPage(() => json(200, {
+    ...RESPONSE, items: [], byYard: [], pagination: { ...RESPONSE.pagination, total: 0 },
+    summary: { total: 0, withoutEntryPhotos: 0, inspectionIncomplete: 0, withoutRemovalDocument: 0, complete: 0 },
+  }));
+  try {
+    assert.equal(statePanels(container, "empty").length, 1);
+    assert.match(text(statePanels(container, "empty")[0]), /Nenhum veículo em pátio/);
+    assert.equal(elements(container, (el) => el.localName === "table").length, 0);
+    assert.doesNotMatch(text(container), /TST0A10/);
+  } finally { await unmount(); }
+});
+
+test("P-734-E2: erro inicial renderiza erro e tentar novamente recupera a lista real", async () => {
+  const { container, unmount } = await mountPage(() => failure(500));
+  try {
+    assert.equal(statePanels(container, "error").length, 1);
+    assert.match(text(container), /Não foi possível carregar a conferência/);
+    assert.equal(elements(container, (el) => el.localName === "table").length, 0);
+    const retry = retryButton(container);
+    assert.ok(retry);
+    reviewReply = () => json(200, RESPONSE);
+    await act(async () => { (propsOf(retry).onClick as () => void)(); });
+    await settle();
+    assert.equal(statePanels(container, "error").length, 0);
+    assert.match(text(container), /TST0A10/);
+  } finally { await unmount(); }
+});
+
+test("P-734-E3: 403 renderiza acesso não permitido sem exibir a tabela", async () => {
+  const { container, unmount } = await mountPage(() => failure(403));
+  try {
+    assert.equal(statePanels(container, "forbidden").length, 1);
+    assert.match(text(container), /Acesso não permitido/);
+    assert.equal(elements(container, (el) => el.localName === "table").length, 0);
+    assert.doesNotMatch(text(container), /TST0A10/);
+  } finally { await unmount(); }
+});
+
+test("P-734-E4: falha no segundo plano mantém veículos e avisa desatualização até recuperar", async () => {
+  const { container, unmount } = await mountPage();
+  try {
+    assert.match(text(container), /TST0A10/);
+    const tick = dom.intervals.find((interval) => interval.ms === 30_000 && interval.fn)?.fn;
+    assert.ok(tick, "a atualização automática foi registrada");
+    reviewReply = () => failure(500);
+    await act(async () => { tick(); });
+    await settle();
+    assert.equal(statePanels(container, "stale").length, 1);
+    assert.match(text(container), /Dados desatualizados/);
+    assert.match(text(container), /TST0A10/);
+    assert.equal(statePanels(container, "error").length, 0);
+    const retry = retryButton(container);
+    assert.ok(retry);
+    reviewReply = () => json(200, RESPONSE);
+    await act(async () => { (propsOf(retry).onClick as () => void)(); });
+    await settle();
+    assert.equal(statePanels(container, "stale").length, 0);
+    assert.match(text(container), /TST0A10/);
+  } finally { await unmount(); }
 });
