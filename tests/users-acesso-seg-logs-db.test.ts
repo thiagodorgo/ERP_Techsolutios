@@ -102,11 +102,11 @@ if (!connectionString) {
         data: { identity_id: identityId, tenant_id: other.tenantId, user_id: other.userId, attached_via: "religacao" },
       });
 
-      // O papel do usuário criado é de catálogo (`operator`, linha GLOBAL).
-      const operatorGlobal = await ensureSharedGlobalRole(admin, { key: "operator", name: "Global operator (users-seg S8)", scope: "system" });
+      // O papel do usuário criado é de catálogo (`inventory`, linha GLOBAL), que entra sem segundo fator.
+      const inventoryGlobal = await ensureSharedGlobalRole(admin, { key: "inventory", name: "Global inventory (users-seg S8)", scope: "system" });
 
-      if (operatorGlobal.created) {
-        createdGlobalRoleIds.push(operatorGlobal.id);
+      if (inventoryGlobal.created) {
+        createdGlobalRoleIds.push(inventoryGlobal.id);
       }
 
       // O administrador com papel PERSISTIDO (o app real lê o RBAC do banco).
@@ -160,7 +160,7 @@ if (!connectionString) {
       const newEmail = `s8log-novo-${stamp}@example.com`;
       const created = await call("criacao", "POST", "/api/v1/users", {
         headers: adminHeaders,
-        body: { cpf: "11144477735", name: "Usuário Novo S8", email: newEmail, roles: ["operator"], scopes: [{ scope_type: "ORGANIZATION" }] },
+        body: { cpf: "11144477735", name: "Usuário Novo S8", email: newEmail, roles: ["inventory"], scopes: [{ scope_type: "ORGANIZATION" }] },
       });
 
       assert.equal(created.status, 201);

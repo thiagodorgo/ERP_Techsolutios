@@ -326,13 +326,18 @@ test("G-2: dossiê só serializa o valor declarado para quem tem charging:read",
 
   assert.equal(canReadNonDebtMoney(["impound:read"]), false, "decisão única: sem charging:read não lê");
   assert.equal(canReadNonDebtMoney(["impound:read", "charging:read"]), false, "só ver débito não abre o valor declarado");
-  for (const key of ["charging:settle", "charging:create", "audit:read"]) {
+  for (const key of ["charging:create", "audit:read"]) {
     assert.equal(canReadNonDebtMoney(["charging:read", key]), true, key);
     assert.equal(canReadNonDebtMoney([key]), false, `${key} sozinha não basta`);
   }
+  // D-DONO-0101: receber no balcão não abre o valor declarado; quem também conduz o processo continua vendo.
+  assert.equal(canReadNonDebtMoney(["charging:read", "charging:settle"]), false, "só receber no balcão não basta");
+  assert.equal(canReadNonDebtMoney(["charging:read", "charging:settle", "impound:transition"]), true, "recebe e conduz o processo");
+  const cashierProfile = await getWith(["impound:read", "charging:read", "charging:settle"]);
+  assert.equal("declaredVehicleValue" in (cashierProfile ?? {}), false, "quem só recebe no balcão não recebe o campo");
   const debtOnlyProfile = await getWith(["impound:read", "charging:read"]);
   assert.equal("declaredVehicleValue" in (debtOnlyProfile ?? {}), false, "quem só vê débito não recebe o campo");
-  const financeProfile = await getWith(["impound:read", "charging:read", "charging:settle"]);
+  const financeProfile = await getWith(["impound:read", "charging:read", "charging:settle", "impound:transition"]);
   assert.equal(financeProfile?.declaredVehicleValue, declaredVehicleValue, "a permissão preserva o valor verdadeiro");
 });
 

@@ -11,6 +11,8 @@ type Area = typeof areas[number];
 if (!connectionString) {
  test("CERT-DB exige Postgres migrado", { skip: "Executar somente na janela backend-postgres." });
 } else {
+ // Antes de carregar os módulos: sem isto o serviço cai no repositório em memória.
+ process.env.CORE_SAAS_PERSISTENCE = "prisma";
  test("CERT-DB perfis de pátio: lista, total, detalhe, edição e dinheiro pelo veículo", async t => {
   const h = await montarSessaoReal(connectionString);
   const { tenantId } = await novaOrganizacao(h, "frota-cert");

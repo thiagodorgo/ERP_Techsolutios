@@ -14,11 +14,13 @@ if (!connectionString) {
       { PrismaClient },
       { RoleRepository, UserRoleRepository },
       { PersistentAuthorizationService },
+      { FLEET_PROFILE_DEFAULTS },
     ] = await Promise.all([
       import("@prisma/adapter-pg"),
       import("@prisma/client"),
       import("../src/modules/core-saas/repositories/index.js"),
       import("../src/modules/core-saas/services/persistent-authorization.service.js"),
+      import("../src/modules/core-saas/permissions/fleet-profile-policy.js"),
     ]);
 
     const client = new PrismaClient({
@@ -121,7 +123,14 @@ if (!connectionString) {
         userId: userA.id,
       });
       assert.deepEqual([...resolved.roles].sort(), ["auditor", "manager"]);
-      assert.deepEqual([...resolved.permissions].sort(), ["audit.read", "users.read"]);
+      // O padrão da Frota vem do perfil (D-DONO-0101), além do que está gravado no banco.
+      assert.deepEqual(
+        [...resolved.permissions].sort(),
+        [...new Set(["audit.read", "users.read", ...FLEET_PROFILE_DEFAULTS.manager!, ...FLEET_PROFILE_DEFAULTS.auditor!])].sort(),
+      );
+      for (const key of ["fines:create", "insurance_policies:create"]) {
+        assert.ok(!resolved.permissions.includes(key as never), key);
+      }
       assert.equal(resolved.source, "persistent_rbac");
 
       const wrongTenant = await service.resolveForActor({

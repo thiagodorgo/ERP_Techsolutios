@@ -323,7 +323,7 @@ if (!connectionString) {
     });
     assert.equal(removed.count, 1, "a fixture apaga a linha da credencial do par de destino");
     // Papel de catálogo no destino, para "papéis cheios" ser observável no token (a chave da fixture não é de catálogo).
-    await h.admin.role.update({ where: { id: other.roleId }, data: { key: "operator" } });
+    await h.admin.role.update({ where: { id: other.roleId }, data: { key: "inventory" } });
 
     const response = await requestJson(h.baseUrl, "/api/v1/auth/active-tenant", {
       method: "POST",

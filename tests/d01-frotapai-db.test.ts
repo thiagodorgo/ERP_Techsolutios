@@ -3,7 +3,6 @@ import test from "node:test";
 import { ensurePermission } from "./helpers/db-permissions.js";
 import { TODOS_OS_MODULOS } from "./helpers/san3-18-modulos.js";
 import { montarSessaoReal, desmontarSessaoReal, novaOrganizacao, novoUsuario, entrar, portador } from "./helpers/users-seg-desativado-sessao.js";
-import { createPersistentAuthorizationResolver } from "../src/modules/core-saas/middleware/persistent-rbac-context.middleware.js";
 
 const connectionString = process.env.DATABASE_URL;
 const fleet = [
@@ -16,6 +15,8 @@ const fleet = [
 if (!connectionString) {
   test("d01-frotapai: teste da janela exige Postgres migrado", { skip: "Executar na janela backend-postgres." });
 } else {
+  // Antes de carregar os módulos: sem isto o serviço cai no repositório em memória.
+  process.env.CORE_SAAS_PERSISTENCE = "prisma";
   test("DB-01 padrão em organização existente, DB-02 pátio e DB-03 consulta sem escrita pela rota", async () => {
     const h = await montarSessaoReal(connectionString);
     try {
@@ -39,6 +40,7 @@ if (!connectionString) {
         where: { role_id_permission_id: { role_id: readerRole.id, permission_id: oldWrite.id } },
         create: { role_id: readerRole.id, permission_id: oldWrite.id }, update: {},
       });
+      const { createPersistentAuthorizationResolver } = await import("../src/modules/core-saas/middleware/persistent-rbac-context.middleware.js");
       const authorize = createPersistentAuthorizationResolver(h.client);
       const owner = await authorize({ tenantId, userId: admin.userId });
       for (const key of [...fleet, "purchase_quotes:read", "purchase_quotes:create", "purchase_orders:receive"])

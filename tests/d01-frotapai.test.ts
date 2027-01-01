@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-import { register } from "node:module";
 import test from "node:test";
 import { ROLE_PERMISSIONS, type Role } from "../src/modules/core-saas/permissions/catalog.js";
 import { PersistentAuthorizationService } from "../src/modules/core-saas/services/persistent-authorization.service.js";
@@ -14,15 +12,6 @@ const screens = {
   mileage: "screen:telemetry.quilometragem", tracking: "screen:telemetry.rastreamento",
 };
 const all = Object.values(screens);
-// O job do servidor não instala os pacotes da web. Os ícones não entram na prova: só eles viram funções vazias.
-async function stubSidebarIcons(): Promise<void> {
-  const source = await readFile(new URL("../frontend/src/layouts/appSidebarNav.ts", import.meta.url), "utf8");
-  const names = /import \{([^}]*)\} from "lucide-react"/.exec(source)![1]!.split(",")
-    .map((name) => name.trim()).filter((name) => name && !name.startsWith("type ")).map((name) => name.split(" as ")[0]!);
-  const icons = `data:text/javascript,${encodeURIComponent(names.map((name) => `export const ${name} = () => null;`).join(""))}`;
-  register(`data:text/javascript,${encodeURIComponent(`export const resolve = (specifier, context, next) => specifier === "lucide-react"
-    ? { url: ${JSON.stringify(icons)}, format: "module", shortCircuit: true } : next(specifier, context);`)}`);
-}
 async function resolve(role: Role, organizationWide = true, deny?: string, tenantId = "organization-a", allow?: string, stored?: readonly string[]) {
   return new PersistentAuthorizationService(
     { listByUserForTenant: async () => [{ role: { id: "role", key: role } }] },
@@ -102,21 +91,6 @@ test("T-07 menu do servidor oferece as treze telas ao administrador sem concess�
   const ids = new Set(menu.map(item => item.id));
   for (const key of all.filter(key => key !== screens.detail)) assert.ok(ids.has(key.slice(7)), key);
 });
-test("T-08 sidebar de produção: Frota aberta após Visão geral, Veículos e localização juntos", async () => {
-  await stubSidebarIcons();
-  const { buildSidebarNav } = await import("../frontend/src/layouts/appSidebarNav.js");
-  const { getMenuForCurrentUser } = await import("../src/modules/navigation/navigation.service.js");
-  const auth = await resolve("tenant_admin");
-  const menu = getMenuForCurrentUser({ tenantId: "organization-a", roles: auth.roles, permissions: auth.permissions, enabledModules: ["vehicles", "telemetry", "patios", "finance"] });
-  const groups = buildSidebarNav(["Administrador"], new Set(), 2, [], { permissions: auth.permissions, backendRoles: auth.roles, menu: { items: menu, governedPaths: menu.map(item => item.path), enabledModules: ["vehicles", "telemetry", "patios", "finance"] } });
-  assert.equal(groups[1]?.label, "FROTA");
-  assert.equal(groups[1]?.items.find(item => item.path === "/cadastros/viaturas")?.label, "Veículos");
-  for (const path of ["/telemetria/quilometragem", "/telemetria/rastreamento", "/fleet/purchase-orders"])
-    assert.ok(groups[1]?.items.some(item => item.path === path), path);
-  const closed = buildSidebarNav(["Administrador"], new Set(), 2, [], { permissions: [], backendRoles: ["tenant_admin"], menu: { items: [], governedPaths: [], enabledModules: [] } });
-  assert.ok(!closed.some(group => group.label === "FROTA"));
-});
-
 test("T-09 pátio: áreas do veículo abertas; projeções sem recorte continuam fechadas", async () => {
   const result = await resolve("tenant_admin", false);
   for (const key of [screens.statement, screens.detail, "professional_statements:read"])

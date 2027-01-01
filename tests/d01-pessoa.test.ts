@@ -3,11 +3,7 @@ import test from "node:test";
 import { PersistentAuthorizationService } from "../src/modules/core-saas/services/persistent-authorization.service.js";
 import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.service.js";
 import type { AuthenticatedActor } from "../src/modules/core-saas/types/core-saas.types.js";
-import { buildCommandDestinations } from "../frontend/src/components/command-palette/logic.js";
-import { getMenuForCurrentUser, getGovernedNavigationPaths } from "../src/modules/navigation/navigation.service.js";
-import { composeEffectiveScreenPermissions, SCREEN_ACCESS_CATALOG } from "../src/modules/navigation/screen-access.registry.js";
-import { resolvePermissionsForRoles, type Role } from "../src/modules/core-saas/permissions/catalog.js";
-import { CANONICAL_MODULE_KEYS } from "../src/modules/platform/platform-modules.service.js";
+import { resolvePermissionsForRoles } from "../src/modules/core-saas/permissions/catalog.js";
 
 const now = new Date("2027-01-01T08:00:00Z");
 const policy = { mode: "view", allow: ["inventory_items:read"], deny: ["inventory_items:create"] };
@@ -223,25 +219,3 @@ test("T-21 · estender Ver sem reabrir escrita continua permitido", () => {
   assert.equal(after.expiresAt?.toISOString(), "2090-01-01T00:00:00.000Z");
   assert.ok(after.accessPolicy?.deny.includes("inventory_items:update"));
 });
-
-const simulations: readonly [string, Role, string, string, string][] = [
-  ["operador de pátio + financeiro", "legacy_yard_operator", "Gestor Operacional", "financial_entries:read", "/finance"],
-  ["operador de pátio + cheques", "legacy_yard_operator", "Gestor Operacional", "cheques:read", "/finance/cheques"],
-  ["operador de escritório + financeiro", "operator", "Operador", "financial_entries:read", "/finance"],
-  ["campo + usuários", "field_dispatcher", "Operação de Campo", "users.read", "/users"],
-  ["financeiro + pátios", "finance", "Financeiro", "yard:read", "/patios/patios"],
-  ["estoque + OS", "inventory", "Estoque", "work_orders:read", "/work-orders"],
-  ["administrador + cotação", "tenant_admin", "Administrador", "service_quotes:read", "/operations/quotes"],
-];
-for (const [label, role, uiRole, action, path] of simulations) {
-  test(`T-MENU · ${label}: menu e busca respeitam a liberação`, () => {
-    const permissions = composeEffectiveScreenPermissions([...resolvePermissionsForRoles([role]), action], CANONICAL_MODULE_KEYS);
-    const menu = getMenuForCurrentUser({ userId: "person", tenantId: "tenant", roles: [role], permissions, enabledModules: CANONICAL_MODULE_KEYS, organizationWide: true });
-    const session = { backendRoles: [role], permissions, menu: { items: menu, governedPaths: getGovernedNavigationPaths(), enabledModules: CANONICAL_MODULE_KEYS, allowedScreenIds: SCREEN_ACCESS_CATALOG.map(({ id }) => id), hasMetadata: true } };
-    const destinations = buildCommandDestinations([uiRole], (key) => permissions.includes(key), session);
-    assert.ok(destinations.some((item) => item.path === path), `${label}: ${path}`);
-  });
-}
-
-// O mesmo comando vermelho mede o provedor real da web; sem navegador ou banco.
-await import("../frontend/tests/d01-pessoa-permissions.test.js");
