@@ -6374,6 +6374,8 @@ model PartyWriteReceipt {
 }
 
 model PartyDataAccessLog {
+  legal_basis String @default("LEGAL_OBLIGATION")
+  retention_until DateTime @default(dbgenerated("(now() + '5 years'::interval)")) @db.Timestamptz(6)
   id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id   String   @db.Uuid
   party_id    String   @db.Uuid

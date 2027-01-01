@@ -18,7 +18,7 @@ export interface ProcessDocumentPrintRepository {
   // transação — se a trilha falhar, a impressão não fica.
   createWithAccessLog(
     input: RegisterProcessDocumentPrintInput,
-    access: Omit<PartyDataAccess, "id" | "accessedAt">,
+    access: Omit<PartyDataAccess, "id" | "accessedAt" | "legalBasis" | "retentionUntil">,
   ): Promise<ProcessDocumentPrint>;
   listByProcess(input: ListProcessDocumentPrintsInput): Promise<ListProcessDocumentPrintsResult>;
   countByProcess(tenantId: string, processId: string): Promise<number>;
@@ -32,7 +32,7 @@ function byNewestFirst(left: ProcessDocumentPrint, right: ProcessDocumentPrint):
   return right.id < left.id ? -1 : right.id > left.id ? 1 : 0;
 }
 
-export type PrintAccessLogWriter = (access: Omit<PartyDataAccess, "id" | "accessedAt">) => Promise<unknown>;
+export type PrintAccessLogWriter = (access: Omit<PartyDataAccess, "id" | "accessedAt" | "legalBasis" | "retentionUntil">) => Promise<unknown>;
 
 export class InMemoryProcessDocumentPrintRepository implements ProcessDocumentPrintRepository {
   private readonly rows: ProcessDocumentPrint[] = [];
@@ -56,7 +56,7 @@ export class InMemoryProcessDocumentPrintRepository implements ProcessDocumentPr
 
   async createWithAccessLog(
     input: RegisterProcessDocumentPrintInput,
-    access: Omit<PartyDataAccess, "id" | "accessedAt">,
+    access: Omit<PartyDataAccess, "id" | "accessedAt" | "legalBasis" | "retentionUntil">,
   ): Promise<ProcessDocumentPrint> {
     if (!this.writeAccessLog) {
       throw new Error("InMemoryProcessDocumentPrintRepository: writer da trilha de acesso não injetado; o registro composto é fail-closed.");
