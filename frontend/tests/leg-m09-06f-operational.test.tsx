@@ -29,7 +29,7 @@ const rows = [
 ].map((row) => ({ ...row, kind: "RAMPA", supplierId: "supplier", yardId: "yard", createdAt: "2026-12-01T12:00:00Z" }));
 
 type RequestLog = { path: string; method: string; body?: Record<string, unknown> };
-function server(options: { detailFails?: () => boolean; missingDetail?: boolean; rejectWrites?: boolean } = {}) {
+function server(options: { detailFails?: () => boolean; missingDetail?: boolean; rejectWrites?: boolean; failLists?: () => boolean } = {}) {
   const calls: RequestLog[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const menu = fixtureMenuResponse(input, init?.method);
@@ -42,6 +42,7 @@ function server(options: { detailFails?: () => boolean; missingDetail?: boolean;
     if (url.pathname === "/api/v1/suppliers") return list([{ id: "supplier", name: "Prestador Central", isActive: true }]);
     if (url.pathname === "/api/v1/yards") return list([{ id: "yard", name: "Pátio Central", isActive: true }]);
     if (url.pathname === "/api/v1/provider-vehicles") {
+      if (options.failLists?.()) return json({ error: { code: "UNAVAILABLE" } }, 503);
       const authorization = url.searchParams.get("authorization");
       const active = url.searchParams.get("is_active");
       return list(rows.filter((row) => (active === null || String(row.isActive) === active) && (!authorization || row.authorizationStatus.toLowerCase() === authorization)));
@@ -218,5 +219,22 @@ test("T-F07: edição recusada mantém formulário, mensagem e validade anterior
     assert.ok(elements(dom.doc.body, (el) => el.getAttribute("id") === "reboque-plate").length, "recusa não fecha formulário");
     assert.ok(text(page.container).includes(rows[0].authorizedUntil!.split("-").reverse().join("/")));
     assert.deepEqual(calls.filter((call) => call.method === "PATCH").map((call) => call.body), [{ plate: "NOV6F66" }]);
+  } finally { await page.close(); }
+});
+
+test("T-F08: falha ao atualizar conserva a lista anterior, avisa dados desatualizados e permite recuperar", async () => {
+  let fails = false;
+  server({ failLists: () => fails });
+  const page = await mount("/cadastros/reboques?autorizacao=vencida");
+  try {
+    await openRow(page.container, "EXP1A11");
+    fails = true;
+    await click(button(page.container, /Renovar por 7 dias/));
+    assert.equal(bodyRows(page.container).length, 1, "erro de atualização não apaga a última lista lida");
+    assert.match(text(page.container), /Dados desatualizados/);
+    fails = false;
+    await click(button(page.container, /Tentar novamente/));
+    assert.equal(bodyRows(page.container).length, 1);
+    assert.doesNotMatch(text(page.container), /Dados desatualizados/);
   } finally { await page.close(); }
 });
