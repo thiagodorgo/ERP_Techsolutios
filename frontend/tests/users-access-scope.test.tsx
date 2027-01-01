@@ -506,7 +506,7 @@ test("J1-1 janela de perfis conserva a escolha local e a nova concessão", async
       : undefined,
   );
   const mounted = await mount(React.createElement(UserFormModal, {
-    user: TECH, context: CONTEXT, onClose: () => {}, onSaved: () => {},
+    user: TECH, context: CONTEXT, assignableRoles: ["field_technician", "manager", "operator"], onClose: () => {}, onSaved: () => {},
   }));
   try {
     const checkbox = (label: string) => {

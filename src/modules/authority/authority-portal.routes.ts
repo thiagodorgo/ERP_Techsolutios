@@ -1,3 +1,4 @@
+import { sendPasswordWorkBusy } from "../../infra/http/password-work.js";
 import { Router, type Request, type Response } from "express";
 
 import { env } from "../../config/env.js";
@@ -278,7 +279,8 @@ function handleAuthorityDocument(
         }
         response.status(result.status).json(result.body);
       })
-      .catch(() => {
+      .catch((error: unknown) => {
+        if (sendPasswordWorkBusy(response, error)) return;
         response.status(500).json({ error: { code: "PORTAL_ERROR", message: "Não foi possível processar a solicitação." } });
       });
   };
@@ -303,7 +305,8 @@ function handle(
         }
         response.status(result.status).json(result.body);
       })
-      .catch(() => {
+      .catch((error: unknown) => {
+        if (sendPasswordWorkBusy(response, error)) return;
         response.status(500).json({ error: { code: "PORTAL_ERROR", message: "Não foi possível processar a solicitação." } });
       });
   };
@@ -344,7 +347,8 @@ function handleEdictPrint(
         }
         response.status(result.status).json(result.body);
       })
-      .catch(() => {
+      .catch((error: unknown) => {
+        if (sendPasswordWorkBusy(response, error)) return;
         response.status(500).json({ error: { code: "PORTAL_ERROR", message: "Não foi possível processar a solicitação." } });
       });
   };

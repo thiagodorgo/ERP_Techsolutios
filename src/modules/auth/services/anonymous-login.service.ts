@@ -296,7 +296,10 @@ export class AnonymousLoginService {
   private dummyHash(): Promise<string> {
     this.dummyHashPromise ??= hashPassword(
       "anonymous-login-dummy-password-v1",
-    ).then((result) => result.password_hash);
+    ).then((result) => result.password_hash).catch((error: unknown) => {
+      this.dummyHashPromise = undefined;
+      throw error;
+    });
 
     return this.dummyHashPromise;
   }

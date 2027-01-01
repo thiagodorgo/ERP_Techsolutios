@@ -119,7 +119,7 @@ async function toggle(container: MiniDomElement, id: string) {
 
 test("criação de pessoa mostra scope_type_not_allowed", async () => {
   serve("scope_type_not_allowed", 422);
-  const m = await mount(h(UserFormModal, { user: null, context, wholeCompany: true, onClose() {}, onSaved() { throw new Error("salvou"); } }));
+  const m = await mount(h(UserFormModal, { user: null, context, wholeCompany: true, assignableRoles: ["tenant_admin"], onClose() {}, onSaved() { throw new Error("salvou"); } }));
   try {
     await change(m.container, "user-field-name", "Pessoa Exemplo");
     await change(m.container, "user-field-email", "pessoa@exemplo.test");

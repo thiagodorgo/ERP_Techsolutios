@@ -25,7 +25,7 @@ export function createExternalStatusRouter(options?: ExternalStatusRouterOptions
       const { authenticate, service, tenantId, cutoverAdmission } = (runtime ?? await defaultRuntime());
       const credential = await authenticate(request);
       authenticated = credential !== null;
-      const result = await runPublicCutoverWork(tenantId, () => service.query(credential, request.socket.remoteAddress ?? "", () =>
+      const result = await runPublicCutoverWork(tenantId, () => service.query(credential, request.ip ?? request.socket.remoteAddress ?? "unknown", () =>
         new Promise((resolve) => {
           parseJson(request, response, (error?: unknown) => resolve(error ? undefined : request.body));
         }),

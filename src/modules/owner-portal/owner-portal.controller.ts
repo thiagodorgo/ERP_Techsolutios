@@ -16,9 +16,9 @@ export type ControllerResult = {
   readonly contentType?: string;
 };
 
-// IP do cliente. trust proxy fica DESLIGADO no portal-app (default do Express) → req.ip = socket remoto, NÃO um
-// X-Forwarded-For spoofável. Em produção, atrás de um proxy CONFIÁVEL, configurar trust proxy com a contagem de
-// saltos exata (nunca `true` cego, que deixaria o cliente forjar o IP e furar o rate-limit por IP).
+// IP resolvido pelo leitor compartilhado em portal-app, com saltos fixos por entrada.
+// A infraestrutura deve impor uma cadeia única antes de abrir o portal.
+// Nunca habilitar trust proxy=true sem restringir a cadeia de entrada.
 function clientIp(request: Request): string {
   return request.ip ?? request.socket.remoteAddress ?? "unknown";
 }

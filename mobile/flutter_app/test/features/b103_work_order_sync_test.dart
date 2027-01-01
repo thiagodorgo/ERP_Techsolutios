@@ -657,7 +657,10 @@ void main() {
       ).replayTenant(_tenantId);
 
       expect(result.conflicts.single.status, SyncStatus.conflict);
-      expect(result.conflicts.single.lastSafeError, contains('Conflito'));
+      expect(
+        result.conflicts.single.lastSafeError,
+        'Escolha qual versão manter.',
+      );
     });
 
     test('conflict marca WorkOrder local como conflict', () async {

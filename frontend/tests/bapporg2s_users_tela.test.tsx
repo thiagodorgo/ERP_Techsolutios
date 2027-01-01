@@ -170,7 +170,7 @@ test("W1: 409 email_in_group na criação mostra a frase fixa e o botão de dar 
   serve(on("POST", "/api/v1/users", { status: 409, reason: "email_in_group" }));
   const requested: { email: string; name: string }[] = [];
   const view = await mount(
-    React.createElement(UserFormModal, { user: null, context: CONTEXT, onClose: () => {}, onSaved: () => assert.fail("não salvou"), onRequestAccessGrant: (draft: { email: string; name: string }) => void requested.push({ ...draft }) }),
+    React.createElement(UserFormModal, { user: null, context: CONTEXT, assignableRoles: ["field_technician"], onClose: () => {}, onSaved: () => assert.fail("não salvou"), onRequestAccessGrant: (draft: { email: string; name: string }) => void requested.push({ ...draft }) }),
   );
   await fillCreateForm(view.container, "Carlos Guincheiro", "carlos@grupo.example");
   await submit(view.container);
@@ -185,7 +185,7 @@ test("W1: 409 email_in_group na criação mostra a frase fixa e o botão de dar 
 
 test("W1: outros 409 da criação NÃO oferecem dar acesso; mudar o e-mail desarma a oferta", async () => {
   serve(on("POST", "/api/v1/users", { status: 409, reason: "user_email_conflict" }));
-  const view = await mount(React.createElement(UserFormModal, { user: null, context: CONTEXT, onClose: () => {}, onSaved: () => {}, onRequestAccessGrant: () => {} }));
+  const view = await mount(React.createElement(UserFormModal, { user: null, context: CONTEXT, assignableRoles: ["field_technician"], onClose: () => {}, onSaved: () => {}, onRequestAccessGrant: () => {} }));
   await fillCreateForm(view.container, "Ana", "ana@grupo.example");
   await submit(view.container);
   assert.match(text(view.container), /Este e-mail já tem usuário neste pátio\./);
@@ -408,7 +408,7 @@ test("W6: o aviso das 24 h sempre; o aviso do grupo só quando affected_patios >
 test("W6: a criação mostra a provisória no MESMO diálogo, sem o aviso do grupo", async () => {
   serve(on("POST", "/api/v1/users", { status: 201, body: { data: { id: "u-new", name: "Ana Nova", email: "ana@x.example", roles: ["field_technician"], status: "active", createdAt: "2026-11-21T12:00:00.000Z", temporaryPassword: PROVISORIA } } }));
   const saved: [string | undefined, string | undefined][] = [];
-  const form = await mount(React.createElement(UserFormModal, { user: null, context: CONTEXT, onClose: () => {}, onSaved: (user?: User, temporaryPassword?: string) => void saved.push([user?.name, temporaryPassword]) }));
+  const form = await mount(React.createElement(UserFormModal, { user: null, context: CONTEXT, assignableRoles: ["field_technician"], onClose: () => {}, onSaved: (user?: User, temporaryPassword?: string) => void saved.push([user?.name, temporaryPassword]) }));
   await fillCreateForm(form.container, "Ana Nova", "ana@x.example");
   await submit(form.container);
   assert.deepEqual(saved, [["Ana Nova", PROVISORIA]], "W6-criação: a provisória chega a quem abriu o formulário");
@@ -450,6 +450,50 @@ test("W7: religação, inativo, permissão, falha e resposta sem provisória: fr
 // =====================================================================================================================
 // W-BTN — o gatilho (Emenda 1.8.3.4): "Redefinir senha" no diálogo "Editar usuário", nunca no "Novo usuário"
 // =====================================================================================================================
+test("Os quatro perfis de pátio são enviados com o local obrigatório e o resultado do convite", async () => {
+  const { userRoleLabel } = await import("../src/modules/users/users.adapter");
+  const profiles = ["legacy_yard_operator", "legacy_release_operator", "legacy_yard_supervisor", "legacy_unit_manager"];
+  for (const [index, role] of profiles.entries()) {
+    const saved: unknown[] = [];
+    const created = { ...TECH, roles: [role] };
+    serve(
+      on("GET", "/branches", { body: { data: [{ id: "filial-y", name: "Filial Y", isActive: true }] } }),
+      on("POST", "/api/v1/users", { status: 201, body: { data: { ...created, invitation: { status: "sent" } } } }),
+    );
+    const view = await mount(React.createElement(UserFormModal, {
+      user: null, context: CONTEXT, wholeCompany: true, assignableRoles: profiles, onClose: () => {},
+      onSaved: (user, password, invitation) => { saved.push({ roles: user?.roles, password, invitation }); },
+    }));
+    try {
+      await type(input(view.container, "user-field-name"), TECH.name);
+      await type(input(view.container, "user-field-email"), TECH.email);
+      await type(input(view.container, "user-field-cpf"), CPF);
+      const [label] = elements(view.container, (el) => el.localName === "label" && text(el) === userRoleLabel(role));
+      assert.ok(label, `perfil disponível: ${role}`);
+      const [choice] = elements(label, (el) => el.localName === "input");
+      await act(async () => (propsOf(choice).onChange as () => void)());
+      await submit(view.container);
+      assert.deepEqual(writes(), [], "sem local de trabalho não cria usuário nem solicita convite");
+      assert.match(text(view.container), /Marque onde a pessoa trabalha/);
+      const branch = index % 2 === 1;
+      if (branch) {
+        await click(button(view.container, /^Filiais e setores$/));
+        await act(async () => (propsOf(input(view.container, "user-field-scope-branch-filial-y")).onChange as () => void)());
+      } else await selectYard(view.container, "user-field-scope");
+      await submit(view.container);
+      assert.equal(writes().length, 1);
+      assert.equal(writes()[0].method, "POST");
+      assert.deepEqual(JSON.parse(writes()[0].rawBody ?? "null"), {
+        name: TECH.name, email: TECH.email, cpf: CPF, roles: [role], status: "active",
+        scopes: [{ scope_type: branch ? "BRANCH" : "YARD", resource_id: branch ? "filial-y" : "patio-y" }],
+      });
+      assert.deepEqual(saved, [{ roles: [role], password: undefined, invitation: "sent" }]);
+    } finally {
+      await view.unmount();
+    }
+  }
+});
+
 test("W-BTN: no modo de edição o botão aparece e abre o fluxo; no modo de criação ele não aparece", async () => {
   const resetRoute = on("POST", `/api/v1/auth/users/${TECH.id}/reset-password`, { body: { data: { user_id: TECH.id, temporary_password: PROVISORIA, must_change_password: true, revoked_sessions: 1, affected_patios: 2 } } });
   serve(resetRoute);
