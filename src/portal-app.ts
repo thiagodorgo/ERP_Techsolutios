@@ -37,7 +37,7 @@ export function createPortalApp(
   const app = express();
 
   app.use(helmet());
-  app.use("/portal/v1/authority-mobile", (_request, response, next) => {
+  app.use(["/portal/v1/authority", "/portal/v1/authority-mobile"], (_request, response, next) => {
     response.setHeader("Cache-Control", "private, no-store");
     next();
   });
