@@ -791,8 +791,8 @@ void main() {
       await t.ensureVisible(registrar);
       await t.tap(registrar);
       await t.pumpAndSettle();
-      expect(find.text('Registro de evidência'), findsOneWidget);
-      expect(find.text('Nenhuma evidência ainda'), findsOneWidget);
+      expect(find.text('Fotos e documentos'), findsOneWidget);
+      expect(find.text('Nada anexado'), findsOneWidget);
     });
   });
 
@@ -817,7 +817,7 @@ void main() {
     await t.ensureVisible(registrar);
     await t.tap(registrar);
     await t.pumpAndSettle();
-    expect(find.text('Registro de evidência'), findsOneWidget);
+    expect(find.text('Fotos e documentos'), findsOneWidget);
     await t.tap(find.text('Anexar'));
     await t.pumpAndSettle();
     await t.tap(find.text('Galeria'));

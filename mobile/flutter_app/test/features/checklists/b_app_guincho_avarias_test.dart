@@ -357,6 +357,12 @@ void main() {
     );
     final fila = InMemorySyncActionStore([]);
     await _abrir(tester, _app(store, os: _os(), fila: fila), os: true);
+    await tester.scrollUntilVisible(
+      find.text('Tipo de veículo'),
+      160,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
     expect(find.text('Tipo de veículo'), findsOneWidget);
     expect(find.text('Vista do veículo'), findsNothing);
     expect(find.byType(Image), findsNothing);
@@ -391,7 +397,11 @@ void main() {
     expect(tester.getSize(botao).height, 56);
     expect(find.byType(FloatingActionButton), findsNothing);
     await tester.scrollUntilVisible(find.text('Avaria 19'), 200);
-    await tester.ensureVisible(find.text('Avaria 19'));
+    await Scrollable.ensureVisible(
+      tester.element(find.text('Avaria 19')),
+      alignment: 0.5,
+    );
+    await tester.pumpAndSettle();
     expect(
       tester.getBottomLeft(find.text('Avaria 19')).dy,
       lessThanOrEqualTo(tester.getTopLeft(botao).dy),
