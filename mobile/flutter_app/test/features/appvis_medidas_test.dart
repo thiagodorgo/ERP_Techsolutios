@@ -38,11 +38,15 @@ void main() {
   });
 
   group('canto', () {
-    test('12 no botão e no campo, 16 no cartão, 22 no painel', () {
-      expect(PsMedidas.cantoBotao, 12);
-      expect(PsMedidas.cantoCampo, 12);
-      expect(PsMedidas.cantoCartao, 16);
-      expect(PsMedidas.cantoPainel, 22);
+    // k01-acabamento: cantos maiores e coerentes, do selo ao painel.
+    test('8 no selo, 14 no botão e no campo, 18 no cartão, 20 no diálogo, '
+        '24 no painel', () {
+      expect(PsMedidas.cantoSelo, 8);
+      expect(PsMedidas.cantoBotao, 14);
+      expect(PsMedidas.cantoCampo, 14);
+      expect(PsMedidas.cantoCartao, 18);
+      expect(PsMedidas.cantoDialogo, 20);
+      expect(PsMedidas.cantoPainel, 24);
     });
   });
 

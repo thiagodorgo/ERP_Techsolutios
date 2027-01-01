@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../theme/ps_cores.dart';
 import '../theme/ps_letra.dart';
+import '../theme/ps_medidas.dart';
 import 'ps_componentes.dart';
 
 /// Biblioteca de componentes fiéis ao protótipo (screen-refs/mobile).
@@ -363,7 +364,7 @@ class MobileStatTile extends StatelessWidget {
 
   BoxDecoration _decoration(PsCores c) => BoxDecoration(
     color: c.superficie,
-    borderRadius: BorderRadius.circular(14),
+    borderRadius: BorderRadius.circular(PsMedidas.cantoCartao),
     border: Border.all(
       color: selected ? c.link : c.borda,
       width: selected ? 1.5 : 1,
@@ -465,12 +466,12 @@ class MobileActionTile extends StatelessWidget {
   Widget build(BuildContext context) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: BorderRadius.circular(PsMedidas.cantoCartao),
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
         decoration: BoxDecoration(
           color: context.psCores.superficie,
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(PsMedidas.cantoCartao),
           border: Border.all(color: context.psCores.borda),
         ),
         child: Column(
@@ -543,7 +544,7 @@ class MobileOsCard extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
         color: context.psCores.superficie,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(PsMedidas.cantoCartao),
         border: Border.all(color: context.psCores.borda),
       ),
       clipBehavior: Clip.antiAlias,
@@ -1085,7 +1086,7 @@ class MobileIntroHeader extends StatelessWidget {
             height: 52,
             decoration: BoxDecoration(
               color: bg,
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(PsMedidas.cantoCartao),
             ),
             child: Icon(icon, size: 28, color: context.psCores.link),
           ),
@@ -1245,7 +1246,7 @@ class MobileStatusCard extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
         color: success ? successBg : context.psCores.superficie,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(PsMedidas.cantoCartao),
         border: Border.all(
           color: success ? context.psCores.sucesso : context.psCores.borda,
         ),
@@ -1331,7 +1332,9 @@ class MobileDangerOutlineButton extends StatelessWidget {
       foregroundColor: context.psCores.erro,
       minimumSize: const Size.fromHeight(48),
       side: BorderSide(color: context.psCores.erro),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(PsMedidas.cantoBotao),
+      ),
       textStyle: Theme.of(
         context,
       ).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700),
@@ -1733,7 +1736,7 @@ class MobilePhaseCard extends StatelessWidget {
       padding: EdgeInsets.all(current ? 11.5 : 12),
       decoration: BoxDecoration(
         color: context.psCores.superficie,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(PsMedidas.cantoCartao),
         border: Border.all(
           color: current ? context.psCores.link : context.psCores.borda,
           width: current ? 1.5 : 1,

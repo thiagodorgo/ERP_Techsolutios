@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../theme/ps_acabamento.dart';
 import '../theme/ps_cores.dart';
 import '../theme/ps_medidas.dart';
 import '../theme/ps_letra.dart';
@@ -311,7 +312,12 @@ class CampoPassos extends StatelessWidget {
                     excludeSemantics: true,
                     child: Column(
                       children: [
-                        Container(
+                        // k01: a etapa que avança muda de cor com
+                        // animação (zero no alto contraste e com "reduzir
+                        // movimento").
+                        AnimatedContainer(
+                          duration: context.movimento(PsMedidas.movimentoTroca),
+                          curve: PsMedidas.curva,
                           width: diametro,
                           height: diametro,
                           alignment: Alignment.center,
@@ -585,8 +591,9 @@ class CampoCartao extends StatelessWidget {
       width: double.infinity,
       decoration: BoxDecoration(
         color: c.superficie,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(PsMedidas.cantoCartao),
         border: Border.all(color: c.textoMudo),
+        boxShadow: c.sombraNivel1,
       ),
       clipBehavior: Clip.antiAlias,
       child: Container(
@@ -1349,9 +1356,14 @@ class CampoTela extends StatelessWidget {
           cabecalho,
           if (mostraPassos) passos!,
           Expanded(
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
-              children: conteudo,
+            // k01: quando a carga termina, o conteúdo sobe de leve até o
+            // lugar em vez de aparecer de uma vez.
+            child: PsEntrada(
+              gatilho: situacao == CampoSituacao.carregando,
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+                children: conteudo,
+              ),
             ),
           ),
         ],
