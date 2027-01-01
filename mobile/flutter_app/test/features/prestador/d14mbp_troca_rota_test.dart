@@ -183,7 +183,7 @@ Future<ProviderContainer> _abrirExecucao(
     offline: offline,
   );
   await _preencher(t, 'prestador-diagnostico', 'Diagnóstico válido');
-  await t.tap(find.widgetWithText(FilledButton, 'Avançar'));
+  await t.tap(find.widgetWithText(FilledButton, 'Ir para a execução'));
   await t.pumpAndSettle();
   return container;
 }
@@ -202,7 +202,7 @@ void main() {
       final container = await _abrirExecucao(t, repo, offline: offline);
       await _preencher(t, 'prestador-servico', 'Peça substituída');
 
-      final avancar = find.widgetWithText(FilledButton, 'Avançar');
+      final avancar = find.widgetWithText(FilledButton, 'Revisar e concluir');
       expect(avancar, findsOneWidget);
       expect(find.text('Ver fila de envio'), findsOneWidget);
       await t.tap(avancar);

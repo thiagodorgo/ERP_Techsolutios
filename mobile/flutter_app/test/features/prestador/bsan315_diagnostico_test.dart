@@ -188,7 +188,7 @@ Future<void> _digitarNotas(
     diagnostico,
   );
   await t.pumpAndSettle();
-  await t.tap(find.widgetWithText(FilledButton, 'Avançar'));
+  await t.tap(find.widgetWithText(FilledButton, 'Ir para a execução'));
   await t.pumpAndSettle();
   await t.enterText(find.byKey(const Key('prestador-servico')), execucao);
   await t.pumpAndSettle();
@@ -200,7 +200,7 @@ String _texto(WidgetTester t, String key) =>
 /// Lê os dois campos do Atendimento recém-aberto (o diagnóstico na 1ª fase, a execução na 2ª).
 Future<(String, String)> _lerNotas(WidgetTester t) async {
   final diagnostico = _texto(t, 'prestador-diagnostico');
-  final avancar = find.widgetWithText(FilledButton, 'Avançar');
+  final avancar = find.widgetWithText(FilledButton, 'Ir para a execução');
   if (avancar.evaluate().isNotEmpty &&
       t.widget<FilledButton>(avancar).onPressed != null) {
     await t.tap(avancar);
