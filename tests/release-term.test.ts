@@ -118,7 +118,8 @@ test("T-F2a-01: resposta tem só a allowlist do termo", async () => {
   assert.deepEqual(Object.keys(data.letterhead), ["source", "branchId", "hasLogo", "address", "phone", "email"]);
   assert.deepEqual(Object.keys(data.vehicle), ["enteredDate", "enteredTime", "origin", "removalDocumentNumber", "typeName", "plate", "brand", "model", "color", "chassis", "renavam", "ownerName", "ownerDocument"]);
   assert.deepEqual(Object.keys(data.recipient), ["name", "document", "documentKind", "phone"]);
-  assert.deepEqual(Object.keys(data.yard), ["addressLine", "neighborhood", "cityState", "city"]);
+  assert.deepEqual(Object.keys(data.yard), ["addressLine", "neighborhood", "cityState", "city", "timeZone"]);
+  assert.equal(data.yard.timeZone, "America/Sao_Paulo");
   assert.deepEqual(Object.keys(data.amount), ["receivedTotal", "paidAt", "releasedAt"]);
 });
 
