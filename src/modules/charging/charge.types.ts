@@ -414,6 +414,7 @@ export class ChargeError extends Error {
     readonly code: string,
     readonly reason: string,
     message: string,
+    readonly field?: string,
   ) {
     super(message);
     this.name = "ChargeError";
