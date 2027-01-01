@@ -239,6 +239,7 @@ export type FieldDispatchTransitionExpected = {
 };
 
 export type FieldDispatchTransitionPatch =
+  | { readonly kind: "accept"; readonly status: FieldDispatchStatus; readonly actorUserId: string; readonly reason?: string; readonly observation?: string }
   | {
       readonly kind: "vehicle";
       readonly towVehicleId: string | null;

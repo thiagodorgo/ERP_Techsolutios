@@ -868,6 +868,7 @@ export class FieldDispatchService {
     const reason = optionalString(body.reason);
     const observation = optionalString(body.observation);
 
+
     // B-O6R-09 (R-A3 do plano v2; R2-03 da crítica r2) — a transição para o status ATUAL não escreve: nem linha, nem
     // carimbo, nem evento, nem evento de domínio. Com observação ou motivo, ela é RECUSADA (422), para nunca responder
     // sucesso descartando o texto (o painel "Alterar status" abre no status atual com a observação preenchida). O escopo
@@ -880,6 +881,11 @@ export class FieldDispatchService {
         "status_unchanged",
         "The dispatch is already in this status; nothing was recorded.",
       );
+    }
+    if (nextStatus === "accepted") {
+      const result = await this.acceptAsTechnician(actor, current, { message, reason, observation });
+      outcome.changed = result.kind === "ok";
+      return result.kind === "noop" ? (await this.repository.findById(actor.tenantId, current.id))! : this.transitionOutcome(result);
     }
     if (nextStatus === current.status) {
       if (["arrived", "in_service", "completed"].includes(nextStatus)) {
@@ -896,9 +902,6 @@ export class FieldDispatchService {
       return current;
     }
 
-    if (nextStatus === "accepted" && current.operatorUserId !== actor.userId) {
-      throw new FieldDispatchError(403, "FIELD_DISPATCH_FORBIDDEN", "not_assigned_to_actor", "Only the assigned technician may accept the dispatch.");
-    }
     assertStatusTransition(current.status, nextStatus);
     if (nextStatus === "cancelled" && !reason) {
       throw new FieldDispatchError(400, "FIELD_DISPATCH_INVALID", "cancel_reason_required", "reason is required when cancelling a dispatch.");
@@ -962,9 +965,7 @@ export class FieldDispatchService {
                 },
                 scope,
               )
-          : nextStatus === "accepted"
-            ? (accepted, scope) => this.workOrderService.acceptFromDispatch(actor, accepted.workOrderId, accepted.id, scope.workOrders)
-            : undefined,
+          : undefined,
       },
     );
     const updated = this.transitionOutcome(result);
@@ -1212,6 +1213,12 @@ export class FieldDispatchService {
       );
       return { kind: "not_assigned", wasPreviouslyAssigned };
     }
+    if (input.nextStatus === "accepted") {
+      const result = await this.acceptAsTechnician(actor, current, { message: input.message, metadata: input.eventMetadata, expectedStatus: input.expectedStatus });
+      if (result.kind === "not_found") return { kind: "not_found" };
+      if (result.kind === "conflict") return { kind: "changed" };
+      return { kind: "applied", dispatch: result.kind === "ok" ? result.dispatch : (await this.repository.findById(actor.tenantId, current.id))! };
+    }
     if (current.status !== input.expectedStatus) return { kind: "changed" };
     if (!(await this.workOrderStillAssigned(actor, current.workOrderId))) return { kind: "changed" };
     assertStatusTransition(current.status, input.nextStatus);
@@ -1229,10 +1236,6 @@ export class FieldDispatchService {
         message: input.message,
         metadata: input.eventMetadata,
       },
-    }, {
-      beforeCommit: input.nextStatus === "accepted"
-        ? (accepted, scope) => this.workOrderService.acceptFromDispatch(actor, accepted.workOrderId, accepted.id, scope.workOrders)
-        : undefined,
     });
     if (result.kind === "not_found") return { kind: "not_found" };
     if (result.kind === "conflict" || result.kind === "noop") return { kind: "changed" };
@@ -1256,6 +1259,35 @@ export class FieldDispatchService {
     );
 
     return { kind: "applied", dispatch: updated };
+  }
+
+  /** The technician's acceptance records its own timestamp even if the OS already advanced the dispatch. */
+  private async acceptAsTechnician(
+    actor: FieldDispatchActorContext,
+    current: FieldDispatch,
+    options: { readonly message: string; readonly metadata?: Record<string, unknown>; readonly expectedStatus?: FieldDispatchStatus; readonly reason?: string; readonly observation?: string },
+  ): Promise<FieldDispatchTransitionResult> {
+    const { message, metadata, expectedStatus, reason, observation } = options;
+    if (current.operatorUserId !== actor.userId) {
+      throw new FieldDispatchError(403, "FIELD_DISPATCH_FORBIDDEN", "not_assigned_to_actor", "Only the assigned technician may accept the dispatch.");
+    }
+    const advanced = ["accepted", "on_route", "arrived", "in_service"].includes(current.status);
+    if (expectedStatus && current.status !== expectedStatus && !advanced) return { kind: "conflict" };
+    if (!advanced) assertStatusTransition(current.status, "accepted");
+    const result = await this.repository.transitionWithEvent({
+      tenantId: actor.tenantId, dispatchId: current.id,
+      expected: { status: current.status, operatorUserId: actor.userId },
+      patch: { kind: "accept", status: advanced ? current.status : "accepted", actorUserId: actor.userId, reason, observation },
+      event: { eventType: statusEventType("accepted"), fromStatus: current.status, toStatus: "accepted",
+        actorUserId: actor.userId, message, metadata },
+    }, {
+      beforeCommit: (accepted, scope) => this.workOrderService.acceptFromDispatch(actor, accepted.workOrderId, accepted.id, scope.workOrders, { preserveStatus: advanced }),
+    });
+    if (result.kind === "ok") await publishDomainEvent("field_dispatch.status_changed", {
+      entity_type: "field_dispatch", entity_id: result.dispatch.id, work_order_id: result.dispatch.workOrderId,
+      operator_user_id: result.dispatch.operatorUserId, from_status: current.status, to_status: result.dispatch.status,
+    }, { tenantId: actor.tenantId, actorId: actor.userId });
+    return result;
   }
 
   // D-CHK-DISPATCH-CREATE — provisão IDEMPOTENTE da run a partir de um despacho já existente (usada pelo

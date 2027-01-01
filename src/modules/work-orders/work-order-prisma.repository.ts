@@ -44,6 +44,7 @@ import { assertCheckinVerdictForStatus } from "./work-order.checkin.js";
 import type { TowIntakePayload } from "./work-order.tow-intake.js";
 import {
   assignedToActorOperatorIds,
+  matchesAssignedToActor,
   hasInvoicedItemsError,
   towIntakePayloadMismatch,
   WorkOrderError,
@@ -108,12 +109,14 @@ function removalClaimAssignmentChanged(): WorkOrderError {
 
 /** P01: runs in the OS writer's transaction, after holding its row. */
 async function syncDispatchStageInTx(tx: PrismaExecutor, order: WorkOrder, actorUserId?: string): Promise<void> {
-  if (!order.assignedUserId || !["on_route", "on_site", "in_progress", "completed"].includes(order.status)) return;
+  if (!["on_route", "on_site", "in_progress", "completed"].includes(order.status)) return;
   const dispatches = await tx.fieldDispatch.findMany({
-    where: { tenant_id: order.tenantId, work_order_id: order.id, operator_user_id: order.assignedUserId,
+    where: { tenant_id: order.tenantId, work_order_id: order.id,
       status: { in: ["assigned", "reassigned", "accepted", "on_route", "arrived", "in_service"] } },
   });
   for (const current of dispatches) {
+    const profile = await tx.operatorProfile.findFirst({ where: { tenant_id: order.tenantId, user_id: current.operator_user_id }, select: { id: true } });
+    if (!matchesAssignedToActor(order, { userId: current.operator_user_id, operatorProfileId: profile?.id })) continue;
     const status = dispatchStageForWorkOrder(order.status, current.status as FieldDispatchStatus);
     if (!status) continue;
     const now = new Date();
@@ -155,6 +158,10 @@ const withYard = { yard: yardRef, authority_unit: { select: { default_yard: yard
 const BILLING_TOTALS_ID_CHUNK = 5000;
 
 export class PrismaWorkOrderRepository implements WorkOrderRepository {
+  async findActorOperatorProfileId(tenantId: string, userId: string): Promise<string | undefined> {
+    return (await this.client.operatorProfile.findFirst({ where: { tenant_id: tenantId, user_id: userId }, select: { id: true } }))?.id;
+  }
+
   constructor(
     private readonly client: PrismaExecutor,
     // B-APROVACOES-DURAVEIS (plano §3.6, forma A de N1) — o repositório de aprovações construído com O MESMO cliente da
@@ -773,6 +780,7 @@ export class PrismaWorkOrderRepository implements WorkOrderRepository {
         id: input.workOrderId,
         status: input.expectedStatus, // B-SAN3-23:cas-status
         assigned_user_id: input.expectedAssignedUserId,
+        assigned_operator_id: input.expectedAssignedOperatorId,
       },
       data: compactRecord({
         status: input.status,
@@ -1092,7 +1100,7 @@ export class PrismaWorkOrderRepository implements WorkOrderRepository {
       // B-SAN3-23 (P-23.4, C23R2-01) — o CAS e a situação de destino saem da situação que o SERVIÇO validou
       // (`event.fromStatus`), nunca desta leitura sem trava: se um cancelamento commitou entre a checagem do serviço e
       // aqui, esta leitura já diz `cancelled`, e um CAS sobre ela casaria e daria técnico a uma OS cancelada.
-      const nextStatus = input.event.fromStatus === "open" || current.assigned_user_id !== input.userId ? "assigned" : input.event.fromStatus;
+      const nextStatus = input.event.fromStatus === "open" || (current.assigned_user_id !== null && current.assigned_user_id !== input.userId) ? "assigned" : input.event.fromStatus;
       const updated = await tx.workOrder.updateManyAndReturn({
         where: {
           tenant_id: input.tenantId,
@@ -1253,6 +1261,10 @@ export class PrismaWorkOrderRepository implements WorkOrderRepository {
 }
 
 export class RlsPrismaWorkOrderRepository implements WorkOrderRepository {
+  findActorOperatorProfileId(tenantId: string, userId: string): Promise<string | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaWorkOrderRepository(tx).findActorOperatorProfileId(tenantId, userId));
+  }
+
   constructor(private readonly prismaClient: PrismaClient) {}
 
   nextCode(tenantId: string): Promise<string> {

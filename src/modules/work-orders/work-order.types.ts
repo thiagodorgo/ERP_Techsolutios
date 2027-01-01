@@ -587,6 +587,7 @@ type ChangeWorkOrderStatusCommon = {
   readonly recoverDispatchAcceptance?: boolean;
   /** Acceptance must match the technician validated by the dispatch, as well as the status. */
   readonly expectedAssignedUserId?: string;
+  readonly expectedAssignedOperatorId?: string;
   readonly tenantId: string;
   readonly workOrderId: string;
   // B-SAN3-23 (P-23.4, Q1 = A) — CAS: a situação que o serviço VALIDOU. O repositório só grava se a OS ainda estiver

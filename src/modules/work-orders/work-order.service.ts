@@ -1258,11 +1258,7 @@ export class WorkOrderService {
     // não escolhidos, então colisão entre user id e perfil de outrem não é vetor. Fail-closed
     // preservado: sem match nos DOIS ramos → 403; cross-tenant segue 404 (o guard só roda depois do
     // `findById` tenant-scoped). O write continua torto e é do `Ω6R-QUA-004`, que segue ABERTO.
-    const atribuidoPorPerfil =
-      Boolean(operatorProfileId) && workOrder.assignedOperatorId === operatorProfileId;
-    const atribuidoPorUsuario = workOrder.assignedOperatorId === actor.userId;
-
-    if (!atribuidoPorPerfil && !atribuidoPorUsuario) {
+    if (!matchesAssignedToActor(workOrder, { userId: actor.userId, operatorProfileId })) {
       // B-O6R-07c-b1 (D2-07c (d), `D-07CB-EMENDA-RECOMENDACOES`) — a recusa é a MESMA (403
       // `not_assigned_to_actor`) e o critério é o mesmo casamento duplo acima; o que muda é a MARCA que a
       // recusa carrega: o ator JÁ FOI técnico desta OS (tem linha em `work_order_assignments`, que desde
@@ -2205,20 +2201,24 @@ export class WorkOrderService {
     actor: WorkOrderActorContext,
     workOrderId: string,
     dispatchId: string,
-    repository: Pick<WorkOrderRepository, "findById" | "changeStatus" | "createEvent"> = this.repository,
+    repository: Pick<WorkOrderRepository, "findById" | "findActorOperatorProfileId" | "changeStatus" | "createEvent"> = this.repository,
+    options?: { readonly preserveStatus: boolean },
   ): Promise<void> {
     const current = await repository.findById(actor.tenantId, workOrderId);
-    if (!current || current.assignedUserId !== actor.userId) {
+    const operatorProfileId = repository.findActorOperatorProfileId
+      ? await repository.findActorOperatorProfileId(actor.tenantId, actor.userId)
+      : await this.references.resolveActorOperatorProfileId?.(actor);
+    if (!current || !matchesAssignedToActor(current, { userId: actor.userId, operatorProfileId })) {
       throw new WorkOrderError(409, "WORK_ORDER_STATUS_INVALID", "assignment_changed_pending_review", "The work order is no longer assigned to this technician.");
     }
     const acceptance = DISPATCH_ACCEPTANCE_BY_STATUS[current.status];
     if (acceptance === "refuse") {
       throw new WorkOrderError(409, "WORK_ORDER_STATUS_INVALID", "invalid_status_transition", `Cannot transition work order from ${current.status} to accepted.`);
     }
-    if (acceptance === "preserve") return;
+    if (acceptance === "preserve" || options?.preserveStatus) return;
     assertStatusTransition(current.status, "accepted");
     const updated = await repository.changeStatus({
-      tenantId: actor.tenantId, workOrderId, expectedStatus: current.status, status: "accepted", expectedAssignedUserId: actor.userId,
+      tenantId: actor.tenantId, workOrderId, expectedStatus: current.status, status: "accepted", expectedAssignedOperatorId: current.assignedOperatorId,
       actorUserId: actor.userId, message: "Ordem de serviço aceita pelo técnico.",
       statusEvent: {
         tenantId: actor.tenantId, workOrderId, eventType: "work_order_status_changed",

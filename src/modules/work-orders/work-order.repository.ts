@@ -57,6 +57,7 @@ import {
 } from "./work-order-checklists.types.js";
 
 export interface WorkOrderRepository {
+  findActorOperatorProfileId?(tenantId: string, userId: string): Promise<string | undefined>;
   hasAcceptedDispatch(tenantId: string, workOrderId: string, actorUserId: string): Promise<boolean>;
   /** F3 — a unidade de completar ou trocar o pátio: trava o pátio novo e a pessoa, depois a OS. */
   runYardChangeUnit<T>(input: ChangeWorkOrderYardUnitInput, work: (unit: ChangeWorkOrderYardUnit) => Promise<T>): Promise<T>;
@@ -176,6 +177,11 @@ export function completionEventInput(input: ChangeWorkOrderStatusInput): CreateW
 }
 
 export class InMemoryWorkOrderRepository implements WorkOrderRepository {
+  async findActorOperatorProfileId(tenantId: string, userId: string): Promise<string | undefined> {
+    const { getMemoryOperatorProfileRepositoryForTests } = await import("../operator-profiles/operator-profile.service.js");
+    return (await getMemoryOperatorProfileRepositoryForTests().findByUserId(tenantId, userId))?.id;
+  }
+
   // B-APROVACOES-DURAVEIS (plano §3.6) — o armazém de aprovações em que a conclusão grava o pedido: por padrão, o MESMO
   // que o serviço de aprovações em memória lê.
   constructor(private readonly approvals: Pick<ApprovalRepository, "request"> = getMemoryApprovalRepository()) {}
@@ -553,6 +559,7 @@ export class InMemoryWorkOrderRepository implements WorkOrderRepository {
     const current = this.liveWorkOrder(input.tenantId, input.workOrderId);
     if (!current) return undefined;
     if (current.status !== input.expectedStatus) return undefined;
+    if (input.expectedAssignedOperatorId !== undefined && current.assignedOperatorId !== input.expectedAssignedOperatorId) return undefined;
     if (input.expectedAssignedUserId !== undefined && current.assignedUserId !== input.expectedAssignedUserId) return undefined;
     // Paridade InMemory↔Prisma da invariante do cancelamento (o Prisma tem o CHECK; aqui é a assertion
     // equivalente): OS 'cancelled' EXIGE decisão financeira (o único caminho legítimo é cancel(), que sempre
@@ -594,7 +601,7 @@ export class InMemoryWorkOrderRepository implements WorkOrderRepository {
         if (input.statusEvent && input.status !== "completed") await this.createEvent(input.statusEvent);
         if (input.status === "completed" && !input.checkinEvent) await this.createEvent(completionEventInput(input));
         const { getMemoryFieldDispatchRepositoryForTests } = await import("../field-dispatch/field-dispatch.service.js");
-        getMemoryFieldDispatchRepositoryForTests().syncWorkOrderStage(updated, input.actorUserId);
+        await getMemoryFieldDispatchRepositoryForTests().syncWorkOrderStage(updated, input.actorUserId);
       } catch (error) {
         // Tudo ou nada também na memória: se o efeito falha, a OS volta ao que era.
         this.workOrders.set(current.id, current);
@@ -676,7 +683,7 @@ export class InMemoryWorkOrderRepository implements WorkOrderRepository {
       metadata: input.event.metadata,
     });
     const { getMemoryFieldDispatchRepositoryForTests } = await import("../field-dispatch/field-dispatch.service.js");
-    getMemoryFieldDispatchRepositoryForTests().syncWorkOrderStage(updated, input.actorUserId);
+    await getMemoryFieldDispatchRepositoryForTests().syncWorkOrderStage(updated, input.actorUserId);
     this.towIntakeReceipts.set(
       towIntakeReceiptKey(input.tenantId, input.actorUserId, input.clientActionId),
       {
@@ -782,7 +789,7 @@ export class InMemoryWorkOrderRepository implements WorkOrderRepository {
     // sobre a OS viva, no mesmo tique da gravação.
     if (current.status !== input.event.fromStatus) return undefined;
     const now = new Date();
-    const nextStatus: WorkOrderStatus = current.status === "open" || current.assignedUserId !== input.userId ? "assigned" : current.status;
+    const nextStatus: WorkOrderStatus = current.status === "open" || (current.assignedUserId !== undefined && current.assignedUserId !== input.userId) ? "assigned" : current.status;
     const workOrder: WorkOrder = {
       ...current,
       assignedOperatorId: input.operatorId,

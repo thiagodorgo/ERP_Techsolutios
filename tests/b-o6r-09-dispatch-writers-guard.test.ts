@@ -79,6 +79,38 @@ test("[R2-10 · ii] escrita pelos delegates fieldDispatch/fieldDispatchEvent só
   assert.doesNotMatch(bridge, /\$transaction|new PrismaClient/);
 });
 
+test("P01-C1-N1 · toda escrita do despacho no writer da OS tem evento no mesmo bloco", async () => {
+  const ts = await import("typescript");
+  const text = readFileSync(path.join(ROOT, WORK_ORDER_DISPATCH_WRITER), "utf8");
+  const source = ts.createSourceFile(WORK_ORDER_DISPATCH_WRITER, text, ts.ScriptTarget.Latest, true);
+  const writes = new Set(["create", "createMany", "createManyAndReturn", "update", "updateMany", "updateManyAndReturn", "upsert", "delete", "deleteMany"]);
+  const blocks = new Map<import("typescript").Node, { dispatch: number; event: number }>();
+  const name = (node: import("typescript").Node): string | undefined => {
+    if (ts.isPropertyAccessExpression(node)) return node.name.text;
+    if (ts.isElementAccessExpression(node) && node.argumentExpression && ts.isStringLiteralLike(node.argumentExpression)) return node.argumentExpression.text;
+    return undefined;
+  };
+  const visit = (node: import("typescript").Node): void => {
+    if (ts.isCallExpression(node) && (ts.isPropertyAccessExpression(node.expression) || ts.isElementAccessExpression(node.expression))) {
+      const delegate = name(node.expression.expression);
+      if (writes.has(name(node.expression) ?? "") && (delegate === "fieldDispatch" || delegate === "fieldDispatchEvent")) {
+        let block: import("typescript").Node = node;
+        while (block.parent && !ts.isBlock(block)) block = block.parent;
+        const group = blocks.get(block) ?? { dispatch: 0, event: 0 };
+        if (delegate === "fieldDispatch") group.dispatch++; else group.event++;
+        blocks.set(block, group);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  assert.ok(blocks.size > 0, "o writer deve conter o par despacho/evento");
+  for (const [block, group] of blocks) {
+    const line = source.getLineAndCharacterOfPosition(block.getStart(source)).line + 1;
+    assert.equal(group.dispatch, group.event, `${WORK_ORDER_DISPATCH_WRITER}:${line}: escrita avulsa sem par despacho/evento`);
+  }
+});
+
 test("[R2-10 · iii] nenhum SQL cru de src/** escreve em field_dispatches/field_dispatch_events", () => {
   const rawWriter = /\b(insert\s+into|update|delete\s+from)\s+"?(public"?\.)?"?field_dispatch(es|_events)\b/i;
   assert.deepEqual(filesMatching(rawWriter), []);

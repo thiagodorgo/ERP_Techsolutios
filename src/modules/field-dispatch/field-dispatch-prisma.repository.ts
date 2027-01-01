@@ -316,11 +316,20 @@ export class PrismaFieldDispatchRepository implements Omit<FieldDispatchReposito
         tenant_id: input.tenantId,
         id: input.dispatchId,
         status: input.expected.status,
+        ...(input.patch.kind === "accept" ? { accepted_at: null } : {}),
         operator_user_id: input.expected.operatorUserId,
         ...(input.expected.towVehicleId !== undefined ? { tow_vehicle_id: input.expected.towVehicleId } : {}),
       },
       data: transitionData(input.patch, new Date()),
     });
+    if (!updated[0] && input.patch.kind === "accept") {
+      const current = await this.findById(input.tenantId, input.dispatchId);
+      if (current?.acceptedAt && current.status === input.expected.status && current.operatorUserId === input.expected.operatorUserId) {
+        await this.lockWorkOrderForTransition(input.tenantId, current.workOrderId);
+        if (hooks?.beforeCommit) await hooks.beforeCommit(current, this.txScope());
+        return { kind: "noop" };
+      }
+    }
     if (!updated[0]) {
       const exists = await this.client.fieldDispatch.findFirst({
         where: { tenant_id: input.tenantId, id: input.dispatchId },
@@ -568,33 +577,37 @@ export class RlsPrismaFieldDispatchRepository implements FieldDispatchRepository
         const result = await new PrismaFieldDispatchRepository(tx).transitionWithEvent(input);
         if (result.kind === "not_found") throw new FieldDispatchError(404, "FIELD_DISPATCH_NOT_FOUND", "not_found", "Dispatch was not found.");
         if (result.kind === "conflict") throw new FieldDispatchError(409, "FIELD_DISPATCH_STATUS_CONFLICT", "dispatch_changed_concurrently", "Dispatch changed; reload and try again.");
-        if (result.kind === "ok" && input.patch.kind === "status" && input.patch.status === "completed") {
+        if ((result.kind === "ok" || result.kind === "noop") && input.patch.kind === "status" && input.patch.status === "completed") {
+          const completedWorkOrderId = result.kind === "ok" ? result.dispatch.workOrderId : workOrderId;
           if (input.mileage && (input.mileage.start !== undefined || input.mileage.end !== undefined)) {
             // A OS já está travada por transitionWithEvent. Preserve a validação de faixa do caminho de km,
             // mas não impeça a etapa quando o aplicativo enviou odômetros inconsistentes.
             const current = await tx.workOrder.findFirst({
-              where: { tenant_id: input.tenantId, id: result.dispatch.workOrderId },
+              where: { tenant_id: input.tenantId, id: completedWorkOrderId },
               select: { mileage_start: true, mileage_end: true },
             });
             if (!current) throw new FieldDispatchError(404, "FIELD_DISPATCH_NOT_FOUND", "not_found", "Work order was not found.");
-            const start = input.mileage.start ?? (current.mileage_start === null ? undefined : Number(current.mileage_start));
-            const end = input.mileage.end ?? (current.mileage_end === null ? undefined : Number(current.mileage_end));
+            const mileageStart = result.kind === "noop" && current.mileage_start !== null ? undefined : input.mileage.start;
+            const mileageEnd = result.kind === "noop" && current.mileage_end !== null ? undefined : input.mileage.end;
+            if (mileageStart === undefined && mileageEnd === undefined) return { dispatchId: input.dispatchId, workOrderId: completedWorkOrderId };
+            const start = mileageStart ?? (current.mileage_start === null ? undefined : Number(current.mileage_start));
+            const end = mileageEnd ?? (current.mileage_end === null ? undefined : Number(current.mileage_end));
             if (start !== undefined && end !== undefined && end < start) {
-              return { dispatchId: input.dispatchId, workOrderId: result.dispatch.workOrderId };
+              return { dispatchId: input.dispatchId, workOrderId: completedWorkOrderId };
             }
             const updated = await tx.workOrder.updateManyAndReturn({
-              where: { tenant_id: input.tenantId, id: result.dispatch.workOrderId },
-              data: { mileage_start: input.mileage.start, mileage_end: input.mileage.end, mileage_source: "app", updated_by: receipt.actorUserId },
+              where: { tenant_id: input.tenantId, id: completedWorkOrderId },
+              data: { mileage_start: mileageStart, mileage_end: mileageEnd, mileage_source: "app", updated_by: receipt.actorUserId },
             });
             if (!updated[0]) throw new FieldDispatchError(404, "FIELD_DISPATCH_NOT_FOUND", "not_found", "Work order was not found.");
             await tx.workOrderEvent.create({ data: {
-              tenant_id: input.tenantId, work_order_id: result.dispatch.workOrderId,
+              tenant_id: input.tenantId, work_order_id: completedWorkOrderId,
               event_type: "work_order_mileage_updated", actor_user_id: receipt.actorUserId,
               message: "Quilometragem da ordem de servico atualizada.",
               metadata: { source: "app", mileageStart: updated[0].mileage_start === null ? null : Number(updated[0].mileage_start), mileageEnd: updated[0].mileage_end === null ? null : Number(updated[0].mileage_end) },
             } });
           }
-          await deriveTowKmOnCompletion(tx, input.tenantId, result.dispatch.workOrderId);
+          await deriveTowKmOnCompletion(tx, input.tenantId, completedWorkOrderId);
         }
         return { dispatchId: input.dispatchId, workOrderId: result.kind === "ok" ? result.dispatch.workOrderId : workOrderId };
       });
@@ -762,6 +775,7 @@ function originalCreateRequest(event: FieldDispatchEvent): FieldDispatchCreateRe
 }
 
 function transitionData(patch: FieldDispatchTransitionPatch, now: Date) {
+  if (patch.kind === "accept") return compactRecord({ status: patch.status, accepted_at: now, updated_by: patch.actorUserId, reason: patch.reason, observation: patch.observation });
   if (patch.kind === "vehicle") return { tow_vehicle_id: patch.towVehicleId, metadata: patch.metadata as Prisma.InputJsonObject, updated_by: patch.actorUserId };
   if (patch.kind === "reassign") {
     return compactRecord({
@@ -769,6 +783,7 @@ function transitionData(patch: FieldDispatchTransitionPatch, now: Date) {
       tow_vehicle_id: patch.towVehicleId,
       metadata: patch.metadata as Prisma.InputJsonObject | undefined,
       status: "reassigned",
+      accepted_at: null,
       reason: patch.reason,
       observation: patch.observation,
       updated_by: patch.actorUserId,

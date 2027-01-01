@@ -379,6 +379,7 @@ test("P01-T4 · reatribuir exige aceite do novo técnico e não aproveita o acei
       body: { operatorUserId: ctx.seed.tecnicoA2.id, reason: "Troca antes do atendimento." },
     });
     assert.equal(changed.status, 200, JSON.stringify(changed.body));
+    assert.equal((await ctx.detalhe(d)).acceptedAt, null, "reatribuir limpa o aceite anterior");
     assert.equal((await mobileStatus(ctx, os, "on_route", ctx.seed.tecnicoA2)).body.data.summary.accepted, 0);
     const ex = await mobileStatus(ctx, os, "on_route");
     assert.equal(ex.body.data.summary.accepted, 0);
@@ -633,6 +634,123 @@ test("T-10 · o recibo interno da decisão não sai na linha do tempo, no detalh
     assert.deepEqual(Object.keys(detalhe.body.data.timeline.at(-1).metadata).sort(), [], "o aceite não tem metadado público");
   });
 });
+
+for (const stage of ["on_route", "arrived", "in_service"] as const) for (const entry of ["rest", "sync"]) {
+  test(`P01-A1 · ${entry}/${stage}: aceite tardio preserva etapas e repetição`, async () => comApi(async ctx => {
+    const { getMemoryFieldDispatchRepositoryForTests } = await import("../src/modules/field-dispatch/field-dispatch.service.js");
+    const { getMemoryWorkOrderRepositoryForTests } = await import("../src/modules/work-orders/work-order.service.js");
+    const os = await ctx.novaOs();
+    const d = await ctx.despachar(os, ctx.seed.tecnicoA);
+    const dr = getMemoryFieldDispatchRepositoryForTests();
+    const wr = getMemoryWorkOrderRepositoryForTests();
+    const orders = (wr as any).workOrders as Map<string, any>;
+    const dispatches = (dr as any).dispatches as Map<string, any>;
+    const osStage = { on_route: "on_route", arrived: "on_site", in_service: "in_progress" }[stage];
+    orders.set(os, { ...orders.get(os), status: osStage });
+    dispatches.set(d, { ...dispatches.get(d), status: stage });
+    const beforeOrder = await wr.findById(ctx.seed.tenantA.id, os);
+    const events = (await dr.listTimeline(ctx.seed.tenantA.id, d)).length;
+    const id = randomUUID();
+    const accept = async (actionId: string) => {
+      if (entry === "sync") return (await ctx.decidir(ctx.seed.tecnicoA, { id: actionId, dispatchId: d, decision: "accept" })).item.status;
+      const r = await req(ctx.baseUrl, `${DESPACHOS}/${d}/status`, {
+        method: "PATCH", headers: h(ctx.seed.tenantA, ctx.seed.tecnicoA, "field_technician"), body: { status: "accepted" },
+      });
+      return r.status;
+    };
+    const sentAt = Date.now();
+    assert.equal(await accept(id), entry === "sync" ? "applied" : 200);
+    const accepted = await dr.findById(ctx.seed.tenantA.id, d);
+    assert.equal(accepted?.status, stage);
+    assert.ok(accepted?.acceptedAt && accepted.acceptedAt.getTime() >= sentAt);
+    assert.deepEqual(await wr.findById(ctx.seed.tenantA.id, os), beforeOrder);
+    assert.equal(await accept(id), entry === "sync" ? "already_applied" : 200);
+    assert.equal(await accept(randomUUID()), entry === "sync" ? "applied" : 200);
+    assert.deepEqual(await dr.findById(ctx.seed.tenantA.id, d), accepted);
+    assert.equal((await dr.listTimeline(ctx.seed.tenantA.id, d)).length, events + 1);
+  }));
+}
+
+test("P01-A2 · técnico não identificado ou mesmo perfil preserva todas as etapas", async () => comApi(async ctx => {
+  const { getMemoryWorkOrderRepositoryForTests } = await import("../src/modules/work-orders/work-order.service.js");
+  const wr = getMemoryWorkOrderRepositoryForTests();
+  const orders = (wr as any).workOrders as Map<string, any>;
+  for (const status of ["accepted", "on_route", "on_site", "in_progress", "paused"]) for (const operatorId of [undefined, ctx.seed.tecnicoA.id]) {
+    const os = await ctx.novaOs();
+    orders.set(os, { ...orders.get(os), status, assignedUserId: undefined, assignedOperatorId: operatorId });
+    await ctx.despachar(os, ctx.seed.tecnicoA);
+    const after = await wr.findById(ctx.seed.tenantA.id, os);
+    assert.equal(after?.status, status);
+    assert.equal(after?.assignedUserId, ctx.seed.tecnicoA.id);
+  }
+}));
+
+for (const entry of ["rest", "sync"]) test(`P01-A3 · ${entry}: atribuição só por operador aceita e ponte acompanha`, async () => comApi(async ctx => {
+  const { getMemoryWorkOrderRepositoryForTests } = await import("../src/modules/work-orders/work-order.service.js");
+  const { getMemoryFieldDispatchRepositoryForTests } = await import("../src/modules/field-dispatch/field-dispatch.service.js");
+  const os = await ctx.novaOs();
+  const d = await ctx.despachar(os, ctx.seed.tecnicoA);
+  const wr = getMemoryWorkOrderRepositoryForTests();
+  const orders = (wr as any).workOrders as Map<string, any>;
+  orders.set(os, { ...orders.get(os), assignedUserId: undefined });
+  if (entry === "sync") assert.equal((await ctx.decidir(ctx.seed.tecnicoA, { dispatchId: d, decision: "accept" })).item.status, "applied");
+  else assert.equal((await req(ctx.baseUrl, `${DESPACHOS}/${d}/status`, {
+    method: "PATCH", headers: h(ctx.seed.tenantA, ctx.seed.tecnicoA, "field_technician"), body: { status: "accepted" },
+  })).status, 200);
+  assert.equal((await mobileStatus(ctx, os, "on_route")).body.data.summary.accepted, 1);
+  assert.equal((await getMemoryFieldDispatchRepositoryForTests().findById(ctx.seed.tenantA.id, d))?.status, "on_route");
+}));
+
+for (const entry of ["rest", "sync"]) test(`P01-A1-recusa · ${entry}: estados finais, rascunho e atribuição inválida não escrevem`, async () => comApi(async ctx => {
+  const { getMemoryWorkOrderRepositoryForTests } = await import("../src/modules/work-orders/work-order.service.js");
+  const { getMemoryFieldDispatchRepositoryForTests } = await import("../src/modules/field-dispatch/field-dispatch.service.js");
+  const wr = getMemoryWorkOrderRepositoryForTests();
+  const dr = getMemoryFieldDispatchRepositoryForTests();
+  const orders = (wr as any).workOrders as Map<string, any>;
+  const dispatches = (dr as any).dispatches as Map<string, any>;
+  for (const scenario of ["draft", "completed", "cancelled", "failed", "order-open", "order-completed", "order-cancelled", "order-rejected", "other-technician", "reassigned", "other-organization", "other-profile"]) {
+    const os = await ctx.novaOs();
+    const d = await ctx.despachar(os, ctx.seed.tecnicoA);
+    dispatches.set(d, { ...dispatches.get(d), status: ["draft", "completed", "cancelled", "failed"].includes(scenario) ? scenario : "on_route" });
+    if (scenario.startsWith("order-")) orders.set(os, { ...orders.get(os), status: scenario.slice(6) });
+    if (scenario === "reassigned") dispatches.set(d, { ...dispatches.get(d), operatorUserId: ctx.seed.tecnicoA2.id });
+    if (scenario === "other-profile") {
+      const { getMemoryOperatorProfileRepositoryForTests } = await import("../src/modules/operator-profiles/operator-profile.service.js");
+      const profiles = getMemoryOperatorProfileRepositoryForTests();
+      const profile = await profiles.findByUserId(ctx.seed.tenantA.id, ctx.seed.tecnicoA2.id)
+        ?? await profiles.create({ tenantId: ctx.seed.tenantA.id, userId: ctx.seed.tecnicoA2.id } as never);
+      orders.set(os, { ...orders.get(os), assignedUserId: undefined, assignedOperatorId: profile.id });
+    }
+    const actor = scenario === "other-technician" ? ctx.seed.tecnicoA2 : scenario === "other-organization" ? ctx.seed.tecnicoB : ctx.seed.tecnicoA;
+    const before = structuredClone({ order: await wr.findById(ctx.seed.tenantA.id, os), dispatch: await dr.findById(ctx.seed.tenantA.id, d),
+      woEvents: await wr.listTimeline(ctx.seed.tenantA.id, os), fdEvents: await dr.listTimeline(ctx.seed.tenantA.id, d) });
+    if (entry === "sync") assert.ok(["conflict", "rejected"].includes((await ctx.decidir(actor, { dispatchId: d, decision: "accept" })).item.status), scenario);
+    else assert.ok([403, 404, 409].includes((await req(ctx.baseUrl, `${DESPACHOS}/${d}/status`, {
+      method: "PATCH", headers: h(actor.tenantId === ctx.seed.tenantB.id ? ctx.seed.tenantB : ctx.seed.tenantA, actor, "field_technician"), body: { status: "accepted" },
+    })).status), scenario);
+    assert.deepEqual({ order: await wr.findById(ctx.seed.tenantA.id, os), dispatch: await dr.findById(ctx.seed.tenantA.id, d),
+      woEvents: await wr.listTimeline(ctx.seed.tenantA.id, os), fdEvents: await dr.listTimeline(ctx.seed.tenantA.id, d) }, before, scenario);
+  }
+}));
+
+for (const entry of ["rest", "sync"]) test(`P01-A3-perfil · ${entry}: perfil real do próprio técnico`, async () => comApi(async ctx => {
+  const { getMemoryWorkOrderRepositoryForTests } = await import("../src/modules/work-orders/work-order.service.js");
+  const { getMemoryOperatorProfileRepositoryForTests } = await import("../src/modules/operator-profiles/operator-profile.service.js");
+  const { getMemoryFieldDispatchRepositoryForTests } = await import("../src/modules/field-dispatch/field-dispatch.service.js");
+  getMemoryOperatorProfileRepositoryForTests().reset();
+  const os = await ctx.novaOs();
+  const d = await ctx.despachar(os, ctx.seed.tecnicoA);
+  const profile = await getMemoryOperatorProfileRepositoryForTests().create({ tenantId: ctx.seed.tenantA.id, userId: ctx.seed.tecnicoA.id } as never);
+  const orders = (getMemoryWorkOrderRepositoryForTests() as any).workOrders as Map<string, any>;
+  orders.set(os, { ...orders.get(os), assignedUserId: undefined, assignedOperatorId: profile.id });
+  if (entry === "sync") assert.equal((await ctx.decidir(ctx.seed.tecnicoA, { dispatchId: d, decision: "accept" })).item.status, "applied");
+  else assert.equal((await req(ctx.baseUrl, `${DESPACHOS}/${d}/status`, {
+    method: "PATCH", headers: h(ctx.seed.tenantA, ctx.seed.tecnicoA, "field_technician"), body: { status: "accepted" },
+  })).status, 200);
+  const wr = getMemoryWorkOrderRepositoryForTests();
+  assert.ok(await wr.changeStatus({ tenantId: ctx.seed.tenantA.id, workOrderId: os, expectedStatus: "accepted", status: "on_route", actorUserId: ctx.seed.tecnicoA.id, message: "Ponte por perfil", statusEvent: { tenantId: ctx.seed.tenantA.id, workOrderId: os, eventType: "work_order_status_changed", fromStatus: "accepted", toStatus: "on_route", actorUserId: ctx.seed.tecnicoA.id, message: "Ponte por perfil" } }));
+  assert.equal((await getMemoryFieldDispatchRepositoryForTests().findById(ctx.seed.tenantA.id, d))?.status, "on_route");
+}));
 
 // ── arnês ────────────────────────────────────────────────────────────────────────────────────────────────────
 

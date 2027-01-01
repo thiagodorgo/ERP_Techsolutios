@@ -305,6 +305,117 @@ if (!connectionString) {
     }
   });
 
+  for (const stage of ["on_route", "arrived", "in_service"] as const) for (const entry of ["rest", "sync"]) {
+    test(`P01-A1-DB · ${entry}/${stage}: aceite tardio preserva etapas e repete`, async () => comCenario(async c => {
+      const d = await c.despachar(c.tecnicoA);
+      const os = (await c.linha(d)).work_order_id;
+      const osStage = { on_route: "on_route", arrived: "on_site", in_service: "in_progress" }[stage];
+      await c.admin.workOrder.update({ where: { id: os }, data: { status: osStage } });
+      await c.admin.fieldDispatch.update({ where: { id: d }, data: { status: stage } });
+      const vehicle = await c.admin.vehicle.create({ data: { tenant_id: c.tenantId, plate: `A${randomUUID().slice(0, 6).toUpperCase()}`, type: "tow_truck", model: "Guincho sintético" } });
+      await c.admin.fieldDispatch.update({ where: { id: d }, data: { tow_vehicle_id: vehicle.id } });
+      const before = await c.admin.workOrder.findUniqueOrThrow({ where: { id: os } });
+      const events = await c.eventos(d);
+      const id = randomUUID();
+      const run = async (actionId: string) => entry === "sync"
+        ? (await c.decidir(c.tecnicoA, { id: actionId, dispatchId: d, decision: "accept" })).status
+        : (await c.h.despachos.changeStatus({ tenantId: c.tenantId, userId: c.tecnicoA, roles: ["field_technician"],
+          permissions: c.h.resolvePermissionsForRoles(["field_technician"]) } as never, d, { status: "accepted" }), "ok");
+      const sentAt = Date.now();
+      assert.equal(await run(id), entry === "sync" ? "applied" : "ok");
+      const accepted = await c.linha(d);
+      assert.equal(accepted.status, stage);
+      assert.ok(accepted.operator_assigned_at && accepted.accepted_at && accepted.operator_assigned_at <= accepted.accepted_at);
+      const { findOperatorsForVehicleAt } = await import("../src/modules/field-dispatch/field-dispatch-prisma.repository.js");
+      const at = (time: Date) => c.admin.$transaction(tx => findOperatorsForVehicleAt(tx, { tenantId: c.tenantId, vehicleId: vehicle.id, at: time }));
+      assert.deepEqual(await at(new Date(accepted.accepted_at!.getTime() - 1)), { kind: "none" });
+      assert.deepEqual(await at(accepted.accepted_at!), { kind: "single", operatorUserId: c.tecnicoA });
+      assert.ok(accepted.accepted_at && accepted.accepted_at.getTime() >= sentAt);
+      assert.deepEqual(await c.admin.workOrder.findUniqueOrThrow({ where: { id: os } }), before);
+      assert.equal(await run(id), entry === "sync" ? "already_applied" : "ok");
+      assert.equal(await run(randomUUID()), entry === "sync" ? "applied" : "ok");
+      assert.deepEqual(await c.linha(d), accepted);
+      assert.equal(await c.eventos(d), events + 1);
+    }));
+  }
+
+  test("P01-A2-DB · sem usuário identificado preserva etapas na atribuição", async () => {
+    for (const stage of ["accepted", "on_route", "on_site", "in_progress", "paused"]) for (const identified of [false, true]) await comCenario(async c => {
+      const order = await c.h.ordens.create(c.gestao, { title: "Etapa preservada", serviceDetails: { is_vehicle: false, plate: "ABC1D23" } });
+      await c.admin.workOrder.update({ where: { id: order.id }, data: { status: stage, assigned_user_id: null, assigned_operator_id: identified ? c.tecnicoA : null } });
+      await c.h.despachos.create(c.gestao, { workOrderId: order.id, operatorUserId: c.tecnicoA });
+      const after = await c.admin.workOrder.findUniqueOrThrow({ where: { id: order.id } });
+      assert.equal(after.status, stage);
+      assert.equal(after.assigned_user_id, c.tecnicoA);
+    });
+  });
+
+  for (const entry of ["rest", "sync"]) for (const profile of [false, true]) test(`P01-A3-DB · ${entry}/perfil=${profile}: operador legítimo aceita e ponte acompanha`, async () => comCenario(async c => {
+    const d = await c.despachar(c.tecnicoA);
+    const os = (await c.linha(d)).work_order_id;
+    const operatorId = profile ? (await c.admin.operatorProfile.create({ data: { tenant_id: c.tenantId, user_id: c.tecnicoA } })).id : c.tecnicoA;
+    await c.h.ordens.assign(c.gestao, os, { operatorId });
+    if (entry === "sync") assert.equal((await c.decidir(c.tecnicoA, { dispatchId: d, decision: "accept" })).status, "applied");
+    else await c.h.despachos.changeStatus({ tenantId: c.tenantId, userId: c.tecnicoA, roles: ["field_technician"],
+      permissions: c.h.resolvePermissionsForRoles(["field_technician"]) } as never, d, { status: "accepted" });
+    assert.equal((await c.status(os, "on_route")).summary.accepted, 1);
+    assert.equal((await c.linha(d)).status, "on_route");
+  }));
+
+  for (const entry of ["rest", "sync"]) test(`P01-A1-recusa-DB · ${entry}: recusas não escrevem`, async () => {
+    for (const scenario of ["draft", "completed", "cancelled", "failed", "order-open", "order-completed", "order-cancelled", "order-rejected", "other-technician", "reassigned", "other-organization", "other-profile"]) await comCenario(async c => {
+      const d = await c.despachar(c.tecnicoA);
+      const os = (await c.linha(d)).work_order_id;
+      await c.admin.fieldDispatch.update({ where: { id: d }, data: { status: ["draft", "completed", "cancelled", "failed"].includes(scenario) ? scenario : "on_route",
+        ...(scenario === "reassigned" ? { operator_user_id: c.tecnicoB } : {}) } });
+      if (scenario.startsWith("order-")) await c.admin.workOrder.update({ where: { id: os }, data: { status: scenario.slice(6), ...(scenario === "order-cancelled" ? { financial_cancellation_decision: "zero" } : {}) } });
+      if (scenario === "other-profile") {
+        const profile = await c.admin.operatorProfile.create({ data: { tenant_id: c.tenantId, user_id: c.tecnicoB } });
+        await c.h.ordens.assign(c.gestao, os, { operatorId: profile.id });
+      }
+      const actorId = scenario === "other-technician" ? c.tecnicoB : c.tecnicoA;
+      const tenantId = scenario === "other-organization" ? randomUUID() : c.tenantId;
+      const before = { order: await c.admin.workOrder.findUniqueOrThrow({ where: { id: os } }), dispatch: await c.linha(d),
+        fdEvents: await c.eventos(d), woEvents: await c.admin.workOrderEvent.count({ where: { work_order_id: os } }) };
+      if (entry === "sync" && scenario !== "other-organization") assert.ok(["conflict", "rejected"].includes((await c.decidir(actorId, { dispatchId: d, decision: "accept" })).status), scenario);
+      else {
+        const actor = { tenantId, userId: actorId, roles: ["field_technician"], permissions: c.h.resolvePermissionsForRoles(["field_technician"]) } as never;
+        if (entry === "sync") {
+          const r = await c.h.sync.syncMobileDispatchActions(actor, { actions: [{ client_action_id: randomUUID(), type: "field_dispatch_decision", payload: { dispatch_id: d, expected_status: "assigned", decision: "accept" } }] }, c.h.despachos);
+          assert.equal(r.results[0].status, "rejected");
+        } else await assert.rejects(c.h.despachos.changeStatus(actor, d, { status: "accepted" }), (e: any) => [403, 404, 409].includes(e.statusCode), scenario);
+      }
+      assert.deepEqual({ order: await c.admin.workOrder.findUniqueOrThrow({ where: { id: os } }), dispatch: await c.linha(d),
+        fdEvents: await c.eventos(d), woEvents: await c.admin.workOrderEvent.count({ where: { work_order_id: os } }) }, before, scenario);
+    });
+  });
+
+  test("P01-S8-DB · conclusão repetida preenche km nulo sem sobrescrever nem duplicar evento", async () => comCenario(async c => {
+    const d = await c.despachar(c.tecnicoA);
+    const os = (await c.linha(d)).work_order_id;
+    await c.admin.workOrder.update({ where: { id: os }, data: { status: "completed" } });
+    await c.admin.fieldDispatch.update({ where: { id: d }, data: { status: "completed" } });
+    const beforeDispatch = await c.linha(d);
+    const beforeEvents = await c.eventos(d);
+    const { syncMobileWorkOrderActions } = await import("../src/modules/mobile/mobile-work-order-sync.js");
+    const run = (id: string, start: number, end: number) => syncMobileWorkOrderActions({ tenantId: c.tenantId, userId: c.tecnicoA,
+      roles: ["field_technician"], permissions: c.h.resolvePermissionsForRoles(["field_technician"]) } as never, {
+      actions: [{ client_action_id: id, type: "field_dispatch.status_change", payload: { dispatch_id: d, status: "completed", mileage_start: start, mileage_end: end } }],
+    }, async () => c.h.ordens, { dispatches: async () => c.h.despachos } as never);
+    const id = randomUUID();
+    assert.equal((await run(id, 10, 25)).summary.accepted, 1);
+    const accepted = await c.admin.workOrder.findUniqueOrThrow({ where: { id: os } });
+    assert.equal(Number(accepted.mileage_start), 10);
+    assert.equal(Number(accepted.mileage_end), 25);
+    const eventCount = await c.admin.workOrderEvent.count({ where: { work_order_id: os } });
+    await run(id, 10, 25);
+    assert.equal((await run(randomUUID(), 30, 45)).summary.accepted, 1);
+    assert.deepEqual(await c.admin.workOrder.findUniqueOrThrow({ where: { id: os } }), accepted);
+    assert.deepEqual(await c.linha(d), beforeDispatch);
+    assert.equal(await c.eventos(d), beforeEvents);
+    assert.equal(await c.admin.workOrderEvent.count({ where: { work_order_id: os } }), eventCount);
+  }));
+
   test("P01-DB10 · todos os status de OS no sync e no REST preservam o contrato do aceite", async (t) => {
     const { WORK_ORDER_STATUSES } = await import("../src/modules/work-orders/work-order.types.js");
     for (const stage of WORK_ORDER_STATUSES) for (const entry of ["sync", "rest"]) {
