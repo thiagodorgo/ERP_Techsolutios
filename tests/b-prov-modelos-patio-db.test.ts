@@ -503,6 +503,24 @@ if (!connectionString) {
     assert.equal(relSim.provisionadas, 0, 'sim: nada foi gravado');
     assert.equal(relSim.modelos_criados, 4);
     assert.equal(relSim.regras_criadas, 8);
+    assert.deepEqual(relSim.linhas, [
+      "modo=simulacao", "organizacoes=3", "com_patio=2", "a_provisionar=1",
+      "provisionadas=0", "modelos_criados=4", "regras_criadas=8", "falhas=0", "incompletas_depois=0",
+    ]);
+    await comContexto(h, tX, async (tx) => {
+      assert.equal((await contarMarcadores(tx, tX)).length, 0, "simulação não persiste os modelos contados");
+    });
+
+    const relSimFalha = await provisionarModelosDePatio(h.role.client, {
+      aplicar: false,
+      somenteOrganizacoes: [tX],
+      provisionar: async () => { throw new Error("falha sintética da simulação"); },
+    });
+    assert.equal(relSimFalha.codigoDeSaida, 1);
+    assert.equal(relSimFalha.falhas, 1);
+    assert.ok(relSimFalha.linhas.includes("modo=simulacao"));
+    assert.ok(relSimFalha.linhas.includes(`falha=${tX}`));
+    assert.equal(relSimFalha.linhas.at(-1), "FALHOU");
 
     // (ii) aplicar provisiona X, não Y (já tem) nem Z (sem pátio)
     const relApl = await provisionarModelosDePatio(h.role.client, {
