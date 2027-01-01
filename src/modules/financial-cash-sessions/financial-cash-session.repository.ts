@@ -67,6 +67,12 @@ export interface CashSessionTransaction {
     end: Date,
   ): Promise<ReadonlyMap<string, bigint>>;
   /** B-PAGINA-DO-CAIXA F1 — as linhas do movimento do dia, paginadas; `total` conta o filtro. `yardIds: null` = organização inteira. */
+  sumDayByPerson(
+    tenantId: string,
+    yardIds: readonly string[] | null,
+    start: Date,
+    end: Date,
+  ): Promise<readonly { readonly userId: string; readonly method: string; readonly receivedCents: bigint }[]>;
   findDayRows(
     tenantId: string,
     yardIds: readonly string[] | null,

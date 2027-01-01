@@ -613,7 +613,7 @@ export const DELEGATED_ONLY_PERMISSIONS = [
 // B-FROTA-DANO-APROVACAO (D-DONO-1812-PERMISSOES-LEGADO) — `damages:approve_discount` nasce BLOQUEADA na
 // herança de super_admin e platform_admin (a decisão do desconto é só do administrador da organização);
 // tenant_admin a recebe por inserção nominal em `TENANT_ADMIN_PERMISSIONS` (ver abaixo).
-// B-FROTA-COMPRAS fatia (b) — as chaves da cotação de compra nascem bloqueadas (CA-08): nenhum administrador as deriva.
+// Cotação continua fora da herança automática; as concessões nominais de 01/01 são registradas abaixo.
 export const PURCHASE_QUOTE_BORN_BLOCKED: ReadonlySet<Permission> = new Set<Permission>([
   "purchase_quotes:read",
   "purchase_quotes:create",
@@ -1105,9 +1105,15 @@ export type AdminExplicitGrant = {
   decisionRef: string;
 };
 
-const ADMIN_GRANT_REF_REGEX = /^(?:B-PROVEDORES-POR-PATIO-P3|B-LEG-M04-07a|8e01d80f6|decisoes-dono\.md:(491|722|3767|1186|1206|1212|1216|1217|1393|1386|1437|1579|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2277-2281|2631|2834|2848|2916|2996|3424|3429))$/;
+const ADMIN_GRANT_REF_REGEX = /^(?:B-PROVEDORES-POR-PATIO-P3|B-LEG-M04-07a|8e01d80f6|decisoes-dono\.md:(491|722|3767|1186|1206|1212|1216|1217|1393|1386|1437|1579|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2277-2281|2631|2834|2848|2916|2996|3424|3429|4170|4181))$/;
 
 export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
+  { permission: "screen:registry.vehicles", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:4170" },
+  { permission: "screen:fleet.purchase-quotes", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:4181" },
+  { permission: "purchase_quotes:read", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:4181" },
+  { permission: "purchase_quotes:create", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:4181" },
+  { permission: "purchase_quotes:share", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:4181" },
+  { permission: "purchase_quotes:approve", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:4181" },
   { permission: "platform:payout-share:manage", roles: ["super_admin", "platform_admin"], decisionRef: "decisoes-dono.md:491" },
   { permission: "checklist_runs:execute_collection_exception", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:3767" },
   { permission: "auction:pickup_report_export", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:3424" },
@@ -1731,6 +1737,11 @@ const BASE_ROLE_PERMISSIONS = {
   ],
   platform_admin: ADMIN_ROLE_PERMISSIONS_UNGATED.platform_admin.filter((permission) => isAdminPermissionAllowedForRole("platform_admin", permission)),
   operator: [
+    // D-DONO-0101: escritório recebe no caixa compartilhado do pátio; sem estorno ou saídas.
+    "charging:settle",
+    "screen:impound_settlement",
+    "screen:patios.cash",
+    "screen:financial_receipt_detail",
     "faq:read",
     "authority_removals:read",
     "authority_removals:receive",
@@ -1839,6 +1850,13 @@ const BASE_ROLE_PERMISSIONS = {
     ...PRESENTATION_PERMISSIONS_BY_ROLE.operator,
   ],
   finance: [
+    // D-DONO-0101-FINANCEIRO-RESPONSAVEL-PELO-CAIXA.
+    "impound:read",
+    "screen:patios.processes",
+    "charging:read",
+    "charging:settle",
+    "screen:impound_settlement",
+    "screen:patios.cash",
     "faq:read",
     "screen:ajuda:duvidas",
     "screen:ajuda:manuais",
@@ -2176,6 +2194,17 @@ const BASE_ROLE_PERMISSIONS = {
 
 // Mantém a concessão da tela igual à leitura efetiva do papel, inclusive para o provisionador.
 const rolePermissions: Record<Role, readonly Permission[]> = { ...BASE_ROLE_PERMISSIONS };
+// D-DONO-0101: somente estas telas de Frota vêm no perfil. As demais continuam nominais.
+// O gestor do grupo já acessa a organização como tenant_admin. `manager` não identifica o gestor pai.
+// Sem limite de gasto persistido (d01-gestorpai), Financeiro NÃO recebe approve.
+const operationalProfilePermissions: Partial<Record<Role, readonly Permission[]>> = {
+  tenant_admin: ["screen:registry.vehicles", "screen:fleet.purchase-quotes", "purchase_quotes:read", "purchase_quotes:create", "purchase_quotes:share", "purchase_quotes:approve"],
+  manager: ["screen:registry.vehicles", "screen:fleet.purchase-orders", "screen:fleet.purchase-quotes", "purchase_quotes:read", "purchase_quotes:create", "purchase_quotes:share"],
+  operator: ["screen:registry.vehicles", "screen:fleet.purchase-orders"],
+  field_dispatcher: ["screen:registry.vehicles"],
+  finance: ["screen:fleet.purchase-orders", "screen:fleet.purchase-quotes", "purchase_quotes:read"],
+  inventory: ["screen:fleet.purchase-orders", "screen:fleet.purchase-quotes", "purchase_quotes:read", "purchase_quotes:create", "purchase_quotes:share"],
+};
 const financeSubscreenKeys = Object.keys(FINANCE_SUBSCREEN_READ) as (keyof typeof FINANCE_SUBSCREEN_READ)[];
 // Provisiona as concessões persistidas para manter os acessos dos perfis padrão de cadastro.
 const registryScreenGrants = [
@@ -2190,6 +2219,7 @@ for (const role of DEFAULT_ROLES) {
   );
   rolePermissions[role] = [...new Set([
     ...permissions.filter((key) => !Object.hasOwn(FINANCE_SUBSCREEN_READ, key) && !(LOCATION_SCREEN_KEYS as readonly string[]).includes(key)),
+    ...(operationalProfilePermissions[role] ?? []),
     ...screens,
     ...registryScreenGrants.filter(([action]) => permissions.includes(action)).map(([, screen]) => screen),
   ])];
@@ -2203,6 +2233,9 @@ export const ROLE_PERMISSIONS: Readonly<typeof rolePermissions> = rolePermission
 // aplica no papel GLOBAL (`tenant_id IS NULL`), de forma idempotente (2ª execução remove 0), e a relata; `--dry-run`
 // só relata. O `satisfies` recusa papel ou permissão fora do catálogo: revogação órfã não compila.
 export const DELIBERATE_REVOCATIONS = [
+  { role: "legacy_yard_operator", permission: "charging:settle", decision: "D-DONO-0101-OPERADOR-DE-PATIO-SEM-CAIXA" },
+  { role: "legacy_yard_operator", permission: "screen:impound_settlement", decision: "D-DONO-0101-OPERADOR-DE-PATIO-SEM-CAIXA" },
+  { role: "legacy_yard_operator", permission: "screen:patios.cash", decision: "D-DONO-0101-OPERADOR-DE-PATIO-SEM-CAIXA" },
   { role: "super_admin", permission: "charging:cash_out", decision: "B-CAIXA-SAIDAS — Plataforma não registra saídas da organização." },
   { role: "platform_admin", permission: "charging:cash_out", decision: "B-CAIXA-SAIDAS — Plataforma não registra saídas da organização." },
   { role: "super_admin", permission: "charging:cash_out_approve", decision: "B-CAIXA-SAIDAS — Plataforma não autoriza saídas da organização." },

@@ -18,7 +18,7 @@ const digest = (token: string) => createHash("sha256").update(token).digest("hex
 
 async function world(costsVisible: boolean | (() => Promise<boolean>) = true) {
   const tenantId = randomUUID(), userId = randomUUID(), yardId = randomUUID();
-  const actor = { tenantId, userId, roles: ["manager"], permissions: ["purchase_quotes:share"] } as PurchaseQuoteActorContext;
+  const actor = { tenantId, userId, roles: ["manager"], permissions: ["purchase_quotes:share", "screen:fleet.purchase-quotes"] } as PurchaseQuoteActorContext;
   const repository = new InMemoryPurchaseQuoteRepository();
   const service = new PurchaseQuoteService(repository, {
     resolveCostsVisible: typeof costsVisible === "function" ? costsVisible : async () => costsVisible,
@@ -125,7 +125,7 @@ test("T-07-EMISSAO cotação anulada recusa tanto emitir quanto renovar o link",
   app.use(attachAuthenticatedActor());
   app.use("/api/v1", createPurchaseQuoteRouter({
     resolveService: async () => w.service,
-    resolveAuthorization: async () => ({ source: "persistent_rbac", roles: ["manager"], permissions: ["purchase_quotes:share"] }),
+    resolveAuthorization: async () => ({ source: "persistent_rbac", roles: ["manager"], permissions: ["purchase_quotes:share", "screen:fleet.purchase-quotes"] }),
   }));
   const jwt = await signAccessToken({ user_id: w.userId, tenant_id: w.tenantId, email: "sintetico@example.invalid", roles: ["manager"] });
   await serve(app, async (base) => {
@@ -150,7 +150,7 @@ test("T-SHARE-7 custo oculto recusa emissão HTTP sem gravar chave", async () =>
   const w = await world(false);
   const app = express();
   app.use(attachAuthenticatedActor());
-  app.use("/api/v1", createPurchaseQuoteRouter({ resolveService: async () => w.service, resolveAuthorization: async () => ({ source: "persistent_rbac", roles: ["manager"], permissions: ["purchase_quotes:share"] }) }));
+  app.use("/api/v1", createPurchaseQuoteRouter({ resolveService: async () => w.service, resolveAuthorization: async () => ({ source: "persistent_rbac", roles: ["manager"], permissions: ["purchase_quotes:share", "screen:fleet.purchase-quotes"] }) }));
   const jwt = await signAccessToken({ user_id: w.userId, tenant_id: w.tenantId, email: "sintetico@example.invalid", roles: ["manager"] });
   await serve(app, async (base) => {
     const response = await fetch(`${base}/api/v1/purchase-quotes/${w.quote.id}/share`, { method: "POST", headers: { authorization: `Bearer ${jwt}` } });
@@ -166,12 +166,12 @@ test("T-SHARE-4 rotas exigem chave, e pública retorna 404 uniforme e limita ori
   const w = await world();
   assert.ok((PERMISSION_CATALOG as readonly string[]).includes("purchase_quotes:share"));
   assert.ok(!(DEFAULT_ADMIN_PERMISSIONS as readonly string[]).includes("purchase_quotes:share"));
-  for (const permissions of Object.values(ROLE_PERMISSIONS)) assert.ok(!(permissions as readonly string[]).includes("purchase_quotes:share"));
+  for (const [role, permissions] of Object.entries(ROLE_PERMISSIONS)) assert.equal((permissions as readonly string[]).includes("purchase_quotes:share"), ["tenant_admin", "manager", "inventory"].includes(role), role);
   let allowed = false;
   const app = express();
   app.use("/api/v1/purchase-quotes/shared", createPublicPurchaseQuoteShareRouter(async () => w.service));
   app.use(express.json(), attachAuthenticatedActor());
-  app.use("/api/v1", createPurchaseQuoteRouter({ resolveService: async () => w.service, resolveAuthorization: async () => ({ source: "persistent_rbac", roles: ["manager"], permissions: allowed ? ["purchase_quotes:share"] : [] }) }));
+  app.use("/api/v1", createPurchaseQuoteRouter({ resolveService: async () => w.service, resolveAuthorization: async () => ({ source: "persistent_rbac", roles: ["manager"], permissions: allowed ? ["purchase_quotes:share", "screen:fleet.purchase-quotes"] : [] }) }));
   const jwt = await signAccessToken({ user_id: w.userId, tenant_id: w.tenantId, email: "sintetico@example.invalid", roles: ["manager"] });
   await serve(app, async (base) => {
     const headers = { authorization: `Bearer ${jwt}` };
@@ -283,7 +283,7 @@ test("T-07-ESTADO detalhe HTTP projeta o estado real somente com alçada de comp
     resolveAuthorization: async () => ({
       source: "persistent_rbac",
       roles: ["manager"],
-      permissions: canShare ? ["purchase_quotes:read", "purchase_quotes:share"] : ["purchase_quotes:read"],
+      permissions: canShare ? ["purchase_quotes:read", "purchase_quotes:share", "screen:fleet.purchase-quotes"] : ["purchase_quotes:read", "screen:fleet.purchase-quotes"],
     }),
   }));
   const jwt = await signAccessToken({ user_id: w.userId, tenant_id: w.tenantId, email: "sintetico@example.invalid", roles: ["manager"] });

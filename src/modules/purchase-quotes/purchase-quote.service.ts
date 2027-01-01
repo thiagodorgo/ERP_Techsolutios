@@ -137,6 +137,7 @@ export class PurchaseQuoteService {
 
   async mayDecide(actor: PurchaseQuoteActorContext, quote: PurchaseQuote): Promise<boolean | undefined> {
     if (!actor.permissions.includes(PURCHASE_QUOTE_PERMISSIONS.approve)) return undefined;
+    if (!actor.roles.includes("tenant_admin")) return false;
     if (quote.status !== "submitted" || !quote.approval_id || actor.userId === quote.requested_by) return false;
     try {
       const approval = await (await this.deps.resolveApprovals()).get(actor, quote.approval_id);

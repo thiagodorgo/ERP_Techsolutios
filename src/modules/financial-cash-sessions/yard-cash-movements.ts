@@ -14,8 +14,8 @@ import type { CashDifferenceReview, CashInDisplay, CashInMovement, CashSessionFl
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
-/** As cinco formas de pagamento do movimento; a barra por forma mostra todas, sempre. */
-export const MOVEMENT_METHODS = ["cash", "pix", "card", "transfer", "boleto"] as const;
+/** Mantém a forma antiga sem reclassificar recebimentos anteriores como Pix ou cartão. */
+export const MOVEMENT_METHODS = ["cash", "pix", "card", "transfer", "boleto", "counter_received"] as const;
 
 const REMOVED_USER_LABEL = "Usuário removido";
 
@@ -108,6 +108,12 @@ export type YardCashMovementsResponse = {
   readonly totals: {
     readonly received: string;
     readonly byMethod: Record<string, string>;
+    readonly byPerson: readonly {
+      readonly userId: string;
+      readonly name: string;
+      readonly received: string;
+      readonly byMethod: Record<string, string>;
+    }[];
     /**
      * B-PAGINA-DO-CAIXA f2 (P-CAIXA-GAVETAS-TOTAL) — o total que DEVE HAVER nas gavetas do recorte do
      * ator, somado no servidor em decimal: Σ do esperado dos caixas ABERTOS (mesma regra da leitura de
@@ -199,10 +205,24 @@ export async function mountMovements(
   const { day, start, end, yardId, method, search, limit, offset } = query;
   if (yardId !== undefined && !reaches(scope, yardId)) throw counterCashNotFound(); // MOVEMENTS_YARD_SCOPE
   const yardIds = yardId !== undefined ? [yardId] : scope.organizationWide ? null : [...scope.yardIds];
-  const totals = await ctx.sumDayByMethod(actor.tenantId, yardIds, start, end); // WHOLE_DAY_TOTALS
+  // Uma agregação fornece as três visões do mesmo conjunto: total, forma e pessoa.
+  // Assim, um recebimento entre leituras não faz os subtotais contradizerem o total.
+  const groups = await ctx.sumDayByPerson(actor.tenantId, yardIds, start, end); // WHOLE_DAY_TOTALS
   const page = await ctx.findDayRows(actor.tenantId, yardIds, start, end, { method, search }, limit, offset);
-  const names = await ctx.findUserNames(actor.tenantId, page.rows.flatMap((row) => [row.createdBy, ...(row.requestedBy ? [row.requestedBy] : [])]));
+  const names = await ctx.findUserNames(actor.tenantId, [...groups.map((row) => row.userId), ...page.rows.flatMap((row) => [row.createdBy, ...(row.requestedBy ? [row.requestedBy] : [])])]);
   const nameOf = (id: string): string => names.get(id) ?? REMOVED_USER_LABEL;
+  const totals = new Map<string, bigint>();
+  const people = new Map<string, { userId: string; receivedCents: bigint; byMethod: Map<string, bigint> }>();
+  for (const row of groups) {
+    if (!(MOVEMENT_METHODS as readonly string[]).includes(row.method)) {
+      throw counterError(500, "unknown_cash_payment_method", "Não foi possível classificar a forma de pagamento.");
+    }
+    const person = people.get(row.userId) ?? { userId: row.userId, receivedCents: 0n, byMethod: new Map<string, bigint>() };
+    person.receivedCents += row.receivedCents;
+    person.byMethod.set(row.method, (person.byMethod.get(row.method) ?? 0n) + row.receivedCents);
+    people.set(row.userId, person);
+    totals.set(row.method, (totals.get(row.method) ?? 0n) + row.receivedCents);
+  }
   const byMethod: Record<string, string> = {};
   let receivedCents = 0n;
   for (const key of MOVEMENT_METHODS) {
@@ -213,7 +233,13 @@ export async function mountMovements(
   const drawer = await mountDrawerTotal(ctx, actor, yardIds);
   return {
     day,
-    totals: { received: money(receivedCents), byMethod, drawer },
+    totals: {
+      received: money(receivedCents), byMethod, drawer,
+      byPerson: [...people.values()].map((person) => ({
+        userId: person.userId, name: nameOf(person.userId), received: money(person.receivedCents),
+        byMethod: Object.fromEntries(MOVEMENT_METHODS.map((key) => [key, money(person.byMethod.get(key) ?? 0n)])),
+      })),
+    },
     total: page.total,
     items: page.rows.map((row) => {
       const showVehicle = reaches(scope, row.processYardId); // VEHICLE_ONLY_IF_REACHED

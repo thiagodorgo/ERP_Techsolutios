@@ -136,6 +136,31 @@ test("T-16 autorização persistida conserva as concessões nominais do administ
   const result = await service.resolveForActor({ tenantId: "org", userId: "person" });
   for (const key of ["screen:registry.vehicles", "screen:fleet.purchase-quotes", "purchase_quotes:read", "purchase_quotes:create", "purchase_quotes:share", "purchase_quotes:approve"]) assert.ok(result.permissions.includes(key as never), key);
 });
+
+test("T-17 leitura de cotação exige sua chave de tela na rota real", async () => {
+  const [{ default: express }, { attachAuthenticatedActor }, { signAccessToken }, { createPurchaseQuoteRouter }] = await Promise.all([
+    import("express"), import("../src/modules/auth/middleware/authenticated-actor.middleware.js"),
+    import("../src/modules/auth/services/jwt.service.js"), import("../src/modules/purchase-quotes/purchase-quote.routes.js"),
+  ]);
+  let reads = 0;
+  const app = express();
+  app.use(attachAuthenticatedActor());
+  app.use("/api/v1", createPurchaseQuoteRouter({
+    resolveAuthorization: async () => ({ source: "persistent_rbac", roles: ["manager"], permissions: ["purchase_quotes:read"] }),
+    resolveService: async () => ({ list: async () => { reads += 1; return { items: [], total: 0, limit: 20, offset: 0 }; } }) as never,
+  }));
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  try {
+    const token = await signAccessToken({ tenant_id: "11111111-1111-4111-8111-111111111111", user_id: "22222222-2222-4222-8222-222222222222", email: "cotacao@example.invalid", roles: ["manager"] });
+    const response = await fetch(`http://127.0.0.1:${(server.address() as { port: number }).port}/api/v1/purchase-quotes`, { headers: { authorization: `Bearer ${token}` } });
+    assert.equal(response.status, 403);
+    assert.equal(reads, 0);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
 for (const role of ["tenant_admin", "manager", "operator", "field_dispatcher"] as const) {
   test(`T-05 ${role}: Viaturas sem o resto da Frota`, () => {
     assert.ok(permissions(role).includes("screen:registry.vehicles"));

@@ -855,7 +855,7 @@ if (!connectionString) {
     app.use(attachAuthenticatedActor());
     app.use("/api/v1", createPurchaseQuoteRouter({
       resolveService: async () => w.quotes,
-      resolveAuthorization: async ({ userId }) => ({ source: "persistent_rbac", roles: ["manager"], permissions: userId === noPermission.userId ? [] : ["purchase_quotes:share"] }),
+      resolveAuthorization: async ({ userId }) => ({ source: "persistent_rbac", roles: ["manager"], permissions: userId === noPermission.userId ? [] : ["purchase_quotes:share", "screen:fleet.purchase-quotes"] }),
     }));
     const server = app.listen(0, "127.0.0.1");
     await new Promise<void>((resolve) => server.once("listening", resolve));

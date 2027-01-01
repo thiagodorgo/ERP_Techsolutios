@@ -24,6 +24,8 @@ import { ReciboQuitacao } from "./ReciboQuitacao";
 // datas vêm da prévia do servidor; o fluxo de envio, reenvio e conferência mora em `useSettlement`.
 
 const METHODS: readonly { readonly value: SettlementPaymentMethod; readonly label: string; readonly inButton: string; readonly Icon: LucideIcon }[] = [
+  { value: "pix", label: "Pix recebido", inButton: "por Pix", Icon: CreditCard },
+  { value: "card", label: "Maquininha de cartão", inButton: "na maquininha", Icon: CreditCard },
   { value: "counter_received", label: "Recebido no balcão", inButton: "no balcão", Icon: CreditCard },
   { value: "transfer", label: "Transferência", inButton: "por transferência", Icon: ArrowLeftRight },
   { value: "boleto", label: "Boleto", inButton: "em boleto", Icon: FileText },

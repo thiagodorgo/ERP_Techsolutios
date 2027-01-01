@@ -191,7 +191,7 @@ const RECORDED = /Quitação registrada|já estava registrada/;
 const TECHNICAL = /[a-z]+_[a-z_]+|undefined|null|NaN|tenant|technical message|[0-9a-f]{8}-[0-9a-f]{4}/;
 
 test("T-B-01: settleCharges envia payload snake_case completo e nunca body vazio (tela: o corpo enviado e aceito pelo leitor do servidor)", async () => {
-  for (const [value, serverMethod] of [["counter_received", "counter_received"], ["transfer", "transfer"], ["boleto", "boleto"]] as const) {
+  for (const [value, serverMethod] of [["pix", "pix"], ["card", "card"], ["counter_received", "counter_received"], ["transfer", "transfer"], ["boleto", "boleto"]] as const) {
     previews = [preview(PREVIEW), preview(NOTHING)];
     settles = [ok(settled())];
     const view = await mountPanel();
