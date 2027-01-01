@@ -102,9 +102,9 @@ Desde a F3 do `B-CONFIGURACOES-USUARIO` (maquete aprovada em 22/12), a Branca, a
 blocos `:root[data-tema=…] .ps-palco` (a moldura e a sidebar); os blocos `:root[data-tema=…]` da entrada continuam sem nenhum
 `--ps-sb-*` (guarda T-S15). As classes do shell e da sidebar não leem nenhum dos 7 tokens da entrada que trocam. Os de apoio são
 os literais da maquete aprovada. Entraram na F3: `--ps-sb-sobre-contador`, `--ps-sb-ativo-barra` (a barra escura do item ativo
-na Branca), `--ps-sb-foco`, `--ps-sb-marca`, `--ps-sb-avatar-fundo`, `--ps-sb-avatar-texto` e `--ps-sb-borda-botao-icone`; e, na
+na Branca), `--ps-sb-foco`, `--ps-sb-avatar-fundo`, `--ps-sb-avatar-texto` e `--ps-sb-borda-botao-icone`; e, na
 entrada, `--ps-acao`, `--ps-acao-hover` e `--ps-sobre-acao` (o botão principal: amarelo, e azul no Azul-marinho). Contraste de todos
-os pares: `frontend/tests/b-config-usuario-esquemas.test.ts` (texto 4,5; ícone, foco e marca 3).
+os pares: `frontend/tests/b-config-usuario-esquemas.test.ts` (texto 4,5; ícone e foco 3).
 
 | Token | Valor | Uso |
 |---|---|---|
@@ -149,11 +149,15 @@ os pares: `frontend/tests/b-config-usuario-esquemas.test.ts` (texto 4,5; ícone,
 | `--ps-brasa` | `rgba(184,64,30,.55)` | `rgba(253,195,0,.18)` | `rgba(184,64,30,.55)` |
 | `--ps-cartao-borda` | `#E4E4E0` | `#DFDFDA` | `#E4E4E0` |
 | `--ps-cartao-sombra` | `0 10px 30px rgba(20,22,22,.35)` | `0 6px 22px rgba(35,38,38,.10)` | `0 12px 34px rgba(0,0,0,.60)` |
-| logo | o de letras amarelas, transparente | o de letras pretas, sem moldura, misturado ao fundo claro (`mix-blend-mode: multiply`) | o de letras amarelas, transparente |
+| selo | o do app, amarelo, transparente | o mesmo | o mesmo |
 
 O resto (cartão, textos, campos, botão, link, foco e faixas) é igual nas três. Os valores da Branca e da Preta são os da
 maquete aprovada (aparências 2 e 3). O logo entra sem a linha do site, porque o repositório é público
-(`P-MARCA-LOGO-SEM-SITE`). A cor escolhida aparece no login, na sidebar e na moldura (F3, `P-MARCA-SIDEBAR-BRANCA-PRETA` fechada pela maquete de 22/12); o
+(`P-MARCA-LOGO-SEM-SITE`). **Um selo só no sistema inteiro** (pedido do dono, 2027-01-01): o guincho amarelo do app
+(`frontend/src/brand/patiosul-icone.png`, byte a byte igual ao de `mobile/flutter_app/assets/brand/`) no login, nas outras telas
+de entrada, na sidebar (44 px), na aba do navegador, nos portais e no ícone do celular, com a mesma cor em todos os temas. Na
+Branca o amarelo sobre o claro dá 1,6 de contraste: é logotipo, e o nome "Pátio Sul" sempre aparece escrito ao lado. Ícone de
+aba e de celular usa o selo sobre o grafite `#3A3E3E`. Guarda: `frontend/tests/marca-icone-unico.guard.test.ts`. A cor escolhida aparece no login, na sidebar e na moldura (F3, `P-MARCA-SIDEBAR-BRANCA-PRETA` fechada pela maquete de 22/12); o
 conteúdo das telas segue claro e vários botões seguem no azul de hoje até a F8 (cores por módulo). O Azul-marinho troca na entrada
 o painel e o botão (`#1D4ED8`, branco sobre ele 6,7) e o link; o Escuro (`#181A1A` no menu, `#1F2222` no conteúdo) e o Alto contraste (preto, letra e borda brancas, ação `#FFD500`) entraram na F9.
 

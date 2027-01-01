@@ -142,8 +142,12 @@ test("B-CONFIG-USUARIO T-09: contraste de todos os esquemas", () => {
     assert.ok(focus >= 3, `${scheme}: anel de foco ${focus.toFixed(2)} < 3`);
     const icon = worst(c(t, "--ps-sb-btn-icone"), bg.map((base) => over(c(t, "--ps-sb-realce"), base)));
     assert.ok(icon >= 3, `${scheme}: ícone dos botões ${icon.toFixed(2)} < 3`);
-    const brand = worst(c(t, "--ps-sb-marca"), bg);
-    assert.ok(brand >= 3, `${scheme}: marca ${brand.toFixed(2)} < 3`);
+    // a marca é o selo do app, sempre amarelo (#FFC100, a cor do PNG). Na Branca o dono pediu o mesmo amarelo (01/01/2027):
+    // é logotipo, com o nome "Pátio Sul" escrito ao lado, e fica fora do piso de 3
+    if (scheme !== "branca") {
+      const brand = worst(colorsIn("#FFC100")[0], bg);
+      assert.ok(brand >= 3, `${scheme}: marca ${brand.toFixed(2)} < 3`);
+    }
     // o item ativo precisa se destacar da sidebar: pelo fundo OU pela barra
     const activeVsBar = worst(c(t, "--ps-sb-ativo-fundo"), bg);
     const barFill = c(t, "--ps-sb-ativo-barra");
@@ -169,7 +173,7 @@ test("B-CONFIG-USUARIO T-09: contraste de todos os esquemas", () => {
 test("B-CONFIG-USUARIO T-09b: os esquemas pegam o que prometem — moldura, sidebar e entrada mudam, e os valores são os da maquete", () => {
   const maquete: Record<Esquema, Record<string, string>> = {
     grafite: { "--ps-sb-solido": "#34383A", "--ps-sb-ativo-fundo": "#FDC300", "--ps-sb-fundo-shell": "linear-gradient(155deg, #6F7373 0%, #4C5050 45%, #2B2E2E 100%)" },
-    branca: { "--ps-sb-solido": "#FFFFFF", "--ps-sb-ativo-fundo": "#FDC300", "--ps-sb-ativo-barra": "#232626", "--ps-sb-marca": "#3A3E3E", "--ps-sb-fundo-shell": "linear-gradient(155deg, #ECECE8 0%, #E6E6E1 45%, #DDDDD7 100%)" },
+    branca: { "--ps-sb-solido": "#FFFFFF", "--ps-sb-ativo-fundo": "#FDC300", "--ps-sb-ativo-barra": "#232626", "--ps-sb-fundo-shell": "linear-gradient(155deg, #ECECE8 0%, #E6E6E1 45%, #DDDDD7 100%)" },
     preta: { "--ps-sb-solido": "#0E0E0E", "--ps-sb-ativo-fundo": "#FDC300", "--ps-sb-fundo-shell": "linear-gradient(155deg, #1C1C1C 0%, #0A0A0A 45%, #000 100%)" },
     azul: { "--ps-sb-solido": "#12385C", "--ps-sb-ativo-fundo": "#FFFFFF", "--ps-sb-ativo-texto": "#12385C", "--ps-sb-fundo-shell": "linear-gradient(155deg, #2A5680 0%, #0F3050 45%, #0B263F 100%)", "--ps-acao": "#1D4ED8" },
     escuro: { "--ps-sb-solido": "#181A1A", "--ps-sb-ativo-fundo": "#FDC300", "--ps-conteudo-fundo": "#1F2222" },
@@ -219,9 +223,9 @@ test("B-CONFIG-USUARIO T-09d: o cabeçalho do console não tem cor escrita à m�
   for (const match of read("layouts/PlatformLayout.tsx").matchAll(/var\((--[a-z0-9-]+)\)/g)) assert.ok(tokens.has(match[1]), `${match[1]} existe no tokens.css`);
 });
 
-test("B-CONFIG-USUARIO T-09e: a marca em grafite na Branca e a barra do item ativo estão na folha, só por token", () => {
+test("B-CONFIG-USUARIO T-09e: a marca é a mesma em todos os esquemas, e a barra do item ativo estão na folha, só por token", () => {
   const marca = stripComments(read("styles/marca.css"));
-  assert.match(marca, /:root\[data-tema="branca"\] \.ps-sb__marca/, "a marca da Branca");
+  assert.doesNotMatch(marca, /\[data-tema[^{]*\.ps-sb__marca/, "nenhum esquema troca o selo da marca");
   assert.match(marca, /var\(--ps-sb-ativo-barra\)/, "a barra do item ativo");
   assert.match(marca, /var\(--ps-sb-foco\)/, "o anel de foco por token");
   assert.match(marca, /var\(--ps-sb-avatar-fundo\)/, "o avatar por token");

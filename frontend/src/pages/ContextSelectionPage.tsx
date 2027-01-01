@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 
-import { PATIOSUL_LOGO_ALT, PATIOSUL_LOGO_LOGIN_ESCURO, PATIOSUL_NOME } from "../brand/patiosul";
+import { PATIOSUL_ICONE, PATIOSUL_LOGO_ALT, PATIOSUL_NOME } from "../brand/patiosul";
 import { PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../components/patterns";
 import { Skeleton } from "../components/ui";
 import { resolveStartRoute } from "../modules/account/start-page";
@@ -98,8 +98,7 @@ export function ContextSelectionPage() {
         {/* marca */}
         <div style={{ display: "flex", justifyContent: "center", marginBottom: 28 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-            {/* B-MARCA-LOGIN-SIDEBAR (fatia L): só o nome e o logo da marca Pátio Sul ERP; o logo de letras pretas no fundo claro. */}
-            <img src={PATIOSUL_LOGO_LOGIN_ESCURO} width={709} height={258} alt={PATIOSUL_LOGO_ALT} style={{ display: "block", height: 44, width: "auto", flexShrink: 0, mixBlendMode: "multiply" }} />
+            <img src={PATIOSUL_ICONE} width={64} height={64} alt={PATIOSUL_LOGO_ALT} style={{ display: "block", flexShrink: 0 }} />
             <div style={{ display: "flex", flexDirection: "column" }}>
               <div style={{ fontSize: 22, fontWeight: 800, color: "var(--text-primary)", letterSpacing: "-.3px" }}>{PATIOSUL_NOME}</div>
               <div style={{ fontSize: 13, fontWeight: 500, color: "var(--text-secondary)", marginTop: 2 }}>Plataforma de operações de campo</div>

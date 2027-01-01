@@ -1,7 +1,7 @@
 /* B-MARCA-LOGIN-SIDEBAR (fatia L) — a tela de login da marca Pátio Sul ERP.
    Alvo: docs/claude-code-handoff/screen-refs/login-patiosul.reference.html (CLAUDE.md §11), nas 3 cores.
    COR SÓ POR TOKEN: toda cor vem de um token `--ps-*` (styles/tokens/tokens.css); nada de cor escrita solta aqui.
-   A cor do sistema é o `data-tema` do elemento raiz; os dois logos ficam na página e esta folha mostra o certo. */
+   A cor do sistema é o `data-tema` do elemento raiz; o selo é o mesmo, amarelo, em todas as cores. */
 
 .ps-login {
   display: grid;
@@ -47,23 +47,9 @@
 .ps-login__logo {
   position: relative;
   display: block;
-  width: 280px;
+  width: 260px;
   max-width: 100%;
   height: auto;
-}
-
-/* Grafite e Preta: o de letras amarelas. Branca: o de letras pretas, sem moldura, misturado ao fundo claro. */
-.ps-login__logo--escuro {
-  display: none;
-}
-
-:root[data-tema="branca"] .ps-login__logo--amarelo {
-  display: none;
-}
-
-:root[data-tema="branca"] .ps-login__logo--escuro {
-  display: block;
-  mix-blend-mode: multiply;
 }
 
 .ps-login__texto {
@@ -536,13 +522,19 @@
   .ps-login__marca {
     padding: 26px 22px 32px;
     gap: 14px;
+    flex-direction: row;
     align-items: flex-start;
     justify-content: flex-start;
     text-align: left;
   }
 
   .ps-login__logo {
-    width: 180px;
+    flex-shrink: 0;
+    width: 96px;
+  }
+
+  .ps-login__texto {
+    align-self: center;
   }
 
   .ps-login__nome {
@@ -581,7 +573,7 @@
   }
 
   .ps-login:has(.ps-login__cadastro, .ps-login__codigos) .ps-login__logo {
-    width: 120px;
+    width: 80px;
   }
 
   .ps-login:has(.ps-login__cadastro, .ps-login__codigos) .ps-login__texto {
@@ -674,17 +666,10 @@
 .ps-sb__topo { display: flex; align-items: center; gap: 10px; padding: 14px 38px 10px 12px; }
 .ps-sb[data-estado="recolhida"] .ps-sb__topo { flex-direction: column; gap: 8px; padding: 14px 0 6px; }
 .ps-sb__marca {
-  flex-shrink: 0; width: 38px; height: 38px; display: grid; place-items: center; border-radius: 11px;
+  flex-shrink: 0; width: 44px; height: 44px; display: grid; place-items: center;
   background: transparent; border: 0;
 }
-.ps-sb__marca img { display: block; width: 32px; height: 32px; object-fit: contain; }
-/* a marca na Branca: o amarelo sobre branco dá 1,6, então o ícone aparece em grafite (a imagem some e a máscara dela pinta com o token) */
-:root[data-tema="branca"] .ps-sb__marca {
-  background: var(--ps-sb-marca);
-  -webkit-mask: url("../brand/patiosul-icone.png") center / 32px 32px no-repeat;
-  mask: url("../brand/patiosul-icone.png") center / 32px 32px no-repeat;
-}
-:root[data-tema="branca"] .ps-sb__marca img { opacity: 0; }
+.ps-sb__marca img { display: block; width: 44px; height: 44px; object-fit: contain; }
 .ps-sb__nome { flex: 1; min-width: 0; line-height: 1.15; }
 .ps-sb__nome b { display: block; font-size: 15px; font-weight: 800; letter-spacing: -.01em; color: var(--ps-sb-texto-forte); }
 .ps-sb__org {

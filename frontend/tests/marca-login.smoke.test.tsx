@@ -14,7 +14,7 @@ import { MemoryRouter } from "react-router-dom";
 //   T-L3  "E-mail" ligado a `login-email`, "Senha" ligado a `login-password`, os `autoComplete` de hoje e o botão "Entrar";
 //   T-L5  modo demonstração: com VITE_USE_MOCKS=true, a faixa e os campos preenchidos; sem ele, sem faixa e campos vazios;
 //   T-L14 o título do documento é "Pátio Sul";
-//   T-L18 a Branca mostra o logo escuro; a Grafite e a Preta, o amarelo (as duas imagens na página e a folha que escolhe).
+//   T-L18 um selo só, o do app, igual em todas as cores do sistema.
 // Alvo: docs/claude-code-handoff/screen-refs/login-patiosul.reference.html.
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -78,8 +78,8 @@ test("T-L1 a marca: \"Pátio Sul\", o slogan e o logo com o texto alternativo \"
   assert.match(text, /Gestão de pátio, guincho e leilão em um só sistema\./, "o slogan");
   assert.match(text, /© Pátio Sul\b(?! ERP)/, "o rodapé do cartão");
   const logos = tags(html, "img");
-  assert.equal(logos.length, 2, "o logo de letras amarelas e o de letras pretas");
-  for (const logo of logos) assert.equal(attr(logo, "alt"), "Pátio Sul Brasil");
+  assert.equal(logos.length, 1, "um selo só");
+  assert.equal(attr(logos[0], "alt"), "Pátio Sul Brasil");
   assert.doesNotMatch(html, /TechSolutions/, "a marca antiga não aparece");
   assert.doesNotMatch(html, /Plataforma de operações de campo/, "o subtítulo antigo não aparece");
 });
@@ -133,27 +133,18 @@ test("T-L14 o título do documento é \"Pátio Sul\"", () => {
   assert.equal(/<title>([^<]*)<\/title>/.exec(index)?.[1], "Pátio Sul");
 });
 
-test("T-L18 a Branca mostra o logo de letras pretas; a Grafite e a Preta, o de letras amarelas", async () => {
-  const html = await renderLogin(false);
-  const logos = tags(html, "img");
-  const amarelo = logos.find((tag) => /ps-login__logo--amarelo/.test(attr(tag, "class") ?? ""));
-  const escuro = logos.find((tag) => /ps-login__logo--escuro/.test(attr(tag, "class") ?? ""));
-  assert.ok(amarelo && escuro, "as duas imagens estão na página");
-  assert.match(attr(amarelo, "src") ?? "", /patiosul-logo-login\.png$/);
-  assert.match(attr(escuro, "src") ?? "", /patiosul-logo-login-escuro\.png$/);
+test("T-L18 o selo do login é o do app, com a versão nítida para o tamanho grande, e nenhuma cor do sistema o troca", async () => {
+  const [selo] = tags(await renderLogin(false), "img");
+  assert.match(attr(selo, "src") ?? "", /patiosul-icone\.png$/);
+  assert.match(attr(selo, "srcset") ?? "", /patiosul-icone\.png 192w, \S*patiosul-icone-768\.png 768w$/);
 
-  // A folha escolhe pela cor do elemento raiz: o escuro só na Branca, misturado ao fundo claro; nas outras duas, o amarelo.
   const css = readFileSync(resolve(FRONTEND, "src/styles/marca.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-  const rule = (selector: string) => {
-    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
-    return new RegExp(`(?:^|})\\s*${escaped}\\s*\\{([^}]*)\\}`).exec(css)?.[1].replace(/\s+/g, " ").trim() ?? null;
-  };
-  assert.match(rule(".ps-login__logo--escuro") ?? "", /display: none/, "sem cor escolhida (Grafite) e na Preta, o escuro fica escondido");
-  assert.match(rule(':root[data-tema="branca"] .ps-login__logo--amarelo') ?? "", /display: none/, "na Branca, o amarelo some");
-  const branca = rule(':root[data-tema="branca"] .ps-login__logo--escuro') ?? "";
-  assert.match(branca, /display: block/, "na Branca, o escuro aparece");
-  assert.match(branca, /mix-blend-mode: multiply/, "misturado ao fundo claro, sem moldura");
-  assert.equal(rule(':root[data-tema="preta"] .ps-login__logo--amarelo'), null, "a Preta não esconde o amarelo");
+  const regras = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((match) => /\.ps-login__logo/.test(match[1]));
+  assert.ok(regras.length >= 2, "as regras do selo existem");
+  for (const [, seletor, corpo] of regras) {
+    assert.doesNotMatch(seletor, /data-tema|--amarelo|--escuro/, `${seletor.trim()}: o selo não muda com a cor do sistema`);
+    assert.doesNotMatch(corpo, /display:\s*none|mask|filter|blend|opacity|background/, `${seletor.trim()}: sem máscara, filtro ou fundo`);
+  }
 });
 
 test("T-L19 a marca fica centrada na metade esquerda da página, e só a versão estreita volta para a borda", () => {

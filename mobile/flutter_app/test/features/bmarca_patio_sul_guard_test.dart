@@ -8,6 +8,7 @@
 // Android) NÃO está no escopo desta guarda: ele não muda nesta rodada.
 import 'dart:io';
 
+import 'package:erp_techsolutions_mobile/shared/brand/patiosul_brand.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Nacho da marca antiga, em qualquer caixa (casa "Techsolutions", "techsolution", etc.).
@@ -41,4 +42,31 @@ void main() {
       );
     },
   );
+
+  test('o selo do app é o mesmo arquivo da web, e a marca lê só ele', () {
+    expect(patiosulIconeAsset, 'assets/brand/patiosul-icone.png');
+    expect(
+      File(patiosulIconeAsset).readAsBytesSync(),
+      File('../../frontend/src/brand/patiosul-icone.png').readAsBytesSync(),
+    );
+  });
+
+  test('o ícone do celular é o selo da marca, não o padrão do Flutter', () {
+    const res = 'android/app/src/main/res';
+    expect(
+      File('android/app/src/main/AndroidManifest.xml').readAsStringSync(),
+      contains('android:icon="@mipmap/ic_launcher"'),
+    );
+    final adaptativo = File(
+      '$res/mipmap-anydpi-v26/ic_launcher.xml',
+    ).readAsStringSync();
+    expect(adaptativo, contains('@color/ic_launcher_background'));
+    expect(adaptativo, contains('@mipmap/ic_launcher_foreground'));
+    expect(
+      File('$res/values/colors.xml').readAsStringSync(),
+      contains('name="ic_launcher_background">#3A3E3E<'),
+    );
+    // O desenho de cada tamanho é comparado com o selo, ponto a ponto, em
+    // frontend/tests/marca-icone-unico.guard.test.ts.
+  });
 }

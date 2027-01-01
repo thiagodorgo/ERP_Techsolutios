@@ -327,8 +327,15 @@ test("B-PLAT-SIDEBAR-NOVA T-08: o ícone da marca não tem caixa", () => {
   for (const file of ["styles/marca.css", "styles/tokens/tokens.css"]) {
     assert.doesNotMatch(readFileSync(resolve(SRC, file), "utf8"), /--ps-sb-marca-(fundo|borda)/, `${file} sem os tokens da caixa`);
   }
-  assert.match(regra[1], /width:\s*38px;\s*height:\s*38px/, "a área do ícone continua de 38 px");
-  assert.match(css, /\.ps-sb__marca img\s*\{[^}]*width:\s*32px;\s*height:\s*32px/, "o ícone continua com 32 px");
+  assert.match(regra[1], /width:\s*44px;\s*height:\s*44px/, "a área do ícone é de 44 px, como no app");
+  assert.match(css, /\.ps-sb__marca img\s*\{[^}]*width:\s*44px;\s*height:\s*44px/, "o ícone tem 44 px");
+  // O mesmo selo amarelo em todas as cores do sistema: nenhuma regra por tema, máscara ou filtro sobre ele.
+  const daMarca = [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((match) => /\.ps-sb__marca/.test(match[1]));
+  assert.equal(daMarca.length, 2, "só a área e a imagem");
+  for (const [, seletor, corpo] of daMarca) {
+    assert.doesNotMatch(seletor, /data-tema|data-estado/, seletor.trim());
+    assert.doesNotMatch(corpo, /mask|filter|opacity|blend/, seletor.trim());
+  }
   const design = readFileSync(resolve(HERE, "../../DESIGN_SYSTEM.md"), "utf8");
   assert.doesNotMatch(design, /--ps-sb-marca-(fundo|borda)/, "DESIGN_SYSTEM.md sem os tokens da caixa");
   assert.deepEqual(pngCornersAlpha(resolve(SRC, "brand/patiosul-icone.png")), [0, 0, 0, 0], "os 4 cantos do PNG são transparentes");

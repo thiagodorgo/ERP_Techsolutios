@@ -111,7 +111,7 @@ export function Sidebar({
 
       <div className="ps-sb__topo">
         <span className="ps-sb__marca">
-          <img src={PATIOSUL_ICONE} alt="" width={32} height={32} />
+          <img src={PATIOSUL_ICONE} alt="" width={44} height={44} />
         </span>
         <div className="ps-sb__nome">
           <b>{brand}</b>
