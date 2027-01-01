@@ -35,13 +35,14 @@ export function guardarSegredoTotp(email: string, secret: string): void {
 
 // Confirmado o cadastro, a tela troca de documento e o navegador descarta o corpo da resposta. Ele é lido na passagem,
 // antes de chegar à tela, e segue intacto para ela.
+// A rota fica registrada: com `times: 1` o Playwright desliga a interceptação enquanto a tela troca de documento.
 export async function guardarCorpoDaConfirmacao(page: Page): Promise<() => unknown> {
   let corpo: unknown;
   await page.route("**/api/v1/auth/mfa/challenge/confirm", async (route) => {
     const resposta = await route.fetch();
     corpo = await resposta.json();
     await route.fulfill({ response: resposta });
-  }, { times: 1 });
+  });
   return () => corpo;
 }
 
