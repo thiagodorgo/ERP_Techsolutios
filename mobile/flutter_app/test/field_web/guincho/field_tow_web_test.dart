@@ -966,7 +966,12 @@ void main() {
         : {
             'data': {
               'run': {'status': 'in_progress'},
-              'answers': <Object>[],
+              'answers': [
+                {
+                  'componentId': 'photo-field',
+                  'value': 'internal-photo-reference',
+                },
+              ],
               'attachments': <Object>[],
             },
           };
@@ -977,6 +982,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Fotos do veículo'), findsOneWidget);
+    expect(find.text('internal-photo-reference'), findsNothing);
     expect(find.text('Tirar foto'), findsNothing);
     expect(find.text('Escolher arquivo'), findsNothing);
     expect(find.text('Concluir vistoria'), findsNothing);

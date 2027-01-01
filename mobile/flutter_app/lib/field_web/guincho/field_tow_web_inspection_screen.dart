@@ -301,8 +301,16 @@ class _InspectionState extends State<FieldTowWebInspectionScreen> {
     final data = _data!;
     if (!widget.api.canInspect || data.closed) {
       final instruments = towWebMap(data.details['collectionInstruments']);
+      final fuel = switch (instruments['fuelLevel']) {
+        'empty' => 'Vazio',
+        'quarter' => '1/4',
+        'half' => '1/2',
+        'three_quarters' => '3/4',
+        'full' => 'Cheio',
+        _ => 'Não informado',
+      };
       return Text(
-        'Km no hodômetro: ${instruments['odometerKm'] ?? 'Não informado'} · Combustível: ${instruments['fuelLevel'] ?? 'Não informado'}',
+        'Km no hodômetro: ${instruments['odometerKm'] ?? 'Não informado'} · Combustível: $fuel',
       );
     }
     final ids = collectionInstrumentIds(data.schema.fields);
@@ -525,7 +533,7 @@ class _InspectionState extends State<FieldTowWebInspectionScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(field.label, style: Theme.of(context).textTheme.titleMedium),
-              Text(value == null ? 'Não informado' : value.toString()),
+              Text(_displayAnswer(field, value)),
               if (field.type == MobileChecklistFieldType.photoUpload ||
                   field.type == MobileChecklistFieldType.beforeAfter)
                 _photos(field),
@@ -694,6 +702,35 @@ class _InspectionState extends State<FieldTowWebInspectionScreen> {
         ),
       ),
     );
+  }
+
+  String _displayAnswer(MobileChecklistField field, Object? value) {
+    if (value == null) return 'Não informado';
+    if (field.type == MobileChecklistFieldType.photoUpload ||
+        field.type == MobileChecklistFieldType.beforeAfter) {
+      return 'Foto recebida pelo servidor.';
+    }
+    if (field.type == MobileChecklistFieldType.signature) {
+      final signature = MobileChecklistSignatureAnswer.tryDecode(
+        value is String ? value : jsonEncode(value),
+      );
+      if (signature == null) return 'Assinatura não informada';
+      return '${signature.isRefused ? 'Recusou assinar' : 'Assinatura confirmada'} · ${signature.name}';
+    }
+    if (value is bool) return value ? 'Sim' : 'Não';
+    String label(Object? item) {
+      final options =
+          field.options ??
+          (field.type == MobileChecklistFieldType.vehicleSelector
+              ? VehicleAssetHelper.defaultOptions
+              : const <MobileChecklistFieldOption>[]);
+      return options.where((o) => o.value == item).firstOrNull?.label ??
+          item.toString();
+    }
+
+    if (value is List) return value.map(label).join(', ');
+    if (value is Map) return 'Informação registrada.';
+    return label(value);
   }
 
   Widget _photoButtons(
