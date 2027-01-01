@@ -1211,7 +1211,10 @@ export function prepareM04Archive(
           origin, record,
           // A conta que vai só para o histórico não deixa pendência de valor nem de vínculo: ela tem um destino só.
           issues: projectMoney && money?.kind === "history"
-            ? issues.filter(({ reason }) => reason !== "m04_valor_invalido" && reason !== "m04_par_incompleto") : [...issues, ...pairIssues],
+            ? issues.filter(({ reason }) => reason !== "m04_valor_invalido" && reason !== "m04_par_incompleto")
+            // Custo somente histórico não exige vínculo operacional com veículo.
+            : table === "veiculos_custo" && money?.kind === "history"
+              ? issues.filter(({ reason }) => reason !== "m04_par_incompleto") : [...issues, ...pairIssues],
           missingReferences, money, yardSourceKey: sourceProof.yardSourceKey,
           ...(!unknownColumn && table === "financeiras" && institutions && { institution: institutions.get(source.sourceKey) }),
           ...(!unknownColumn && classifications?.has(m04OriginKey(origin)) && { classification: classifications.get(m04OriginKey(origin)) }),

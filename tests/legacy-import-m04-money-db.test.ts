@@ -291,7 +291,7 @@ test("T-57/T-67: conflito financeiro reverte a unidade e reaproveita a espera", 
 
 test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e preservam IDs entre operadores", async (t) => {
   const { admin, role, id, tenantId, where, operator, replayOperator, historicalAuthor, account,
-    input, inventory, rows, row, changeRow, actor, service, loadBlocked, snapshot } = await createMoneyFixture(t);
+    input, inventory, rows, row, changeRow, actor, service, loadBlocked, snapshot, countsBefore } = await createMoneyFixture(t);
   await admin.financialPeriodClose.create({
     data: { ...where, period: "2020-03", status: "closed", closed_by: operator.id, closed_at: new Date() },
   });
@@ -416,14 +416,14 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
       ...rows, contas: [],
       atendimento_seguradora: [{ sourceKey: "seguro-historico", row: { at_valor_cliente: "19,50" } }],
       veiculos_custo: [{ sourceKey: "custo-historico", row: {
-        vc_id: "88", vc_id_veic: "99", vc_valor: "12,00", vc_apagado: "N",
+        vc_id: "88", vc_id_veic: null, vc_valor: "12,00", vc_apagado: "N",
       } }],
     };
     const load = {
       ...input, sourceSnapshot: "seguro-custo-historicos",
       m04Projection: { ...input.m04Projection, rows: archiveRows, reconciliation: true,
         manifest: { ...input.m04Projection.manifest, contas: 0, atendimento_seguradora: 1, veiculos_custo: 1 } },
-    };
+    } satisfies RunLegacyImportInput;
     const batch = await service.run(actor(operator.id), load);
     assert.equal(batch.state, "done");
     assert.equal(batch.rows_held, 0n);

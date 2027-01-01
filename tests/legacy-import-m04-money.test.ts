@@ -846,6 +846,7 @@ test("T-53/T-54: decisão de 30/12 mantém atendimento e custo somente no histó
   const cases = [
     ["atendimento_seguradora", { at_valor_cliente: "12.34" }],
     ["veiculos_custo", { vc_id: "007", vc_id_veic: "81", vc_valor: "52.10", vc_apagado: "N" }],
+    ["veiculos_custo", { vc_id: "007", vc_id_veic: null, vc_valor: "52.10", vc_apagado: "N" }],
   ] as const;
   for (const [table, row] of cases) {
     const input = {
@@ -864,6 +865,7 @@ test("T-53/T-54: decisão de 30/12 mantém atendimento e custo somente no histó
     const { reconcileM04MoneyAllocation, readM04PrivatePayload } = await import("../src/modules/legacy-import/importers/m04.import.js");
     const allocation = reconcileM04MoneyAllocation({
       ...input, ...lotePar, sourceSystem: "synthetic-m04-origins", prepared: finance,
+      importBatchId: "00000000-0000-4000-8000-000000000001",
     }, finance.units.flat().map(({ origin, record, issues }) => ({
       ...origin, payload: readM04PrivatePayload(rows, record.sourceTable, record.payloadSchemaVersion, record.payload),
       retentionReasons: issues.map(({ reason }) => reason),
