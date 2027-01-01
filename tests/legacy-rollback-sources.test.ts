@@ -9,7 +9,7 @@ import { createPrismaLegacyRollbackService } from "../src/modules/legacy-import/
 import { planAfterOpenCapture } from "../src/modules/legacy-import/rollback.service.js";
 
 // Só para o cliente do banco ser montado; nenhum teste daqui conecta.
-process.env.DATABASE_URL ??= "postgresql://unused:unused@127.0.0.1:1/unused";
+process.env.DATABASE_URL ||= "postgresql://unused:unused@127.0.0.1:1/unused";
 const scope = { tenantId: "tenant", importBatchId: "batch", rollbackId: "rollback" };
 const t0 = "2027-01-01T03:00:00.000Z";
 const opening = new Date(t0);
@@ -210,7 +210,8 @@ test("ler a marca de gestor devolve o contexto de identidade que estava no banco
           ? [{ identityId: context["app.current_identity_id"] }] : [{ identity_id: "identity-actor" }];
       },
       user: { findFirst: async () => ({ status: "active", local_auth_credentials: [] }) },
-      userRoleAssignment: list([{ role: { id: "role", key: "finance" } }]), rolePermission: list([]), userPermissionGrant: list([]),
+      userRoleAssignment: { ...list([{ role: { id: "role", key: "finance" } }]), count: async () => 0 },
+      userAccessScope: list([]), rolePermission: list([]), userPermissionGrant: list([]),
       economicGroupManager: { async findMany() {
         during = context["app.current_identity_id"];
         if (failure) throw failure;
