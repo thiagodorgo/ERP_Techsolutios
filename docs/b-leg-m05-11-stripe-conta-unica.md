@@ -2,7 +2,7 @@
 
 ## Decisão executada
 
-O MVP cobra o valor integral em uma única conta Stripe da plataforma. O ERP mantém um snapshot imutável das partes
+O MVP cobra o valor integral em uma única conta Stripe do cliente, operada pela plataforma. O ERP mantém um snapshot imutável das partes
 YARD, MANAGER e PLATFORM_MARGIN e da tarifa esperada. Stripe Connect, contas conectadas, split nativo e repasse
 automático ao parceiro ficam desligados. Todos os métodos da porta de split falham com
 `native_split_disabled_mvp` antes da rede.
@@ -95,3 +95,24 @@ Provas e implementação
 - [Reembolso e reenvio](../tests/n8-stripe-reembolso-repetido.test.ts)
 - [Adaptador Stripe](../src/modules/subscription-billing/providers/payment/stripe/stripe.adapter.ts)
 - [Resolução das entradas no Prisma](../src/modules/impound-payments/impound-payment-ledger-inputs.prisma.ts)
+
+## Divisão, retenção e reversão no recorte de conta única
+
+O registro da divisão no ERP não comprova transferência no provedor. A porta genérica de retenção e reversão conserva
+os valores e exige evidência por recebedor; ela não transforma o recebimento integral da conta única em crédito ao parceiro.
+O pagamento externo ao parceiro e sua baixa são atos próprios. Nenhum destes testes habilita Stripe Connect.
+
+| Propriedade | Prova automatizada existente |
+| --- | --- |
+| Intenção, referência, livro, partes e fila na mesma transação, inclusive falha na última escrita | `tests/b-leg-m03-05b-ledger-route-db.test.ts`: `T-F3-OUTBOX-LAST` e `CA-03` |
+| Replay preserva o retrato e a referência sem novo INSERT | `tests/b-leg-m05-11-ledger-replay-order.test.ts`: `T-LIVRO-PRELEITURA` |
+| Acerto pendente conserva a retenção e só conclui com crédito individual confirmado | `tests/leg-m05-03-outbox-dispatch.test.ts`: `T-13/M45/M46` |
+| Reversão antes da liberação conserva os centavos da retenção e da residual | `tests/leg-m05-03-refund.test.ts`: `T-17` |
+| Reversão depois da liberação exige recuperação de cada recebedor, com referência | `tests/leg-m05-03-outbox-dispatch.test.ts`: `T-18/T-19` e `T-11/T-25` |
+| Stripe recusa as seis operações nativas antes de ler credencial ou chamar HTTP e anuncia todas as capacidades desligadas | `tests/b-leg-m05-11-stripe-adapter.test.ts`: `T-F2-03` |
+
+Os testes da porta genérica usam respostas locais controladas, sem provar homologação do Stripe. Os testes de transação
+exigem PostgreSQL e precisam rodar na janela de validação. O fechamento externo continua dependendo de homologação pelo
+ERP, autorização de ativação e definição da integração que comprove o crédito ou a recuperação por destinatário.
+Enquanto isso, as operações nativas permanecem recusadas com `split_capability_unavailable` e motivo
+`native_split_disabled_mvp`, inclusive sem credencial configurada.
