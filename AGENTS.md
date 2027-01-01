@@ -982,7 +982,7 @@ Norma permanente (não só de uma rodada). Substitui, onde aplicável, a aprova�
      guarda de memória da sessão anterior ficou órfão. Os 4 agentes interrompidos foram retomados pelo id sem perda,
      graças a P1/P2.
 
-     **Atualização do dono de 13/12, 11:10 SP (PP-CONTRATO-DOCKER-4):** o teto é de **4 trabalhos Docker simultâneos**, com memória de commit livre de pelo menos **4 GB** antes de cada lote e disco livre de pelo menos **10 GB**. A regra posterior substitui o trecho histórico sem teto fixo; saúde insuficiente continua impedindo novos trabalhos. O teto de **3 agentes Claude simultâneos** foi mantido nessa decisão. Mandato que proíba contêiner continua proibindo seu uso.
+     **Atualização vigente (PP-CONTRATO-DOCKER-4):** a decisão D-DONO-3012-DOCKER-TESTE-LOCAL, de 30/12, substitui o teto de quatro de 13/12: o teto é de **2 trabalhos Docker simultâneos**, só para testar consertos em bancos descartáveis, com memória livre acima de **4 GB**. O piso de disco livre de **10 GB** continua sendo uma condição adicional de saúde. Produção, cópia do legado e Traccar não estão autorizados por essa decisão. Tetos de agentes seguem decisões posteriores e o mandato vigente. Mandato que proíba contêiner continua proibindo seu uso.
 
    **Modelo de mandato (colar no disparo de cada cadeira — verbatim da fonte):**
    ```
@@ -1356,7 +1356,7 @@ Norma permanente (não só de uma rodada). Substitui, onde aplicável, a aprova�
    **Risco assumido, declarado:** quem acha conhece o defeito e pode escrever o conserto com a mesma confiança que produziu o erro (a patologia do 4-bis). A mitigação é o teste vermelho-sem-conserto, a conferência de outra casa, o escopo travado nos arquivos do achado, a mutação extra no grave e a medição de 48 h, que devolve o tema ao fluxo antigo se reaparecer defeito novo.
    **O que continua inteiro:** o item 4-bis fora das 4 condições; "um faz, o outro verifica" (item 11); a trava automática do nível e a triagem (item 10); **P1 a P8**; as paradas irredutíveis (§C7.5); e o **KPI congelado** (item 8(5)). O Gemini segue só como segundo revisor, e o design segue só no Claude.
 
-20. **POLÍTICA DE MODELOS DO DONO (12/12, com correções de 13 e 14/12).** Este item prevalece sobre nomes, níveis e papéis históricos desta seção onde divergirem. O esforço padrão é médio; o agente não aumenta o esforço por conta própria.
+20. **POLÍTICA DE MODELOS DO DONO (12/12, com correções de 13 e 14/12).** Registro histórico da política abaixo: decisões posteriores e o mandato vigente prevalecem sobre estes nomes, níveis e papéis. Em especial, D-DONO-2512-ORDEM-DAS-CASAS e MODELOS-CODEX substituiu o GPT-5.6 Sol nas contas Codex; mudanças posteriores de conta, janela e escala também devem ser consultadas antes de executar. Esta lista histórica não autoriza selecionar modelo ou iniciar agente. O esforço padrão é médio; o agente não aumenta o esforço por conta própria.
 
    - GPT: demanda normal em **gpt-5.6-sol**; topo em **gpt-6-sol**. Claude: demanda normal em **Sonnet 4.6**; topo em **Opus 4.8**. Fable, Astra GPT-6.2/6.3, Opus 5.5, Kimi e GLM ficam bloqueados.
    - Leitura, busca, logs e triagem vão para **Flash** (deepseek-v4.1-flash-1017 ou qwen3.8-flash), inclusive quando pedidos por outro agente. Flash não escreve correção de dinheiro ou de risco.
