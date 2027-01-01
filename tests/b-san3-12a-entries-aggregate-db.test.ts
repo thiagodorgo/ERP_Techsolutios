@@ -73,7 +73,9 @@ if (!connectionString) {
     const h = await bootstrap();
     try {
       const s = await seed(h, "a24");
-      const now = new Date();
+      // Se A24 começar na primeira hora do mês, os lançamentos de 00:30 e 01:00 ainda são futuros.
+      // Usar uma referência duas horas atrás mantém o bucket no mês anterior nessa janela curta.
+      const now = new Date(Date.now() - 2 * 60 * 60 * 1000);
       const competencia = h.deriveCompetencia(now);
       const [y, m] = competencia.split("-").map(Number);
       const prev = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;

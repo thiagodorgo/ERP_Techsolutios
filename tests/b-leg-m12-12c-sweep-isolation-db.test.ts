@@ -287,9 +287,13 @@ if (!connectionString) {
   test("T-D9: RLS — sob a organização A, o declared_entered_at do processo de B não se lê e o UPDATE cruzado afeta 0 linhas", { timeout: CASE_TIMEOUT_MS }, async () => {
     const a = await seedOrg();
     const b = await seedOrg();
-    const declared = currentMinute();
-    await m.service.create(a.actor, entry(a, { entered_at: declared.toISOString() }));
-    const processB = await m.service.create(b.actor, entry(b, { entered_at: declared.toISOString() }));
+    // O alvo é a RLS da coluna; semeie-a depois da criação para o teste não depender do dia
+    // de negócio ativo nem atravessar a meia-noite entre os dois inserts.
+    const declared = new Date("2026-12-01T03:00:00.000Z");
+    const processA = await m.service.create(a.actor, entry(a));
+    const processB = await m.service.create(b.actor, entry(b));
+    await admin.impoundProcess.updateMany({ where: { tenant_id: a.tenantId, id: processA.id }, data: { declared_entered_at: declared } });
+    await admin.impoundProcess.updateMany({ where: { tenant_id: b.tenantId, id: processB.id }, data: { declared_entered_at: declared } });
 
     const read = await m.withTenantRls(role.client, a.tenantId, (tx) =>
       tx.$queryRaw`SELECT declared_entered_at FROM impound_processes WHERE id = ${processB.id}::uuid`) as unknown[];
