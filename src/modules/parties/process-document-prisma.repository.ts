@@ -73,7 +73,7 @@ export class PrismaProcessDocumentPrintRepository implements ProcessDocumentPrin
   // abre UM withTenantRls; se o INSERT da trilha falhar, o rollback leva a impressão junto.
   async createWithAccessLog(
     input: RegisterProcessDocumentPrintInput,
-    access: Omit<PartyDataAccess, "id" | "accessedAt">,
+    access: Omit<PartyDataAccess, "id" | "accessedAt" | "legalBasis" | "retentionUntil">,
   ): Promise<ProcessDocumentPrint> {
     const record = await this.create(input);
     await this.client.partyDataAccessLog.create({
@@ -133,7 +133,7 @@ export class RlsPrismaProcessDocumentPrintRepository implements ProcessDocumentP
 
   createWithAccessLog(
     input: RegisterProcessDocumentPrintInput,
-    access: Omit<PartyDataAccess, "id" | "accessedAt">,
+    access: Omit<PartyDataAccess, "id" | "accessedAt" | "legalBasis" | "retentionUntil">,
   ): Promise<ProcessDocumentPrint> {
     return withTenantRls(this.client, input.tenantId, (tx) =>
       new PrismaProcessDocumentPrintRepository(tx).createWithAccessLog(input, access),

@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { CreatePartyInput, LegalPartyTarget, ListPartiesInput, Party, PartyDataAccess, PartyMutationAccess, PartyRegistryInput, PartyRegistryPreference, PartyRegistryResult, PartyRegistrySearchInput, PartyRegistrySearchResult, UpdatePartyInput } from "./party.types.js";
-import { PartyAccessLogError, PartyError } from "./party.types.js";
+import { PartyAccessLogError, PartyError, partyAccessRetention } from "./party.types.js";
 
 // B-LEG-M08-03b — preferência de filtro de processos (User.ui_preferences.processFilters).
 export type ProcessFiltersPreference = { readonly personGap?: "missing_owner" | "owner_missing_address" };
 
-export interface PartyRepository { create(input: CreatePartyInput, access?: PartyMutationAccess): Promise<Party>; list(input: ListPartiesInput): Promise<readonly Party[]>; registry(input: PartyRegistryInput): Promise<PartyRegistryResult>; searchRegistry(input: PartyRegistrySearchInput): Promise<PartyRegistrySearchResult>; findById(tenantId: string, id: string): Promise<Party | undefined>; update(input: UpdatePartyInput, access?: PartyMutationAccess): Promise<Party | undefined>; linkLegalParty(tenantId: string, partyId: string, target: LegalPartyTarget): Promise<boolean>; findLegalParty(tenantId: string, target: LegalPartyTarget): Promise<Party | undefined>; logAccess(input: Omit<PartyDataAccess,"id"|"accessedAt">): Promise<PartyDataAccess>; getRegistryPreference(tenantId:string,userId:string):Promise<PartyRegistryPreference>; saveRegistryPreference(tenantId:string,userId:string,value:PartyRegistryPreference):Promise<PartyRegistryPreference>; getProcessFilters(tenantId:string,userId:string):Promise<ProcessFiltersPreference>; saveProcessFilters(tenantId:string,userId:string,value:ProcessFiltersPreference):Promise<ProcessFiltersPreference>; reset?(): void; }
+export interface PartyRepository { create(input: CreatePartyInput, access?: PartyMutationAccess): Promise<Party>; list(input: ListPartiesInput): Promise<readonly Party[]>; registry(input: PartyRegistryInput): Promise<PartyRegistryResult>; searchRegistry(input: PartyRegistrySearchInput): Promise<PartyRegistrySearchResult>; findById(tenantId: string, id: string): Promise<Party | undefined>; update(input: UpdatePartyInput, access?: PartyMutationAccess): Promise<Party | undefined>; linkLegalParty(tenantId: string, partyId: string, target: LegalPartyTarget): Promise<boolean>; findLegalParty(tenantId: string, target: LegalPartyTarget): Promise<Party | undefined>; logAccess(input: Omit<PartyDataAccess,"id"|"accessedAt"|"legalBasis"|"retentionUntil">): Promise<PartyDataAccess>; getRegistryPreference(tenantId:string,userId:string):Promise<PartyRegistryPreference>; saveRegistryPreference(tenantId:string,userId:string,value:PartyRegistryPreference):Promise<PartyRegistryPreference>; getProcessFilters(tenantId:string,userId:string):Promise<ProcessFiltersPreference>; saveProcessFilters(tenantId:string,userId:string,value:ProcessFiltersPreference):Promise<ProcessFiltersPreference>; reset?(): void; }
 export class InMemoryPartyRepository implements PartyRepository {
   private readonly rows = new Map<string, Party>(); private readonly preferences=new Map<string,PartyRegistryPreference>(); private readonly processFilters=new Map<string,ProcessFiltersPreference>(); private readonly legalLinks = new Map<string, string>(); readonly accesses: PartyDataAccess[] = [];
   async create(input: CreatePartyInput, access?: PartyMutationAccess): Promise<Party> {
@@ -26,11 +26,12 @@ export class InMemoryPartyRepository implements PartyRepository {
     this.rows.set(row.id,row);
     return row;
   }
-  async logAccess(input: Omit<PartyDataAccess, "id" | "accessedAt">): Promise<PartyDataAccess> {
+  async logAccess(input: Omit<PartyDataAccess, "id" | "accessedAt" | "legalBasis" | "retentionUntil">): Promise<PartyDataAccess> {
     return this.appendAccess(input);
   }
-  private appendAccess(input: Omit<PartyDataAccess, "id" | "accessedAt">): PartyDataAccess {
-    const row = { ...input, id: randomUUID(), accessedAt: new Date() };
+  private appendAccess(input: Omit<PartyDataAccess, "id" | "accessedAt" | "legalBasis" | "retentionUntil">): PartyDataAccess {
+    const accessedAt = new Date();
+    const row = { ...input, id: randomUUID(), accessedAt, ...partyAccessRetention(accessedAt) };
     try {
       this.accesses.push(row);
     } catch (error) {

@@ -369,7 +369,7 @@ export class ProcessDocumentService {
     await this.readers.parties.logAccess(this.personalAccessInput(actor, partyId));
   }
 
-  private personalAccessInput(actor: PartyActor, partyId: string): Omit<PartyDataAccess, "id" | "accessedAt"> {
+  private personalAccessInput(actor: PartyActor, partyId: string): Omit<PartyDataAccess, "id" | "accessedAt" | "legalBasis" | "retentionUntil"> {
     return {
       tenantId: actor.tenantId,
       partyId,
