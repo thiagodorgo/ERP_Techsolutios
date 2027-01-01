@@ -199,7 +199,7 @@ test("T-19 CA-14 · UserFormModal cria a pessoa com DOIS pátios marcados (multi
     on("GET", "/jurisdiction-profiles", { body: EMPTY_LIST }),
     on("POST", "/users", { status: 201, body: { data: { user: { id: "u-novo", name: "Nova Pessoa", email: "nova@exemplo.invalid", roles: ["field_technician"], status: "active", createdAt: "2026-12-24T12:00:00.000Z" } } } }),
   );
-  const create = await mount(React.createElement(UserFormModal, { user: null, context: CONTEXT, onClose: () => {}, onSaved: () => {} }));
+  const create = await mount(React.createElement(UserFormModal, { user: null, context: CONTEXT, assignableRoles: ["tenant_admin"], onClose: () => {}, onSaved: () => {} }));
   await type(input(create.container, "user-field-name"), "Nova Pessoa");
   await type(input(create.container, "user-field-email"), "nova@exemplo.invalid");
   await type(input(create.container, "user-field-cpf"), "11144477735");
@@ -268,7 +268,7 @@ test("T-19 · criar sem onde trabalhar: a recusa do servidor aparece ao lado do 
     on("GET", "/jurisdiction-profiles", { body: EMPTY_LIST }),
     on("POST", "/users", { status: 422, reason: "access_scope_required" }),
   );
-  const create = await mount(React.createElement(UserFormModal, { user: null, context: CONTEXT, onClose: () => {}, onSaved: () => assert.fail("não salvou") }));
+  const create = await mount(React.createElement(UserFormModal, { user: null, context: CONTEXT, assignableRoles: ["tenant_admin"], onClose: () => {}, onSaved: () => assert.fail("não salvou") }));
   await type(input(create.container, "user-field-name"), "Nova Pessoa");
   await type(input(create.container, "user-field-email"), "nova@exemplo.invalid");
   await type(input(create.container, "user-field-cpf"), "11144477735");

@@ -118,7 +118,7 @@ export function UserFormModal({
   readonly onSaved: (saved?: User, temporaryPassword?: string, invitationStatus?: InvitationStatus) => void;
   // B-APP-ORG-2S (S3): depois da recusa `email_in_group`, o operador pode dar acesso ao login que já existe no grupo.
   readonly onRequestAccessGrant?: (draft: { readonly email: string; readonly name: string }) => void;
-  // B-USUARIOS-POR-PATIO F2 — os perfis que o ator PODE dar (viewer.assignableRoles). Ausente, mostra todos (retrocompat.).
+  // A lista vem da mesma hierarquia que autoriza a escrita no servidor (viewer.assignableRoles).
   readonly assignableRoles?: readonly string[] | null;
   // B-USUARIOS-POR-PATIO F2 — quem não vê a empresa inteira não redefine senha nem 2º fator (fica para a S2).
   readonly wholeCompany?: boolean;
@@ -179,17 +179,16 @@ export function UserFormModal({
     }
   }
 
-  // Opções = papéis canônicos + eventuais papéis já atribuídos ao usuário fora da lista padrão
-  // (para não descartá-los silenciosamente ao editar).
+  // O servidor decide o conjunto; a lista antiga define só a ordem dos perfis já exibidos.
+  // Sem a resposta de concessão, nenhum perfil é oferecido.
   const roleOptions = useMemo(() => {
-    const allowed = assignableRoles ? new Set(assignableRoles) : null;
-    const options = [...USER_ROLE_OPTIONS].filter((option) => !allowed || allowed.has(option.value));
-    // Papel que a pessoa já tem, fora da lista padrão (ou fora do que o ator pode dar), não é descartado silenciosamente.
-    for (const role of originalRoles.filter(roleIsEditable)) {
-      if (!options.some((option) => option.value === role)) options.push({ value: role, label: userRoleLabel(role) });
-    }
-    return options;
-  }, [originalRoles, assignableRoles]);
+    const order = new Map(USER_ROLE_OPTIONS.map((option, index) => [option.value, index]));
+    return [...new Set(assignableRoles ?? [])].filter(roleIsEditable)
+      .sort((a, b) => (order.get(a) ?? order.size) - (order.get(b) ?? order.size))
+      .map((value) => ({ value, label: userRoleLabel(value) }));
+  }, [assignableRoles]);
+  // Perfis existentes fora da concessão continuam no cadastro, sem opção de retirá-los e concedê-los de novo.
+  const retainedRoles = originalRoles.filter((role) => roleIsEditable(role) && !roleOptions.some((option) => option.value === role));
 
   function toggleRole(role: string) {
     setRoles((current) => (current.includes(role) ? current.filter((value) => value !== role) : [...current, role]));
@@ -464,6 +463,7 @@ export function UserFormModal({
           >
             <legend className="ondas-userformmodal-6" >Perfis de acesso *</legend>
             <div className="ondas-userformmodal-7" >
+              {retainedRoles.map((role) => <span key={role} className="ondas-userformmodal-8">{userRoleLabel(role)}</span>)}
               {roleOptions.map((option, index) => (
                 <label key={option.value} className="ondas-userformmodal-8" >
                   <input
@@ -482,7 +482,7 @@ export function UserFormModal({
                 {fieldErrors.roles}
               </small>
             ) : (
-              <small className="ondas-userformmodal-1" >Selecione um ou mais perfis de acesso.</small>
+              <small className="ondas-userformmodal-1" >{isEdit && roleOptions.length === 0 ? "Você não pode mudar os perfis desta pessoa." : "Selecione um ou mais perfis de acesso."}</small>
             )}
           </fieldset>
 
