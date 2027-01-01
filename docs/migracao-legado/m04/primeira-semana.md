@@ -6,10 +6,11 @@ provedor.
 
 ## Critérios de encerramento
 
-- Toda origem com destino declarado e toda diferença monetária encerrada em zero ou aceite por
-  área (contrato §14=B).
+- Toda origem com destino declarado e toda diferença monetária encerrada em zero ou aceite
+  financeiro escrito por grupo, campo e valor com sinal, anterior à execução, por designado
+  habilitado e independente, com justificativa, responsável e prazo (contrato §14=B).
 - Nenhum título/entrada duplicado; nenhum repasse em dobro por obrigação (D11/Q16).
-- Cobrança antiga: quitação confirmada ou risco rastreado com reemissão vínculada pelo novo fluxo;
+- Cobrança antiga: quitação confirmada ou risco rastreado com reemissão vinculada pelo novo fluxo;
   restos conciliados por obrigação, com extrato diário coberto.
 - Mídia indispensável resolvida; pendências aceitas permanecem visíveis e com prazo.
 - Fatos pós-abertura reentrados uma única vez, com vínculo original (pagamento, nota, webhook,
@@ -22,4 +23,3 @@ intervalo já devido sem cobertura bloqueia; dia sem movimento exige export vál
 
 Nenhuma etapa pós-abertura restaura ou substitui dados do ERP; nada de estorno/reemissão automática
 como forma de reentrada.
-```

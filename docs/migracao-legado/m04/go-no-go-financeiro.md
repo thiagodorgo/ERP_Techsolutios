@@ -4,6 +4,10 @@ O relatório público registra o **mecanismo aprovado** (`mechanismApproved: tru
 autoriza a abertura. A autorização de produção é um ato separado da junta do dia, registrado no
 repositório privado de evidências.
 
+Os JSONs desta pasta são exemplos sintéticos reproduzidos por testes em memória. Seus heads,
+tempos e aceites declarados não comprovam execução operacional nem assinatura real. Sem os
+comprovantes privados dos dois ensaios e das áreas, a decisão operacional permanece **NO-GO**.
+
 Os responsáveis de área seguem segregados (plano `:45-49`), com aceite escrito, datado e auditado,
 consolidado pelo administrador do grupo:
 
@@ -29,4 +33,3 @@ resumo diferente do gravado não abre.
 
 Um `GRAVE` reproduzível basta para voltar; para abrir, as duas cadeiras precisam aprovar. A junta
 de virada decide em produção; o PR prova o mecanismo.
-```
