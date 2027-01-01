@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "p01-aceiteos-t13",
+  "reason": "Registra somente as três chaves emitidas para a ponte transacional entre OS e despacho.",
+  "decisionRef": "ACESSOS AO BANCO DO ACEITE DA OS — 2027-01-01",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/work-orders/work-order-prisma.repository.ts\t-.syncDispatchStageInTx\ttx.fieldDispatch\tfieldDispatch.findMany\tfield_dispatches\tPARAMETRO(tx)\t×1",
+      "reason": "P01: lê despachos ativos por tenant_id, work_order_id e operator_user_id no mesmo tx da escrita da OS, recebido do contexto da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/work-orders/work-order-prisma.repository.ts\t-.syncDispatchStageInTx\ttx.fieldDispatch\tfieldDispatch.updateMany\tfield_dispatches\tPARAMETRO(tx)\t×1",
+      "reason": "P01: avança o despacho com CAS por tenant_id, id, status e operator_user_id no mesmo tx da OS; falha de atualização desfaz a unidade."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/work-orders/work-order-prisma.repository.ts\t-.syncDispatchStageInTx\ttx.fieldDispatchEvent\tfieldDispatchEvent.create\tfield_dispatch_events\tPARAMETRO(tx)\t×1",
+      "reason": "P01: grava a timeline com tenant_id da OS e IDs do despacho filtrado, na mesma transação que atualiza ambas as entidades."
+    }
+  ]
+}

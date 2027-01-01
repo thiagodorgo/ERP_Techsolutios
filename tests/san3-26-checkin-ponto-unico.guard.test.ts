@@ -96,7 +96,10 @@ test("G1-controle — um veredito emitido por verifyCheckin passa nos dois repos
 
   const { PrismaWorkOrderRepository } = await import("../src/modules/work-orders/work-order-prisma.repository.js");
   const chamadas: string[] = [];
-  const stub = { workOrder: { updateManyAndReturn: async () => (chamadas.push("updateManyAndReturn"), []) } };
+  const stub = {
+    $queryRaw: async () => [], // P01: a escrita trava a OS antes do CAS.
+    workOrder: { updateManyAndReturn: async () => (chamadas.push("updateManyAndReturn"), []) },
+  };
   await new PrismaWorkOrderRepository(stub as never).changeStatus({ tenantId, workOrderId: os.id, status: "on_site", expectedStatus: "on_route", message: "ok", checkin: veredito } as never);
   assert.deepEqual(chamadas, ["updateManyAndReturn"]);
 });
