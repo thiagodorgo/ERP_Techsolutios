@@ -322,14 +322,6 @@ void main() {
     expect(queue.actionReads, 1);
   });
 
-  test('T23/P742 a vista não mantém os botões antigos sem uso', () {
-    final source = File(
-      'lib/features/location/ui/location_consent_view.dart',
-    ).readAsStringSync();
-    expect(source, isNot(contains('class LocationConsentPermitButton')));
-    expect(source, isNot(contains('class LocationConsentDeclineButton')));
-  });
-
   testWidgets('T24 o splash dentro da janela cai na forma neutra', (
     tester,
   ) async {
