@@ -90,6 +90,7 @@ const _uiPorHerancaDeclarada = <String>{
   'lib/features/yard_operation/yard_online_acknowledgement_screen.dart',
   'lib/features/yard_operation/yard_online_inspection_screen.dart',
   'lib/features/yard_operation/yard_operation_home_screen.dart',
+  'lib/features/yard_operation/yard_stored_evidence.dart',
   // D-DONO-0101: telas da porta web de campo; não gravam na fila local.
   'lib/field_web/field_web_app.dart',
   'lib/field_web/field_web_login_screen.dart',

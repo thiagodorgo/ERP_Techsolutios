@@ -17,6 +17,7 @@ import '../checklists/ui/checklist_question_renderer.dart';
 import '../checklists/ui/signature_pad.dart';
 import 'yard_operation_access.dart';
 import 'yard_operation_http.dart';
+import 'yard_stored_evidence.dart';
 import 'yard_online_acknowledgement_screen.dart';
 import '../checklists/ui/vehicle_asset_helper.dart';
 
@@ -28,12 +29,18 @@ class YardOnlineInspectionScreen extends ConsumerStatefulWidget {
     required this.processId,
     required this.isOnline,
     this.permissions = const {},
+    this.canCreate = true,
+    this.canUpdate = true,
     super.key,
   });
   final Dio client;
   final String processId;
   final bool Function() isOnline;
   final Set<String> permissions;
+
+  /// Sem criar, a tela só abre a vistoria que já existe; sem alterar, só mostra.
+  final bool canCreate;
+  final bool canUpdate;
 
   @override
   ConsumerState<YardOnlineInspectionScreen> createState() =>
@@ -57,11 +64,16 @@ class _YardOnlineInspectionScreenState
   final _versions = <String, Object?>{};
   final _markers = <String, List<String>>{};
   final _acknowledged = <String>{};
+  // O que já está no servidor; assinar de novo é escolha de quem reabre.
+  final _sentSignatures = <String, YardSentSignature>{};
+  final _sentPhotos = <String, List<String>>{};
+  final _signingAgain = <String>{};
   bool _busy = false;
   bool _dirty = false;
   bool _completed = false;
   String? _error;
   String? _runId;
+  String? _closedLabel;
   // Repetir a abertura usa a mesma identidade enquanto esta tela existir.
   final _createId = const Uuid().v4();
 
@@ -75,10 +87,15 @@ class _YardOnlineInspectionScreenState
     final api = DioChecklistRemoteApi(widget.client);
     final available = await api.fetchYardAvailability(widget.processId);
     if (!_allowed) throw StateError('Sessão indisponível.');
-    _runId = await api.createYardRun(
-      processId: widget.processId,
-      clientActionId: _createId,
-    );
+    // A vistoria que já existe, mesmo concluída, abre sem pedir outra.
+    _runId = available.stateRunId;
+    if (_runId == null) {
+      if (!widget.canCreate) throw StateError('Vistoria não iniciada.');
+      _runId = await api.createYardRun(
+        processId: widget.processId,
+        clientActionId: _createId,
+      );
+    }
     if (!_allowed) throw StateError('Sessão indisponível.');
     // Recupera as respostas guardadas no servidor antes de permitir edição.
     final data = yardResponseData(
@@ -88,6 +105,11 @@ class _YardOnlineInspectionScreenState
     );
     final run = data['run'];
     _completed = run is Map && run['status'] != 'in_progress';
+    if (_completed) {
+      _closedLabel = run is Map && run['status'] == 'cancelled'
+          ? 'Vistoria cancelada.'
+          : 'Vistoria já concluída.';
+    }
     final saved = data['answers'];
     if (data['markers'] is List) {
       for (final marker in (data['markers'] as List).whereType<Map>()) {
@@ -128,8 +150,52 @@ class _YardOnlineInspectionScreenState
         );
       }
     }
+    _readSentEvidence(available, YardSentEvidence.fromComparison(data));
     return available;
   }
+
+  bool get _readOnly => _completed || !widget.canUpdate;
+
+  static bool _isPhoto(MobileChecklistField field) =>
+      field.type == MobileChecklistFieldType.photoUpload ||
+      field.type == MobileChecklistFieldType.beforeAfter;
+
+  static bool _isSignature(MobileChecklistField field) =>
+      field.type == MobileChecklistFieldType.signature;
+
+  void _readSentEvidence(
+    YardChecklistAvailability available,
+    YardSentEvidence sent,
+  ) {
+    for (final field in available.schema.fields) {
+      if (_isPhoto(field)) {
+        final photos = sent.photos(field.id);
+        if (photos.isEmpty) continue;
+        _sentPhotos[field.id] = photos;
+        _storedValues[field.id] = photos;
+      } else if (_isSignature(field)) {
+        final signature = sent.signature(field.id);
+        if (signature == null) continue;
+        _sentSignatures[field.id] = signature;
+        _storedValues[field.id] ??= sent.signatureAnswer(
+          field.id,
+          field.metadata?['signatureRole'] ?? 'inspector',
+        );
+      }
+    }
+  }
+
+  void _clearSignature(String field) {
+    _signatures[field]?.clear();
+    _signers[field]?.clear();
+    _files.remove(field);
+  }
+
+  /// Nome sem traço, ou traço sem nome, não é assinatura.
+  bool _halfSigned(MobileChecklistField field) =>
+      _isSignature(field) &&
+      (_signatures[field.id]?.isNotEmpty ?? false) !=
+          (_signers[field.id]?.text.trim().isNotEmpty ?? false);
 
   Future<void> _markDamage(MobileChecklistField field) async {
     if (!_allowed || _busy) return;
@@ -340,16 +406,21 @@ class _YardOnlineInspectionScreenState
     YardChecklistAvailability available, {
     required bool complete,
   }) async {
-    if (!_allowed || _busy || _completed) return;
+    if (!_allowed || _busy || _readOnly) return;
+    if (available.schema.fields.any(_halfSigned)) {
+      setState(() => _error = 'Falta o nome ou a assinatura.');
+      return;
+    }
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
+      final signed = <String, YardSentSignature>{};
       final answers = <String, Object?>{..._storedValues};
       for (final field in available.schema.fields) {
         final a = _answers[field.id];
-        if (a != null && field.type != MobileChecklistFieldType.signature) {
+        if (a != null && !_isPhoto(field) && !_isSignature(field)) {
           answers[field.id] =
               a.boolValue ??
               a.numberValue ??
@@ -365,7 +436,7 @@ class _YardOnlineInspectionScreenState
           for (final file in files) {
             ids.add(await _upload(field.id, file));
           }
-          answers[field.id] = ids;
+          answers[field.id] = [...?_sentPhotos[field.id], ...ids];
         }
         final signature = _signatures[field.id];
         final signer = _signers[field.id];
@@ -399,6 +470,11 @@ class _YardOnlineInspectionScreenState
             'name': signer.text.trim(),
             'attachmentId': attachmentId,
           };
+          signed[field.id] = (
+            name: signer.text.trim(),
+            refused: false,
+            attachmentId: attachmentId,
+          );
         }
       }
       if (complete &&
@@ -440,6 +516,17 @@ class _YardOnlineInspectionScreenState
           }
         }
       }
+      // A assinatura confirmada passa a ser a enviada.
+      if (mounted) {
+        setState(() {
+          for (final MapEntry(:key, :value) in signed.entries) {
+            _sentSignatures[key] = value;
+            _storedValues[key] = answers[key];
+            _signingAgain.remove(key);
+            _clearSignature(key);
+          }
+        });
+      }
       if (complete) {
         if (!_allowed) throw StateError('Conecte-se para concluir.');
         await api.completeRun(_runId!);
@@ -448,6 +535,7 @@ class _YardOnlineInspectionScreenState
       setState(() {
         _dirty = false;
         _completed = complete;
+        if (complete) _closedLabel = 'Vistoria já concluída.';
       });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -543,25 +631,26 @@ class _YardOnlineInspectionScreenState
                   ),
                 if (_error != null)
                   Text(_error!, style: TextStyle(color: context.psCores.erro)),
-                if (_completed) const Text('Vistoria já concluída.'),
+                if (_closedLabel != null) Text(_closedLabel!),
                 Text(
                   available.schema.title,
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
-                AbsorbPointer(
-                  absorbing:
-                      _busy || _completed || network != NetworkStatus.online,
-                  child: Column(
-                    children: [
-                      for (final field in available.schema.fields)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          child: _field(field, available),
-                        ),
-                    ],
+                for (final field in available.schema.fields)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: _evidence(
+                      field,
+                      AbsorbPointer(
+                        absorbing:
+                            _busy ||
+                            _readOnly ||
+                            network != NetworkStatus.online,
+                        child: _field(field, available),
+                      ),
+                    ),
                   ),
-                ),
-                if (!_completed) ...[
+                if (!_readOnly) ...[
                   FilledButton(
                     onPressed: _busy || network != NetworkStatus.online
                         ? null
@@ -591,17 +680,54 @@ class _YardOnlineInspectionScreenState
     );
   }
 
+  /// O que já foi enviado, fora da trava de edição: dá para conferir sempre.
+  Widget _evidence(MobileChecklistField field, Widget editor) {
+    final photos = _sentPhotos[field.id];
+    final signature = _sentSignatures[field.id];
+    if (!_isPhoto(field) && !_isSignature(field)) return editor;
+    final image = signature?.attachmentId;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(field.label),
+        if (photos != null)
+          YardSentImages(
+            client: widget.client,
+            runId: _runId!,
+            attachmentIds: photos,
+            label: (number) => 'Abrir a foto $number',
+          ),
+        if (signature != null && !_signingAgain.contains(field.id)) ...[
+          if (signature.refused) const Text('Assinatura recusada'),
+          if (image != null)
+            YardSentImages(
+              key: ValueKey(image),
+              client: widget.client,
+              runId: _runId!,
+              attachmentIds: [image],
+              label: (_) => 'Abrir a assinatura',
+            ),
+          if (signature.name.isNotEmpty) Text(signature.name),
+        ],
+        if (_readOnly &&
+            photos == null &&
+            signature == null &&
+            (_files[field.id]?.isEmpty ?? true))
+          const Text('Não informado'),
+        editor,
+      ],
+    );
+  }
+
   Widget _field(
     MobileChecklistField field,
     YardChecklistAvailability available,
   ) {
-    if (field.type == MobileChecklistFieldType.photoUpload ||
-        field.type == MobileChecklistFieldType.beforeAfter) {
+    if (_isPhoto(field)) {
       final files = _files[field.id] ?? [];
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(field.label),
           if (files.isNotEmpty)
             SizedBox(
               height: 120,
@@ -620,16 +746,26 @@ class _YardOnlineInspectionScreenState
                 ],
               ),
             ),
-          OutlinedButton.icon(
-            onPressed: () => _photo(field),
-            style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
-            icon: const Icon(Icons.add_a_photo_outlined),
-            label: const Text('Adicionar foto'),
-          ),
+          if (!_readOnly)
+            OutlinedButton.icon(
+              onPressed: () => _photo(field),
+              style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
+              icon: const Icon(Icons.add_a_photo_outlined),
+              label: const Text('Adicionar foto'),
+            ),
         ],
       );
     }
-    if (field.type == MobileChecklistFieldType.signature) {
+    if (_isSignature(field)) {
+      if (_readOnly) return const SizedBox.shrink();
+      final sent = _sentSignatures.containsKey(field.id);
+      if (sent && !_signingAgain.contains(field.id)) {
+        return TextButton(
+          onPressed: () => setState(() => _signingAgain.add(field.id)),
+          style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+          child: const Text('Assinar de novo'),
+        );
+      }
       final signature = _signatures.putIfAbsent(
         field.id,
         SignaturePadController.new,
@@ -637,7 +773,6 @@ class _YardOnlineInspectionScreenState
       final signer = _signers.putIfAbsent(field.id, TextEditingController.new);
       return Column(
         children: [
-          Text(field.label),
           TextField(
             controller: signer,
             decoration: const InputDecoration(labelText: 'Nome de quem assina'),
@@ -661,6 +796,15 @@ class _YardOnlineInspectionScreenState
             }),
             child: const Text('Limpar assinatura'),
           ),
+          if (sent)
+            TextButton(
+              onPressed: () => setState(() {
+                _clearSignature(field.id);
+                _signingAgain.remove(field.id);
+              }),
+              style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+              child: const Text('Manter a enviada'),
+            ),
         ],
       );
     }
@@ -668,17 +812,21 @@ class _YardOnlineInspectionScreenState
       return Column(
         children: [
           for (final marker in _markers[field.id] ?? <String>[]) Text(marker),
-          OutlinedButton.icon(
-            onPressed: () => _markDamage(field),
-            style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
-            icon: const Icon(Icons.car_crash_outlined),
-            label: Text(field.label),
-          ),
+          if (_readOnly)
+            Text(field.label)
+          else
+            OutlinedButton.icon(
+              onPressed: () => _markDamage(field),
+              style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
+              icon: const Icon(Icons.car_crash_outlined),
+              label: Text(field.label),
+            ),
         ],
       );
     }
     if (field.type == MobileChecklistFieldType.acknowledgement) {
-      return widget.permissions.contains('checklist_runs:acknowledge')
+      return !_readOnly &&
+              widget.permissions.contains('checklist_runs:acknowledge')
           ? OutlinedButton(
               onPressed: () => _acknowledge(field, available),
               style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
