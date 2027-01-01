@@ -41,6 +41,8 @@ const FIELD_OF_REFUSAL: Readonly<Record<string, string>> = {
   payout_rule_vigency_required: "vigencia",
   payout_rule_vigency_not_started: "vigencia",
   recipient_not_eligible: "recebedor",
+  payout_yard_percentage_required: "percentual-patio",
+  payout_yard_percentage_changed: "percentual-patio",
   invalid_percentage: "percentual",
   invalid_reason: "motivo",
 };
@@ -379,6 +381,7 @@ export function PayoutPendingRuleModal({ pendingRule, parts, yardId, timezone, c
   readonly onStale: () => void;
 }) {
   const divided = pendingRule.share.kind === "shared";
+  const [typedYardPercentage, setTypedYardPercentage] = useState(() => pendingRule.yardPercentage?.replace(".", ",") ?? "");
   const reach = pendingRule.forItem ? `do item ${pendingRule.itemName}` : "deste pátio";
   // Divisão entre recebedores só entra em vigor com a pessoa dizendo que conferiu a parte de cada um.
   const [agreed, setAgreed] = useState(false);
@@ -388,7 +391,7 @@ export function PayoutPendingRuleModal({ pendingRule, parts, yardId, timezone, c
   const [errors, setErrors] = useState<Errors>({});
   const [problem, setProblem] = useState<{ readonly title: string; readonly text: string } | null>(null);
   // Pedido cuja resposta não chegou: o reenvio é o mesmo, para o servidor reconhecer a própria confirmação.
-  const [unanswered, setUnanswered] = useState<{ readonly reason: string; readonly effectiveFrom: string } | null>(null);
+  const [unanswered, setUnanswered] = useState<{ readonly reason: string; readonly effectiveFrom: string; readonly yardPercentage?: string } | null>(null);
   const [blocked, setBlocked] = useState(false);
   const { saving, run } = useSaving();
   const locked = saving || unanswered !== null || blocked;
@@ -396,22 +399,25 @@ export function PayoutPendingRuleModal({ pendingRule, parts, yardId, timezone, c
   function readForm() {
     const effectiveFrom = payoutDayToIso(day, timezone);
     const sentReason = reason.trim();
+    const yardPercentage = divided ? parsePayoutPercentage(typedYardPercentage) : undefined;
     const found: Errors = {
+      "percentual-patio": divided && yardPercentage == null ? "Informe o percentual do pátio de 0 a 100, com até 6 casas." : undefined,
       vigencia: !effectiveFrom ? "Informe o início da vigência." : day > payoutToday(timezone) ? "Use hoje ou uma data anterior." : undefined,
       motivo: sentReason ? undefined : "Informe o motivo.",
     };
     setErrors(found);
-    return Object.values(found).some(Boolean) || !effectiveFrom ? null : { reason: sentReason, effectiveFrom };
+    return Object.values(found).some(Boolean) || !effectiveFrom ? null : { reason: sentReason, effectiveFrom, ...(yardPercentage != null ? { yardPercentage } : {}) };
   }
 
   function submit() {
     setProblem(null);
+    if (saving || blocked || (divided && !agreed)) return;
     const input = unanswered ?? readForm();
     if (!input) return;
     void run(async () => {
       try {
         // Sempre "nenhuma em vigor": se já houver uma, o servidor recusa e a regra antiga não passa por cima dela.
-        await activatePayoutRule(context, yardId, pendingRule.id, input.reason, null, input.effectiveFrom);
+        await activatePayoutRule(context, yardId, pendingRule.id, input.reason, null, input.effectiveFrom, input.yardPercentage);
       } catch (error) {
         const refusal = payoutRefusalReason(error);
         if (refusal === "payout_active_rule_changed" || refusal === "payout_rule_superseded") {
@@ -451,8 +457,9 @@ export function PayoutPendingRuleModal({ pendingRule, parts, yardId, timezone, c
           {` do repasse ${reach}, só nas cobranças novas.`}
         </p>
       )}
+      {divided ? <Field name="percentual-patio" label="Percentual do pátio" data-foco="" value={typedYardPercentage} onChange={(event) => setTypedYardPercentage(event.target.value)} disabled={locked} inputMode="decimal" autoComplete="off" error={errors["percentual-patio"] ?? errors.percentual} helper="Percentual sobre a base do repasse. A divisão entre os recebedores permanece como está." /> : null}
       <Field name="vigencia" label="Início da vigência" data-foco="" type="date" value={day} max={today} onChange={(event) => setDay(event.target.value)} disabled={locked} error={errors.vigencia} />
-      <Field name="motivo" label="Motivo" value={reason} onChange={(event) => setReason(event.target.value)} disabled={locked} maxLength={500} autoComplete="off" error={errors.motivo} />
+      <Field name="motivo" label="Motivo" wide={divided} value={reason} onChange={(event) => setReason(event.target.value)} disabled={locked} maxLength={500} autoComplete="off" error={errors.motivo} />
     </PayoutWindow>
   );
 }
