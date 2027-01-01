@@ -250,3 +250,14 @@ test("T-07: ajuste positivo em aberto impede saída de isento", async () => {
     async () => ({ amount: "160.00", currency: "BRL", tariffId: randomUUID() }));
   await expectReason(release.consume(who, processId), "release_debts_unsettled");
 });
+
+
+test("T-08: guia simulada não declara isenção zero quando a data futura deve diária", async () => {
+  const { tenantId, processId, dailyServiceCatalogId } = await exemptProcess();
+  await seedMemoryTariff(tenantId, dailyServiceCatalogId, 30);
+  const now = new Date();
+  const futureDate = new Date(now.getTime() + 3 * MS_PER_DAY).toISOString().slice(0, 10);
+  const statement = await createMemoryChargeService().getStatement(actor(tenantId), processId, now, futureDate);
+  assert.ok((statement.projection?.lines.length ?? 0) > 0);
+  assert.equal(statement.exemption, undefined);
+});

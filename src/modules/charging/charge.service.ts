@@ -735,7 +735,7 @@ export class ChargeService {
         : undefined;
       const legacyRemovalState = await scope.readLegacyRemovalState?.() ?? "not_applicable";
       // Só a guia realmente vazia e sem diária devida recebe a indicação de saída isenta.
-      const exemption = !ctx.legacyHold && lines.length === 0 && computeReleaseChargeState(ctx, lines, now).dailyShortfall === 0
+      const exemption = !ctx.legacyHold && lines.length === 0 && computeReleaseChargeState(ctx, lines, asOf).dailyShortfall === 0
         ? registeredEntryExemption(await scope.charges.getEntryComposition?.(actor.tenantId, normalizedId))
         : undefined;
       return { ctx, lines, requested, asOf, balanceCents, params, projectedDailies, legacyRemovalState, exemption };
