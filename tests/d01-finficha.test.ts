@@ -8,6 +8,8 @@ import express from "express";
 import { ROLE_PERMISSIONS, resolvePermissionsForRoles, type Role } from "../src/modules/core-saas/permissions/catalog.js";
 import { createImpoundRouter } from "../src/modules/impound/impound.routes.js";
 import { createChargeRouter } from "../src/modules/charging/charge.routes.js";
+import { ChargeService } from "../src/modules/charging/charge.service.js";
+import { InMemoryChargeRepository } from "../src/modules/charging/charge.repository.js";
 import { createProcessPartyRouter } from "../src/modules/parties/process-party.routes.js";
 import { createProcessDocumentRouter } from "../src/modules/parties/process-document.routes.js";
 import { createReleaseRouter } from "../src/modules/release/release.routes.js";
@@ -80,6 +82,9 @@ test("T-47-2: HTTP real da ficha respeita papel, pátio, organização e máscar
   const service = new ImpoundService(repository, undefined, {
     listByUserForTenant: async () => [{ scope_type: "YARD", yard_id: yardId }],
   });
+  const charges = new InMemoryChargeRepository(repository);
+  const chargeService = new ChargeService(charges, async () => undefined, undefined, undefined,
+    undefined, undefined, undefined, (actor, id) => service.get(actor, id));
   const app = express();
   app.use(express.json());
   // Ator já autenticado, como entregue pelo middleware JWT ao roteador; nenhum header de permissão.
@@ -89,6 +94,7 @@ test("T-47-2: HTTP real da ficha respeita papel, pátio, organização e máscar
   });
   const router = createImpoundRouter(async () => service);
   app.use("/api/v1", router);
+  app.use("/api/v1", createChargeRouter(async () => chargeService));
   const server = app.listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server.once("listening", resolve));
   t.after(() => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())));
@@ -102,12 +108,20 @@ test("T-47-2: HTTP real da ficha respeita papel, pátio, organização e máscar
     assert.equal(data.owner.name, role === "finance" ? maskName(own.ownerName) : own.ownerName);
     assert.equal(data.owner.address.street, role === "finance" ? null : own.ownerStreet);
     assert.equal(data.driverName, role === "finance" ? maskName(own.driverName) : own.driverName);
+    const statement = await fetch(`${base}/impound-processes/${own.id}/charges/statement`, { headers: { "test-role": role } });
+    assert.equal(statement.status, 200, `${role}: ${await statement.clone().text()}`);
+    const billing = await statement.json();
+    assert.equal(billing.balance, "0.00");
+    assert.deepEqual(billing.lines, []);
     for (const deniedProcess of [otherYard, otherTenant]) {
       const denied = await read(role, deniedProcess.id);
       assert.equal(denied.status, 404, `${role}: ${await denied.clone().text()}`);
       assert.equal((await denied.json()).error.reason, "not_found");
+      const deniedStatement = await fetch(`${base}/impound-processes/${deniedProcess.id}/charges/statement`, { headers: { "test-role": role } });
+      assert.equal(deniedStatement.status, 404, `${role}: cobrança fora do alcance`);
     }
   }
+  assert.deepEqual(await charges.listCharges({ tenantId, processId: own.id }), [], "consulta não cria lançamentos");
   for (const role of ["support", "inventory"]) {
     const denied = await read(role, own.id);
     assert.equal(denied.status, 403, role);
@@ -144,6 +158,8 @@ test("T-47-3: toda escrita registrada nos roteadores de processo e cobrança ret
       if (!route) continue;
       for (const method of ["post", "patch", "put", "delete"]) {
         if (!route.methods[method]) continue;
+        // A prévia usa POST para transportar a seleção, mas só consulta contagem/saldo (previewLots).
+        if (method === "post" && route.path === "/auction-events/:eventId/lots/preview") continue;
         const path = String(route.path).replace(/:[A-Za-z]+/g, "10000000-0000-4000-8000-000000000001");
         for (const role of FINANCE_ROLES) {
           const response = await fetch(`${base}${path}`, { method: method.toUpperCase(), headers: { "test-role": role, "content-type": "application/json" }, body: "{}" });

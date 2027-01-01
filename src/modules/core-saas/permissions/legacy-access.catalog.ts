@@ -488,6 +488,10 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
     name: "Financeiro",
     kind: "principal",
     permissions: [
+      // D-DONO-0101-FINANCEIRO-CONSULTA-FICHA — só consulta; os atos mantêm seus gates próprios.
+      "impound:read",
+      "charging:read",
+      "screen:impound_charges",
       "dashboard:read",
       "faq:read",
       "help_articles:read",

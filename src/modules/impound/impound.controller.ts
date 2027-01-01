@@ -229,6 +229,7 @@ export class ImpoundController {
     return {
       data: toImpoundProcessDetailDto(detail, {
         chargingRead: actor.permissions.includes("charging:read"),
+        personalDataRead: actor.permissions.includes("parties:read_personal"),
         userNames: await resolveUserNames(this.resolveUserName, actor.tenantId, senders),
         canReadDeclaredVehicleValue: canReadNonDebtMoney(actor.permissions),
       }),
