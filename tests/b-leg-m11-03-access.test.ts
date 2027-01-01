@@ -39,7 +39,8 @@ test("categoria e complemento concedem somente as ações declaradas", () => {
   assert.ok(ROLE_PERMISSIONS.legacy_yard_supervisor.includes("charging:settle"));
   assert.ok(ROLE_PERMISSIONS.legacy_unit_manager.includes("charging:settle"));
   assert.ok(!ROLE_PERMISSIONS.legacy_unit_authority_manager.includes("charging:settle"));
-  assert.ok(!ROLE_PERMISSIONS.legacy_finance.includes("charging:settle"));
+  // D-DONO-0101-FINANCEIRO-RESPONSAVEL-PELO-CAIXA.
+  assert.ok(ROLE_PERMISSIONS.legacy_finance.includes("charging:settle"));
   assert.ok(!ROLE_PERMISSIONS.legacy_unit_authority_manager.includes("charging:online_payment"));
   assert.deepEqual(ROLE_PERMISSIONS.legacy_complement_void_impound, ["impound:void"]);
   assert.ok(!ROLE_PERMISSIONS.legacy_consultation.includes("impound:update"));
