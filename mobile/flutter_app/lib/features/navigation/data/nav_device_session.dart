@@ -53,6 +53,7 @@ class NavDeviceSession with WidgetsBindingObserver {
           try {
             await onFix(fix);
           } catch (_) {
+            if (!_active || generation != _generation) return;
             onWarning('Navegação interrompida. Use Abrir no GPS.');
             await stop();
           }

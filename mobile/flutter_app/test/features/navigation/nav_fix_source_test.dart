@@ -38,6 +38,7 @@ class LocationFake
   int watched = 0;
   geo.LocationSettings? settings;
   Completer<geo.LocationPermission>? checking;
+  Completer<bool>? checkingService;
   @override
   Future<geo.LocationPermission> checkPermission() async =>
       checking == null ? permission : await checking!.future;
@@ -48,7 +49,8 @@ class LocationFake
   }
 
   @override
-  Future<bool> isLocationServiceEnabled() async => enabled;
+  Future<bool> isLocationServiceEnabled() async =>
+      checkingService == null ? enabled : await checkingService!.future;
   @override
   Stream<geo.Position> positionUpdates(geo.LocationSettings settings) {
     watched++;
@@ -109,6 +111,41 @@ class _SignalTimer implements Timer {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final now = DateTime.utc(2027);
+
+  for (final gate in ['permissão', 'serviço']) {
+    _streamTest('conferência: revogação durante consulta de $gate', (t) async {
+      final port = LocationFake();
+      if (gate == 'permissão') {
+        port.checking = Completer<geo.LocationPermission>();
+      } else {
+        port.checkingService = Completer<bool>();
+      }
+      final consent = ConsentFake();
+      final errors = <Object>[];
+      final sub = GeolocatorNavFixSource(
+        port: port,
+        consentStore: consent,
+      ).watch().listen((_) => fail('sem posição'), onError: errors.add);
+      await t.pump();
+      consent.revoke();
+      if (gate == 'permissão') {
+        port.checking!.complete(geo.LocationPermission.whileInUse);
+      } else {
+        port.checkingService!.complete(true);
+      }
+      await t.pump();
+      try {
+        expect(port.watched, 0);
+        expect(port.updates.hasListener, isFalse);
+        expect(port.services.hasListener, isFalse);
+        expect(consent.listening, isFalse);
+        expect(errors.single, isA<NavSignalUnavailable>());
+        expect(port.requested, 0);
+      } finally {
+        await sub.cancel();
+      }
+    }, timeout: const Timeout(Duration(seconds: 30)));
+  }
 
   _streamTest('fix real conserva coordenadas, hora, precisão e movimento', (
     t,

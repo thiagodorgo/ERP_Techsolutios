@@ -44,7 +44,11 @@ class AwakeFake implements NavScreenAwake {
 }
 
 class FixSourceFake implements NavFixSource {
-  final controller = StreamController<NavFix>();
+  FixSourceFake({bool broadcast = false})
+    : controller = broadcast
+          ? StreamController<NavFix>.broadcast()
+          : StreamController<NavFix>();
+  final StreamController<NavFix> controller;
   @override
   Stream<NavFix> watch() => controller.stream;
 }
@@ -79,6 +83,49 @@ void main() {
       onWarning: warnings.add,
     );
   }
+
+  _sessionTest('conferência: erro tardio da sessão anterior preserva a nova', (
+    t,
+  ) async {
+    reset();
+    fixes = FixSourceFake(broadcast: true);
+    final handling = Completer<void>();
+    var received = 0;
+    session = NavDeviceSession(
+      voice: voice,
+      screen: screen,
+      fixes: fixes,
+      onFix: (_) {
+        received++;
+        return handling.future;
+      },
+      onWarning: warnings.add,
+    );
+    await session.start();
+    fixes.controller.add(
+      NavFix(
+        point: const NavPoint(-23, -46),
+        accuracyMeters: 5,
+        speedMps: 1,
+        headingDegrees: 0,
+        at: DateTime.utc(2027),
+      ),
+    );
+    await t.pump();
+    expect(received, 1);
+    await session.stop();
+    await session.start();
+    handling.completeError(StateError('old_engine'));
+    await t.pump();
+    try {
+      expect(screen.awake, isTrue);
+      expect(fixes.controller.hasListener, isTrue);
+      expect(voice.stopped, 1);
+      expect(warnings, isEmpty);
+    } finally {
+      await session.stop();
+    }
+  }, timeout: const Timeout(Duration(seconds: 30)));
 
   _sessionTest('acesa só navegando; saída e chegada liberam tudo', (t) async {
     reset();

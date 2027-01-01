@@ -109,6 +109,7 @@ class GeolocatorNavFixSource implements NavFixSource {
 
     Future<void> open() async {
       try {
+        changes?.addListener(consentChanged);
         if (!await allowed() || !await port.isLocationServiceEnabled()) {
           warn();
           await controller.close();
@@ -121,7 +122,6 @@ class GeolocatorNavFixSource implements NavFixSource {
           await controller.close();
           return;
         }
-        changes?.addListener(consentChanged);
         watchdog = timerFactory(signalTimeout, warn);
         if (port is LocationGateGeolocatorPort) {
           service = (port as LocationGateGeolocatorPort)
