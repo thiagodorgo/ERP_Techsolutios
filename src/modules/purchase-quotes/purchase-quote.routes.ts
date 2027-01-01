@@ -35,8 +35,8 @@ export function createPurchaseQuoteRouter(options: PurchaseQuoteRouterOptions = 
 
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware(options.resolveAuthorization ? { resolveAuthorization: options.resolveAuthorization } : {}));
-  // A aba usa a tela de Pedidos; negar essa tela fecha também as operações de Cotações.
-  router.use("/purchase-quotes", requireGrantedScreen("screen:fleet.purchase-orders"));
+  // Cotações tem tela própria; a negação individual fecha suas operações.
+  router.use("/purchase-quotes", requireGrantedScreen("screen:fleet.purchase-quotes"));
 
   router.get(
     "/purchase-quotes",

@@ -12,13 +12,13 @@ export const FLEET_PROFILE_SCREENS = {
   vehicles: { screen: "screen:registry.vehicles", path: "/cadastros/viaturas", read: "vehicles:read", write: ["vehicles:create", "vehicles:update"], organizationOnly: false, vehicleOptions: true },
   trailers: { screen: "screen:registry.providerVehicles", path: "/cadastros/reboques", read: "provider_vehicles:read", write: ["provider_vehicles:create", "provider_vehicles:update"], organizationOnly: false, vehicleOptions: false },
   drivers: { screen: "screen:registry.guincheiros", path: "/cadastros/guincheiros", read: "tow_drivers:read", write: ["tow_drivers:create", "tow_drivers:update"], organizationOnly: false, vehicleOptions: false },
-  fuel: { screen: "screen:fleet.fuel", path: "/fleet/fuel", read: "fuel_logs:read", write: ["fuel_logs:create", "fuel_logs:update"], organizationOnly: true, vehicleOptions: true },
-  maintenance: { screen: "screen:fleet.maintenance", path: "/fleet/maintenance", read: "maintenance_orders:read", write: ["maintenance_orders:create", "maintenance_orders:update", "maintenance_orders:workshop"], organizationOnly: true, vehicleOptions: true },
+  fuel: { screen: "screen:fleet.fuel", path: "/fleet/fuel", read: "fuel_logs:read", write: ["fuel_logs:create", "fuel_logs:update"], organizationOnly: false, vehicleOptions: true },
+  maintenance: { screen: "screen:fleet.maintenance", path: "/fleet/maintenance", read: "maintenance_orders:read", write: ["maintenance_orders:create", "maintenance_orders:update", "maintenance_orders:workshop"], organizationOnly: false, vehicleOptions: true },
   orders: { screen: "screen:fleet.purchase-orders", path: "/fleet/purchase-orders", read: "purchase_orders:read", write: ["purchase_orders:create", "purchase_orders:update", "purchase_orders:receive", "purchase_orders:approve"], organizationOnly: false, vehicleOptions: true },
-  quotes: { screen: "screen:fleet.purchase-orders", path: "/fleet/purchase-orders?aba=cotacoes", read: "purchase_quotes:read", write: ["purchase_quotes:create", "purchase_quotes:approve", "purchase_quotes:share"], organizationOnly: false, vehicleOptions: true },
-  fines: { screen: "screen:fleet.fines", path: "/fleet/fines", read: "fines:read", write: ["fines:create", "fines:update"], organizationOnly: true, vehicleOptions: true },
-  insurance: { screen: "screen:fleet.insurance", path: "/fleet/insurance", read: "insurance_policies:read", write: ["insurance_policies:create", "insurance_policies:update"], organizationOnly: true, vehicleOptions: true },
-  damages: { screen: "screen:fleet.damages", path: "/fleet/damages", read: "damages:read", write: ["damages:create", "damages:update"], organizationOnly: true, vehicleOptions: true },
+  quotes: { screen: "screen:fleet.purchase-quotes", path: "/fleet/purchase-quotes", read: "purchase_quotes:read", write: ["purchase_quotes:create", "purchase_quotes:approve", "purchase_quotes:share"], organizationOnly: false, vehicleOptions: true },
+  fines: { screen: "screen:fleet.fines", path: "/fleet/fines", read: "fines:read", write: ["fines:create", "fines:update"], organizationOnly: false, vehicleOptions: true },
+  insurance: { screen: "screen:fleet.insurance", path: "/fleet/insurance", read: "insurance_policies:read", write: ["insurance_policies:create", "insurance_policies:update"], organizationOnly: false, vehicleOptions: true },
+  damages: { screen: "screen:fleet.damages", path: "/fleet/damages", read: "damages:read", write: ["damages:create", "damages:update"], organizationOnly: false, vehicleOptions: true },
   statement: { screen: "screen:fleet.statement", path: "/fleet/statement", read: "professional_statements:read", write: ["professional_statements:create", "professional_statements:update"], organizationOnly: true, vehicleOptions: false },
   statementDetail: { screen: "screen:fleet.statementDetail", path: "/fleet/statement/:operatorProfileId", read: "professional_statements:read", write: ["professional_statements:create", "professional_statements:update"], organizationOnly: true, vehicleOptions: false },
   mileage: { screen: "screen:telemetry.quilometragem", path: "/telemetria/quilometragem", read: "telemetry:read", write: [], organizationOnly: true, vehicleOptions: false },
@@ -46,23 +46,29 @@ export const FLEET_PROFILE_PLANS: Readonly<Record<string, FleetProfile>> = {
   technician: { mode: "read", areas: [] },
 };
 
-function permissionsFor(profile: FleetProfile, administrator: boolean): string[] {
+function permissionsFor(profile: FleetProfile, administrator: boolean, includePurchases = true): string[] {
   return [...new Set([
-    ...profile.areas.flatMap(area => {
+    ...profile.areas.filter(area => includePurchases || (area !== "orders" && area !== "quotes")).flatMap(area => {
       const entry: FleetScreen = FLEET_PROFILE_SCREENS[area];
       return [entry.screen, entry.read, ...(profile.mode === "operate" ? entry.write : [])];
     }),
     ...(administrator ? ["damages:approve_discount", "suppliers:workshop"] : []),
+    ...(profile.mode === "read" && includePurchases ? ["suppliers:read"] : []),
   ])];
 }
 
 export const FLEET_ADMIN_PERMISSIONS = permissionsFor(FLEET_PROFILE_PLANS.tenant_admin!, true);
 export const FLEET_PROFILE_DEFAULTS: Readonly<Record<string, readonly string[]>> = Object.fromEntries(
-  Object.entries(FLEET_PROFILE_PLANS).map(([role, profile]) => [role, permissionsFor(profile, role === "tenant_admin")]),
+  Object.entries(FLEET_PROFILE_PLANS).map(([role, profile]) => [role, permissionsFor(profile, role === "tenant_admin", role === "tenant_admin" || role === "auditor")]),
 );
 
 export function isFleetPermission(permission: string): boolean {
   return screens.has(permission) || permission === "suppliers:workshop" || prefixes.some(prefix => permission.startsWith(prefix));
+}
+
+function isPurchasingPermission(key: string): boolean {
+  return /^(purchase_orders:|purchase_quotes:|suppliers:)/.test(key)
+    || key === "screen:fleet.purchase-orders" || key === "screen:fleet.purchase-quotes";
 }
 
 /** Aplica-se por fonte de papel, preservando complementos e concessões individuais. */
@@ -72,7 +78,12 @@ export function applyFleetProfileDefaults(permissions: readonly string[], roles:
   // Os perfis de aplicativo perdem as telas web, sem reescrever as ações do aplicativo.
   const appOnly = covered.every(role => role === "field_technician" || role === "technician");
   return [...new Set([
-    ...permissions.filter(key => appOnly ? !screens.has(key) : !isFleetPermission(key)),
+    ...permissions.filter(key => {
+      if (appOnly) return !screens.has(key);
+      // Compras mantém o catálogo e a migração próprios; Auditor continua só consulta.
+      if (isPurchasingPermission(key)) return covered.some(role => role !== "auditor");
+      return !isFleetPermission(key);
+    }),
     ...covered.flatMap(role => FLEET_PROFILE_DEFAULTS[role] ?? []),
   ])];
 }
@@ -85,11 +96,11 @@ export function existingFleetActionsForScreen(screen: string, recorded: readonly
     || (operate && key.startsWith(entry.read.split(":")[0] + ":"))));
 }
 
-/** Sem pátio próprio confiável, não há leitura nem escrita para alcance limitado. */
+/** Fecha somente áreas cuja leitura não resolve um pátio confiável. */
 export function restrictFleetToReach(permissions: readonly string[], organizationWide: boolean): string[] {
   if (organizationWide) return [...permissions];
   const unavailable = definitions.filter(entry => entry.organizationOnly);
-  return permissions.filter(key => key !== "suppliers:workshop" && !unavailable.some(entry =>
+  return permissions.filter(key => !unavailable.some(entry =>
     key === entry.screen || (entry.read !== "telemetry:read" && key.startsWith(entry.read.split(":")[0] + ":")),
   ));
 }

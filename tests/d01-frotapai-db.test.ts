@@ -49,13 +49,13 @@ if (!connectionString) {
       assert.ok(!scoped.permissions.includes("screen:fleet.fuel"));
 
       const own = await h.admin.vehicle.create({ data: { tenant_id: tenantId, plate: "FDB1001", model: "Do pátio", base_yard_id: yard.id } });
-      await h.admin.vehicle.create({ data: { tenant_id: tenantId, plate: "FDB1002", model: "Sem base" } });
+      const withoutBase = await h.admin.vehicle.create({ data: { tenant_id: tenantId, plate: "FDB1002", model: "Sem base" } });
       const session = await entrar(h, { tenantId, email: reader.email, password: reader.password });
       const headers = portador(session.accessToken);
       const list = await fetch(`${h.baseUrl}/api/v1/vehicles`, { headers });
       assert.equal(list.status, 200);
       const body = await list.json() as { items: Array<{ id: string }> };
-      assert.deepEqual(body.items.map(row => row.id), [own.id]);
+      assert.deepEqual(body.items.map(row => row.id).sort(), [own.id, withoutBase.id].sort());
       const before = await h.admin.vehicle.count({ where: { tenant_id: tenantId } });
       const write = await fetch(`${h.baseUrl}/api/v1/vehicles`, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: "{}" });
       assert.equal(write.status, 403);

@@ -139,10 +139,10 @@ const menuPaths = (items: readonly MenuNode[]): string[] =>
 const fleetPaths = (paths: readonly string[]): string[] =>
   paths.filter((path) => path.startsWith("/fleet/") || path === "/cadastros/viaturas").sort();
 const defaultFleetPaths = {
-  tenant_admin: ["/cadastros/viaturas", "/fleet/fuel", "/fleet/maintenance", "/fleet/purchase-orders", "/fleet/fines", "/fleet/insurance", "/fleet/damages", "/fleet/statement"].sort(),
-  manager: ["/cadastros/viaturas", "/fleet/fuel", "/fleet/maintenance", "/fleet/damages"].sort(),
-  operator: ["/cadastros/viaturas"],
-  finance: ["/fleet/fuel", "/fleet/maintenance", "/fleet/fines", "/fleet/insurance", "/fleet/statement"].sort(),
+  tenant_admin: ["/fleet/purchase-quotes", "/cadastros/viaturas", "/fleet/fuel", "/fleet/maintenance", "/fleet/purchase-orders", "/fleet/fines", "/fleet/insurance", "/fleet/damages", "/fleet/statement"].sort(),
+  manager: ["/fleet/purchase-orders", "/fleet/purchase-quotes", "/cadastros/viaturas", "/fleet/fuel", "/fleet/maintenance", "/fleet/damages"].sort(),
+  operator: ["/cadastros/viaturas", "/fleet/purchase-orders"],
+  finance: ["/fleet/purchase-orders", "/fleet/purchase-quotes", "/fleet/fuel", "/fleet/maintenance", "/fleet/fines", "/fleet/insurance", "/fleet/statement"].sort(),
 };
 
 test("[R6 / decisão 01/01] menu oferece o padrão e preserva a concessão nominal", async () => {
@@ -160,7 +160,7 @@ test("[R6 / decisão 01/01] menu oferece o padrão e preserva a concessão nomin
     await api.grantScreen(manager, SCREEN);
     const reply = await api.call(manager, "manager", "GET", "/api/v1/navigation/menu");
     assert.equal(reply.status, 200);
-    assert.deepEqual(fleetPaths(menuPaths(reply.body.data)), [...defaultFleetPaths.manager, "/fleet/purchase-orders"].sort());
+    assert.deepEqual(fleetPaths(menuPaths(reply.body.data)), defaultFleetPaths.manager);
   });
 });
 
@@ -185,6 +185,7 @@ test("[R6] API de pedidos exige a chave de tela nas 7 rotas", async () => {
     const actors = { manager: api.user("manager"), finance: api.user("finance") };
     // Este caso mede o portão de TELA; as ações já concedidas são dados da fixture, não o padrão do perfil.
     for (const actor of Object.values(actors)) {
+      await api.grantScreen(actor, SCREEN, "deny");
       for (const permission of ["purchase_orders:read", "purchase_orders:create", "purchase_orders:update", "purchase_orders:approve", "purchase_orders:receive"])
         await api.grantScreen(actor, permission);
     }
@@ -249,7 +250,7 @@ test("[R6] menu e guarda React de pedidos exigem domínio E tela", async () => {
 type Reply = { readonly status: number; readonly body: any };
 type Api = {
   user(role: Role): User;
-  grantScreen(user: User, permission: string): Promise<void>;
+  grantScreen(user: User, permission: string, effect?: "allow" | "deny"): Promise<void>;
   call(user: User, role: Role, method: string, path: string, body?: unknown): Promise<Reply>;
 };
 
@@ -296,7 +297,7 @@ async function withApi(run: (api: Api) => Promise<void>): Promise<void> {
     const base = await baseUrlOf(server);
     await run({
       user,
-      async grantScreen(target, permission) {
+      async grantScreen(target, permission, effect = "allow") {
         // F2a: a organização não libera a Frota. A liberação da plataforma entra direto no armazenamento em memória.
         (core as unknown as { permissionGrants: Map<string, UserPermissionGrant> }).permissionGrants.set(
           `${tenant.id}:${target.id}:${permission}:allow`,
@@ -304,7 +305,7 @@ async function withApi(run: (api: Api) => Promise<void>): Promise<void> {
             id: randomUUID(),
             userId: target.id,
             permission,
-            effect: "allow",
+            effect,
             startsAt: new Date(Date.now() - DAY),
             expiresAt: new Date(Date.now() + 30 * DAY),
             revokedAt: null,

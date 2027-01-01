@@ -73,10 +73,10 @@ export class PrismaVehicleRepository implements VehicleRepository {
     return reach.organizationWide || reach.yardIds.has(yardId);
   }
 
-  // D-DONO-0101-FROTA-TABELA-APROVADA: sem base não pertence a pátio algum; só a organização inteira a vê.
+  // Quem vê a empresa inteira vê todas; quem é de pátio vê as dos pátios do alcance efetivo e as ainda sem base.
   private async yardFilter(reader: VehicleReader): Promise<Prisma.VehicleWhereInput[]> {
     const reach = await readEffectiveReachInTx(this.client as Prisma.TransactionClient, reader);
-    return reach.organizationWide ? [] : [{ base_yard_id: { in: [...reach.yardIds] } }];
+    return reach.organizationWide ? [] : [{ OR: [{ base_yard_id: null }, { base_yard_id: { in: [...reach.yardIds] } }] }];
   }
 
   private async page(input: ListVehiclesInput, where: Prisma.VehicleWhereInput): Promise<ListVehiclesResult> {

@@ -1191,6 +1191,7 @@ export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "screen:registry.authorityUnits", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1212" },
   // D-DONO-0101-FROTA-TABELA-APROVADA: aprovação fechada somente para o administrador da organização.
   ...FLEET_ADMIN_PERMISSIONS
+    .filter(permission => !["screen:registry.vehicles", "screen:fleet.purchase-quotes", "purchase_quotes:read", "purchase_quotes:create", "purchase_quotes:share", "purchase_quotes:approve"].includes(permission))
     .filter(permission => !["screen:registry.providerVehicles", "screen:registry.guincheiros", "damages:approve_discount", "purchase_orders:approve"].includes(permission))
     .map(permission => ({ permission: permission as Permission, roles: ["tenant_admin"] as const, decisionRef: "decisoes-dono.md:4211-4225" })),
 ];

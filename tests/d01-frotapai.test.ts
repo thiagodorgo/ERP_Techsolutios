@@ -6,7 +6,7 @@ import { PersistentAuthorizationService } from "../src/modules/core-saas/service
 // Expectativa independente: remover uma chave do padrão deve quebrar esta prova.
 const screens = {
   vehicles: "screen:registry.vehicles", trailers: "screen:registry.providerVehicles", drivers: "screen:registry.guincheiros",
-  fuel: "screen:fleet.fuel", maintenance: "screen:fleet.maintenance", orders: "screen:fleet.purchase-orders",
+  fuel: "screen:fleet.fuel", maintenance: "screen:fleet.maintenance", orders: "screen:fleet.purchase-orders", quotes: "screen:fleet.purchase-quotes",
   fines: "screen:fleet.fines", insurance: "screen:fleet.insurance", damages: "screen:fleet.damages",
   statement: "screen:fleet.statement", detail: "screen:fleet.statementDetail",
   mileage: "screen:telemetry.quilometragem", tracking: "screen:telemetry.rastreamento",
@@ -37,11 +37,11 @@ test("T-03 negação individual continua vencendo padrão", async () => {
   assert.ok(!(await resolve("tenant_admin", true, screens.fuel)).permissions.includes(screens.fuel as never));
 });
 const expected: Array<[Role, string[]]> = [
-  ["manager", [screens.vehicles, screens.trailers, screens.drivers, screens.fuel, screens.maintenance, screens.damages, screens.mileage, screens.tracking]],
-  ["operator", [screens.vehicles, screens.trailers, screens.drivers, screens.tracking]],
+  ["manager", [screens.orders, screens.quotes, screens.vehicles, screens.trailers, screens.drivers, screens.fuel, screens.maintenance, screens.damages, screens.mileage, screens.tracking]],
+  ["operator", [screens.orders, screens.vehicles, screens.trailers, screens.drivers, screens.tracking]],
   ["field_dispatcher", [screens.vehicles, screens.drivers, screens.tracking]],
-  ["finance", [screens.fuel, screens.maintenance, screens.fines, screens.insurance, screens.statement, screens.detail]],
-  ["inventory", [screens.maintenance, screens.orders]],
+  ["finance", [screens.orders, screens.quotes, screens.fuel, screens.maintenance, screens.fines, screens.insurance, screens.statement, screens.detail]],
+  ["inventory", [screens.maintenance, screens.orders, screens.quotes]],
   ["auditor", all],
   ["legacy_yard_operator", [screens.vehicles]],
   ["field_technician", []], ["technician", []],
@@ -51,7 +51,7 @@ for (const [role, expectedScreens] of expected) {
     const result = await resolve(role);
     assert.deepEqual(all.filter(key => result.permissions.includes(key as never)).sort(), [...expectedScreens].sort());
     if (["operator", "field_dispatcher", "auditor", "legacy_yard_operator"].includes(role)) {
-      for (const key of result.permissions.filter(key => /^(vehicles|provider_vehicles|tow_drivers|fuel_logs|maintenance_orders|purchase_orders|purchase_quotes|fines|insurance_policies|damages|professional_statements):/.test(key)))
+      for (const key of result.permissions.filter(key => /^(vehicles|provider_vehicles|tow_drivers|fuel_logs|maintenance_orders|fines|insurance_policies|damages|professional_statements):/.test(key)))
         assert.ok(key.endsWith(":read"), `${role}: ${key}`);
     }
   });
@@ -60,7 +60,7 @@ test("T-05 pátio: veículos disponíveis, telas sem recorte fechadas mesmo para
   for (const role of ["tenant_admin", "legacy_yard_operator"] as const) {
     const result = await resolve(role, false);
     assert.ok(result.permissions.includes(screens.vehicles as never));
-    for (const key of [screens.insurance, screens.statement, screens.tracking, screens.mileage])
+    for (const key of [screens.statement, screens.tracking, screens.mileage])
       assert.ok(!result.permissions.includes(key as never), `${role}: ${key}`);
   }
 });
@@ -79,7 +79,7 @@ test("T-06 veículos: lista e detalhe do pátio não incluem veículos sem base"
   const actor = { tenantId, userId };
   await repository.listVisible(actor, { tenantId, limit: 10, offset: 0 });
   await repository.findVisibleById(actor, randomUUID());
-  for (const where of wheres) assert.deepEqual((where as { AND: unknown[] }).AND[1], { base_yard_id: { in: [yardId] } });
+  for (const where of wheres) assert.deepEqual((where as { AND: unknown[] }).AND[1], { OR: [{ base_yard_id: null }, { base_yard_id: { in: [yardId] } }] });
 });
 
 test("T-07 menu do servidor oferece as treze telas ao administrador sem concessão nominal", async () => {
@@ -103,23 +103,23 @@ test("T-08 sidebar de produção: Frota aberta após Visão geral, Veículos e l
   assert.ok(!closed.some(group => group.label === "FROTA"));
 });
 
-test("T-09 pátio: dado sem pátio próprio permanece fechado no servidor, inclusive as ações", async () => {
+test("T-09 pátio: áreas do veículo abertas; projeções sem recorte continuam fechadas", async () => {
   const result = await resolve("tenant_admin", false);
-  for (const key of [screens.fuel, screens.maintenance, screens.fines, screens.insurance, screens.damages, screens.statement, screens.detail, screens.mileage, screens.tracking])
+  for (const key of [screens.statement, screens.detail, screens.mileage, screens.tracking, "professional_statements:read"])
     assert.ok(!result.permissions.includes(key as never), key);
-  for (const key of ["fuel_logs:read", "fuel_logs:create", "maintenance_orders:read", "maintenance_orders:create", "fines:read", "fines:create", "insurance_policies:read", "damages:read", "professional_statements:read"])
-    assert.ok(!result.permissions.includes(key as never), key);
-  for (const key of [screens.vehicles, screens.trailers, screens.drivers, screens.orders])
+  for (const key of [screens.fuel, screens.maintenance, screens.fines, screens.insurance, screens.damages,
+    "fuel_logs:create", "maintenance_orders:create", "fines:create", "insurance_policies:create", "damages:create"])
     assert.ok(result.permissions.includes(key as never), key);
 });
+
 test("T-10 liberações nominais existentes continuam válidas; negação e pátio continuam superiores", async () => {
   const nominal = await resolve("manager", true, undefined, "organization-a", screens.fines, [...ROLE_PERMISSIONS.manager, "fines:read", "fines:create", "fines:update"]);
   assert.ok(nominal.permissions.includes(screens.fines as never));
   assert.ok(nominal.permissions.includes("fines:read"));
   const denied = await resolve("manager", true, screens.fines, "organization-a", screens.fines);
   assert.ok(!denied.permissions.includes(screens.fines as never));
-  const restricted = await resolve("tenant_admin", false, undefined, "organization-a", screens.insurance);
-  assert.ok(!restricted.permissions.includes(screens.insurance as never));
+  const restricted = await resolve("tenant_admin", false, undefined, "organization-a", screens.statement);
+  assert.ok(!restricted.permissions.includes(screens.statement as never));
 });
 
 test("T-11 JWT nas rotas reais: administrador chega às treze telas; consulta não chega à escrita", async () => {
@@ -193,7 +193,7 @@ test("T-12 reboques: lista aplica pátio estrito também quando a pessoa tem ví
     } as never);
     await repository.list({ tenantId, actorUserId: userId, actorReach: reach, readable: { organizationWide: false, branchIds: new Set<string>(), includesGlobal: true }, limit: 10, offset: 0 });
     assert.equal(wheres.length, 2);
-    for (const where of wheres) assert.deepEqual(where.AND.filter(clause => Object.hasOwn(clause, "yard_id")), [{ yard_id: { in: [yardId] } }]);
+    for (const where of wheres) assert.deepEqual(where.AND.filter(clause => Array.isArray(clause.OR) && clause.OR.some(part => Object.hasOwn(part, "yard_id"))), linked ? [] : [{ OR: [{ yard_id: null }, { yard_id: { in: [yardId] } }] }]);
   }
 });
 
@@ -267,7 +267,7 @@ test("T-16 Cotações respeita a tela existente e separa leitura de escrita no s
   let reads = 0;
   const app = express();
   app.use("/api/v1", attachAuthenticatedActor(), createPurchaseQuoteRouter({
-    resolveAuthorization: async () => ({ roles: ["tenant_admin"], permissions: ["purchase_quotes:read", ...(screenGranted ? ["screen:fleet.purchase-orders" as const] : [])], deniedPermissions: screenGranted ? [] : ["screen:fleet.purchase-orders"], source: "persistent_rbac" }),
+    resolveAuthorization: async () => ({ roles: ["tenant_admin"], permissions: ["purchase_quotes:read", ...(screenGranted ? ["screen:fleet.purchase-quotes" as const] : [])], deniedPermissions: screenGranted ? [] : ["screen:fleet.purchase-quotes"], source: "persistent_rbac" }),
     resolveService: async () => ({ list: async () => { reads++; return { items: [], total: 0, limit: 20, offset: 0 }; } }) as never,
   }));
   const server = app.listen(0, "127.0.0.1");
