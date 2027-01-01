@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import '../../core/evidence/evidence_picker.dart';
 import '../checklists/domain/yard_entry_photo.dart';
 import '../checklists/domain/yard_process_models.dart';
+import 'yard_fleet.dart';
 import 'yard_operation_backend_stub.dart'
     if (dart.library.io) 'yard_operation_backend_native.dart'
     as platform;
@@ -65,6 +66,10 @@ abstract class YardOperationBackend {
   /// Começar a vistoria de chegada; sem isso, só se vê a que já existe.
   bool get canCreateInspection => false;
   bool get canReadInspection => false;
+
+  /// Consultar os veículos da frota do pátio.
+  bool get canViewFleet => false;
+  Future<YardFleet> fleet() => throw UnimplementedError();
   bool get supportsArrivalPhotos => false;
   Future<Uint8List> loadArrivalPhoto(String processId, String photoId) =>
       throw UnimplementedError();

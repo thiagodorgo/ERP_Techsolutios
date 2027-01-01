@@ -19,6 +19,7 @@ import '../../core/evidence/evidence_blob_store.dart';
 import '../checklists/domain/checklist_models.dart';
 import '../checklists/domain/yard_process_models.dart';
 import '../checklists/ui/checklist_run_screen.dart';
+import 'yard_fleet.dart';
 import 'yard_operation_backend.dart';
 import 'yard_operation_http.dart';
 
@@ -68,6 +69,11 @@ class NativeYardOperationBackend extends YardOperationBackend {
   bool get canCreateInspection => remote.canCreateInspection;
   @override
   bool get canReadInspection => remote.canReadInspection;
+  @override
+  bool get canViewFleet => remote.canViewFleet;
+  // Posição de veículo não fica guardada no aparelho.
+  @override
+  Future<YardFleet> fleet() => remote.fleet();
   @override
   Future<YardArrivalPhotos> arrivalPhotos(
     String processId, {

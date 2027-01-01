@@ -5,6 +5,7 @@ import '../../core/evidence/evidence_picker.dart';
 import '../../core/network/api_contracts.dart';
 
 import '../checklists/data/checklist_remote_api.dart';
+import 'yard_fleet.dart';
 import 'yard_operation_backend.dart';
 import 'yard_online_inspection_screen.dart';
 
@@ -63,6 +64,29 @@ class DioYardOperationBackend extends YardOperationBackend {
   bool get canReadInspection =>
       permissions.contains('impound:read') &&
       permissions.contains('checklist_runs:read');
+
+  @override
+  bool get canViewFleet =>
+      permissions.contains('impound:read') &&
+      permissions.contains('impound:receive');
+
+  /// O servidor devolve só a frota dos pátios desta pessoa.
+  @override
+  Future<YardFleet> fleet() async {
+    if (!canViewFleet) throw YardFleetFailure.denied;
+    if (!isOnline()) throw YardFleetFailure.offline;
+    try {
+      return YardFleet.fromJson(
+        yardResponseData((await client.get('/api/v1/mobile/yard-fleet')).data),
+      );
+    } on DioException catch (error) {
+      throw switch (error.response?.statusCode) {
+        401 || 403 => YardFleetFailure.denied,
+        null => YardFleetFailure.offline,
+        _ => YardFleetFailure.failed,
+      };
+    }
+  }
 
   @override
   Future<YardArrivalPhotos> arrivalPhotos(

@@ -3,10 +3,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/network/connectivity_repository.dart';
 import '../../shared/theme/ps_cores.dart';
+import '../../shared/ui/ps_componentes.dart';
 import '../checklists/domain/yard_process_models.dart';
 import 'yard_operation_access.dart';
 import 'yard_operation_backend.dart';
 import 'yard_arrival_photos_screen.dart';
+import 'yard_fleet_screen.dart';
 
 /// Mesma operação no app e na página de campo. O backend nativo mantém a fila;
 /// o backend da web só informa sucesso depois da confirmação do servidor.
@@ -322,6 +324,19 @@ class _YardOperationHomeScreenState
                 ),
               ),
             if (_busy != null && !_confirming) const LinearProgressIndicator(),
+            if (backend.canViewFleet)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                child: PsSecondaryButton(
+                  label: 'Frota do pátio',
+                  icon: Icons.local_shipping_outlined,
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const YardFleetScreen(),
+                    ),
+                  ),
+                ),
+              ),
             Expanded(
               child: backend.onlineOnly && !online
                   ? const Center(

@@ -87,6 +87,8 @@ const _uiPorHerancaDeclarada = <String>{
   // de vistoria, com await; a tela não toca na fila.
   'lib/features/yard_operation/field_operation_choice_screen.dart',
   'lib/features/yard_operation/yard_arrival_photos_screen.dart',
+  'lib/features/yard_operation/yard_fleet_map_native.dart',
+  'lib/features/yard_operation/yard_fleet_screen.dart',
   'lib/features/yard_operation/yard_online_acknowledgement_screen.dart',
   'lib/features/yard_operation/yard_online_inspection_screen.dart',
   'lib/features/yard_operation/yard_operation_home_screen.dart',
