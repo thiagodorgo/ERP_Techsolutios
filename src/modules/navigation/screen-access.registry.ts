@@ -346,6 +346,8 @@ export const SCREEN_EMBEDDED_OPERATIONS: Readonly<Record<string, readonly string
   "finance.cheques": [FINANCIAL_ACCOUNT_LIST, FINANCIAL_ACCOUNT_DETAIL],
   "finance.receivables": ["GET /api/v1/financial-titles/next-document", FINANCIAL_ACCOUNT_LIST],
   "finance.payables": ["GET /api/v1/financial-titles/next-document", FINANCIAL_ACCOUNT_LIST],
+  "fleet.purchase-orders": ["GET /api/v1/yards"],
+  "fleet.purchase-quotes": ["GET /api/v1/yards"],
   "inventory.items": ["GET /api/v1/inventory-items/consumption-ranking"],
 };
 

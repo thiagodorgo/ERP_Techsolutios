@@ -103,11 +103,11 @@ const abertas = async (quem: Quem) => {
   return lista.sort();
 };
 
-test("tela desligada no caixa: a lista cobre toda rota do caixa e os três perfis que quitam", async () => {
+test("tela desligada no caixa: a lista cobre toda rota do caixa e os quatro perfis antigos que quitam", async () => {
   assert.deepEqual(ROTAS.map((rota) => rota.operacao).sort(), [...SO_DO_CAIXA, ...DIVIDIDAS].sort());
   assert.deepEqual(TODAS.filter((rota) => !ROTAS.includes(rota)).map((rota) => rota.operacao), DO_FINANCEIRO, "a do Financeiro existe e fica fora do balcão");
   assert.ok(ROTAS.every((rota) => rota.portoes.length >= 2), "toda rota tem os portões");
-  assert.deepEqual(PERFIS.map((perfil) => perfil.key).sort(), ["legacy_release_operator", "legacy_unit_manager", "legacy_yard_supervisor"]);
+  assert.deepEqual(PERFIS.map((perfil) => perfil.key).sort(), ["legacy_finance", "legacy_release_operator", "legacy_unit_manager", "legacy_yard_supervisor"]);
   const exercidas = new Set<string>();
   for (const perfil of PERFIS) for (const operacao of await abertas(sem(perfil, [])[0]!)) exercidas.add(operacao);
   assert.deepEqual([...exercidas].sort(), [...SO_DO_CAIXA, ...DIVIDIDAS].sort(), "toda rota abre para algum perfil real");
@@ -117,7 +117,7 @@ test("(a) só Liberações desligada: a página do Caixa inteira segue funcionan
   for (const perfil of PERFIS) {
     const antes = await abertas(sem(perfil, [])[0]!);
     for (const operacao of [...SO_DO_CAIXA, ...DIVIDIDAS.slice(0, 4)]) {
-      assert.equal(antes.includes(operacao), operacao !== CONFERENCIA || perfil.key !== "legacy_release_operator", `${perfil.key} ${operacao}`);
+      assert.equal(antes.includes(operacao), operacao !== CONFERENCIA || perfil.permissions.includes("charging:reverse_settlement"), `${perfil.key} ${operacao}`);
     }
     for (const quem of sem(perfil, [LIBERACOES])) {
       assert.deepEqual(await abertas(quem), antes, `${perfil.key} negadas=${quem.negadas.join()}`);
