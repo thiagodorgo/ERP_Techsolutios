@@ -234,6 +234,7 @@ export class AccountSecurityError extends Error {
   constructor(
     readonly reason:
       | "invalid_or_expired_token"
+      | "invalid_credentials"
       | "invalid_password"
       | "invalid_mfa_code"
       | "invalid_or_expired_challenge"
