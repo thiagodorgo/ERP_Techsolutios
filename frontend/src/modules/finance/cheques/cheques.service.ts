@@ -1,3 +1,4 @@
+import { readAllApiPages } from "../../../services/api/read-all-api-pages";
 import { isMockMode } from "../../../config/env";
 import { apiRequest } from "../../../services/api/client";
 import { adaptChequeResponse, adaptChequesList } from "./cheques.adapter";
@@ -24,10 +25,10 @@ export function chequesListPath(filters: ChequeFilters): string {
   return `/cheques?${params}`;
 }
 
-export async function listCheques(context: ChequesApiContext, filters: ChequeFilters): Promise<ChequesData> {
+export async function listCheques(context: ChequesApiContext, filters: ChequeFilters, allPages = false): Promise<ChequesData> {
   if (isMockMode()) return { items: [], pagination: { limit: 0, offset: 0, total: 0 }, source: "mock" };
   try {
-    return adaptChequesList(await apiRequest<unknown>(chequesListPath(filters), context), "api");
+    return adaptChequesList(await (allPages ? readAllApiPages<unknown> : apiRequest<unknown>)(chequesListPath(filters), context), "api");
   } catch (error) {
     const status = (error as { status?: unknown } | null)?.status;
     return {

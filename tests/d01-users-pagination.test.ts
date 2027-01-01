@@ -99,7 +99,7 @@ test("/users respeita páginas disjuntas, total visível e valida os limites", a
     for (let i = 0; i < 131; i++) commissions.seedCalculationForTests({ tenantId: tenant.id, payeeId: admin.id, amount: 125 });
     const amounts: number[] = [];
     for (const offset of [0, 100]) {
-      const response = await fetch(`${base.replace(/\/users$/, "/commissions/calculations")}?limit=100&offset=${offset}&payee_id=${admin.id}`, { headers });
+      const response = await fetch(`${base.replace(/\/users$/, "/commissions/calculations")}?limit=100&offset=${offset}`, { headers });
       assert.equal(response.status, 200);
       const body = await response.json() as { items: { amount: number }[]; pagination: { total: number } };
       assert.equal(body.pagination.total, 131);

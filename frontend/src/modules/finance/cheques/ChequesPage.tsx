@@ -44,7 +44,7 @@ export function ChequesPage() {
   const page = useMemo(() => ({ offset, limit }), [offset, limit]);
 
   const cheques = useCheques(filter, page, { enabled: canRead });
-  const pending = useCheques({ ...EMPTY_FILTER, status: "registered", accountId: filter.accountId }, { offset: 0, limit: 100 }, { enabled: canRead });
+  const pending = useCheques({ ...EMPTY_FILTER, status: "registered", accountId: filter.accountId }, { offset: 0, limit: 100 }, { enabled: canRead, allPages: true });
   const counts = useChequeCounts(filter.direction, filter.accountId, { enabled: canRead });
   const summary = useFinancialSummary();
   const accounts = useFinancialAccounts({ enabled: can("financial_accounts:read") });
