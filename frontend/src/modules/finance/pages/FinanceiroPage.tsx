@@ -32,6 +32,8 @@ import { useEntriesAggregate } from "../entries/useEntriesAggregate";
 import { FinancialArchivePage } from "../financial-archive/FinancialArchivePage";
 import { ProjectedCashFlowPage } from "../projected-cash-flow/ProjectedCashFlowPage";
 import { PROJECTED_CASH_FLOW_PERMISSIONS } from "../projected-cash-flow/projected-cash-flow.service";
+import { FinancialResultPage } from "../reports/FinancialResultPage";
+import { FINANCIAL_RESULT_PERMISSIONS } from "../reports/financial-result.service";
 import { formatMoneyInput, parseMoneyInput, reconcilePayloadFor, useFinanceActions } from "../entries/useFinanceActions";
 import { useFinancialEntries } from "../entries/useFinancialEntries";
 import { useReconciliationPolicy } from "../entries/useReconciliationPolicy";
@@ -97,7 +99,8 @@ export function FinanceiroPage() {
   if (tab === "contas") return <AccountsPage />;
   if (tab === "extrato") return <AccountStatementPage />;
   if (tab === "arquivo") return <FinancialArchivePage />;
-  if (tab === "projecao") return <ProjectedCashFlowPage />;
+  if (tab === "projecao" || tab === "fluxo") return <ProjectedCashFlowPage />;
+  if (tab === "resultado" || tab === "res") return <FinancialResultPage />;
   return (
     <YardStampsEntryProvider>
       <FinanceiroTabs />
@@ -524,6 +527,7 @@ function FinanceiroTabs() {
     ...(canOpenFinanceSubscreen(permissions, "accounts") ? [{ to: "/finance?aba=contas", label: "Contas" }] : []),
     ...(canOpenFleetCards(permissions) ? [{ to: "/finance?aba=cartoes-da-frota", label: "Cartões da frota" }] : []),
     ...(PROJECTED_CASH_FLOW_PERMISSIONS.every((permission) => can(permission)) ? [{ to: "/finance?aba=projecao", label: "Fluxo projetado" }] : []),
+    ...(FINANCIAL_RESULT_PERMISSIONS.every((permission) => can(permission)) ? [{ to: "/finance?aba=resultado", label: "Resultado" }] : []),
     ...(canOpenFinanceSubscreen(permissions, "archive") ? [{ to: "/finance?aba=arquivo", label: "Financeiro antigo" }] : []),
   ];
   const showNewPayable = canCreatePayable && access.readAccounts;
