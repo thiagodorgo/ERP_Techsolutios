@@ -36,7 +36,7 @@ export function PurchaseQuotesPanel({ context, canShare, permissions = [], navig
   const compared = quotes.filter((quote) => compareIds.includes(quote.id));
   const canDraft = permissions.includes("purchase_quotes:create");
   const canApprove = permissions.includes("purchase_quotes:approve");
-  const canCreate = canDraft && permissions.includes("suppliers:read");
+  const canCreate = canDraft;
 
   // Trocar de organização ou de pessoa descarta a resposta anterior.
   const load = useCallback(async (keepOpen = false) => {

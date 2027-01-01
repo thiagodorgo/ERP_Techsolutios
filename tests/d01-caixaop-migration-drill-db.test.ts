@@ -37,11 +37,11 @@ test("T-DB-01 perfis existentes: migração idempotente, aditiva e revogação d
     assert.equal(first.includes("finance|purchase_quotes:approve"), false);
     assert.ok(first.includes("tenant_admin|purchase_quotes:approve"));
     const additions: Record<string, readonly string[]> = {
-      operator: ["charging:settle", "screen:impound_settlement", "screen:patios.cash", "screen:financial_receipt_detail", "screen:registry.vehicles", "screen:fleet.purchase-orders"],
+      operator: ["charging:settle", "screen:impound_settlement", "screen:patios.cash", "screen:financial_receipt_detail", "screen:registry.vehicles"],
       finance: ["impound:read", "screen:patios.processes", "charging:read", "charging:settle", "screen:impound_settlement", "screen:patios.cash", "screen:fleet.purchase-orders", "purchase_quotes:read"],
       legacy_finance: ["impound:read", "screen:patios.processes", "charging:read", "charging:settle", "screen:impound_settlement", "screen:patios.cash", "cheques:read", "screen:finance.cheques", "reports:read", "reports:money:read", "screen:reports.financialTitles"],
       manager: ["screen:registry.vehicles", "screen:fleet.purchase-orders", "purchase_quotes:read", "purchase_quotes:create", "purchase_quotes:share"],
-      inventory: ["screen:fleet.purchase-orders", "purchase_quotes:read", "purchase_quotes:create", "purchase_quotes:share", "suppliers:read", "yard:read"],
+      inventory: ["screen:fleet.purchase-orders", "purchase_quotes:read", "purchase_quotes:create", "purchase_quotes:share"],
       field_dispatcher: ["screen:registry.vehicles"],
       tenant_admin: ["screen:registry.vehicles", "purchase_quotes:read", "purchase_quotes:create", "purchase_quotes:share", "purchase_quotes:approve"],
     };

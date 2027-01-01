@@ -256,9 +256,9 @@ test("[mutação] tirar o ramo Estoque de roleKindFor → inventory cai em gesto
   const { kind, negados, visible } = sidebarFor("inventory", NAV_BY_ROLE, (roles) => roleKindFor(roles, semEstoque));
   assert.equal(kind, "gestor");
   // Decisões de 01/01/2027: D-DONO-0101-VIATURAS-E-COMPRAS-NO-PERFIL e D-DONO-0101-COTACAO-QUEM-PEDE-E-APROVA.
-  // Estoque pede cotação e lê Fornecedores; os demais itens continuam negados.
+  // Estoque pede compra sem abrir Fornecedores; os demais itens continuam negados.
   assert.deepEqual(negados.sort(), [
-    "Aprovações", "Clientes", "Equipes", "Filiais", "Pontos de Interesse",
+    "Aprovações", "Clientes", "Equipes", "Filiais", "Fornecedores", "Pontos de Interesse",
     "Profissionais", "Remunerações", "Tabela de Valores", "Tags", "Tipos de Veículo", "Usuários",
   ]);
   assert.equal(visible.some((item) => item.path === "/controle/usuarios/sessoes"), false, "Sessões já é ocultada pelo servidor sem sessions:read");

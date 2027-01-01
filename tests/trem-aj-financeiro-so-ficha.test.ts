@@ -40,7 +40,6 @@ const CASH_PATH: ReadonlyArray<readonly [string, string]> = [
   ["GET", "/yard-cash-sessions"], ["POST", "/yard-cash-sessions/open"], ["GET", "/yard-cash-sessions/movements"], ["GET", "/yard-cash-sessions/history"],
   ["GET", "/impound-processes?plate=ABC1D23&limit=10"], ["GET", `/impound-processes/${ID}`],
   ["GET", `/impound-processes/${ID}/charges/settlement-preview`], ["POST", `/impound-processes/${ID}/charges/settle`],
-  ["GET", `/legacy-archive/payouts?processId=${ID}`],
   ["GET", `/impound-processes/${ID}/settlement-receipts`], ["GET", `/impound-processes/${ID}/settlement-receipt/${ID}`],
   ["GET", `/impound-processes/${ID}/settlement-receipt/${ID}/logo`],
   ["GET", `/yard-cash-sessions/${ID}`], ["POST", `/yard-cash-sessions/${ID}/close`],
@@ -88,6 +87,8 @@ test("Financeiro lê a ficha e as Liberações; Leilões e as demais telas do p�
     for (const [method, path] of OPEN) assert.notEqual((await call(method, path)).status, 403, `${role} ${method} ${path}`);
     assert.equal((await call("GET", "/impound-processes")).status, 200, `${role}: lista`);
     for (const [method, path] of CASH_PATH) assert.notEqual((await call(method, path)).status, 403, `${role} recebe: ${method} ${path}`);
+    // O repasse gravado pelo sistema antigo é uma seção da ficha, só do Financeiro que lê o acervo; não é passo do recebimento.
+    assert.equal((await call("GET", `/legacy-archive/payouts?processId=${ID}`)).status === 403, role === "legacy_finance", `${role}: repasse antigo na ficha`);
     for (const [method, path] of YARD_ACTS) assert.deepEqual(await call(method, path), { status: 403, reason: "permission_required" }, `${role} ${method} ${path}`);
   }
   for (const roles of [["finance", "manager"], ["finance", "operator"], ["legacy_finance", "legacy_yard_operator"]]) {

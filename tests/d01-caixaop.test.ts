@@ -168,12 +168,15 @@ for (const role of ["tenant_admin", "manager", "operator", "field_dispatcher"] a
     assert.equal(permissions(role).includes("screen:fleet.maintenance"), role === "tenant_admin" || role === "manager");
   });
 }
-for (const role of ["manager", "operator", "finance", "inventory"] as const) {
+for (const role of ["manager", "finance", "inventory"] as const) {
   test(`T-06 ${role}: Pedidos de compra no perfil`, () => {
     assert.ok(permissions(role).includes("purchase_orders:read"));
     assert.ok(permissions(role).includes("screen:fleet.purchase-orders"));
   });
 }
+test("T-06 operator: sem Pedidos de compra, pela tabela da Frota (decisão posterior)", () => {
+  assert.equal(permissions("operator").includes("screen:fleet.purchase-orders"), false);
+});
 for (const role of ["manager", "inventory", "tenant_admin"] as const) {
   test(`T-07 ${role}: cria e envia cotações`, () => {
     for (const key of ["purchase_quotes:read", "purchase_quotes:create", "purchase_quotes:share"]) assert.ok(permissions(role).includes(key as never), key);

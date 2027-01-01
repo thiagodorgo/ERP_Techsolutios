@@ -1,7 +1,7 @@
 import { Router, type Response } from "express";
 
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
-import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
+import { requireAnyPermission, requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { SupplierController, type SupplierServiceResolver } from "./supplier.controller.js";
@@ -28,9 +28,10 @@ export function createSupplierRouter(
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());
 
+  // Quem cria pedido de compra ou cotação escolhe o fornecedor aqui, sem receber a tela Fornecedores (`suppliers:read`).
   router.get(
     "/suppliers",
-    requirePermission(SUPPLIER_PERMISSIONS.read),
+    requireAnyPermission([SUPPLIER_PERMISSIONS.read, "purchase_orders:create", "purchase_quotes:create"]),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.list(request));
     }),

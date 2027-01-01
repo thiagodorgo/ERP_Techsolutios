@@ -46,8 +46,10 @@ export function PurchaseDraftModal({ context, permissions, kind, current, onClos
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
-  const supplierAllowed = permissions.includes("suppliers:read");
-  const yardAllowed = permissions.includes("yard:read");
+  // O servidor devolve as duas listas de escolha a quem cria pedido ou cotação, mesmo sem as telas dos cadastros.
+  const creates = permissions.includes("purchase_orders:create") || permissions.includes("purchase_quotes:create");
+  const supplierAllowed = creates || permissions.includes("suppliers:read");
+  const yardAllowed = creates || permissions.includes("yard:read");
   const inventoryAllowed = permissions.includes("inventory_items:read");
   const scope = `${context.tenantId}|${context.branchId}`;
 

@@ -491,7 +491,7 @@ Esta seção supera a distribuição anterior somente para as concessões abaixo
 
 | Perfil | Caixa: abrir, receber e consultar movimentos | Viaturas | Pedidos de compra | Cotação |
 |---|---|---|---|---|
-| Escritório (`operator`) | Sim, nos pátios do seu alcance | Lista | Tela e ações já existentes | Sem concessão nova |
+| Escritório (`operator`) | Sim, nos pátios do seu alcance | Lista | Não abre (tabela da Frota, decisão posterior) | Sem concessão nova |
 | Financeiro (`finance`) | Sim, nos pátios do seu alcance | Sem concessão nova | Tela e ações já existentes | Consulta; aprovação aguarda limite |
 | Financeiro do pátio (`legacy_finance`) | Sim, responsável pelo caixa do seu alcance | Sem concessão nova | Sem concessão nova | Sem concessão nova |
 | Administrador (`tenant_admin`) | Mantém | Lista | Sem concessão nova | Consulta, cria, envia, compartilha e aprova |
@@ -509,6 +509,6 @@ Permanece o caixa compartilhado do pátio e sua trava atual, sem mudança de mod
 
 As telas de Viaturas e Pedidos são concedidas somente aos perfis da tabela. Nenhuma outra tela de Frota ou localização é incluída. Cotação reaproveita o painel existente de Compras e sua API, com entrada própria cuja leitura exige `purchase_quotes:read` e `screen:fleet.purchase-quotes`; as rotas privadas exigem a chave de tela junto da ação específica; criar/enviar exige `purchase_quotes:create` e compartilhar exige `purchase_quotes:share`.
 
-O Estoque recebe também `suppliers:read` e `yard:read`, leituras necessárias para escolher fornecedor e pátio nos formulários de cotação e pedido. Não recebe criação ou alteração desses cadastros; o servidor mantém o recorte de acesso das leituras.
+O Estoque não recebe `suppliers:read` nem `yard:read`: as telas Fornecedores, Pátios e Detalhe do pátio seguem fechadas para ele. Para escolher fornecedor e pátio, `GET /api/v1/suppliers` e `GET /api/v1/yards` aceitam também `purchase_orders:create` ou `purchase_quotes:create`, no mesmo recorte de alcance; sem a leitura do cadastro, a resposta traz só identificador, nome e situação.
 
 **Aprovação de cotação fechada por padrão enquanto não houver limite de gasto:** somente o administrador da organização e o gestor do grupo, representado por `tenant_admin` na organização, aprovam. O papel `manager` não identifica o gestor pai. `finance` e `legacy_finance` não aprovam, mesmo que tenham uma concessão individual da ação. O limite de gasto pertence ao bloco d01-gestorpai; sua integração deve preceder a habilitação do Financeiro. A regra vale também pela rota genérica de aprovações. Quem criou ou enviou continua impedido de decidir a própria cotação.

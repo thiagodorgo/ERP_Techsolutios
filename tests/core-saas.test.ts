@@ -454,12 +454,10 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
     assert.equal(ROLE_PERMISSIONS[role].includes("yard:read"), true);
     assert.equal(ROLE_PERMISSIONS[role].includes("branches:read"), true);
   }
-  // Folha física NÃO sensível, mas espelha branches: finance/support NÃO leem Pátios (nem branches).
-  for (const role of ["finance", "support"] as const) {
+  // Folha física NÃO sensível, mas espelha branches: finance/inventory/support NÃO leem Pátios (nem branches).
+  for (const role of ["finance", "inventory", "support"] as const) {
     assert.equal(ROLE_PERMISSIONS[role].includes("yard:read"), false);
   }
-  // D-DONO-0101-COTACAO-QUEM-PEDE-E-APROVA: o Estoque pede compra, e o pátio é campo do pedido.
-  assert.equal(ROLE_PERMISSIONS.inventory.includes("yard:read"), true);
   // create/update = gestão+admins (manager + tenant_admin/super_admin/platform_admin), NUNCA os demais.
   for (const role of ["manager", "tenant_admin", "super_admin", "platform_admin"] as const) {
     assert.equal(ROLE_PERMISSIONS[role].includes("yard:create"), true);

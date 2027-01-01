@@ -3,7 +3,7 @@ import type { Request } from "express";
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
-import { toSupplierDto, toSupplierListDto } from "./supplier.dto.js";
+import { toSupplierChoiceListDto, toSupplierDto, toSupplierListDto } from "./supplier.dto.js";
 import type { SupplierService } from "./supplier.service.js";
 
 export type SupplierServiceResolver = () => Promise<SupplierService>;
@@ -14,7 +14,7 @@ export class SupplierController {
   async list(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const result = await service.list(actor, request.query as Record<string, unknown>);
-    return { body: toSupplierListDto(result) };
+    return { body: actor.permissions.includes("suppliers:read") ? toSupplierListDto(result) : toSupplierChoiceListDto(result) };
   }
 
   async create(request: Request) {

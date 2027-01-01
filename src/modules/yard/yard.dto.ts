@@ -91,6 +91,14 @@ export function toYardDto(yard: Yard, options?: { readonly includeSensitive?: bo
   return dto;
 }
 
+/** Só o que o seletor precisa: resposta de quem chega à lista por compras, sem `yard:read`. */
+export function toYardChoiceListDto(result: ListYardResult) {
+  return {
+    items: result.items.map(({ id, name, active }) => ({ id, name, active })),
+    pagination: { limit: result.limit, offset: result.offset, total: result.total },
+  };
+}
+
 export function toYardListDto(result: ListYardResult) {
   return {
     items: result.items.map((yard) => ({

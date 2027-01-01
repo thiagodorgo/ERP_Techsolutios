@@ -2218,10 +2218,11 @@ const rolePermissions: Record<Role, readonly Permission[]> = { ...BASE_ROLE_PERM
 const operationalProfilePermissions: Partial<Record<Role, readonly Permission[]>> = {
   tenant_admin: ["screen:registry.vehicles", "screen:fleet.purchase-quotes", "purchase_quotes:read", "purchase_quotes:create", "purchase_quotes:share", "purchase_quotes:approve"],
   manager: ["screen:registry.vehicles", "screen:fleet.purchase-orders", "screen:fleet.purchase-quotes", "purchase_quotes:read", "purchase_quotes:create", "purchase_quotes:share"],
-  operator: ["screen:registry.vehicles", "screen:fleet.purchase-orders"],
+  // D-DONO-0101-FROTA-TABELA-APROVADA (posterior): o Operador do escritório não tem Pedidos de compra.
+  operator: ["screen:registry.vehicles"],
   field_dispatcher: ["screen:registry.vehicles"],
   finance: ["screen:fleet.purchase-orders", "screen:fleet.purchase-quotes", "purchase_quotes:read"],
-  inventory: ["screen:fleet.purchase-orders", "screen:fleet.purchase-quotes", "purchase_quotes:read", "purchase_quotes:create", "purchase_quotes:share", "suppliers:read", "yard:read"],
+  inventory: ["screen:fleet.purchase-orders", "screen:fleet.purchase-quotes", "purchase_quotes:read", "purchase_quotes:create", "purchase_quotes:share"],
 };
 const financeSubscreenKeys = Object.keys(FINANCE_SUBSCREEN_READ) as (keyof typeof FINANCE_SUBSCREEN_READ)[];
 // Provisiona as concessões persistidas para manter os acessos dos perfis padrão de cadastro.

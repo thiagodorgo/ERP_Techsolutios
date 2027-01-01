@@ -141,7 +141,7 @@ const fleetPaths = (paths: readonly string[]): string[] =>
 const defaultFleetPaths = {
   tenant_admin: ["/fleet/purchase-quotes", "/cadastros/viaturas", "/fleet/fuel", "/fleet/maintenance", "/fleet/purchase-orders", "/fleet/fines", "/fleet/insurance", "/fleet/damages", "/fleet/statement"].sort(),
   manager: ["/fleet/purchase-orders", "/fleet/purchase-quotes", "/cadastros/viaturas", "/fleet/fuel", "/fleet/maintenance", "/fleet/damages"].sort(),
-  operator: ["/cadastros/viaturas", "/fleet/purchase-orders"],
+  operator: ["/cadastros/viaturas"],
   finance: ["/fleet/purchase-orders", "/fleet/purchase-quotes", "/fleet/fuel", "/fleet/maintenance", "/fleet/fines", "/fleet/insurance", "/fleet/statement"].sort(),
 };
 

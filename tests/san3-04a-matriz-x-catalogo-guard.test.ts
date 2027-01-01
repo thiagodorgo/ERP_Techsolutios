@@ -535,8 +535,7 @@ const CONFLITOS_REGISTRADOS: readonly AllowEntry[] = [
   {
     line: 37,
     role: "inventory",
-    // D-DONO-0101-VIATURAS-E-COMPRAS-NO-PERFIL e D-DONO-0101-COTACAO-QUEM-PEDE-E-APROVA.
-    perms: ["branches:read", "tags:read", "pois:read", "operator_profiles:read"],
+    perms: ["branches:read", "suppliers:read", "tags:read", "pois:read", "operator_profiles:read"],
     pendencia: "P-SAN3-04A-MATRIZ-L37-X-BULLETS (leitura) + P-SAN3-04A-MASTER-DATA-EDIT-SCOPED (escrita por escopo)",
   },
   { line: 41, role: "finance", perms: ["tariffs:read"], pendencia: "P-SAN3-04A-TARIFAS-X-L41-FINANCE" },

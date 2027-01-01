@@ -8,8 +8,8 @@ const { PurchaseQuotesPage } = await import("../src/modules/fleet/purchasing/pag
 for (const kind of ["quote", "order"] as const) {
   test(`C01-T4 estoque padrão cria ${kind === "quote" ? "cotação" : "pedido"} pela tela real`, async () => {
     const path = kind === "quote" ? "/purchase-quotes" : "/purchase-orders";
-    const supplier = { id: uuid(201), name: "Fornecedor de teste", active: true, isActive: true };
-    const yard = { id: uuid(202), name: "Pátio de teste", address: "Endereço", active: true, isActive: true };
+    const supplier = { id: uuid(201), name: "Fornecedor de teste", isActive: true };
+    const yard = { id: uuid(202), name: "Pátio de teste", active: true };
     const screen = await mount(kind === "quote" ? PurchaseQuotesPage : PurchaseOrdersPage, {
       url: `/fleet/${kind === "quote" ? "purchase-quotes" : "purchase-orders"}`,
       permissions: [...ROLE_PERMISSIONS.inventory],
