@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../components/patterns";
+import { StepBridge } from "../../../components/charts";
+import type { StepBridgeStep } from "../../../components/charts/StepBridge";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
@@ -70,6 +72,7 @@ export function FinancialResultView({ read, canPrint, competence, organizationNa
   readonly filterFields?: ReactNode;
 }) {
   const [printing, setPrinting] = useState(false);
+  const [group, setGroup] = useState<FinancialResult["rows"][number]["group"] | null>(null);
   const data = read.data;
   const printable = data !== null && data.status === "complete" && !read.stale && read.status === "ready";
   useEffect(() => { if (!printable || !canPrint) setPrinting(false); }, [printable, canPrint]);
@@ -87,7 +90,9 @@ export function FinancialResultView({ read, canPrint, competence, organizationNa
       : data ? <>
         {data.status !== "complete" ? <StatePanel tone="error" title="Resultado em conferência" detail={data.status === "classification_pending" ? `${data.held.count} ${data.held.count === 1 ? "item fora" : "itens fora"} do total, no valor de ${financialResultAmount(data.held.amount, data.currency)}. Aguarde a conferência desses itens.` : "O Resultado não confere com o fechamento da competência."} /> : null}
         {data.lineage.liveRows === 0 && data.lineage.historicalRows === 0 && data.held.count === 0 ? <StatePanel tone="empty" title="Sem movimento" detail="Não há movimento financeiro nesta competência e neste recorte." /> : null}
-        <PagedList rows={data.rows} keyForRow={(row) => row.code} noun={["linha", "linhas"]}
+        <StepBridge steps={financialResultBridgeSteps(data)} ariaLabel="Composição do Resultado" pressedKey={group} onSelect={(key) => setGroup((current) => current === key ? null : key as NonNullable<typeof group>)} />
+        {group ? <p>Linhas do grupo selecionado. A impressão inclui o Resultado completo. <button type="button" className="pat-link" onClick={() => setGroup(null)}>Mostrar todas as linhas</button></p> : null}
+        <PagedList key={group ?? "all"} rows={group ? data.rows.filter((row) => row.group === group) : data.rows} keyForRow={(row) => row.code} noun={["linha", "linhas"]}
           columns={[{ key: "label", header: "Descrição", render: (row) => row.label }, { key: "amount", header: "Valor", align: "right", tabular: true, render: (row) => financialResultAmount(row.amount, data.currency) }]}
           renderDetail={(row) => <div className="pat-ab-detail"><strong>{row.label}</strong><p>{RESULT_EXPLANATIONS[row.group]}</p><p>Competência: {data.competence}. Valor apurado: {financialResultAmount(row.amount, data.currency)}.</p></div>} />
         <p>Fechamento: {data.close.status === "open" ? "competência aberta" : data.close.matches ? "conferido" : "divergente"}.</p>
@@ -95,6 +100,26 @@ export function FinancialResultView({ read, canPrint, competence, organizationNa
       </> : null}
     {printing && canPrint && printable ? <FinancePrintPortal name="financial-result" orientation="landscape" onDone={printed}><FinancialResultPrint data={data} organizationName={organizationName} filtered={filtered} scopeDescription={scopeDescription} /></FinancePrintPortal> : null}
   </div>;
+}
+
+/** Só a geometria recebe uma razão inteira limitada a 10 000. Nenhum Number representa dinheiro:
+ * rótulos, totais, fechamento e impressão continuam os textos originais do servidor.
+ */
+export function financialResultBridgeSteps(data: FinancialResult): readonly StepBridgeStep[] {
+  const definitions = [
+    { key: "revenue", label: "Receitas", field: "revenue", kind: "start" },
+    { key: "variable_cost", label: "Custos variáveis", field: "variableCosts", kind: "minus" },
+    { key: "gross_result", label: "Lucro bruto", field: "grossResult", kind: "end" },
+    { key: "fixed_cost", label: "Custos fixos", field: "fixedCosts", kind: "minus" },
+    { key: "net_result", label: "Lucro líquido", field: "netResult", kind: "end" },
+  ] as const;
+  const values = definitions.map(({ field }) => BigInt(data.totals[field].replace(".", "")));
+  const absolute = (value: bigint) => value < 0n ? -value : value;
+  const maximum = values.reduce((largest, value) => absolute(value) > largest ? absolute(value) : largest, 1n);
+  return definitions.map(({ key, label, field, kind }, index) => ({
+    key, label, kind, value: Number(values[index] * 10_000n / maximum),
+    displayValue: financialResultAmount(data.totals[field], data.currency).replace(`${data.currency} -`, `-${data.currency} `),
+  }));
 }
 
 const RESULT_EXPLANATIONS = {

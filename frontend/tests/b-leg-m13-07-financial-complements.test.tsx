@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import React from "react";
 import { renderToString } from "react-dom/server";
-import { button, calls, details, field, FINANCE, json, key, link, mount, plain, press, refuse, release, row, type, uuid } from "./helpers/finance-live";
+import { all, button, calls, details, field, FINANCE, json, key, link, mount, plain, press, refuse, release, row, type, uuid } from "./helpers/finance-live";
 
 const { FinanceiroPage } = await import("../src/modules/finance/pages/FinanceiroPage");
-const { FinancialResultPrint } = await import("../src/modules/finance/reports/FinancialResultPage");
+const { FinancialResultPrint, financialResultBridgeSteps } = await import("../src/modules/finance/reports/FinancialResultPage");
 const { adaptFinancialResult, financialResultAmount } = await import("../src/modules/finance/reports/financial-result.service");
 
 const URL = "/finance?aba=resultado&competencia=2026-12";
@@ -133,4 +133,20 @@ test("T-D04 parsing recusa resposta monetária inválida ou completa com pendên
   }
   const data = adaptFinancialResult({ ...payload(), tenant_id: "secret", metadata: "secret" });
   assert.equal(JSON.stringify(data).includes("secret"), false);
+});
+
+test("T-D02 ponte preserva os textos do servidor, e seleciona o grupo por teclado", async () => {
+  const steps = financialResultBridgeSteps(adaptFinancialResult(payload()));
+  assert.deepEqual(steps.map(({ key }) => key), ["revenue", "variable_cost", "gross_result", "fixed_cost", "net_result"]);
+  assert.equal(steps.at(-1)?.displayValue, "BRL 90.071.992.547.410,01");
+  assert.ok(steps.every(({ value }) => value !== null && Number.isSafeInteger(value) && Math.abs(value) <= 10_000));
+  const screen = await mount(FinanceiroPage, { url: URL, respond: (call) => call.path === "/reports/financial-result" ? json(200, { data: payload() }) : undefined });
+  try {
+    const step = all(screen.container, "g").find((element) => element.getAttribute("data-alvo") === "fixed_cost");
+    await key(step, "Enter");
+    assert.ok(row(screen.container, "fixed_costs.by_class.rent"));
+    assert.equal(row(screen.container, "revenue.removal"), undefined);
+    await press(button(screen.container, "Mostrar todas as linhas"));
+    assert.ok(row(screen.container, "revenue.removal"));
+  } finally { await screen.unmount(); }
 });
