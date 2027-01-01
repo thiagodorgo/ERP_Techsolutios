@@ -223,6 +223,7 @@ void main() {
         container.read(fieldWebRouterProvider).state.uri.path,
         '/authority',
       );
+      expect(find.text('Órgão teste'), findsOneWidget);
       expect(find.text('Pátio único teste'), findsNothing);
       container.read(fieldWebRouterProvider).go('/authority/request-removal');
       await tester.pumpAndSettle();
@@ -236,7 +237,9 @@ void main() {
         container.read(fieldWebRouterProvider).state.uri.path,
         '/sem-acesso',
       );
-      await tester.tap(find.byTooltip('Sair').first);
+      // O logout agenda a revogação no Dio. Ele deve usar a mesma zona
+      // real dos logins: runAsync suspende os timers do relógio simulado.
+      await tester.runAsync(() => tester.tap(find.byTooltip('Sair').first));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('field-enter')), findsOneWidget);
       container.read(fieldWebRouterProvider).go('/authority');
