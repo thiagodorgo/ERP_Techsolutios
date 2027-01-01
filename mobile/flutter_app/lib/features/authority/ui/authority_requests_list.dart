@@ -19,14 +19,14 @@ import '../../../shared/theme/ps_letra.dart';
 /// Rótulo e tom de cada situação (maquete aprovada).
 extension AuthoritySituationLabel on AuthorityRequestSituation {
   String get label => switch (this) {
-    AuthorityRequestSituation.waiting => 'Aguardando sincronizar',
+    AuthorityRequestSituation.waiting => 'A enviar',
     AuthorityRequestSituation.failed => 'Não enviado',
     AuthorityRequestSituation.sent => 'Enviado',
     AuthorityRequestSituation.received => 'Recebido',
     AuthorityRequestSituation.closed => 'Encerrado pelo pátio',
   };
 
-  /// Sem fila (na web), nada espera para sincronizar.
+  /// Sem fila (na web), o envio depende da conexão.
   String labelFor({required bool offlineQueue}) =>
       this == AuthorityRequestSituation.waiting && !offlineQueue
       ? 'Sem confirmação'
@@ -239,24 +239,20 @@ class _AuthorityRequestsListState extends ConsumerState<AuthorityRequestsList> {
                 ? 'Sem conexão. ${lastUpdate ?? 'Os seus pedidos aparecem '
                           'quando a internet voltar.'}'
                 : minutes == null
-                ? 'Sem conexão. O que está guardado vai quando a internet '
-                      'voltar.'
-                : 'Sem conexão. A situação é a da última atualização, há '
-                      '$minutes min.',
+                ? 'Sem conexão · pedidos guardados no aparelho'
+                : 'Sem conexão · atualizado há $minutes min',
           )
         else if (state.failure == AuthoritySendFailure.rateLimited)
           AuthorityNotice(
             message: queue
-                ? 'Muitos pedidos em pouco tempo. Aguarde alguns minutos. '
-                      'Os dados ficam aqui.'
+                ? 'Muitos pedidos · aguarde; dados guardados aqui'
                 : 'Muitos pedidos em pouco tempo. Aguarde alguns minutos. '
                       '${lastUpdate ?? ''}',
           )
         else if (stale)
           AuthorityNotice(
             message: queue
-                ? 'Atualizado há $minutes min. A atualização não conseguiu '
-                      'falar com o servidor.'
+                ? 'Atualizado há $minutes min · tente atualizar'
                 : '$lastUpdate Toque em Atualizar para conferir de novo.',
             actionLabel: 'Atualizar',
             onAction: refresh,
@@ -270,17 +266,15 @@ class _AuthorityRequestsListState extends ConsumerState<AuthorityRequestsList> {
                   state.refreshing
                       ? 'Atualizando…'
                       : minutes == null
-                      ? 'Atualiza sozinho a cada 15 min'
-                      : 'Atualizado há $minutes min · atualiza sozinho a cada '
-                            '15 min',
+                      ? 'Sem atualização'
+                      : 'Atualizado há $minutes min',
                   style: muted,
                 ),
               ),
-              IconButton(
-                tooltip: 'Atualizar',
-                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+              TextButton(
                 onPressed: state.refreshing ? null : refresh,
-                icon: const Icon(Icons.sync),
+                style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                child: const Text('Atualizar'),
               ),
             ],
           ),
@@ -290,10 +284,7 @@ class _AuthorityRequestsListState extends ConsumerState<AuthorityRequestsList> {
           PsEmptyState(
             icon: Icons.cloud_off_outlined,
             title: 'Não foi possível atualizar os seus pedidos',
-            message: queue
-                ? 'Confira a internet e tente de novo. Pedir remoção continua '
-                      'funcionando.'
-                : 'Confira a internet e tente de novo.',
+            message: 'Confira a internet e tente de novo.',
             action: AuthorityKeyboardAction(
               onPressed: refresh,
               child: PsSecondaryButton(
@@ -306,10 +297,8 @@ class _AuthorityRequestsListState extends ConsumerState<AuthorityRequestsList> {
         else if (items.isEmpty)
           const PsEmptyState(
             icon: Icons.local_shipping_outlined,
-            title: 'Você ainda não pediu remoção',
-            message:
-                'Os pedidos que você fizer aparecem aqui, com a situação de '
-                'cada um.',
+            title: 'Nenhum pedido',
+            message: null,
           )
         else
           for (final item in items)
@@ -335,12 +324,10 @@ class _AuthorityRequestsListState extends ConsumerState<AuthorityRequestsList> {
             icon: Icons.schedule,
             message: authorityPendingPhotosMessage(orphans),
           ),
-        const SizedBox(height: 4),
-        Text(
-          'Aparecem só os pedidos que você fez. Ver e liberar veículo é no '
-          'portal web do órgão.',
-          style: muted,
-        ),
+        if (!queue) ...[
+          const SizedBox(height: 4),
+          Text('Liberar veículo é no portal do órgão.', style: muted),
+        ],
       ],
     );
   }
@@ -419,7 +406,7 @@ class _RequestCard extends StatelessWidget {
           Text(authorityWhen(item.requestedAt), style: muted),
           if (missing.isNotEmpty) ...[
             const SizedBox(height: 4),
-            Text('O pátio vai completar: ${missing.join(', ')}.', style: muted),
+            Text('Falta: ${missing.join(', ')}', style: muted),
           ],
           if (item.situation == AuthorityRequestSituation.failed) ...[
             const SizedBox(height: 4),
