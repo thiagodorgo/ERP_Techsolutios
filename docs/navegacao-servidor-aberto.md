@@ -5,6 +5,11 @@ deploy do ERP. Nada foi executado nem baixado nesta entrega. O Valhalla é softw
 livre sob licença MIT; os dados do OpenStreetMap usam ODbL. Preserve o crédito
 “© OpenStreetMap contributors” na navegação. Mapa e rota abertos sempre andam juntos.
 
+O Valhalla roda na mesma máquina do Traccar e só será implantado junto com ele.
+Até essa implantação, mantenha `OPEN_ROUTING_BASE_URL` vazio: a opção aberta fica
+bloqueada no painel. Reserve capacidade para a soma dos dois serviços; a receita
+mantém rede, volume, limites de memória e CPU e reinício próprios para o Valhalla.
+
 Antes de executar, valide a versão da imagem fixada no registro e faça a avaliação
 operacional do host. Sugestão inicial para o Brasil inteiro: Linux x86-64, 8 CPUs,
 32 GB de RAM e SSD com 200 GB livres para construir e conservar duas gerações.

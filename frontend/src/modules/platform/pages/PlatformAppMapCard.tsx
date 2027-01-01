@@ -21,8 +21,7 @@ export function PlatformAppMapCard() {
     if (selected && await state.save(selected, mode, reason)) { setConfirm(false); setSelected(null); setReason(""); }
   }
   return <Card title="Mapa do app">
-    <p>Escolha a navegação para cada grupo econômico. A mudança chega ao Android no próximo carregamento do app. No iPhone e na web, use Abrir no GPS.</p>
-    <p>Rota para carro. Não considera altura, largura nem peso do guincho. Siga a sinalização.</p>
+    <p>Rota para carro. Confira altura, largura e peso.</p>
     {state.loading ? <Skeleton lines={5} /> : state.forbidden ? <StatePanel tone="forbidden" title="Sem acesso" detail="Apenas o administrador da plataforma pode configurar o mapa do app." /> : <>
       {state.error ? <Alert title="Alteração não confirmada" tone="danger" action={<Button variant="secondary" onClick={reload}>Recarregar</Button>}><span role="alert">{state.error}</span></Alert> : null}
       {!state.data ? <StatePanel tone="error" title="Mapa do app indisponível" detail="Tente carregar novamente." actions={<StatePanelAction label="Tentar de novo" onClick={reload} />} /> : state.data.groups.length === 0 ? <StatePanel tone="empty" title="Nenhum grupo econômico" detail="Cadastre um grupo para escolher a navegação." /> : <div className="ui-table-wrap"><table className="pat-ab-table"><thead><tr><th>Grupo econômico</th><th>Mapa do app</th><th>Última alteração</th></tr></thead><tbody>
