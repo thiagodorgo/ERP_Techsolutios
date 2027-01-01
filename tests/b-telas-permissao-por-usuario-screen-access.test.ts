@@ -145,7 +145,6 @@ const knownInlineDifferences: Readonly<Record<string, Readonly<Record<string, st
   // Edital não tem guarda inline; o menu verifica Pátios, impound:notice_edict e gate da tela.
   "reports.noticeEdict": { "001": "field_dispatcher field_technician legacy_management_consultation technician viewer" },
   // Menu por módulo de Estoque; a rota exige inventory_items:read.
-  "inventory.items": { 110: "field_dispatcher field_technician legacy_management_consultation technician" },
   // Menu pelo Financeiro; a rota exige commissions:read ou commissions:read_own.
   "finance.commissions": { 110: "field_dispatcher legacy_management_consultation viewer" },
   // Menu pelo módulo Aprovações; a rota exige work_orders:read.
@@ -165,6 +164,19 @@ const knownInlineDifferences: Readonly<Record<string, Readonly<Record<string, st
 // Mesmo código de produção de 8d17f6912. Cada chave informa a configuração de módulos e o trio
 // diagnóstico/menu/rota. Os caminhos com query e os aliases medem a autorização de entrar na página.
 const knownAdditionalDifferences: typeof knownInlineDifferences = {
+  // D-DONO-0101-FROTA-TABELA-APROVADA: cada perfil nasce com as telas da Frota dele; sem o módulo, o menu e a tela somem e só a guarda da rota as conhece.
+  "telemetry.quilometragem": { "sem:001": "manager tenant_admin" },
+  "telemetry.rastreamento": { "sem:001": "field_dispatcher manager tenant_admin" },
+  "registry.vehicles": { "sem:001": "field_dispatcher manager tenant_admin" },
+  "fleet.fuel": { "sem:001": "manager tenant_admin" },
+  "fleet.maintenance": { "sem:001": "manager tenant_admin" },
+  "fleet.purchase-orders": { "sem:001": "manager tenant_admin" },
+  "fleet.purchase-quotes": { "sem:001": "manager tenant_admin" },
+  "fleet.fines": { "sem:001": "tenant_admin" },
+  "fleet.insurance": { "sem:001": "tenant_admin" },
+  "fleet.damages": { "sem:001": "manager tenant_admin" },
+  "fleet.statement": { "sem:001": "tenant_admin" },
+  "fleet.statementDetail": { "sem:0-1": "tenant_admin" },
   "tenant.checklists": { "sem:001": "field_technician manager tenant_admin viewer" },
   "tenant.legacyArchive": { "sem:001": "manager tenant_admin" },
   "tenant.legacyHolds": { "sem:001": "tenant_admin" },
@@ -213,8 +225,8 @@ const knownAdditionalDifferences: typeof knownInlineDifferences = {
   "registry.financialInstitutions": { "sem:001": "tenant_admin" },
   "registry.authorityCredentials": { "sem:001": "tenant_admin" },
   "registry.authorityUnits": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
-  "registry.providerVehicles": { "sem:001": "legacy_management_consultation tenant_admin" },
-  "registry.guincheiros": { "sem:001": "legacy_management_consultation tenant_admin" },
+  "registry.providerVehicles": { "sem:001": "legacy_management_consultation manager tenant_admin" },
+  "registry.guincheiros": { "sem:001": "field_dispatcher legacy_management_consultation manager tenant_admin" },
   "registry.teams": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
   "registry.operatorProfiles": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
   "registry.priceTables": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },

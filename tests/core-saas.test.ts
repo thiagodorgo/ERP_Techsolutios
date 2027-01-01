@@ -29,7 +29,12 @@ test("censo RBAC M01-05a registra hold e revoga void revert dos tres admins", ()
     }
   }
   const suffixes = {
-    manager: ["impound:hold", "screen:finance.accounts", "screen:finance.statement", "screen:finance.reconciliation", "screen:finance.archive"],
+    // D-DONO-0101-FROTA-TABELA-APROVADA: as telas da Frota do Gestor entram depois da sequência M04-07.
+    manager: [
+      "impound:hold", "screen:fleet.purchase-orders", "screen:fleet.purchase-quotes", "purchase_quotes:read", "purchase_quotes:create", "purchase_quotes:share", // D-DONO-0101-VIATURAS-E-COMPRAS-NO-PERFIL
+      "screen:finance.accounts", "screen:finance.statement", "screen:finance.reconciliation", "screen:finance.archive",
+      "screen:registry.vehicles", "vehicles:read", "vehicles:create", "vehicles:update", "screen:registry.providerVehicles", "provider_vehicles:read", "provider_vehicles:create", "provider_vehicles:update", "screen:registry.guincheiros", "tow_drivers:read", "tow_drivers:create", "tow_drivers:update", "screen:fleet.fuel", "fuel_logs:read", "fuel_logs:create", "fuel_logs:update", "screen:fleet.maintenance", "maintenance_orders:read", "maintenance_orders:create", "maintenance_orders:update", "maintenance_orders:workshop", "screen:fleet.damages", "damages:read", "damages:create", "damages:update", "screen:telemetry.quilometragem", "screen:telemetry.rastreamento",
+    ],
     legacy_yard_supervisor: ["impound:hold"],
     legacy_unit_manager: ["impound:hold", "checklist_runs:execute_collection_exception", "screen:finance.accounts"],
     legacy_unit_authority_manager: ["impound:hold", "screen:finance.accounts"],
@@ -181,7 +186,7 @@ test("mantem catalogo de permissoes integro", () => {
     "purchase_orders:approve",
     "maintenance_orders:workshop",
     "purchase_quotes:share",
-    ...FLEET_SCREEN_PERMISSION_KEYS,
+    ...FLEET_SCREEN_PERMISSION_KEYS.filter((permission) => permission !== "screen:fleet.purchase-quotes"),
     "charging:reverse_settlement", // B-LEG-M03-08a
     "financial_entries:reverse",
     "payouts:read",
@@ -216,6 +221,7 @@ test("mantem catalogo de permissoes integro", () => {
     "impound:yard_exit_checklist_execute", // M02-04
     "screen:reports.vehicleMargin",
     "screen:reports.paymentReceipts",
+    "screen:fleet.purchase-quotes", // D-DONO-0101-COTACAO-QUEM-PEDE-E-APROVA: Cotações passou a ter chave própria
   ]);
   assert.deepEqual(CATALOGO_SEM_CHAVES_ADMIN_BLOQUEADAS, RBAC_APROVADO.ROLE_PERMISSIONS.super_admin);
   assert.equal(
@@ -281,11 +287,13 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
   assert.equal(ROLE_PERMISSIONS.tenant_admin.includes("financial_period:reopen"), true);
   assert.equal(ROLE_PERMISSIONS.operator.includes("financial_period:read"), false);
 
-  // Ω4C PR-03 (D-Ω4C-EXTRATO-RBAC) — Extrato do profissional: read amplo (finance+manager+auditor+viewer+admins);
+  // Ω4C PR-03 (D-Ω4C-EXTRATO-RBAC) — Extrato do profissional: read amplo (finance+auditor+viewer+admins);
   // create/update SÓ tesouraria+admins. Folha sensível → NÃO para operator/inventory/field/technician/support.
-  for (const role of ["finance", "manager", "auditor", "viewer", "tenant_admin"] as const) {
+  // D-DONO-0101-FROTA-TABELA-APROVADA: o Extrato do Profissional saiu do Gestor.
+  for (const role of ["finance", "auditor", "viewer", "tenant_admin"] as const) {
     assert.equal(ROLE_PERMISSIONS[role].includes("professional_statements:read"), true);
   }
+  assert.equal(ROLE_PERMISSIONS.manager.includes("professional_statements:read"), false);
   assert.equal(ROLE_PERMISSIONS.super_admin.includes("professional_statements:read"), true);
   assert.equal(ROLE_PERMISSIONS.finance.includes("professional_statements:create"), true);
   assert.equal(ROLE_PERMISSIONS.finance.includes("professional_statements:update"), true);
@@ -345,10 +353,11 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
   // Ω4C PR-12 (D-Ω4C-TELE-PERM) — `telemetry:read` (console de Telemetria: acessos/km/rastreamento/recusas/
   // dispositivos) = gestão/despacho/auditoria: tenant_admin [auto] + manager + field_dispatcher + auditor +
   // admins. field_technician ENVIA telemetria (field_location:send) mas NÃO lê o console (backend autoridade).
-  for (const role of ["manager", "field_dispatcher", "auditor", "tenant_admin", "super_admin", "platform_admin"] as const) {
+  // D-DONO-0101-FROTA-TABELA-APROVADA: o Operador do escritório consulta o Rastreamento.
+  for (const role of ["manager", "field_dispatcher", "operator", "auditor", "tenant_admin", "super_admin", "platform_admin"] as const) {
     assert.equal(ROLE_PERMISSIONS[role].includes("telemetry:read"), true);
   }
-  for (const role of ["field_technician", "technician", "operator", "finance", "inventory", "viewer", "support"] as const) {
+  for (const role of ["field_technician", "technician", "finance", "inventory", "viewer", "support"] as const) {
     assert.equal(ROLE_PERMISSIONS[role].includes("telemetry:read"), false);
   }
 
@@ -445,10 +454,12 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
     assert.equal(ROLE_PERMISSIONS[role].includes("yard:read"), true);
     assert.equal(ROLE_PERMISSIONS[role].includes("branches:read"), true);
   }
-  // Folha física NÃO sensível, mas espelha branches: finance/inventory/support NÃO leem Pátios (nem branches).
-  for (const role of ["finance", "inventory", "support"] as const) {
+  // Folha física NÃO sensível, mas espelha branches: finance/support NÃO leem Pátios (nem branches).
+  for (const role of ["finance", "support"] as const) {
     assert.equal(ROLE_PERMISSIONS[role].includes("yard:read"), false);
   }
+  // D-DONO-0101-COTACAO-QUEM-PEDE-E-APROVA: o Estoque pede compra, e o pátio é campo do pedido.
+  assert.equal(ROLE_PERMISSIONS.inventory.includes("yard:read"), true);
   // create/update = gestão+admins (manager + tenant_admin/super_admin/platform_admin), NUNCA os demais.
   for (const role of ["manager", "tenant_admin", "super_admin", "platform_admin"] as const) {
     assert.equal(ROLE_PERMISSIONS[role].includes("yard:create"), true);
@@ -638,7 +649,9 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
     "inventory",
     "support",
   ] as const) {
-    assert.equal(ROLE_PERMISSIONS[role].includes("charging:settle"), false);
+    // D-DONO-0101-FINANCEIRO-RESPONSAVEL-PELO-CAIXA e D-DONO-0101-OPERADOR-TRABALHA-COM-O-CAIXA: os dois recebem no
+    // Caixa; não geram cobrança on-line, não montam nem aprovam a liberação.
+    assert.equal(ROLE_PERMISSIONS[role].includes("charging:settle"), role === "operator" || role === "finance");
     assert.equal(ROLE_PERMISSIONS[role].includes("charging:online_payment"), false);
     assert.equal(ROLE_PERMISSIONS[role].includes("release:process"), false);
     assert.equal(ROLE_PERMISSIONS[role].includes("release:approve"), false);
