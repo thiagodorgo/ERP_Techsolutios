@@ -631,9 +631,11 @@ TRC_DEMO_PASSWORD=… node scripts/traccar-dev-demo.mjs --keep --with-web   # op
 ```
 
 O demo confere o terreno (Docker, sub-rede livre, ≥ 10 GB), sobe `postgres redis migrate api traccar`, provisiona o
-RBAC pelo script oficial, semeia uma organização com `field_operations`, um técnico e um operador de despacho, uma
-viatura com OS e despacho aceito e o vínculo `trcdemo01`, abre o SSE do mapa, manda uma posição OsmAnd e só fica
-verde se o `latest` devolver o técnico na coordenada enviada com `source: "traccar"`, o SSE receber
+RBAC pelo script oficial, semeia uma organização com `field_operations`, `vehicles` e `telemetry` e com o rastreamento
+contratado, um técnico e um operador de despacho, uma viatura com OS e despacho aceito e o vínculo `trcdemo01`, abre o
+SSE do mapa, manda uma posição OsmAnd e só fica verde se a camada de carros (`GET /operations/vehicle-positions`)
+devolver a viatura na coordenada enviada com o técnico do atendimento, a camada de técnicos (`GET
+/field-locations/latest` e `/history`, só do celular) NÃO devolver esse ponto, o SSE receber
 `field_location.updated` sem coordenada, o banco tiver 1 recibo, 1 localização e 0 quarentena, e o reenvio do mesmo
 ponto não duplicar nada. Desde o B-TRC-02 ele também confere os eventos e a telemetria veicular (passos 13-19: 1
 `device_online`, ignição off→on com 2 amostras, `alarm/sos`, reenvio sem duplicar, tipo forjado sem linha, dispositivo sem
@@ -641,6 +643,8 @@ vínculo em quarentena, `power=-1` sem amostra, rajada de posições sem calar o
 intacta) e, com `--with-web`, executa o passo nomeado `GRANT EXECUTE ON FUNCTION … auth_login_candidates` ao papel de runtime
 **só na demonstração** (Q2 = SIM, `D-TRC02-RESPOSTAS`; produção continua sendo o passo 5 do runbook acima, ato do dono).
 `TRC_DEMO_PROJECT`/`TRC_CAPTURE_PROJECT` trocam o nome do projeto compose; `--kind event` na captura grava as fixtures de evento.
+`ERP_VEHICLE_TRACKING_ENABLED=true` vive só no `docker-compose.traccar.yml`, para validação local; o
+`docker-compose.prod.yml` não a declara, e ligá-la em produção é ato do dono.
 Imprime só nome de passo e estado. **Derrubar à mão** exige os perfis, senão o simulador e o
 receptor de captura sobrevivem:
 

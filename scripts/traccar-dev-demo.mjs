@@ -12,14 +12,18 @@
 //   3. sobe, sob o projeto FIXO `erp-trc01-demo`, `docker-compose.prod.yml` + `docker-compose.traccar.yml`, só
 //      `postgres redis migrate api traccar`, com `--build --wait`;
 //   4. semeia: RBAC pelo provisionamento oficial (`scripts/provision-rbac.ts`, no contêiner de build, como o migrador);
-//      organização com `field_operations`, técnico e operador de despacho pelo agregado core-saas DENTRO da `api`;
+//      organização com `field_operations`, `vehicles` e `telemetry`, técnico e operador de despacho pelo agregado
+//      core-saas DENTRO da `api`, mais a assinatura com o adicional de rastreamento (o carro só aparece contratado);
 //      viatura, OS, despacho (inserido numa transação e ACEITO noutra) e o vínculo `trcdemo01 → viatura` na instância
 //      `erp-dev`, por SQL como `postgres`;
 //   5. abre o SSE `/api/v1/operations/field-events/stream` com um token `field_dispatcher` de SESSÃO VIVA, vindo de
 //      login REAL na API (E2.2 — o portão exige `sid`);
 //   6. manda uma posição OsmAnd pelo `traccar-sim` (rede `traccar_devices`; retenta só erro de conexão);
-//   7. espera, até 60 s, `/api/v1/field-locations/latest` devolver o técnico na coordenada enviada (1e-6), `traccar`;
-//   8. confere que o SSE recebeu `field_location.updated` sem nenhuma chave de coordenada;
+//   7. espera, até 60 s, a camada de CARROS (`/api/v1/operations/vehicle-positions`) devolver a viatura do `trcdemo01`
+//      na coordenada (1e-6) e na hora enviadas, com o técnico do atendimento no nome; e confere que a camada de TÉCNICOS
+//      (`/field-locations/latest` e `/history`), que é só do celular, não devolve o ponto do rastreador;
+//   8. confere que o SSE recebeu `field_location.updated` sem nenhuma chave de coordenada (o aviso de origem `traccar` só
+//      sai com a camada de carros liberada, `ERP_VEHICLE_TRACKING_ENABLED`, ligada SÓ no overlay de validação local);
 //   9. confere por SQL: 1 recibo, 1 localização `traccar`, 0 quarentena;
 //  10. reenvia o MESMO ponto, espera 10 s, e confere: ainda 1 recibo e 1 localização;
 //  11. derruba tudo com `down -v --remove-orphans` (com os perfis), SEMPRE, inclusive em falha — salvo `--keep`;
@@ -58,6 +62,7 @@ const MIN_FREE_BYTES = 10 * 1024 ** 3;
 const PLACEHOLDER_SECRET = /^local-prod-validation-[a-z0-9-]*not-a-secret$/;
 const DEVICE_ID = "trcdemo01";
 const INSTANCE_KEY = "erp-dev";
+const TECH_NAME = "Tecnico Demo Traccar";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Coordenada SINTÉTICA (centro de São Paulo), nunca impressa.
@@ -144,6 +149,9 @@ async function step(name, fn) {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = 10_000) {
+  // `docker()` é síncrono e segura o laço de eventos: a api pode ter fechado a conexão ociosa (5 s) sem o cliente ver, e a
+  // chamada seguinte cairia com ECONNRESET. Uma volta do laço deixa o fechamento ser lido antes de reaproveitar o socket.
+  await sleep(50);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -255,6 +263,7 @@ try {
     if (!PLACEHOLDER_SECRET.test(String(environment.JWT_SECRET ?? ""))) throw new Error("JWT_SECRET do alvo não é o placeholder rotulado de validação local");
     if (String(environment.NODE_ENV ?? "") !== "production") throw new Error("o serviço api não declara NODE_ENV=production");
     if (String(environment.TRACCAR_INGEST_ENABLED ?? "") !== "true") throw new Error("o overlay não ligou a ingestão na api");
+    if (String(environment.ERP_VEHICLE_TRACKING_ENABLED ?? "") !== "true") throw new Error("o overlay não liberou a camada de carros na api");
     return String(environment.JWT_SECRET);
   });
 
@@ -295,7 +304,7 @@ try {
       "  const service = await runtime.createCoreSaasService();",
       "  const suffix = Math.random().toString(16).slice(2, 10);",
       "  const tenant = await service.createTenant({ name: 'Demo Traccar ' + suffix, modules: ['field_operations', 'vehicles', 'telemetry'] });",
-      "  const tech = await service.createUser({ tenantId: tenant.id, name: 'Tecnico Demo Traccar', email: 'tecnico.trc.' + suffix + '@demo.invalid', roles: ['field_technician'], scopes: [{ scopeType: 'ORGANIZATION', resourceId: null }] });",
+      `  const tech = await service.createUser({ tenantId: tenant.id, name: '${TECH_NAME}', email: 'tecnico.trc.' + suffix + '@demo.invalid', roles: ['field_technician'], scopes: [{ scopeType: 'ORGANIZATION', resourceId: null }] });`,
       "  const dispatcher = await service.createUser({ tenantId: tenant.id, name: 'Despacho Demo Traccar', email: 'despacho.trc.' + suffix + '@demo.invalid', roles: ['field_dispatcher'], scopes: [{ scopeType: 'ORGANIZATION', resourceId: null }] });",
       "  const pw = process.env.TRC_DEMO_PASSWORD;",
       "  if (pw) {",
@@ -326,7 +335,7 @@ try {
     return values;
   });
 
-  await step("viatura, OS, despacho e vínculo trcdemo01 (SQL como postgres; o aceite numa SEGUNDA transação)", async () => {
+  const vehicleId = await step("viatura, OS, despacho e vínculo trcdemo01 (SQL como postgres; o aceite numa SEGUNDA transação)", async () => {
     const vehicleId = randomUUID();
     const workOrderId = randomUUID();
     const branchId = randomUUID();
@@ -359,6 +368,7 @@ try {
     if (check !== "true") throw new Error("o despacho não ficou com operator_assigned_at <= accepted_at");
     if (psql(`SELECT (vehicle_assigned_at IS NOT NULL)::text FROM work_orders WHERE id = '${workOrderId}';`) !== "true")
       throw new Error("a OS não ficou com vehicle_assigned_at preenchido pelo gatilho");
+    return vehicleId;
   });
 
   const dispatcherToken = await step("login REAL do operador de despacho (token de sessão viva)", async () => {
@@ -426,21 +436,39 @@ try {
 
   await step("posição OsmAnd trcdemo01 enviada pelo traccar-sim à 5055 do Traccar", async () => sendPosition());
 
-  await step("o latest devolve o técnico na coordenada enviada, com source=traccar (até 60 s)", async () =>
+  await step("a camada de carros devolve a viatura na coordenada enviada, com o técnico do atendimento (até 60 s)", async () =>
     pollUntil(
-      "latest",
+      "camada de carros",
       async () => {
-        const response = await fetchWithTimeout(`${BASE_URL}/api/v1/field-locations/latest`, { headers: authHeaders });
-        if (response.status !== 200) throw new Error(`latest ${response.status}`);
+        const response = await fetchWithTimeout(`${BASE_URL}/api/v1/operations/vehicle-positions`, { headers: authHeaders });
+        if (response.status !== 200) throw new Error(`vehicle-positions ${response.status}`);
         const body = await response.json();
-        const mine = (body?.data ?? []).find((item) => item.operatorUserId === seed.techId);
-        if (!mine) throw new Error("técnico ainda sem posição");
-        if (mine.source !== "traccar") throw new Error(`fonte ${mine.source}`);
+        if (body?.enabled !== true) throw new Error("a camada de carros está desligada para a organização do demo");
+        const mine = (body.items ?? []).find((item) => item.vehicleId === vehicleId);
+        if (!mine) throw new Error("viatura ainda sem posição");
+        if (body.items.length !== 1) throw new Error(`a camada devolveu ${body.items.length} carros; esperado 1`);
         if (Math.abs(mine.latitude - SIM_LAT) > 1e-6 || Math.abs(mine.longitude - SIM_LON) > 1e-6) throw new Error("coordenada diferente da enviada");
+        if (Date.parse(mine.recordedAt) !== Number(simTimestamp) * 1000) throw new Error("hora do ponto diferente da enviada");
+        if (mine.technician?.userId !== seed.techId || mine.technician?.name !== TECH_NAME) throw new Error("a viatura não traz o técnico do atendimento");
       },
       60_000,
     ),
   );
+
+  // A posição acima e a linha `traccar` do técnico nascem na MESMA transação: aqui o ponto do rastreador já está gravado.
+  // O `latest` também exige consentimento; o `history` só filtra a origem, então é ele que isola a separação.
+  await step("a camada de técnicos (latest e history) NÃO devolve o ponto do rastreador", async () => {
+    const stored = psql(`SELECT count(*) FROM field_operator_locations WHERE tenant_id = '${seed.tenantId}' AND operator_user_id = '${seed.techId}' AND source = 'traccar';`);
+    if (stored !== "1") throw new Error(`pontos traccar gravados para o técnico = ${stored}; sem ele a ausência não prova nada`);
+    for (const route of ["latest", `history?operatorUserId=${seed.techId}`]) {
+      const name = route.split("?")[0];
+      const response = await fetchWithTimeout(`${BASE_URL}/api/v1/field-locations/${route}`, { headers: authHeaders });
+      if (response.status !== 200) throw new Error(`${name} ${response.status}`);
+      const { data } = await response.json();
+      if (!Array.isArray(data)) throw new Error(`${name} sem lista em data`);
+      if (data.some((item) => item.source === "traccar" || item.operatorUserId === seed.techId)) throw new Error(`${name} devolveu ponto de rastreador como técnico`);
+    }
+  });
 
   await step("o SSE recebeu field_location.updated SEM chave de coordenada", async () =>
     pollUntil(

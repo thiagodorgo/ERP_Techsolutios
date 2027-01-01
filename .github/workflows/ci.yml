@@ -1016,8 +1016,8 @@ jobs:
           SMOKE_COMPOSE_EXTRA_FILE: docker-compose.ci.yml
 
       # B-TRC-LIGA-TESTE — prova de campo do Traccar: o demo vertical finito semeia uma viatura sintética
-      # `trcdemo01`, a ingestão PRÓPRIA persiste uma posição OsmAnd, o login REAL abre o SSE e o
-      # `field-locations/latest` devolve o técnico na coordenada; termina em `VERDE` e derruba o projeto.
+      # `trcdemo01`, a ingestão PRÓPRIA persiste uma posição OsmAnd, o login REAL abre o SSE e a
+      # camada de carros (`operations/vehicle-positions`) devolve a viatura na coordenada; termina em `VERDE` e derruba o projeto.
       # Roda contra a imagem recém-buildada (`TRC_DEMO_API_IMAGE`); não faz rebuild (etapas de `load` acima)
       # e não usa secrets do GitHub — o segredo de forward é sorteado a cada rodada.
       - name: Traccar demo vertical — viatura sintética → mapa, login real/SSE, teardown

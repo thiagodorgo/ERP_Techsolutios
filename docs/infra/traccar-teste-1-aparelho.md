@@ -269,16 +269,16 @@ Traccar decodifica o TCP e envia JSON para
 `X-Traccar-Forward-Token` gerado para este teste (mínimo 32 caracteres). Eventos
 usam `/ingest/traccar/v1/events` e o mesmo segredo. `FORWARD_TYPE=json`, retry
 ligado; segredo entra por ambiente protegido, nunca URL/XML/Git. Ligar
-`TRACCAR_INGEST_ENABLED=true`, definir host **privado**, instância e segredo
+`TRACCAR_INGEST_ENABLED=true` e `ERP_VEHICLE_TRACKING_ENABLED=true`, definir host **privado**, instância e segredo
 somente na API de teste. Banco ERP de teste usa migrações e papel próprios.
 Se o ERP for em outra infraestrutura, ela deve ser **de teste**, com caminho
 privado aprovado; nunca liberar a EC2 para a API de produção para completar o ensaio.
 
 O código resolve o vínculo e o operador no instante do fix; grava localização
 e recibo na mesma transação; publica `field_location.updated`. Conferir 204,
-`source=traccar` em `GET /api/v1/field-locations/latest` com sessão de teste,
-e pin no mapa real, com mocks desligados. O mapa consulta essa rota
-(`frontend/src/modules/operations/map/operations-map.service.ts:45`).
+o carro na coordenada em `GET /api/v1/operations/vehicle-positions` com sessão de teste (a
+organização precisa de Frota, telemetria e rastreamento contratado) e o carro no mapa real,
+com mocks desligados. `GET /api/v1/field-locations/latest` é só do celular: não traz o rastreador.
 202 significa quarentena, **não** aprovação do ponto. Conferir motivo; sem
 operador/vínculo no instante, corrigir o cadastro e gerar novo ponto.
 
