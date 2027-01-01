@@ -143,7 +143,7 @@ for (const view of ["mapa", "console"] as const) {
       const items = Array.from({ length: Math.min(100, 131 - offset) }, (_, i) => ({
         id: route === "OS" ? `wo-${offset + i}` : `dispatch-${offset + i}`, workOrderId: `wo-${offset + i}`, operatorUserId: `operator-${offset + i}`,
         assignedOperatorId: `operator-${offset + i}`, status: route === "OS" ? "open" : "assigned",
-        title: "Exemplo", code: `OS-${offset + i}`, serviceLatitude: -10, serviceLongitude: -50,
+        title: "Exemplo", priority: "medium", code: `OS-${offset + i}`, serviceLatitude: -10, serviceLongitude: -50,
       }));
       return Response.json({ items, pagination: { total: 131, limit: 100, offset } });
     }) as typeof fetch;
@@ -183,7 +183,7 @@ test("despacho paginado recebe o detalhe da OS 131 sem ampliar sua própria pág
       return Response.json({ items: [{ id: "dispatch", workOrderId: "wo-130", operatorUserId: "operator", status: "assigned" }], pagination: { limit: 20, offset: 0, total: 1 } });
     }
     orderOffsets.push(offset);
-    return Response.json({ items: Array.from({ length: Math.min(100, 131 - offset) }, (_, i) => ({ id: `wo-${offset + i}`, code: `OS-${offset + i}`, title: "Atendimento" })), pagination: { limit: 100, offset, total: 131 } });
+    return Response.json({ items: Array.from({ length: Math.min(100, 131 - offset) }, (_, i) => ({ id: `wo-${offset + i}`, code: `OS-${offset + i}`, title: "Atendimento", status: "open", priority: "medium" })), pagination: { limit: 100, offset, total: 131 } });
   }) as typeof fetch;
   try {
     const { listDispatchesFromApi } = await import("../src/modules/operations/dispatches/dispatches.service");
