@@ -21,7 +21,7 @@ async function snapshot(db: Client, schema: string, tables: readonly string[]) {
     SELECT 'restricao', p.conname, pg_get_constraintdef(p.oid) FROM pg_constraint p
     WHERE p.connamespace = $1::regnamespace AND p.contype <> 't'
     UNION ALL
-    SELECT 'gatilho', t.tgname, t.tgenabled || '|' || pg_get_triggerdef(t.oid) FROM pg_trigger t
+    SELECT 'gatilho', t.tgname, t.tgenabled::text || '|' || pg_get_triggerdef(t.oid) FROM pg_trigger t
     JOIN pg_class c ON c.oid = t.tgrelid WHERE c.relnamespace = $1::regnamespace AND NOT t.tgisinternal
     UNION ALL
     SELECT 'funcao', p.proname, pg_get_functiondef(p.oid) FROM pg_proc p WHERE p.pronamespace = $1::regnamespace
@@ -104,6 +104,7 @@ test("TREM-AJ-DB-02 · Financeiro consulta a ficha: falha no meio não deixa con
       CREATE TABLE permissions (id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY, key text UNIQUE NOT NULL, description text);
       CREATE TABLE roles (id text PRIMARY KEY, key text NOT NULL, tenant_id text);
       CREATE TABLE role_permissions (role_id text REFERENCES roles(id), permission_id integer REFERENCES permissions(id), UNIQUE (role_id, permission_id));
+      INSERT INTO permissions (key) VALUES ('charging:read');
       INSERT INTO roles (id, key, tenant_id) VALUES
         ('finance', 'finance', NULL), ('legacy_finance', 'legacy_finance', NULL),
         ('operator', 'operator', NULL), ('finance-da-organizacao', 'finance', 'organizacao');

@@ -88,6 +88,8 @@ if (!connectionString) {
       await db.$queryRawUnsafe(`INSERT INTO tenants (name, slug) VALUES ($1, $1), ($2, $2), ($3, $3) RETURNING id`, slugA, slugB, slugC)
     ) as Array<{ id: string }>;
     const [a, b, c] = [tenants[0]!.id, tenants[1]!.id, tenants[2]!.id];
+    // A trilha do provisionamento aponta para quem provisionou: a pessoa precisa existir.
+    await db.user.create({ data: { id: systemUserId, tenant_id: a, name: "Provisionador sintético", email: `${slugA}@example.invalid`, status: "active" } });
 
     // organização nova: um único padrão, mesmo ID ao repetir
     const first = await svc.provisionDefaultCostCenter(a, systemUserId);

@@ -112,9 +112,10 @@ test("T-39/T-40: rota cria, lista, filtra, isola organização, valida encargo, 
       const permissions = ["operator", "auditor", "field_technician"].includes(role) ? read : [];
       assert.equal((await call("POST", path(processA.id), a!, permissions, { body: "não grava" }, role)).status, 403, `${role} cannot create`);
     }
+    // D-DONO-0101-FINANCEIRO-CONSULTA-FICHA: o Financeiro lê a guia de débitos da ficha; continua sem gravar (laço acima).
     for (const role of ["operator", "auditor", "field_technician", "finance", "inventory", "support"]) {
       const permissions = ["operator", "auditor", "field_technician"].includes(role) ? read : [];
-      assert.equal((await call("GET", path(processA.id), a!, permissions, undefined, role)).status, 403, `${role} cannot read`);
+      assert.equal((await call("GET", path(processA.id), a!, permissions, undefined, role)).status, role === "finance" ? 200 : 403, `${role} read`);
     }
     assert.equal((await impound.findProcessById(a!, processB.id)), undefined);
     // A nota pertence ao processo e encargo reais; não é identificador fornecido pelo cliente.

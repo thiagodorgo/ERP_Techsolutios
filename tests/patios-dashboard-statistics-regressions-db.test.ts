@@ -26,6 +26,10 @@ test("T-01/T-23-Prisma-db: fronteiras, Liberados e rótulo Pendências Financeir
       for (const at of [new Date(start.getTime() - 1), start, endExclusive]) {
         const process = await tx.impoundProcess.create({ data: {
           tenant_id: tenant.id, profile_id: profile.id, yard_id: yard.id,
+          regime_scope: profile.scope, regime_owner_notif_days: profile.owner_notif_days,
+          regime_notice_edict_day: profile.notice_edict_day, regime_auction_eligible_day: profile.auction_eligible_day,
+          regime_auction_edict_business_days: profile.auction_edict_business_days, regime_daily_model: profile.daily_model,
+          regime_daily_cap: profile.daily_cap, regime_release_requirements: profile.release_requirements ?? [],
           origin_authority: "Autoridade fictícia", vehicle_unidentified: true,
           unidentified_reason: "Identificação fictícia", status: "RELEASED", entered_at: at,
         } });
@@ -37,6 +41,10 @@ test("T-01/T-23-Prisma-db: fronteiras, Liberados e rótulo Pendências Financeir
       }
       const pending = await tx.impoundProcess.create({ data: {
         tenant_id: tenant.id, profile_id: profile.id, yard_id: yard.id,
+        regime_scope: profile.scope, regime_owner_notif_days: profile.owner_notif_days,
+        regime_notice_edict_day: profile.notice_edict_day, regime_auction_eligible_day: profile.auction_eligible_day,
+        regime_auction_edict_business_days: profile.auction_edict_business_days, regime_daily_model: profile.daily_model,
+        regime_daily_cap: profile.daily_cap, regime_release_requirements: profile.release_requirements ?? [],
         origin_authority: "Autoridade fictícia", vehicle_unidentified: true,
         unidentified_reason: "Identificação fictícia", status: "ACTIVE_CUSTODY", entered_at: start,
       } });

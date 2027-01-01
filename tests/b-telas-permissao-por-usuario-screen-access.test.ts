@@ -193,7 +193,6 @@ const knownAdditionalDifferences: typeof knownInlineDifferences = {
   "telemetry.dispositivos": { "sem:001": "field_dispatcher manager tenant_admin" },
   "patios.yards": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
   "patios.processes": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
-  "patios.inspectionReview": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
   "patios.authorityRemovals": { "sem:001": "legacy_management_consultation tenant_admin" },
   "patios.releases": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
   "patios.cash": { "sem:001": "manager tenant_admin" },
@@ -205,8 +204,6 @@ const knownAdditionalDifferences: typeof knownInlineDifferences = {
   "reports.noticeEdict": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
   // Margem de veículos é do núcleo: a rota recorta por pátio e oculta os valores sem reports:money:read.
   "reports.vehicleMargin": { "sem:011": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
-  "patios.auctions": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
-  "patios.notifications": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
   "patios.profiles": { "sem:001": "field_dispatcher field_technician manager technician tenant_admin viewer" },
   "patios.tariffs": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
   "patios.presentations": { "sem:001": "legacy_management_consultation manager tenant_admin" },
@@ -228,7 +225,6 @@ const knownAdditionalDifferences: typeof knownInlineDifferences = {
   "registry.vehicleTypes": { "sem:001": "field_dispatcher field_technician manager technician tenant_admin viewer" },
   "registry.cities": { "sem:001": "field_dispatcher field_technician manager technician tenant_admin viewer" },
   "registry.pois": { "sem:001": "field_dispatcher field_technician manager technician tenant_admin viewer" },
-  "patios.dashboard": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
   "inventory.items": { "sem:001": "manager tenant_admin viewer" },
   "finance.commissions": { "sem:001": "field_technician manager technician tenant_admin" },
   "finance.receivables": { "sem:001": "manager tenant_admin viewer" },
@@ -260,7 +256,7 @@ type RouteSession = {
 
 // Executa os corpos das guardas declaradas pelo App com uma sessão carregada, sem montar as páginas.
 // O marcador representa o conteúdo da rota: uma guarda que devolve ErrorState ou Navigate não o entrega.
-function compileRouteGuards(app: string, sidebar: string, permissionGuard: string) {
+function compileRouteGuards(app: string, sidebar: string, permissionGuard: string, result: string) {
   const declarations = (source: string, file: string, names: readonly string[]) => {
     const parsed = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
     return names.map((name) => {
@@ -274,12 +270,13 @@ function compileRouteGuards(app: string, sidebar: string, permissionGuard: strin
       return declaration.getText(parsed).replace(/^export\s+/, "");
     });
   };
-  const guardNames = ["LegacyArchiveRouteGuard", "ExitQueueRouteGuard", "LeiloesRouteGuard", "FinancialSharedReadRoute"];
+  const guardNames = ["LegacyArchiveRouteGuard", "ExitQueueRouteGuard", "LeiloesRouteGuard", "FinancialSharedReadRoute", "FinanceiroRouteGuard"];
   const source = [
     ...declarations(app, "App.tsx", guardNames),
     // O predicado dos relatórios só lê permissões. Os caminhos inicializam a configuração.
     'const ENTRADAS_SAIDAS = { path: "/relatorios/entradas-saidas" };',
     'const REMOCOES_GUARDA = { path: "/relatorios/remocoes" };',
+    ...declarations(result, "financial-result.service.ts", ["FINANCIAL_RESULT_PERMISSIONS"]),
     ...declarations(sidebar, "appSidebarNav.ts", [
       "canAccessExitQueue", "canAccessLeiloes", "canAccessFinancialClassifications",
       "PROCESS_REPORT_ACCESS", "canAccessProcessReport",
@@ -295,7 +292,7 @@ function compileRouteGuards(app: string, sidebar: string, permissionGuard: strin
   const Fragment = (_: unknown, child: unknown) => child;
   const element = (component: (props: object, child?: unknown) => unknown, props: object, child: unknown) =>
     component({ ...props, children: child }, child);
-  const instantiate = new Function("element", "Fragment", "useAuth", "usePermissions", "useState", "ErrorState", "Navigate",
+  const instantiate = new Function("element", "Fragment", "useAuth", "usePermissions", "useState", "ErrorState", "Navigate", "useSearchParams",
     `return ${outputText}`,
   ) as (...scope: unknown[]) => Record<string, (props: object) => unknown>;
   return (session: RouteSession) => {
@@ -304,6 +301,8 @@ function compileRouteGuards(app: string, sidebar: string, permissionGuard: strin
       () => ({ isAuthenticated: true, isLoading: false, session: { user: { backendRoles: session.roles } } }),
       () => ({ permissions: session.permissions, can, hasAny: (permissions: string[]) => permissions.some(can) }),
       (initial: unknown) => [initial, () => {}], () => null, () => null,
+      // As telas do catálogo entram sem a aba Resultado: vale o portão comum do Financeiro.
+      () => [new URLSearchParams()],
     );
     return (name: string, props: object) => {
       assert.ok(guards[name], `guarda sem execução: ${name}`);
@@ -331,7 +330,8 @@ test("G3 · diagnóstico, menu e autorização da rota web nas telas da organiza
   const tariffsGuard = await readFile(new URL("../frontend/src/guards/TariffsRouteGuard.tsx", import.meta.url), "utf8");
   const sidebar = await readFile(new URL("../frontend/src/layouts/appSidebarNav.ts", import.meta.url), "utf8");
   const permissionGuard = await readFile(new URL("../frontend/src/guards/PermissionGuard.tsx", import.meta.url), "utf8");
-  const guardsForSession = compileRouteGuards(app, sidebar, permissionGuard);
+  const result = await readFile(new URL("../frontend/src/modules/finance/reports/financial-result.service.ts", import.meta.url), "utf8");
+  const guardsForSession = compileRouteGuards(app, sidebar, permissionGuard, result);
   const governedPath = (source: string) => source.match(/<GovernedMenuRouteGuard\s+path="([^"]+)"/)?.[1];
   const permissionKeys = (source: string) => [...source.matchAll(/"([^"]+)"/g)].map(([, key]) => key!);
   const routes = new Map(
@@ -394,12 +394,12 @@ test("G3 · diagnóstico, menu e autorização da rota web nas telas da organiza
     "tenant.checklists": "redireciona para /operations/checklists?aba=montagem",
     "tenant.legacyArchive": "LegacyArchiveRouteGuard",
     "registry.financialClassifications": "FinancialSharedReadRoute",
+    "finance.dashboard": "FinanceiroRouteGuard",
     "finance.charges": "redireciona para /finance?aba=rec",
     "finance.invoices": "redireciona para /finance/documentos-fiscais",
     "finance.payments": "redireciona para /finance?aba=pag",
     "patios.otherDestinations": "ExitQueueRouteGuard",
     "patios.judicialRemovals": "ExitQueueRouteGuard",
-    "patios.auctions": "LeiloesRouteGuard",
     "finance.receivables": "/finance?aba=rec",
     "finance.payables": "/finance?aba=pag",
     "finance.accounts": "/finance?aba=contas",

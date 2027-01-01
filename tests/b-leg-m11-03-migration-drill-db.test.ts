@@ -15,6 +15,8 @@ const PREFIX = "20261201190000_add_user_permission_grants";
 const migration = fs.readFileSync(path.join(ROOT, "prisma", "migrations", PREFIX, "migration.sql"), "utf8");
 const FAQ_PREFIX = "20261201210000_add_faq_and_reference_documents";
 const faqMigration = fs.readFileSync(path.join(ROOT, "prisma", "migrations", FAQ_PREFIX, "migration.sql"), "utf8");
+const FINANCE_PROCESS_READ_PREFIX = "20270120470100_finance_process_read";
+const financeProcessReadMigration = fs.readFileSync(path.join(ROOT, "prisma", "migrations", FINANCE_PROCESS_READ_PREFIX, "migration.sql"), "utf8");
 const permissionMigrationNames = fs
   .readdirSync(path.join(ROOT, "prisma", "migrations"), { withFileTypes: true })
   .filter((entry) => entry.isDirectory() && entry.name >= PREFIX)
@@ -241,6 +243,7 @@ test("B-LEG-M11-03 migration drill: revogação é lógica e validade é consist
 test("B-LEG-M11-03/M03-01 migration drill: catálogo runtime e migrações sequenciais coincidem", () => {
   const migrated = migratedLegacyRolePermissions();
   applyAdditiveLegacyRolePermissions(migrated, faqMigration);
+  applyAdditiveLegacyRolePermissions(migrated, financeProcessReadMigration);
 
   for (const role of LEGACY_ACCESS_ROLE_KEYS) {
     assert.deepEqual(

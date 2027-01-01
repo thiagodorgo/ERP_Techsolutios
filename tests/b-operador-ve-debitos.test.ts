@@ -29,7 +29,7 @@ const OPERATOR_ACTIONS = [
 // Telas de dinheiro do pátio (nome com sublinhado); as telas do menu (`screen:grupo.tela`) têm censo próprio.
 const YARD_MONEY_SCREENS = ["screen:billing_catalog", "screen:financial_receipt_detail", "screen:impound_charges", "screen:impound_online_payment", "screen:impound_settlement"];
 const DEBT_READERS = [
-  "auditor", "field_dispatcher", "field_technician", "legacy_release_operator", "legacy_unit_authority_manager", "legacy_unit_manager",
+  "auditor", "field_dispatcher", "field_technician", "finance", "legacy_finance", "legacy_release_operator", "legacy_unit_authority_manager", "legacy_unit_manager",
   OPERATOR, "legacy_yard_supervisor", "manager", "operator", "platform_admin", "super_admin", "technician", "tenant_admin", "viewer",
 ].sort();
 // Quem cuida de dinheiro vê também o valor declarado e a venda em leilão.

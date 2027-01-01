@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import type { Permission, Role } from "../src/modules/core-saas/permissions/catalog.js";
+import { dossierKeyApplies } from "../src/modules/core-saas/permissions/finance-dossier-reader.js";
 import type { ScreenAccessEntry } from "../src/modules/navigation/screen-access.registry.js";
 import { instalarRegistroDeCaminhos, percorrerApp } from "./helpers/route-walk.js";
 
@@ -142,9 +143,13 @@ async function respostaDaRota(rota: RotaComPortoes, ator: Ator, cabecalho?: stri
   return null;
 }
 
-/** A conta da permissão, feita à parte do middleware. */
+/**
+ * A conta da permissão, feita à parte do middleware. Para quem tem `impound:read` só pelo perfil financeiro, a chave vale
+ * apenas na ficha (D-DONO-0101-FINANCEIRO-CONSULTA-FICHA); a lista dessas rotas é provada em trem-aj-financeiro-so-ficha.
+ */
 function temAsPermissoes(rota: RotaComPortoes, ator: Ator): boolean {
-  return rota.portoes.every((portao) => portao.permissoes.some((permissao) => ator.permissoes.has(permissao)));
+  return rota.portoes.every((portao) => portao.permissoes.some((permissao) => ator.permissoes.has(permissao)
+    && (permissao !== "impound:read" || dossierKeyApplies(ator.papeis, rota.metodo, rota.caminho))));
 }
 
 const segmentos = (caminho: string) => caminho.toLowerCase().replace(/\?.*$/, "").split("/").filter(Boolean);

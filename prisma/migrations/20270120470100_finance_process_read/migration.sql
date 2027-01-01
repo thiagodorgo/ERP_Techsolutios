@@ -1,10 +1,11 @@
 -- Mandato 47 — D-DONO-0101-FINANCEIRO-CONSULTA-FICHA.
 -- Apenas leitura da ficha e da cobrança; preserva concessões e negações individuais.
+-- `charging:read` é chave antiga: nasce do provisionamento, não daqui. Onde ela já existe, a concessão abaixo vale;
+-- em banco só migrado, o provisionamento cria a chave e concede.
 BEGIN;
 
 INSERT INTO permissions (key, description) VALUES
   ('impound:read', 'Consultar processos de custódia.'),
-  ('charging:read', 'Consultar a cobrança do processo.'),
   ('screen:impound_charges', 'Consultar a guia de débitos do processo.')
 ON CONFLICT (key) DO NOTHING;
 

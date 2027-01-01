@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 import express from "express";
@@ -18,10 +17,7 @@ import { createAuctionRouter } from "../src/modules/auction/auction.routes.js";
 import { toImpoundProcessDetailDto } from "../src/modules/impound/impound.dto.js";
 import { ImpoundService, getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 import type { ImpoundProcess } from "../src/modules/impound/impound.types.js";
-import { getGovernedNavigationPaths, getMenuForCurrentUser } from "../src/modules/navigation/navigation.service.js";
-import { composeEffectiveScreenPermissions } from "../src/modules/navigation/screen-access.registry.js";
-import { buildSidebarNav, computeHiddenNavPaths, canAccessExitQueue } from "../frontend/src/layouts/appSidebarNav.js";
-import { resolveFrontendRoles } from "../frontend/src/modules/auth/auth.adapter.js";
+import { getMenuForCurrentUser } from "../src/modules/navigation/navigation.service.js";
 import { maskName } from "../src/modules/parties/party.dto.js";
 
 const FINANCE_ROLES = ["finance", "legacy_finance"] as const;
@@ -44,20 +40,8 @@ test("T-47-1: somente os dois perfis financeiros ganham leitura da ficha e da co
     }
     const menu = getMenuForCurrentUser({ tenantId: randomUUID(), roles: [role], permissions, enabledModules: ["patios"], scope: "tenant" });
     assert.ok(menu.some((item) => item.path === "/patios/processos"), role);
-    const effective = composeEffectiveScreenPermissions(permissions, ["patios"], []);
-    assert.equal(canAccessExitQueue(effective, [role], ["impound:read"], ["screen:patios.processes", "screen:patios.processDetail"]), true, role);
-    const paths = getGovernedNavigationPaths();
-    const hidden = computeHiddenNavPaths(menu, paths, effective, [role]);
-    assert.deepEqual(resolveFrontendRoles([role]), ["Financeiro"]);
-    const sidebar = buildSidebarNav(resolveFrontendRoles([role]), hidden);
-    assert.ok(sidebar.flatMap((group) => group.items).some((item) => item.path === "/patios/processos"), role);
-    const deniedMenu = getMenuForCurrentUser({ tenantId: randomUUID(), roles: [role], permissions: permissions.filter((key) => key !== "impound:read"), enabledModules: ["patios"], scope: "tenant" });
-    const deniedSidebar = buildSidebarNav(["Financeiro"], computeHiddenNavPaths(deniedMenu, paths));
-    assert.equal(deniedSidebar.flatMap((group) => group.items).some((item) => item.path === "/patios/processos"), false, role);
   }
-  const sidebar = readFileSync(new URL("../frontend/src/layouts/appSidebarNav.ts", import.meta.url), "utf8");
-  const financeMenu = sidebar.slice(sidebar.indexOf("  finance: ["), sidebar.indexOf("  inventory: ["));
-  assert.match(financeMenu, /\bPROCESSOS_CUSTODIA\b/);
+  // A barra lateral do Financeiro é conferida em frontend/tests/d01-finficha-menu.test.ts.
 });
 
 test("T-47-2: HTTP real da ficha respeita papel, pátio, organização e máscara pessoal", async (t) => {

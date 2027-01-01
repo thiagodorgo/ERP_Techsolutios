@@ -331,6 +331,14 @@
   ],
   "quarentena": [
     {
+      "rota": "GET /api/v1/users",
+      "tipo": "contagem",
+      "chaves": [
+        "pagination.total"
+      ],
+      "motivo": "Contagem de registros, não dinheiro; casa só pelo nome."
+    },
+    {
       "rota": "GET /api/v1/impound-processes",
       "tipo": "contagem",
       "chaves": [

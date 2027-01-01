@@ -773,9 +773,11 @@ export function App() {
             <Route
               path="/patios/conferencia-vistorias"
               element={
-                <PermissionGuard permissions={["impound:read"]}>
-                  <ConferenciaVistoriasPage />
-                </PermissionGuard>
+                <GovernedMenuRouteGuard path="/patios/conferencia-vistorias">
+                  <PermissionGuard permissions={["impound:read"]}>
+                    <ConferenciaVistoriasPage />
+                  </PermissionGuard>
+                </GovernedMenuRouteGuard>
               }
             />
             <Route
@@ -857,9 +859,11 @@ export function App() {
             <Route
               path="/patios/notificacoes"
               element={
-                <PermissionGuard permissions={["impound:read"]}>
-                  <NotificacoesPage />
-                </PermissionGuard>
+                <GovernedMenuRouteGuard path="/patios/notificacoes">
+                  <PermissionGuard permissions={["impound:read"]}>
+                    <NotificacoesPage />
+                  </PermissionGuard>
+                </GovernedMenuRouteGuard>
               }
             />
             <Route
@@ -873,9 +877,11 @@ export function App() {
             <Route
               path="/patios/leiloes"
               element={
-                <LeiloesRouteGuard>
-                  <LeiloesPage />
-                </LeiloesRouteGuard>
+                <GovernedMenuRouteGuard path="/patios/leiloes">
+                  <LeiloesRouteGuard>
+                    <LeiloesPage />
+                  </LeiloesRouteGuard>
+                </GovernedMenuRouteGuard>
               }
             />
             <Route
@@ -899,9 +905,11 @@ export function App() {
             <Route
               path="/patios/painel"
               element={
-                <PermissionGuard permissions={["impound:read"]}>
-                  <PainelPatiosPage />
-                </PermissionGuard>
+                <GovernedMenuRouteGuard path="/patios/painel">
+                  <PermissionGuard permissions={["impound:read"]}>
+                    <PainelPatiosPage />
+                  </PermissionGuard>
+                </GovernedMenuRouteGuard>
               }
             />
             <Route

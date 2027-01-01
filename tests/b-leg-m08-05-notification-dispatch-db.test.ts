@@ -1728,7 +1728,7 @@ if (!connectionString) {
     const [cols] = await q<{ cols: string }>(
       `SELECT string_agg(column_name, ',' ORDER BY column_name) AS cols FROM information_schema.columns WHERE table_name='party_data_access_logs'`,
     );
-    assert.equal(cols.cols, "accessed_at,actor_id,field_class,id,party_id,purpose,tenant_id", "o log não tem coluna de valor");
+    assert.equal(cols.cols, "accessed_at,actor_id,field_class,id,legal_basis,party_id,purpose,retention_until,tenant_id", "o log não tem coluna de valor");
     // Modo restrito: motivo presente, nenhuma pessoa aberta nem auditada.
     const restricted = await call("POST", path, letterHeaders(a, false), { dispatch_id: toBuyer });
     assert.equal(restricted.status, 200);

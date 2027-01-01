@@ -1,7 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../../database/rls.js";
-import { EnterpriseAuditLogService } from "../../core-saas/audit/audit-log.service.js";
+import { buildAuditMetadata } from "../../core-saas/audit/audit-log.metadata.js";
 import { FINANCIAL_TITLE_OPEN_STATUSES, type FinancialTitleDirection } from "../../financial-titles/financial-title.types.js";
 import type {
   ClassificationSuggestionQuery,
@@ -87,14 +87,24 @@ export class PrismaCostCenterRepository implements CostCenterRepository {
         },
       });
       // O wrapper de provisionamento entrega a mesma transação para o centro e sua trilha.
-      await new EnterpriseAuditLogService({ create: (data) => this.client.auditLog.create({ data }) }, { publishEvent: false }).record({
-        tenantId: input.tenantId,
-        actorId: input.createdBy,
-        actorType: input.createdBy ? "user" : "system",
-        action: "cost_center.created",
-        resourceType: "cost_center",
-        resourceId: record.id,
-        metadata: { provisioned: true },
+      // Grava a linha direto, sem o serviço que publica eventos: a importação do legado também passa por aqui.
+      await this.client.auditLog.create({
+        data: {
+          tenant_id: input.tenantId,
+          actor_user_id: input.createdBy ?? null,
+          action: "cost_center.created",
+          entity: "cost_center",
+          entity_id: record.id,
+          metadata: buildAuditMetadata({
+            tenantId: input.tenantId,
+            actorId: input.createdBy,
+            actorType: input.createdBy ? "user" : "system",
+            action: "cost_center.created",
+            resourceType: "cost_center",
+            resourceId: record.id,
+            metadata: { provisioned: true },
+          }),
+        },
       });
       return mapCostCenterRecord(record);
     } catch (error) {

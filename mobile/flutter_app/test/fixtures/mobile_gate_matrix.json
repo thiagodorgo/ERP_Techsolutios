@@ -1785,6 +1785,7 @@
         ],
         "permissions": [
           "billing:read",
+          "charging:read",
           "checklist_runs:read",
           "cheques:create",
           "cheques:read",
@@ -1838,6 +1839,7 @@
           "geographic:read",
           "holidays:manage",
           "holidays:read",
+          "impound:read",
           "insurance_policies:create",
           "insurance_policies:read",
           "insurance_policies:update",
@@ -1874,6 +1876,7 @@
           "screen:finance.reconciliation",
           "screen:finance.statement",
           "screen:financial_receipt_detail",
+          "screen:impound_charges",
           "screen:patios.yardPayoutRules",
           "screen:patios:processo:cte",
           "screen:patios:processo:nfse",

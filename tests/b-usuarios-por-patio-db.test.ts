@@ -323,7 +323,7 @@ if (!connectionString) {
 
     for (const [autor, { mexe, ve }] of Object.entries(esperado)) {
       await t.test(autor, async () => {
-        const resposta = await chamar(autores[autor as keyof typeof autores], "GET", "/users");
+        const resposta = await chamar(autores[autor as keyof typeof autores], "GET", "/users?limit=100");
         assert.equal(resposta.status, 200, resposta.texto);
         const vistos = (resposta.corpo.data as Json[]).map((pessoa) => `${nomeDe.get(pessoa.id)}:${pessoa.manageable ? "mexe" : "ve"}`).sort();
         assert.deepEqual(vistos, [...mexe.map((nome) => `${nome}:mexe`), ...ve.map((nome) => `${nome}:ve`)].sort());
@@ -494,7 +494,7 @@ if (!connectionString) {
       ((await admin.authSession.findMany({ where: { tenant_id: org, NOT: { user_id: joao.userId } }, orderBy: { id: "asc" } })) as Json[]).map((sessao) => `${sessao.id}:${sessao.revoked_at}`);
     const antes = await outras();
 
-    const lista = await chamar(gestorA, "GET", "/users");
+    const lista = await chamar(gestorA, "GET", "/users?limit=100");
     assert.equal(lista.status, 200, lista.texto);
     const achado = (lista.corpo.data as Json[]).find((pessoa) => pessoa.email === joao.email);
     assert.equal(achado?.manageable, true, "o gestor acha o João na lista");
@@ -624,7 +624,7 @@ if (!connectionString) {
     assert.equal(edicao.status, 200, edicao.texto);
     assert.deepEqual(await linhas(segundo.userId), []);
     const alvo = await conta("alvo-segundo", ["operator"], emB());
-    assert.ok(((await chamar(segundo, "GET", "/users")).corpo.data as Json[]).some((pessoa) => pessoa.id === alvo.userId));
+    assert.ok(((await chamar(segundo, "GET", "/users?limit=100")).corpo.data as Json[]).some((pessoa) => pessoa.id === alvo.userId));
     assert.equal((await chamar(segundo, "PATCH", `/users/${alvo.userId}`, { name: "Pelo segundo" })).status, 200);
     const convite = await chamar(segundo, "POST", `/auth/users/${alvo.userId}/invite`, {});
     assert.ok(![403, 404].includes(convite.status), convite.texto);

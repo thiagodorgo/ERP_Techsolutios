@@ -1240,10 +1240,10 @@
   "GET /api/v1/reports/cash-flow-projection/items": {
     "classe": "NAO-ALCANCADA"
   },
-  "GET /api/v1/reports/financial-result": {
+  "GET /api/v1/reports/exports/:exportJobId": {
     "classe": "NAO-ALCANCADA"
   },
-  "GET /api/v1/reports/exports/:exportJobId": {
+  "GET /api/v1/reports/financial-result": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/reports/financial-titles": {

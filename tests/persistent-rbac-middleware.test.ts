@@ -246,8 +246,8 @@ if (!connectionString) {
         },
       });
 
-      assert.deepEqual(Object.keys(jwtResponse.body).sort(), ["data", "viewer"]);
-      assert.deepEqual(Object.keys(legacyResponse.body).sort(), ["data", "legacyAccounts", "viewer"]);
+      assert.deepEqual(Object.keys(jwtResponse.body).sort(), ["data", "pagination", "viewer"]);
+      assert.deepEqual(Object.keys(legacyResponse.body).sort(), ["data", "legacyAccounts", "pagination", "viewer"]);
       assert.deepEqual(
         Object.keys(jwtResponse.body.data[0]).sort(),
         Object.keys(legacyResponse.body.data[0]).sort(),

@@ -15,7 +15,7 @@ test("T-47-DB: migração concede só leitura aos dois papéis globais, é aditi
       CREATE TEMP TABLE permissions (id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY, key text UNIQUE NOT NULL, description text);
       CREATE TEMP TABLE roles (id text PRIMARY KEY, key text NOT NULL, tenant_id text);
       CREATE TEMP TABLE role_permissions (role_id text REFERENCES roles(id), permission_id integer REFERENCES permissions(id), UNIQUE(role_id, permission_id));
-      INSERT INTO permissions(key) VALUES ('parties:read');
+      INSERT INTO permissions(key) VALUES ('parties:read'), ('charging:read');
     `);
     for (const role of Object.keys(ROLE_PERMISSIONS)) {
       await db.query("INSERT INTO roles(id,key) VALUES ($1,$1)", [role]);

@@ -9451,7 +9451,7 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 .ui-proportion-bars__fill { height: 100%; border-radius: 99px; display: block; }
 .ui-proportion-bars__value { font-weight: 800; font-family: var(--font-mono); font-size: 11px; color: var(--text-strong); text-align: right; white-space: nowrap; min-width: 88px; flex-shrink: 0; }
 [data-screen="conferencia-vistorias"] .ui-proportion-bars__value { font-family: var(--font-sans); font-variant-numeric: tabular-nums; }
-/* #734-V3: reservar espaço para o ícone e permitir o título inteiro mesmo em colunas estreitas. */
+/* PR 734-V3: reservar espaço para o ícone e permitir o título inteiro mesmo em colunas estreitas. */
 [data-screen="conferencia-vistorias"] .pat-ab-table thead th { white-space: normal; }
 [data-screen="conferencia-vistorias"] .dense-sort-btn { white-space: normal; }
 [data-screen="conferencia-vistorias"] .dense-sort-btn > span { min-width: 0; overflow-wrap: anywhere; }
