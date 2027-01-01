@@ -839,15 +839,23 @@ if (!connectionString) {
       ]);
       const servico = new PrismaCoreSaasService(new PrismaCoreSaasStore(h!.client), h!.client);
       const atorAdminA = { tenantId: org, userId: adminA.userId, roles: ["tenant_admin"], permissions: [] } as never;
+      for (const permission of ["customers:read", "mobile:tow:intake"]) {
       await semMudar("dar fora do alcance", () =>
         assert.rejects(
-          servico.upsertUserPermissionGrant({ tenantId: org, userId: deB.userId, permission: "customers:read", effect: "allow", reason: "motivo", expiresAt: new Date(validade) }, atorAdminA),
+          servico.upsertUserPermissionGrant({ tenantId: org, userId: deB.userId, permission, effect: "allow", reason: "motivo", expiresAt: new Date(validade) }, atorAdminA),
           (erro: Json) => erro.statusCode === 404 && erro.reason === "user_not_found",
         ),
       );
+      }
       await semMudar("tirar fora do alcance", () =>
         assert.rejects(
           servico.revokeUserPermissionGrant(liberacaoDeB, org, atorAdminA, "motivo", deB.userId),
+          (erro: Json) => erro.statusCode === 404 && erro.reason === "user_not_found",
+        ),
+      );
+      await semMudar("liberacao inventada de pessoa fora do alcance", () =>
+        assert.rejects(
+          servico.revokeUserPermissionGrant(randomUUID(), org, atorAdminA, "motivo", deB.userId),
           (erro: Json) => erro.statusCode === 404 && erro.reason === "user_not_found",
         ),
       );
