@@ -1,3 +1,4 @@
+import { request as httpRequest } from "node:http";
 import type { Server } from "node:http";
 
 import type { PrismaClient } from "@prisma/client";
@@ -12,7 +13,6 @@ import {
   createEphemeralRole,
   createOrgWithUser,
   getBaseUrl,
-  requestJson,
   type EphemeralRole,
   type OrgFixture,
 } from "./auth-identity-fixture.js";
@@ -301,7 +301,7 @@ export async function entrar(
   h: SessaoRealHarness,
   input: { readonly tenantId?: string; readonly email: string; readonly password: string },
 ): Promise<Sessao> {
-  const login = await requestJson(h.baseUrl, "/api/v1/auth/login", {
+  const login = await requestDaPessoa(h.baseUrl, input.email, "/api/v1/auth/login", {
     method: "POST",
     body: {
       ...(input.tenantId ? { tenantId: input.tenantId } : {}),
@@ -337,6 +337,35 @@ export async function entrar(
   return { accessToken: data.access_token, refreshToken: data.refresh_token, sessionId: data.session_id };
 }
 
+// Cada pessoa da fixture usa uma origem de loopback estável, inclusive no desafio MFA.
+// O servidor continua aplicando os mesmos limites reais por endereço e por conta.
+const origensDaFixture = new Map<string, string>();
+async function requestDaPessoa(baseUrl: string, chave: string, path: string, init: { method: string; body: Record<string, unknown> }): Promise<{ status: number; body: any }> {
+  if (!origensDaFixture.has(chave)) {
+    const n = origensDaFixture.size + 1;
+    origensDaFixture.set(chave, `127.1.${Math.floor(n / 250)}.${n % 250 + 1}`);
+  }
+  return new Promise((resolve, reject) => {
+    const body = JSON.stringify(init.body);
+    const request = httpRequest(new URL(path, baseUrl), {
+      method: init.method, localAddress: origensDaFixture.get(chave),
+      headers: { "content-type": "application/json", "content-length": Buffer.byteLength(body) },
+    }, response => {
+      let text = "";
+      response.setEncoding("utf8");
+      response.on("data", chunk => { text += chunk; });
+      response.on("end", () => {
+        try { resolve({ status: response.statusCode ?? 0, body: JSON.parse(text) }); }
+        catch (error) { reject(error); }
+      });
+      response.on("error", reject);
+    });
+    request.setTimeout(15_000, () => request.destroy(new Error("fixture: prazo HTTP excedido")));
+    request.on("error", reject);
+    request.end(body);
+  });
+}
+
 // O segredo TOTP de cada usuário cadastrado fica só na memória do arnês (nunca em arquivo). A chave é o
 // E-MAIL: o mesmo usuário entra com e sem organização, e o cadastro é do usuário, não da organização.
 const segredosTotp = new Map<string, string>();
@@ -356,7 +385,7 @@ export async function completarSegundoFator(
   let resposta: { status: number; body: any };
 
   if (erro.code === "MFA_ENROLLMENT_REQUIRED") {
-    const inicio = await requestJson(baseUrl, "/api/v1/auth/mfa/challenge/enroll", {
+    const inicio = await requestDaPessoa(baseUrl, chave, "/api/v1/auth/mfa/challenge/enroll", {
       method: "POST",
       body: { challengeToken },
     });
@@ -371,7 +400,7 @@ export async function completarSegundoFator(
     }
     const secret = data.secret;
 
-    resposta = await requestJson(baseUrl, "/api/v1/auth/mfa/challenge/confirm", {
+    resposta = await requestDaPessoa(baseUrl, chave, "/api/v1/auth/mfa/challenge/confirm", {
       method: "POST",
       body: { challengeToken, code: generateTotp(secret).code },
     });
@@ -383,7 +412,7 @@ export async function completarSegundoFator(
       throw new Error(`fixture: 2º fator exigido sem cadastro conhecido para ${chave}`);
     }
 
-    resposta = await requestJson(baseUrl, "/api/v1/auth/mfa/verify", {
+    resposta = await requestDaPessoa(baseUrl, chave, "/api/v1/auth/mfa/verify", {
       method: "POST",
       body: { challengeToken, code: generateTotp(secret).code },
     });
