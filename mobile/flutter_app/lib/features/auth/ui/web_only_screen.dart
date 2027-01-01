@@ -154,7 +154,7 @@ class _WebOnlyScreenState extends ConsumerState<WebOnlyScreen> {
             const SizedBox(height: 8),
             Text(
               webOnly
-                  ? 'Entre pelo computador. Este aplicativo é do técnico de campo.'
+                  ? 'Entre pelo computador.'
                   : 'Você pode enviar o trabalho guardado neste aparelho.',
               textAlign: TextAlign.center,
               style: TextStyle(color: cores.textoMudo),
