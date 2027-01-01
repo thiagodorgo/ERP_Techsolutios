@@ -241,12 +241,6 @@ class _FieldWebLoginScreenState extends State<FieldWebLoginScreen> {
                       ],
                     ),
                   ),
-                  const SizedBox(height: 16),
-                  const Text(
-                    'Use o mesmo acesso do aplicativo.\n'
-                    'O acesso vale até você sair, recarregar ou fechar esta aba.',
-                    textAlign: TextAlign.center,
-                  ),
                 ],
               ),
             ),
