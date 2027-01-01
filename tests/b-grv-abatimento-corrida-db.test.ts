@@ -5,11 +5,16 @@ import { randomUUID } from "node:crypto";
 import test, { after } from "node:test";
 
 import type { PrismaClient } from "@prisma/client";
+import { Client } from "pg";
 
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { concederOrganizacao } from "./helpers/financeiro-montagem.js";
+import { assertApplicationNamePropagated, buildApplicationName, waitForOwnBlockedStatement, withApplicationName } from "./helpers/pg-barrier.js";
 
-const connectionString = process.env.DATABASE_URL;
+const applicationName = buildApplicationName("abatimento-t16");
+const connectionString = process.env.DATABASE_URL
+  ? withApplicationName(process.env.DATABASE_URL, applicationName)
+  : undefined;
 
 if (!connectionString) {
   test("corridas do abatimento exigem DATABASE_URL e PostgreSQL migrado", {
@@ -220,6 +225,53 @@ if (!connectionString) {
     assert.equal(final.abatements.length, 1);
     assert.deepEqual(final.title, { status: "paid", paid: "60.00", abatement: "40.00" });
     assertInvariant(final);
+  });
+
+  test("T16: duas chaves de quitação aguardam a trava real e só uma aplica o abatimento", { timeout: 60_000 }, async () => {
+    const h = await harness();
+    const s = await seed(h.admin, "t16-barreira");
+    await assertApplicationNamePropagated(h.role.client, applicationName);
+    let arrivals = 0;
+    let releasePrechecks!: () => void;
+    const prechecks = new Promise<void>((resolve) => { releasePrechecks = resolve; });
+    const { service } = await runtimeFor(h.role.client, false, async () => {
+      if (++arrivals === 2) releasePrechecks();
+      await prechecks;
+    });
+    const blocker = new Client({ connectionString });
+    await blocker.connect();
+    try {
+      await blocker.query("BEGIN");
+      await blocker.query("SELECT id FROM financial_titles WHERE tenant_id=$1::uuid AND id=$2::uuid FOR UPDATE", [s.tenantId, s.titleId]);
+      const pending = Promise.allSettled([
+        service.payTitle(s.actor, s.titleId, body(s)),
+        service.payTitle(s.actor, s.titleId, body(s)),
+      ]);
+      try {
+        await waitForOwnBlockedStatement(h.admin, {
+          applicationName,
+          fragment: "financial_titles",
+          label: "T16: quitação com abatimento espera o título travado",
+        });
+      } finally {
+        await blocker.query("ROLLBACK");
+        // Aguarda as duas chamadas também quando a barreira falha.
+        await pending;
+      }
+      const outcomes = await pending;
+      assert.equal(outcomes.filter((result) => result.status === "fulfilled").length, 1);
+      const losers = outcomes.filter((result): result is PromiseRejectedResult => result.status === "rejected");
+      assert.equal(losers.length, 1);
+      assert.equal(losers[0]!.reason.reason, "title_already_paid");
+      const final = await snapshot(h.admin, s.tenantId, s.titleId);
+      assert.deepEqual(final.title, { status: "paid", paid: "60.00", abatement: "40.00" });
+      assert.equal(final.entries.length, 1);
+      assert.equal(final.abatements.length, 1);
+      assertInvariant(final);
+    } finally {
+      await blocker.query("ROLLBACK");
+      await blocker.end();
+    }
   });
 
   test("reversão devolve dinheiro e abatimento exatos (0.10+0.20 e teto numeric)", async () => {
