@@ -393,6 +393,26 @@ void main() {
   // ── 4. NewWorkOrderScreen ────────────────────────────────────────────────
 
   group('NewWorkOrderScreen', () {
+    testWidgets(
+      'L1-27 voltar com texto conserva formulário ao cancelar descarte',
+      (tester) async {
+        await tester.pumpWidget(_wrapWo(const NewWorkOrderScreen()));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Título *'),
+          'Coleta pendente',
+        );
+        await tester.tap(find.byIcon(Icons.arrow_back).first);
+        await tester.pumpAndSettle();
+        expect(find.text('Descartar o que foi escrito?'), findsOneWidget);
+        await tester.tap(find.text('Continuar escrevendo'));
+        await tester.pumpAndSettle();
+        expect(find.text('Coleta pendente'), findsOneWidget);
+        expect(find.text('Descartar o que foi escrito?'), findsNothing);
+        expect(find.text('Cancelar'), findsNothing);
+      },
+    );
+
     testWidgets('10. sem work_orders:create mostra bloqueio', (tester) async {
       await tester.pumpWidget(
         _wrapWo(const NewWorkOrderScreen(), session: _sessionNoCreate),

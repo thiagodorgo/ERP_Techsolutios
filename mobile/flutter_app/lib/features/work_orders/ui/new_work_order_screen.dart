@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/bootstrap/bootstrap_repository.dart';
+import '../../../core/network/connectivity_repository.dart';
 import '../../../core/permissions/permission_resolver.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
@@ -40,6 +41,65 @@ class _NewWorkOrderScreenState extends ConsumerState<NewWorkOrderScreen> {
     super.dispose();
   }
 
+  bool _allowPop = false;
+
+  Future<void> _leave() async {
+    if (_saving) return;
+    final dirty =
+        _titleCtrl.text.isNotEmpty ||
+        _customerCtrl.text.isNotEmpty ||
+        _addressCtrl.text.isNotEmpty ||
+        _plateCtrl.text.isNotEmpty ||
+        _yardId != null ||
+        _scheduledAt != null ||
+        _isVehicle != null ||
+        _priority != WorkOrderPriority.normal;
+    if (dirty) {
+      final discard = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Descartar o que foi escrito?'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Continuar escrevendo'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Descartar'),
+            ),
+          ],
+        ),
+      );
+      if (discard != true || !mounted) return;
+    }
+    if (!mounted) return;
+    setState(() => _allowPop = true);
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return;
+    if (context.canPop()) {
+      context.pop();
+    } else {
+      context.go('/work-orders');
+    }
+  }
+
+  Widget _formScaffold(Widget body) => PopScope(
+    canPop: _allowPop,
+    onPopInvokedWithResult: (didPop, result) {
+      if (!didPop) _leave();
+    },
+    child: ErpScaffold(
+      showAppBar: false,
+      body: Column(
+        children: [
+          MobileScreenHeader(title: 'Nova OS', onBack: _leave),
+          Expanded(child: body),
+        ],
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final session = ref
@@ -71,9 +131,8 @@ class _NewWorkOrderScreenState extends ConsumerState<NewWorkOrderScreen> {
     final canSubmit =
         !_saving && (withoutList || (yards.hasAnswer && !yards.hasNoYard));
 
-    return ErpScaffold(
-      title: 'Nova OS',
-      body: Form(
+    return _formScaffold(
+      Form(
         key: _formKey,
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
@@ -86,11 +145,6 @@ class _NewWorkOrderScreenState extends ConsumerState<NewWorkOrderScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        'Dados da OS',
-                        style: Theme.of(context).textTheme.titleSmall,
-                      ),
-                      const SizedBox(height: 12),
                       WorkOrderYardField(
                         chosenId: _yardId,
                         onChosen: (id) => setState(() => _yardId = id),
@@ -175,24 +229,8 @@ class _NewWorkOrderScreenState extends ConsumerState<NewWorkOrderScreen> {
                   ),
                 ),
               ),
-              const SizedBox(height: 8),
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.info_outline, size: 16),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'A OS será criada localmente e sincronizada quando houver conexão.',
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+              if (ref.watch(networkStatusProvider) == NetworkStatus.offline)
+                const Text('Sem internet · fica guardada no aparelho'),
               const SizedBox(height: 16),
               FilledButton.icon(
                 onPressed: canSubmit ? () => _submit(yards) : null,
@@ -204,11 +242,6 @@ class _NewWorkOrderScreenState extends ConsumerState<NewWorkOrderScreen> {
                       )
                     : const Icon(Icons.add),
                 label: const Text('Criar ordem de serviço'),
-              ),
-              const SizedBox(height: 8),
-              OutlinedButton(
-                onPressed: () => context.pop(),
-                child: const Text('Cancelar'),
               ),
             ],
           ),
@@ -297,8 +330,6 @@ class WorkOrderYardField extends ConsumerWidget {
   final bool enabled;
 
   static const _label = 'Pátio responsável *';
-  static const _help =
-      'O pátio que atende esta OS, mesmo quando o veículo não entra nele.';
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -361,8 +392,6 @@ class WorkOrderYardField extends ConsumerWidget {
             key: const Key('work-order-yard-single'),
             decoration: const InputDecoration(
               labelText: _label,
-              helperText: _help,
-              helperMaxLines: 2,
               suffixIcon: Icon(Icons.lock_outline, size: 18),
             ),
             child: Text(only.name),
@@ -373,11 +402,7 @@ class WorkOrderYardField extends ConsumerWidget {
             initialValue: state.effectiveYard(chosenId)?.id,
             isExpanded: true,
             menuMaxHeight: 420,
-            decoration: const InputDecoration(
-              labelText: _label,
-              helperText: _help,
-              helperMaxLines: 2,
-            ),
+            decoration: const InputDecoration(labelText: _label),
             hint: const Text('Escolha o pátio'),
             items: [
               for (final yard in yards)
