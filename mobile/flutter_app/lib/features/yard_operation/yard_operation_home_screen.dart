@@ -4,10 +4,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/network/connectivity_repository.dart';
 import '../../shared/theme/ps_cores.dart';
 import '../../core/sync/pending_count_provider.dart';
+import '../../shared/ui/ps_componentes.dart';
 import '../checklists/domain/yard_process_models.dart';
 import 'yard_operation_access.dart';
 import 'yard_operation_backend.dart';
 import 'yard_arrival_photos_screen.dart';
+import 'yard_fleet_screen.dart';
 
 /// Mesma operação no app e na página de campo. O backend nativo mantém a fila;
 /// o backend da web só informa sucesso depois da confirmação do servidor.
@@ -213,6 +215,14 @@ class _YardOperationHomeScreenState
     }
   }
 
+  /// O que a pessoa pode fazer com a vistoria: começar ou continuar, só ver a
+  /// que já existe, ou nada (sem botão).
+  String? _rotuloVistoria(YardOperationBackend backend, YardProcessItem item) {
+    if (backend.canCreateInspection) return 'Vistoria de chegada';
+    final existe = item.situation != YardEntrySituation.aVistoriar;
+    return backend.canReadInspection && existe ? 'Ver vistoria' : null;
+  }
+
   Future<void> _openActions(YardProcessItem item) async {
     if (!_allowed || _busy != null) return;
     final action = await showDialog<String>(
@@ -241,10 +251,11 @@ class _YardOperationHomeScreenState
                               onPressed: () => Navigator.pop(ctx, 'photos'),
                               child: const Text('Fotos da chegada'),
                             ),
-                          OutlinedButton(
-                            onPressed: () => Navigator.pop(ctx, 'inspection'),
-                            child: const Text('Vistoria de chegada'),
-                          ),
+                          if (_rotuloVistoria(backend, item) case final rotulo?)
+                            OutlinedButton(
+                              onPressed: () => Navigator.pop(ctx, 'inspection'),
+                              child: Text(rotulo),
+                            ),
                           if (backend.canCompare)
                             OutlinedButton(
                               onPressed: () => Navigator.pop(ctx, 'compare'),
@@ -285,7 +296,7 @@ class _YardOperationHomeScreenState
           ),
         );
       case 'inspection':
-        await _inspect(item);
+        if (_rotuloVistoria(backend, item) != null) await _inspect(item);
       case 'compare':
         if (backend.canCompare) await _compare(item);
       case 'reception':
@@ -420,6 +431,19 @@ class _YardOperationHomeScreenState
                 ),
               ),
             if (_busy != null && !_confirming) const LinearProgressIndicator(),
+            if (backend.canViewFleet)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                child: PsSecondaryButton(
+                  label: 'Frota do pátio',
+                  icon: Icons.local_shipping_outlined,
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const YardFleetScreen(),
+                    ),
+                  ),
+                ),
+              ),
             Expanded(
               child: backend.onlineOnly && !online
                   ? const Center(
@@ -515,9 +539,14 @@ class _YardOperationHomeScreenState
                                                   waitingInspection)
                                                 const Text('Falta vistoria'),
                                               if (item.status == 'RECEPTION' &&
-                                                  (waitingInspection ||
-                                                      (backend.canReceive &&
-                                                          online))) ...[
+                                                  (waitingInspection
+                                                      ? _rotuloVistoria(
+                                                              backend,
+                                                              item,
+                                                            ) !=
+                                                            null
+                                                      : backend.canReceive &&
+                                                            online)) ...[
                                                 const SizedBox(height: 12),
                                                 FilledButton(
                                                   onPressed: _busy == null
@@ -533,7 +562,10 @@ class _YardOperationHomeScreenState
                                                   ),
                                                   child: Text(
                                                     waitingInspection
-                                                        ? 'Vistoria de chegada'
+                                                        ? _rotuloVistoria(
+                                                            backend,
+                                                            item,
+                                                          )!
                                                         : 'Conferir recepção',
                                                   ),
                                                 ),

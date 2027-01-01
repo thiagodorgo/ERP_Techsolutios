@@ -45,6 +45,8 @@ class _Backend extends YardOperationBackend {
   bool fail = false;
   bool empty = false;
   @override
+  bool get canCreateInspection => true;
+  @override
   bool get onlineOnly => web;
   @override
   bool get canReceive => receiveAllowed;

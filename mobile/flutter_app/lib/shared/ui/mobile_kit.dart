@@ -891,7 +891,11 @@ class MobileExpandableRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final openFill = MobilePill.colorsFor(PillTone.info, context.psCores).$1;
+    final c = context.psCores;
+    // No alto contraste o azul da situação é claro: o texto forte sumiria nele.
+    final openFill = c.altoContraste
+        ? c.superficie2
+        : MobilePill.colorsFor(PillTone.info, c).$1;
     final scheme = Theme.of(context).colorScheme;
     return Column(
       mainAxisSize: MainAxisSize.min,
