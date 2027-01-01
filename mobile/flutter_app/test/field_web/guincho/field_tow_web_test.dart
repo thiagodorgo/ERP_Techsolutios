@@ -198,8 +198,11 @@ class ControlledTowApi extends FieldTowWebApi {
   WorkOrder current;
   final statusReceipt = Completer<void>();
   final uploadReceipt = Completer<String>();
+  final answerReceipt = Completer<void>();
   int statusCalls = 0;
   int uploadCalls = 0;
+  int answerCalls = 0;
+  int inspectionCalls = 0;
   String? lastMime;
   FieldTowInspection? currentInspection;
   @override
@@ -223,8 +226,11 @@ class ControlledTowApi extends FieldTowWebApi {
   }
 
   @override
-  Future<FieldTowInspection> inspection(RemoteChecklistRun run) async =>
-      currentInspection!;
+  Future<FieldTowInspection> inspection(RemoteChecklistRun run) async {
+    inspectionCalls++;
+    return currentInspection!;
+  }
+
   @override
   Future<String> upload(
     FieldTowInspection inspection,
@@ -245,6 +251,8 @@ class ControlledTowApi extends FieldTowWebApi {
     MobileChecklistField field,
     Object? value,
   ) async {
+    answerCalls++;
+    await answerReceipt.future;
     inspection.details['answers'] = [
       {'componentId': field.id, 'value': value},
     ];
@@ -866,19 +874,58 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Escolher arquivo'));
-    await tester.tap(find.text('Escolher arquivo'));
+    final fileButton = tester.getCenter(find.text('Escolher arquivo'));
+    await tester.tapAt(fileButton);
+    await tester.tapAt(fileButton);
     await tester.pump();
     expect(find.text('Confirmado pelo servidor.'), findsNothing);
     expect(picker.sources, [EvidenceCaptureSource.gallery]);
     expect(api.uploadCalls, 1);
     expect(api.lastMime, 'image/png');
+    expect(api.answerCalls, 0);
     api.uploadReceipt.complete('photo-1');
+    await tester.pump();
+    expect(api.answerCalls, 1);
+    expect(api.currentInspection!.answers, isEmpty);
+    // The form scrolls to the photo picker. Read the receipt at the top of
+    // the lazy list, including while the answer receipt is still pending.
+    tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position
+        .jumpTo(0);
+    await tester.pump();
+    expect(find.text('Confirmado pelo servidor.'), findsNothing);
+    api.answerReceipt.complete();
     await tester.pumpAndSettle();
     expect(find.text('Confirmado pelo servidor.'), findsOneWidget);
+    expect(api.uploadCalls, 1);
+    expect(api.answerCalls, 1);
+    expect(api.inspectionCalls, 2);
     expect(
       (api.currentInspection!.details['answers'] as List).single['value'],
       'photo-1',
     );
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(
+      MaterialApp(
+        home: FieldTowWebInspectionScreen(api: api, run: run),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(api.inspectionCalls, 3);
+    tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position
+        .jumpTo(
+          tester
+              .state<ScrollableState>(find.byType(Scrollable).first)
+              .position
+              .maxScrollExtent,
+        );
+    await tester.pumpAndSettle();
+    expect(find.text('Resposta confirmada no servidor.'), findsOneWidget);
+    expect(api.uploadCalls, 1);
+    expect(api.answerCalls, 1);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
