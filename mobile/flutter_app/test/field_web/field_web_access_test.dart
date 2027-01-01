@@ -109,6 +109,35 @@ void main() {
     expect(access.allows('/authority'), isFalse);
     expect(access.allows('/patio/unknown'), isFalse);
   });
+  test(
+    'W3-01 autoridade e combinações dependem das capacidades do servidor',
+    () {
+      const authority = FieldWebAccess(authorityCapabilities: {'profile'});
+      expect(authority.home, '/authority');
+      expect(authority.allows('/authority/profile'), isTrue);
+      expect(authority.allows('/authority/request-removal'), isFalse);
+      expect(authority.allows('/patio'), isFalse);
+      expect(authority.allows('/guincho'), isFalse);
+      expect(
+        const FieldWebAccess(authorityCapabilities: {'invented'}).home,
+        '/sem-acesso',
+      );
+      expect(
+        const FieldWebAccess(
+          yard: true,
+          authorityCapabilities: {'profile'},
+        ).home,
+        '/operacoes',
+      );
+      expect(
+        const FieldWebAccess(
+          tow: true,
+          authorityCapabilities: {'my_requests'},
+        ).home,
+        '/operacoes',
+      );
+    },
+  );
   test('T-24 projeção para gates mantém só módulos e permissões efetivos', () {
     final body = bootstrap(
       access: {

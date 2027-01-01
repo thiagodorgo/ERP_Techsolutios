@@ -71,7 +71,7 @@ class _FieldWebLoginScreenState extends State<FieldWebLoginScreen> {
   Future<void> _enter([String? organization]) async {
     if (widget.session.busy || !widget.online) return;
     if (_email.text.trim().isEmpty || _password.text.isEmpty) {
-      setState(() => _error = 'Informe o e-mail e a senha.');
+      setState(() => _error = 'Informe o usuário e a senha.');
       return;
     }
     setState(() => _error = null);
@@ -122,7 +122,7 @@ class _FieldWebLoginScreenState extends State<FieldWebLoginScreen> {
                       const SizedBox(width: 12),
                       const Expanded(
                         child: Text(
-                          '$patiosulNome\nOperação de campo',
+                          patiosulNome,
                           style: TextStyle(
                             fontWeight: FontWeight.w800,
                             fontSize: 18,
@@ -211,7 +211,7 @@ class _FieldWebLoginScreenState extends State<FieldWebLoginScreen> {
                             autocorrect: false,
                             enableSuggestions: false,
                             decoration: const InputDecoration(
-                              labelText: 'E-mail',
+                              labelText: 'Usuário ou e-mail',
                             ),
                           ),
                           const SizedBox(height: 14),

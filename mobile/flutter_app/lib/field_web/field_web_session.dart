@@ -14,10 +14,12 @@ import '../core/network/connectivity_repository.dart';
 import '../core/network/http_client.dart';
 import '../features/auth/auth_models.dart';
 import 'field_web_access.dart';
+import 'field_web_authority.dart';
 
 final fieldWebSessionProvider = Provider<FieldWebSession>((ref) {
   final session = FieldWebSession(
     config: const ApiConfig(),
+    authority: ref.watch(fieldWebAuthorityProvider),
     configurationError: ref.watch(serverConfigurationErrorProvider),
     isOnline: () => ref.read(networkStatusProvider) == NetworkStatus.online,
   );
@@ -37,12 +39,14 @@ class FieldWebSession extends ChangeNotifier {
     required this.config,
     required this.isOnline,
     this.configurationError,
+    this.authority,
     HttpClientAdapter? adapter,
   }) {
     _authClient = createExpenseHttpClient(config);
     if (adapter != null) _authClient.httpClientAdapter = adapter;
     _repository = DioAuthRepository(client: _authClient, storage: _storage);
     _adapter = adapter;
+    authority?.addListener(_publish);
   }
 
   final ApiConfig config;
@@ -54,7 +58,16 @@ class FieldWebSession extends ChangeNotifier {
   HttpClientAdapter? _adapter;
   final _clients = <Dio>[];
   AuthSession? _session;
-  FieldWebAccess? access;
+  final FieldWebAuthority? authority;
+  FieldWebAccess? _access;
+  FieldWebAccess? get access {
+    final caps = authority?.capabilities;
+    if (caps == null || !(authority?.authenticated ?? false)) return _access;
+    return (_access ?? const FieldWebAccess()).withAuthority(caps);
+  }
+
+  set access(FieldWebAccess? value) => _access = value;
+  bool _awaitingTenant = false;
   SecondFactorChallenge? challenge;
   String? notice;
   bool busy = false;
@@ -65,7 +78,10 @@ class FieldWebSession extends ChangeNotifier {
   int? _renewEpoch;
 
   AuthSession? get session => _session;
-  bool get authenticated => _session != null;
+  bool get authenticated =>
+      !_awaitingTenant &&
+      challenge == null &&
+      (_session != null || (authority?.authenticated ?? false));
 
   void _publish() {
     if (!_disposed) notifyListeners();
@@ -97,6 +113,7 @@ class FieldWebSession extends ChangeNotifier {
     String? tenantId,
   }) {
     final epoch = ++_epoch;
+    _awaitingTenant = false;
     _closeClients();
     busy = true;
     access = null;
@@ -114,6 +131,15 @@ class FieldWebSession extends ChangeNotifier {
     int epoch,
   ) async {
     try {
+      _online();
+      if (authority != null) {
+        try {
+          await authority!.login(email, password);
+        } catch (_) {
+          // Só o bootstrap da autoridade concede o destino dela.
+        }
+      }
+      if (epoch != _epoch || _disposed) return;
       final next = await _serialize(() async {
         _online();
         final next = await _repository.login(
@@ -130,9 +156,14 @@ class FieldWebSession extends ChangeNotifier {
       if (next != null && epoch == _epoch && !_disposed) {
         await _accept(next, epoch);
       }
+    } on TenantSelectionRequiredError {
+      if (epoch == _epoch && !_disposed) _awaitingTenant = true;
+      rethrow;
     } on SecondFactorRequiredError catch (error) {
       if (epoch == _epoch && !_disposed) challenge = error.challenge;
       rethrow;
+    } catch (_) {
+      if (!(authority?.authenticated ?? false)) rethrow;
     } finally {
       if (epoch == _epoch) {
         busy = false;
@@ -332,7 +363,7 @@ class FieldWebSession extends ChangeNotifier {
     _online();
     busy = true;
     final epoch = _epoch;
-    final oldAccess = access;
+    final oldAccess = _access;
     access = null;
     _publish();
     try {
@@ -391,8 +422,11 @@ class FieldWebSession extends ChangeNotifier {
     notice = null;
     busy = false;
     unawaited(_storage.clearSession());
+    _awaitingTenant = false;
+    final authorityLogout = authority?.logout() ?? Future<void>.value();
     _publish();
     return _serialize(() async {
+      await authorityLogout;
       await _repository.logout();
       if (token == null) return;
       final result = await _repository.revokeRefreshToken(token);
@@ -407,6 +441,7 @@ class FieldWebSession extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    authority?.removeListener(_publish);
     ++_epoch;
     _session = null;
     access = null;
