@@ -200,7 +200,7 @@ test("T-VAR-01/02 · censo + varredura de dinheiro em toda rota alcançável por
         declaredVehicleValue: "12345.67",
       },
       recipient: { name: "Retirante", document: "11111111111", documentKind: "CPF_CNPJ", phone: "11999999999" },
-      yard: { addressLine: "Rua 1", neighborhood: "Centro", cityState: "Cidade - SP", city: "Cidade" },
+      yard: { addressLine: "Rua 1", neighborhood: "Centro", cityState: "Cidade - SP", city: "Cidade", timeZone: "UTC" },
       amount: { receivedTotal: "120.50", paidAt: "2026-12-20T11:00:00.000Z", releasedAt: "2026-12-20T12:00:00.000Z" },
       charges: {
         items: [{ name: "Diaria", billingModeLabel: "Diaria", quantity: "2.00", maxQuantity: null, unitAmount: "50.00", total: "100.00", periodText: "18/12/2026 a 19/12/2026" }],

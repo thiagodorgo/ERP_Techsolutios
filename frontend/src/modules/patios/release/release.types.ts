@@ -304,7 +304,8 @@ export type ReleaseTermRecipient = {
   readonly documentKind: "CPF_CNPJ" | "FOREIGN";
   readonly phone: string;
 };
-export type ReleaseTermYard = { readonly addressLine: string; readonly neighborhood: string; readonly cityState: string; readonly city: string };
+// Opcional para respostas antigas; o servidor atual sempre informa o fuso do pátio.
+export type ReleaseTermYard = { readonly addressLine: string; readonly neighborhood: string; readonly cityState: string; readonly city: string; readonly timeZone?: string };
 /** receivedTotal = string canônica "0.00"; null quando o perfil não pode ver valores. */
 export type ReleaseTermAmount = { readonly receivedTotal: string | null; readonly paidAt: string | null; readonly releasedAt: string | null };
 

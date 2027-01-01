@@ -220,7 +220,7 @@ export type ReleaseTerm = {
   readonly letterhead: { readonly source: "BRANCH" | "YARD"; readonly branchId: string | null; readonly hasLogo: boolean; readonly address: string; readonly phone: string; readonly email: string };
   readonly vehicle: { readonly enteredDate: string; readonly enteredTime: string; readonly origin: string; readonly removalDocumentNumber: string; readonly typeName: string; readonly plate: string; readonly brand: string; readonly model: string; readonly color: string; readonly chassis: string; readonly renavam: string; readonly ownerName: string; readonly ownerDocument: string };
   readonly recipient: { readonly name: string; readonly document: string; readonly documentKind: "CPF_CNPJ" | "FOREIGN"; readonly phone: string };
-  readonly yard: { readonly addressLine: string; readonly neighborhood: string; readonly cityState: string; readonly city: string };
+  readonly yard: { readonly addressLine: string; readonly neighborhood: string; readonly cityState: string; readonly city: string; readonly timeZone: string };
   readonly amount: { readonly receivedTotal: string; readonly paidAt: string | null; readonly releasedAt: string | null };
   // B-LEG-IMPRESSOS-F2c-srv, P-F2c-2 = A — todo papel que lê o termo recebe os itens cobrados.
   readonly charges: ChargeTermItems;

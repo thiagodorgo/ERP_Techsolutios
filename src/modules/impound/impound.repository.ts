@@ -2218,11 +2218,12 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     });
 
     const { buildJudicialReleaseTermPayload, getMemoryImpoundDocumentRepositoryForTests } = await import("./impound.document.service.js");
-    const yardName = process.yardId && this.yardRepository
-      ? (await this.yardRepository.findYardById(input.tenantId, process.yardId))?.name
+    const judicialYard = process.yardId && this.yardRepository
+      ? await this.yardRepository.findYardById(input.tenantId, process.yardId)
       : undefined;
     const subject = {
-      yardName,
+      yardName: judicialYard?.name,
+      timeZone: judicialYard?.timezone,
       vehiclePlate: process.vehiclePlate,
       vehicleBrand: process.vehicleBrand,
       vehicleModel: process.vehicleModel,
