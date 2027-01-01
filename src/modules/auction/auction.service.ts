@@ -255,6 +255,7 @@ export class AuctionService {
       ...(saleWinner ? { saleWinner: { partyId: saleWinner.partyId, blockedForReader: saleWinner.recordedBy === actor.userId } } : {}),
       closeBlockedReason: closeBlocked ? "self_confirmation_forbidden" : null,
       samePersonExceptionAvailable,
+      pickupReplacementBlockedForReader: !actor.userId || !pickupState?.authorization || pickupState.authorization.authorizedBy === actor.userId,
     };
   }
 

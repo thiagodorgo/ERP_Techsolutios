@@ -47,6 +47,7 @@ type Fake = {
   status: ServerAuctionView["status"];
   pickupState?: AuctionPickupState;
   samePerson?: boolean;
+  pickupReplacementBlockedForReader?: boolean;
   accounting?: Record<string, unknown>;
   saleWinner?: ServerAuctionView["saleWinner"];
   parties: unknown[];
@@ -80,7 +81,7 @@ function authorizationState(overrides: Record<string, unknown> = {}, pickedUp = 
   } as unknown as AuctionPickupState;
 }
 
-const fake = (overrides: Partial<Fake> = {}): Fake => ({ status: "AUCTION_CLOSED", saleWinner: { partyId: WINNER, blockedForReader: false }, parties: [OWNER_PERSON], events: [], registry: [], sent: [], ...overrides });
+const fake = (overrides: Partial<Fake> = {}): Fake => ({ status: "AUCTION_CLOSED", pickupReplacementBlockedForReader: false, saleWinner: { partyId: WINNER, blockedForReader: false }, parties: [OWNER_PERSON], events: [], registry: [], sent: [], ...overrides });
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 function installFetch(server: Fake) {
@@ -113,6 +114,7 @@ function installFetch(server: Fake) {
       const view = {
         attempts: [{ ...base, id: "at-1", roundNumber: 1, outcome: "SOLD", soldAmount: "9000.00", winnerRef: "ARREMATANTE-1", saleNoteReference: "NOTA-1" }],
         edicts: [], strikeCount: 0, maxAttempts: 2, status: server.status, resalePending: false, custodySeq: 9, closeBlockedReason: null, samePersonExceptionAvailable: server.samePerson, saleWinner: server.saleWinner,
+        pickupReplacementBlockedForReader: server.pickupReplacementBlockedForReader,
       } as unknown as ServerAuctionView;
       return json(200, { ...toAuctionViewDto(view, false), ...toAuctionPickupProjectionDto(server.pickupState) });
     }
@@ -477,6 +479,18 @@ test("L16b — quem informou a pessoa vigente não vê ações de autorizar, tro
     for (const name of ["Autorizar retirada", "Registrar retirada", "Corrigir autorização"]) assert.equal(button(screen.container, name), undefined);
     assert.match(text(screen.container), /Você registrou o arrematante vigente/);
   } finally { await screen.unmount(); }
+});
+
+test("L19 — corrigir autorização exige outra pessoa confirmada pelo servidor", async () => {
+  for (const blocked of [true, undefined, false]) {
+    const server = fake({ pickupState: authorizationState(), pickupReplacementBlockedForReader: blocked });
+    const screen = await mount(server, GRANTED);
+    try {
+      assert.equal(Boolean(button(screen.container, "Corrigir autorização")), blocked === false);
+      assert.ok(button(screen.container, "Registrar retirada"));
+      assert.equal(server.sent.length, 0);
+    } finally { await screen.unmount(); }
+  }
 });
 
 test("L15 — entrada em massa segue as permissões da rota e preserva os dados na recusa", async () => {

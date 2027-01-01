@@ -248,6 +248,7 @@ export type AuctionAttempt = {
 // (DIRECT_RECYCLING).
 export type AuctionView = {
   readonly saleWinner?: { readonly partyId: string; readonly blockedForReader: boolean };
+  readonly pickupReplacementBlockedForReader?: boolean;
   readonly attempts: readonly AuctionAttempt[];
   readonly edicts: readonly AuctionEdict[];
   readonly strikeCount: number;
