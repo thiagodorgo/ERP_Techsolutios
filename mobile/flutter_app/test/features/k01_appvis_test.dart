@@ -29,6 +29,7 @@ import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_vehi
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/home_screen.dart';
 import 'package:erp_techsolutions_mobile/features/campo/ui/evidencia_assinatura_telas.dart';
+import 'package:erp_techsolutions_mobile/features/campo/ui/prestador_telas.dart';
 import 'package:erp_techsolutions_mobile/features/commissions/data/commissions_by_patio.dart';
 import 'package:erp_techsolutions_mobile/features/commissions/state/commissions_controller.dart';
 import 'package:erp_techsolutions_mobile/features/commissions/ui/commissions_screen.dart'
@@ -36,6 +37,7 @@ import 'package:erp_techsolutions_mobile/features/commissions/ui/commissions_scr
 import 'package:erp_techsolutions_mobile/shared/ui/campo_kit.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/mobile_kit.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -127,6 +129,28 @@ void _tela(WidgetTester t, double largura, double letra) {
   t.platformDispatcher.textScaleFactorTestValue = letra;
   addTearDown(t.view.reset);
   addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+}
+
+/// Toda palavra de cada texto sob [raiz] fica inteira numa linha só.
+void _palavrasInteiras(WidgetTester t, Finder raiz) {
+  final textos = t.renderObjectList<RenderParagraph>(
+    find.descendant(of: raiz, matching: find.byType(RichText)),
+  );
+  expect(textos, isNotEmpty);
+  for (final p in textos) {
+    for (final m in RegExp(
+      r'[A-Za-zÀ-ÿ]{2,}',
+    ).allMatches(p.text.toPlainText())) {
+      final caixas = p.getBoxesForSelection(
+        TextSelection(baseOffset: m.start, extentOffset: m.end),
+      );
+      expect(
+        {for (final c in caixas) c.top.round()}.length,
+        lessThanOrEqualTo(1),
+        reason: 'palavra partida: ${m[0]}',
+      );
+    }
+  }
 }
 
 void main() {
@@ -629,6 +653,97 @@ void main() {
       await capturar(t, 'comissoes-$n-mes');
     });
   }
+
+  group('10 — nenhuma palavra partida', () {
+    for (final (largura, letra) in const [
+      (360.0, 1.0),
+      (360.0, 1.5),
+      (390.0, 1.5),
+    ]) {
+      final nome = '${largura.toInt()}-$letra';
+      testWidgets('blocos do Seu dia · $nome', (t) async {
+        _tela(t, largura, letra);
+        await t.pumpWidget(
+          MaterialApp(
+            theme: ErpMobileTheme.light(),
+            home: Scaffold(
+              body: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Row(
+                  children: [
+                    for (final rotulo in ['OS hoje', 'Andamento', 'A enviar'])
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 5),
+                          child: MobileStatTile(
+                            value: '1',
+                            label: rotulo,
+                            color: Colors.black,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        _palavrasInteiras(t, find.byType(Scaffold));
+      });
+
+      testWidgets('Privacidade · Localização · $nome', (t) async {
+        _tela(t, largura, letra);
+        final w = AparWorld(
+          consent: FixedConsentStore(consentState('nao-decidiu')),
+        );
+        await t.pumpWidget(aparApp(w, send: true, gps: true));
+        await t.pumpAndSettle();
+        expect(find.byType(MobileStatusBlock), findsNWidgets(3));
+        for (var i = 0; i < 3; i++) {
+          _palavrasInteiras(t, find.byType(MobileStatusBlock).at(i));
+        }
+        final titulo = t.renderObject<RenderParagraph>(
+          find.descendant(
+            of: find.text('Privacidade · Localização'),
+            matching: find.byType(RichText),
+          ),
+        );
+        expect(titulo.didExceedMaxLines, isFalse);
+        expect(t.takeException(), isNull);
+        await capturar(t, '10-localizacao-$nome');
+      });
+
+      testWidgets('Estoque do técnico · $nome', (t) async {
+        _tela(t, largura, letra);
+        await t.pumpWidget(
+          MaterialApp(
+            theme: ErpMobileTheme.light(),
+            builder: (_, child) =>
+                RepaintBoundary(key: capturaKey, child: child),
+            home: const EstoqueTecnicoTela(
+              viatura: 'Unidade 03',
+              responsavel: 'Técnico de plantão',
+              pecas: [
+                PecaEstoque(
+                  nome: 'Disjuntor tripolar',
+                  saldo: '6 un',
+                  codigo: 'ELE-0102',
+                  disponivel: 6,
+                ),
+              ],
+            ),
+          ),
+        );
+        await t.pumpAndSettle();
+        await t.tap(find.textContaining('Disjuntor tripolar').first);
+        await t.pumpAndSettle();
+        expect(find.text('RESPONSÁVEL'), findsOneWidget);
+        _palavrasInteiras(t, find.byType(EstoqueTecnicoTela));
+        expect(t.takeException(), isNull);
+        await capturar(t, '10-estoque-$nome');
+      });
+    }
+  });
 }
 
 class _Comissoes extends CommissionsController {

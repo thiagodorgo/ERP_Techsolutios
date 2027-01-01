@@ -1075,6 +1075,13 @@ class _DetalhePeca extends StatelessWidget {
           'Você pode usar de 1 a $max ${peca.unidade} nesta OS.'
           '${disponivel != max ? ' A seleção é em números inteiros.' : ''}';
     }
+    final campos = [
+      _CampoDetalhe(rotulo: 'Código', valor: peca.codigo ?? '—', mono: true),
+      _CampoDetalhe(rotulo: 'Saldo', valor: peca.saldo),
+      responsavel != null
+          ? _CampoDetalhe(rotulo: 'Responsável', valor: responsavel)
+          : _CampoDetalhe(rotulo: 'Atualizado', valor: atualizadoEm ?? '—'),
+    ];
     final adicionar = CampoBotaoPrincipal(
       key: Key('stock-add-${_EstoqueTecnicoTelaState._chave(peca)}'),
       rotulo: 'Adicionar',
@@ -1097,29 +1104,19 @@ class _DetalhePeca extends StatelessWidget {
             ),
             const SizedBox(height: 8),
           ],
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: _CampoDetalhe(
-                  rotulo: 'Código',
-                  valor: peca.codigo ?? '—',
-                  mono: true,
-                ),
-              ),
-              Expanded(
-                child: _CampoDetalhe(rotulo: 'Saldo', valor: peca.saldo),
-              ),
-              Expanded(
-                child: responsavel != null
-                    ? _CampoDetalhe(rotulo: 'Responsável', valor: responsavel)
-                    : _CampoDetalhe(
-                        rotulo: 'Atualizado',
-                        valor: atualizadoEm ?? '—',
-                      ),
-              ),
-            ],
-          ),
+          // Com letra grande, um campo por linha: três colunas partiriam as
+          // palavras.
+          if (MediaQuery.textScalerOf(context).scale(10) > 11)
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 8,
+              children: campos,
+            )
+          else
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [for (final campo in campos) Expanded(child: campo)],
+            ),
           if (nota != null) ...[
             const SizedBox(height: 8),
             Text(nota, style: t.bodySmall),

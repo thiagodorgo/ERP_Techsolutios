@@ -11,7 +11,7 @@ import java.security.MessageDigest
 class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "erp_techsolutions/app_identity")
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "patio_sul/app_identity")
             .setMethodCallHandler { call, result ->
                 if (call.method != "read") {
                     result.notImplemented()

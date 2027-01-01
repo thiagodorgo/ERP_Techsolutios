@@ -22,6 +22,7 @@ import 'package:erp_techsolutions_mobile/core/network/connectivity_repository.da
 import 'package:erp_techsolutions_mobile/features/auth/auth_models.dart';
 import 'package:erp_techsolutions_mobile/features/auth/login_screen.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
+import 'package:erp_techsolutions_mobile/shared/theme/ps_acabamento.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -85,11 +86,63 @@ Color? _textoDoBotao(WidgetTester t) {
   return null;
 }
 
-Color? _fundoDoBotao(WidgetTester t) {
-  final m = find
-      .descendant(of: find.byKey(_btnKey), matching: find.byType(Material))
-      .first;
-  return t.widget<Material>(m).color;
+/// As cores pintadas atrás do rótulo: as paradas do degradê da face (k01) ou,
+/// sem degradê, a cor do `Material` do botão. Nenhuma pode ser transparente.
+List<Color> _fundosDoBotao(WidgetTester t) {
+  final face = find.descendant(
+    of: find.byKey(_btnKey),
+    matching: find.byType(PsFaceAcao),
+  );
+  final cores = <Color>[];
+  if (face.evaluate().isNotEmpty) {
+    final caixas = t.widgetList<DecoratedBox>(
+      find.descendant(of: face, matching: find.byType(DecoratedBox)),
+    );
+    for (final caixa in caixas) {
+      final d = caixa.decoration;
+      if (d is BoxDecoration && d.gradient != null) {
+        cores.addAll(d.gradient!.colors);
+      }
+    }
+  } else {
+    final m = find
+        .descendant(of: find.byKey(_btnKey), matching: find.byType(Material))
+        .first;
+    final cor = t.widget<Material>(m).color;
+    if (cor != null) cores.add(cor);
+  }
+  expect(cores, isNotEmpty, reason: 'fundo do botão sem cor');
+  for (final cor in cores) {
+    expect(cor.a, 1, reason: 'fundo transparente: $cor');
+  }
+  return cores;
+}
+
+/// O pior contraste entre [cor] e qualquer ponto do fundo.
+double _piorContraste(Color cor, List<Color> fundos) =>
+    fundos.map((f) => _contraste(cor, f)).reduce(math.min);
+
+/// A cor do pixel da tela na lateral do botão, na altura do meio (longe do
+/// rótulo): o que a pessoa vê, e não o que o widget declara.
+Future<Color> _pixelDoBotao(WidgetTester t) async {
+  final r = t.getRect(find.byKey(_btnKey));
+  final ponto = Offset(r.left + 14, r.center.dy);
+  return (await t.runAsync(() async {
+    final camada = t.binding.renderViews.first.debugLayer! as OffsetLayer;
+    final imagem = await camada.toImage(Offset.zero & t.view.physicalSize);
+    final dados = (await imagem.toByteData())!;
+    final dpr = t.view.devicePixelRatio;
+    final i =
+        ((ponto.dy * dpr).floor() * imagem.width + (ponto.dx * dpr).floor()) *
+        4;
+    imagem.dispose();
+    return Color.fromARGB(
+      dados.getUint8(i + 3),
+      dados.getUint8(i),
+      dados.getUint8(i + 1),
+      dados.getUint8(i + 2),
+    );
+  }))!;
 }
 
 /// A cor do indicador de "carregando": o `CircularProgressIndicator.adaptive`
@@ -126,24 +179,38 @@ void main() {
         await t.pumpWidget(_app(_tema(modo)));
         await t.pump(); // o mesmo instante que a captura registra
         final texto = _textoDoBotao(t);
-        final fundo = _fundoDoBotao(t);
+        final fundos = _fundosDoBotao(t);
         expect(texto, isNotNull, reason: 'rótulo do botão sem cor');
-        expect(fundo, isNotNull, reason: 'fundo do botão sem cor');
         expect(
-          _contraste(texto!, fundo!),
+          _piorContraste(texto!, fundos),
           greaterThanOrEqualTo(4.5),
-          reason: 'texto $texto sobre $fundo',
+          reason: 'texto $texto sobre $fundos',
         );
+      });
+
+      testWidgets('o fundo já está pintado no primeiro quadro', (t) async {
+        await t.pumpWidget(_app(_tema(modo), offline: true));
+        await t.pump();
+        // Sem sinal → com sinal: o primeiro quadro do botão habilitado.
+        ProviderScope.containerOf(
+          t.element(find.byKey(_btnKey)),
+        ).read(networkStatusProvider.notifier).setOnline();
+        await t.pump();
+        expect(t.widget<ButtonStyleButton>(find.byKey(_btnKey)).enabled, true);
+        final primeiro = await _pixelDoBotao(t);
+        await t.pumpAndSettle();
+        final assentado = await _pixelDoBotao(t);
+        expect(primeiro, assentado);
+        expect(_contraste(_textoDoBotao(t)!, primeiro), greaterThan(4.5));
       });
 
       testWidgets('desabilitado tem contraste >= 4,5', (t) async {
         await t.pumpWidget(_app(_tema(modo), offline: true));
         await t.pump();
         final texto = _textoDoBotao(t);
-        final fundo = _fundoDoBotao(t);
+        final fundos = _fundosDoBotao(t);
         expect(texto, isNotNull);
-        expect(fundo, isNotNull);
-        expect(_contraste(texto!, fundo!), greaterThanOrEqualTo(4.5));
+        expect(_piorContraste(texto!, fundos), greaterThanOrEqualTo(4.5));
       });
 
       testWidgets('carregando tem contraste >= 4,5', (t) async {
@@ -155,10 +222,9 @@ void main() {
           reason: 'carregando deve mostrar o indicador',
         );
         final indicador = _corDoCarregando(t);
-        final fundo = _fundoDoBotao(t);
+        final fundos = _fundosDoBotao(t);
         expect(indicador, isNotNull);
-        expect(fundo, isNotNull);
-        expect(_contraste(indicador!, fundo!), greaterThanOrEqualTo(4.5));
+        expect(_piorContraste(indicador!, fundos), greaterThanOrEqualTo(4.5));
       });
     });
   }

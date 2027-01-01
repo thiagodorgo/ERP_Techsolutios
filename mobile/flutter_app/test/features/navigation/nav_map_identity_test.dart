@@ -23,7 +23,7 @@ Map<String, String> _sent(
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  const channel = MethodChannel('erp_techsolutions/app_identity');
+  const channel = MethodChannel('patio_sul/app_identity');
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));

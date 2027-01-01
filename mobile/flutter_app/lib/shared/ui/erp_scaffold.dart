@@ -79,7 +79,12 @@ class ErpScaffold extends StatelessWidget {
         appBar: showAppBar
             ? AppBar(
                 leading: onBack == null ? null : BackButton(onPressed: onBack),
-                title: Text(title ?? ''),
+                // Título comprido encolhe em vez de ser cortado.
+                title: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(title ?? ''),
+                ),
                 actions: actions,
               )
             : null,

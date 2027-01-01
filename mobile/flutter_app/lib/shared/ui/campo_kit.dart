@@ -392,7 +392,7 @@ class CampoFaixaSemConexao extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Sem conexão${naFila > 0 ? ' · $naFila envios na fila' : ''}',
+                  'Sem conexão${naFila > 0 ? ' · $naFila ${naFila == 1 ? 'envio' : 'envios'} na fila' : ''}',
                   style: TextStyle(color: c.sobreCabecalho),
                 ),
               ),
