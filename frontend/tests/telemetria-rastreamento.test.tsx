@@ -13,6 +13,7 @@ import { adaptTrack } from "../src/modules/telemetry/telemetry.adapter";
 import { buildTelemetryQuery, getTelemetryTrack } from "../src/modules/telemetry/telemetry.service";
 import { classifyTrackDisplay, TRACK_EMPTY_MESSAGE } from "../src/modules/telemetry/pages/RastreamentoPage";
 import { getTelemetryVehicleTrack, listTelemetryVehicles } from "../src/modules/telemetry/telemetry.service";
+import { fleetSession } from "./helpers/fleet-session";
 
 test("CA-18 trajeto do veículo usa o endpoint próprio, projeta os campos e fecha no 403", async () => {
   process.env.VITE_USE_MOCKS = "false";
@@ -183,20 +184,21 @@ test("classifyTrackDisplay: count 0 → empty honesto; count>0 → track; nunca 
 });
 
 // ── (d) gating telemetry:read — sidebar + paleta de comandos ───────────────────────────────────────────────
-test("nav: o grupo TELEMETRIA inclui Rastreamento como 5º item (para o gestor)", () => {
-  const group = buildSidebarNav(["Gestor Operacional"]).find((g) => g.label === "TELEMETRIA");
-  assert.ok(group);
-  const rastreamento = group?.items.find((i) => i.path === "/telemetria/rastreamento");
-  assert.ok(rastreamento, "Rastreamento presente no grupo TELEMETRIA");
+test("nav: Rastreamento fica no grupo FROTA do gestor, e não mais em TELEMETRIA", () => {
+  const groups = buildSidebarNav(["Gestor Operacional"], undefined, null, [], fleetSession("manager"));
+  const rastreamento = groups.find((g) => g.label === "FROTA")?.items.find((i) => i.path === "/telemetria/rastreamento");
   assert.equal(rastreamento?.label, "Rastreamento");
+  assert.equal(groups.find((g) => g.label === "TELEMETRIA")?.items.some((i) => i.path === "/telemetria/rastreamento"), false);
 });
 
-test("gating: a paleta só oferece Rastreamento a quem tem telemetry:read", () => {
-  const withPerm = buildCommandDestinations(["Gestor Operacional"], (permission) => permission === "telemetry:read");
-  assert.ok(withPerm.some((d) => d.path === "/telemetria/rastreamento"));
-
-  const withoutPerm = buildCommandDestinations(["Gestor Operacional"], () => false);
-  assert.ok(!withoutPerm.some((d) => d.path === "/telemetria/rastreamento"));
+test("gating: a paleta só oferece Rastreamento a quem tem a leitura e a tela na sessão", () => {
+  const offers = (can: (permission: string) => boolean, session = fleetSession("manager")) =>
+    buildCommandDestinations(["Gestor Operacional"], can, session).some((d) => d.path === "/telemetria/rastreamento");
+  const session = fleetSession("manager");
+  assert.equal(offers((permission) => session.permissions.includes(permission)), true);
+  assert.equal(offers(() => false), false);
+  const withoutRead = { ...session, permissions: session.permissions.filter((permission) => permission !== "telemetry:read") };
+  assert.equal(offers((permission) => withoutRead.permissions.includes(permission), withoutRead), false);
 });
 
 // ── (e) reuso de MapLibre US$ 0 — style OpenFreeMap keyless + canvas SSR-safe (sem WebGL) ───────────────────

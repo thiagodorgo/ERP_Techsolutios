@@ -110,12 +110,12 @@ test("formatUserRoles retorna '—' quando só há papéis de módulo", async ()
 
 // ── MODULE_NAV ──
 
-test("MODULE_NAV tem os 12 módulos do inventário", async () => {
+test("MODULE_NAV tem os 12 módulos do inventário e o grupo das telas liberadas por pessoa", async () => {
   const { MODULE_NAV } = await import("../src/layouts/appSidebarNav");
 
   const expected = [
     "painel", "os", "despacho", "orcamentos", "vistorias", "frota",
-    "cadastros", "estoque", "financeiro", "remuneracoes", "patios", "telemetria",
+    "cadastros", "estoque", "financeiro", "remuneracoes", "patios", "telemetria", "outros",
   ];
 
   assert.deepEqual(Object.keys(MODULE_NAV).sort(), expected.sort());

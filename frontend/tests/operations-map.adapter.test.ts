@@ -143,7 +143,7 @@ test("D-007/CA-15: sem técnicos a API ainda consulta OS e despachos; sem carro 
   assert.equal(data.source, "api");
   assert.equal(data.locations.length, 0);
   assert.equal(data.fallbackReason, undefined);
-  assert.deepEqual(calls.map(call => call.url), ["/api/v1/field-locations/latest", "/api/v1/work-orders?limit=100", "/api/v1/operations/dispatches"]);
+  assert.deepEqual(calls.map(call => call.url), ["/api/v1/field-locations/latest", "/api/v1/work-orders?limit=100&offset=0", "/api/v1/operations/dispatches?limit=100&offset=0"]);
 });
 
 test("R6.1: stale derivado client-side no limiar exato + 'último visto há X'", async () => {

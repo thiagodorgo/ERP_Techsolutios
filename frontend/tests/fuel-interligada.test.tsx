@@ -29,7 +29,7 @@ const vehicleName = (id: string) => {
   return vehicle ? `${vehicle.plate} ${vehicle.model}` : "";
 };
 const respond = (call: Call) => {
-  if (call.path === "/vehicles") return json(200, { items: VEHICLES });
+  if (call.path === "/vehicles/options") return json(200, { items: VEHICLES });
   if (call.path === "/suppliers") return json(200, { items: [SUPPLIER] });
   if (call.path === "/fuel-logs" && call.method === "GET") {
     // Espelho do servidor: a busca filtra pelos MESMOS campos da lista (placa/modelo/fornecedor/observações/tipo).
@@ -269,7 +269,7 @@ test("[G2.1] a busca conserva o resultado remoto de uma viatura fora da página 
     url: "/fleet/fuel",
     permissions: [...PERMISSIONS, "screen:fleet.fuel"],
     respond: (call) => {
-      if (call.path === "/vehicles") {
+      if (call.path === "/vehicles/options") {
         return json(200, { items: registryPage, pagination: { limit: 100, offset: 0, total: 101 } });
       }
       if (call.path === "/fuel-logs" && call.method === "GET") {

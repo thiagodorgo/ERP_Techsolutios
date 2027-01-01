@@ -36,7 +36,7 @@ test("filtra pelos blocos, libera com motivo e revoga", async () => {
   await press(rows(container)[0]);
   const fuel = container.querySelectorAll("input")[1];
   await change(fuel, { checked: true });
-  assert.match(plain(container), /o seletor abre vazio/);
+  assert.doesNotMatch(plain(container), /o seletor abre vazio/, "a Frota tem a própria lista de veículos: a tela não depende do cadastro");
   await press(button(container, "Liberar (1)"));
   assert.match(plain(container), /Escreva o motivo/);
   assert.equal(calls.some((call) => call.method === "PUT"), false);
@@ -63,7 +63,7 @@ test("revogar o que a releitura ainda mostra liberado é dito à pessoa", async 
   await change(byLabel(container, "Motivo", "input"), { value: "Fim do acesso" });
   await press(button(container, "Revogar (1)"));
   assert.equal(calls.find((call) => call.method === "DELETE")!.body.reason, "Fim do acesso");
-  assert.match(plain(container), /Continua liberado por outra origem: Viaturas/);
+  assert.match(plain(container), /Continua liberado por outra origem: Veículos/);
   await screen.unmount();
 });
 
