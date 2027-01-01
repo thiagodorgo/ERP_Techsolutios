@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../../database/rls.js";
+import { EnterpriseAuditLogService } from "../../core-saas/audit/audit-log.service.js";
 import { FINANCIAL_TITLE_OPEN_STATUSES, type FinancialTitleDirection } from "../../financial-titles/financial-title.types.js";
 import type {
   ClassificationSuggestionQuery,
@@ -84,6 +85,16 @@ export class PrismaCostCenterRepository implements CostCenterRepository {
           created_by: input.createdBy,
           updated_by: input.createdBy,
         },
+      });
+      // O wrapper de provisionamento entrega a mesma transação para o centro e sua trilha.
+      await new EnterpriseAuditLogService({ create: (data) => this.client.auditLog.create({ data }) }, { publishEvent: false }).record({
+        tenantId: input.tenantId,
+        actorId: input.createdBy,
+        actorType: input.createdBy ? "user" : "system",
+        action: "cost_center.created",
+        resourceType: "cost_center",
+        resourceId: record.id,
+        metadata: { provisioned: true },
       });
       return mapCostCenterRecord(record);
     } catch (error) {
