@@ -230,10 +230,12 @@ test("segregacao: compara com a venda vigente (memoria)", async () => {
   const b = await person(a.tenantId);
   const ctx = await auctioned(a);
   const auction = createMemoryAuctionService();
-  await auction.defaultAuction(a, ctx.processId, { round_number: 2 });
+  await auction.defaultAuction(a, ctx.processId, { custody_seq: (await auction.get(a, ctx.processId)).custodySeq, round_number: 2 });
   await auction.registerEdict(a, ctx.processId, { round_number: 3, classification: "CONSERVED", edict_reference: "EDITAL-3", published_at: new Date().toISOString(), business_days: 15 });
   await auction.setAppraisal(a, ctx.processId, { round_number: 3, appraisal_amount: "1.00", min_bid_amount: "1.00" });
-  await auction.relotForResale(a, ctx.processId, { round_number: 3, custody_seq: (await auction.get(a, ctx.processId)).custodySeq });
+  await getMemoryImpoundRepositoryForTests().applyTransition({ tenantId: a.tenantId, processId: ctx.processId, expectedFrom: "ACTIVE_CUSTODY", to: "AUCTION_ELIGIBLE", setEnteredAt: false, setFrozenAt: false, event: { type: "STATUS_CHANGE", payload: { reason: "fixture_eligible" }, occurredAt: new Date() } });
+  await auction.prepareForAuction(a, ctx.processId, { round_number: 3 });
+  await auction.lotForAuction(a, ctx.processId, { round_number: 3 });
   await auction.recordSale(b, ctx.processId, sale(3));
   // Mandar a rodada antiga (de A) no pedido não faz B passar.
   await assert.rejects(() => auction.closeAuction(b, ctx.processId, confirm(1)), refused(403, "self_confirmation_forbidden"));
@@ -271,18 +273,20 @@ test("segregacao: leilao em andamento nao fica preso", async () => {
   const running = await auctioned(who);
   assert.equal((await auction.closeAuction(second, running.processId, confirm())).status, "AUCTION_CLOSED");
   const alone = await auctioned(who);
-  await assert.rejects(() => auction.defaultAuction(who, alone.processId, { round_number: 1 }), refused(409, "auction_round_conflict"), "a inadimplência exige rodada nova");
-  assert.equal((await auction.defaultAuction(who, alone.processId, { round_number: 2 })).status, "LOTTED");
+  await assert.rejects(async () => auction.defaultAuction(who, alone.processId, { custody_seq: (await auction.get(who, alone.processId)).custodySeq, round_number: 1 }), refused(409, "auction_round_conflict"), "a inadimplência exige rodada nova");
+  assert.equal((await auction.defaultAuction(who, alone.processId, { custody_seq: (await auction.get(who, alone.processId)).custodySeq, round_number: 2 })).status, "ACTIVE_CUSTODY");
 
   // (3) Arremate antigo SEM autor: desfaz, faz nova rodada, vende com autor e outra pessoa encerra.
   const orphan = await eligibleProcess(who.tenantId);
   await lotted(orphan, who);
   await auction.recordSale({ tenantId: who.tenantId }, orphan.processId, sale());
   await assert.rejects(() => auction.closeAuction(second, orphan.processId, confirm()), refused(409, "sale_author_unknown"));
-  await auction.defaultAuction(who, orphan.processId, { round_number: 2 });
+  await auction.defaultAuction(who, orphan.processId, { custody_seq: (await auction.get(who, orphan.processId)).custodySeq, round_number: 2 });
   await auction.registerEdict(who, orphan.processId, { round_number: 3, classification: "CONSERVED", edict_reference: "EDITAL-3", published_at: new Date().toISOString(), business_days: 15 });
   await auction.setAppraisal(who, orphan.processId, { round_number: 3, appraisal_amount: "1.00", min_bid_amount: "1.00" });
-  await auction.relotForResale(who, orphan.processId, { round_number: 3, custody_seq: (await auction.get(who, orphan.processId)).custodySeq });
+  await getMemoryImpoundRepositoryForTests().applyTransition({ tenantId: who.tenantId, processId: orphan.processId, expectedFrom: "ACTIVE_CUSTODY", to: "AUCTION_ELIGIBLE", setEnteredAt: false, setFrozenAt: false, event: { type: "STATUS_CHANGE", payload: { reason: "fixture_eligible" }, occurredAt: new Date() } });
+  await auction.prepareForAuction(who, orphan.processId, { round_number: 3 });
+  await auction.lotForAuction(who, orphan.processId, { round_number: 3 });
   await auction.recordSale(who, orphan.processId, sale(3));
   assert.equal((await auction.closeAuction(second, orphan.processId, confirm(3))).status, "AUCTION_CLOSED");
 

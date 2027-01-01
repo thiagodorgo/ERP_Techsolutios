@@ -25,7 +25,7 @@ export function SaleForm({
   readonly onSubmit: (input: SaleInput) => void;
   readonly submitLabel?: string;
 }) {
-  const [round, setRound] = useState(String(defaultRound > 0 ? defaultRound : 1));
+  const round = String(defaultRound > 0 ? defaultRound : 1);
   const [winnerRef, setWinnerRef] = useState("");
   const [soldAmount, setSoldAmount] = useState("");
   const [saleNoteReference, setSaleNoteReference] = useState("");
@@ -73,7 +73,7 @@ export function SaleForm({
 
       <form onSubmit={handleSubmit} noValidate>
         <div className="ondas-saleform-1" >
-          <Input label="Rodada *" value={round} onChange={(event) => setRound(event.target.value)} inputMode="numeric" required />
+          {defaultRound > 0 ? <Input label="Rodada" value={round} readOnly /> : <span>Rodada definida pelo servidor</span>}
           <Input
             label="Arrematante *"
             value={winnerRef}

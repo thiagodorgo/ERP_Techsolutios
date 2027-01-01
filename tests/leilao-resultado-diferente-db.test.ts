@@ -227,9 +227,9 @@ if (!connectionString) {
       assert.deepEqual(await snapshot(org, processId), sold, "a repetição não grava");
 
       // Vendido, não pago, e o mesmo vendido de novo: a venda não está mais de pé.
-      await (await service()).defaultAuction(actor(org), processId, { round_number: 2 });
+      await (await service()).defaultAuction(actor(org), processId, { custody_seq: (await (await service()).get(actor(org), processId)).custodySeq, round_number: 2 });
       const unpaid = await snapshot(org, processId);
-      assert.equal(unpaid.status, "LOTTED");
+      assert.equal(unpaid.status, "ACTIVE_CUSTODY");
       const again = await send(door, org, processId, eventId, sale());
       assert.deepEqual(short(again), { kind: "recusada", code: differs(door), changed: ["outcome"] }, again.text);
       if (door === "arquivo") {

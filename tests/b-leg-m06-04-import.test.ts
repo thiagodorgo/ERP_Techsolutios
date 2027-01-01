@@ -238,8 +238,8 @@ test("T-10: defaultAuction preserva SOLD imutável + defaulted_sale_round; relot
   assert.equal(saleResult.attempt.outcome, "SOLD", "attempt deve ter outcome SOLD");
 
   // Inadimplência (NO_PAYMENT): SOLD original permanece; NO_PAYMENT apensado
-  const defaultResult = await auction.defaultAuction(who, ctx.processId, { round_number: 2 });
-  assert.equal(defaultResult.status, "LOTTED", "inadimplência deve retornar ao LOTTED");
+  const defaultResult = await auction.defaultAuction(who, ctx.processId, { custody_seq: (await auction.get(who, ctx.processId)).custodySeq, round_number: 2 });
+  assert.equal(defaultResult.status, "ACTIVE_CUSTODY", "inadimplência devolve à custódia");
   assert.ok(defaultResult.attempt.defaultedSaleRound, "NO_PAYMENT deve ter defaultedSaleRound apontando para a rodada SOLD");
 
   // SOLD original imutável: o attempt da rodada 1 ainda é SOLD

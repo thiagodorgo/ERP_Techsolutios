@@ -12,7 +12,7 @@ import { SaleForm } from "./SaleForm";
 type State = { readonly kind: "editing"; readonly error?: string } | { readonly kind: "sending" } | { readonly kind: "receipt"; readonly receipt: BatchResultReceipt; readonly notice?: string } | { readonly kind: "forbidden" };
 const columns: readonly DenseColumn<BatchResultLine>[] = [
   { key: "veiculo", header: "Veículo", render: (row) => row.vehicleLabel },
-  { key: "rodada", header: "Rodada", tabular: true, render: (row) => row.roundNumber },
+  { key: "rodada", header: "Rodada", tabular: true, render: (row) => row.roundNumber ?? "Atual" },
   { key: "valor", header: "Valor arrematado", tabular: true, align: "right", render: (row) => formatMoney(row.soldAmount) },
 ];
 const receiptColumns: readonly DenseColumn<BatchResultReceipt["rows"][number]>[] = [
@@ -45,7 +45,7 @@ function BatchForm({ eventId, lots, access }: { readonly eventId: string; readon
   const edit = (next: readonly BatchResultLine[]) => { setLines(next); setConfirmed(false); actionId.current = crypto.randomUUID(); setState({ kind: "editing" }); };
   function add(input: SaleInput) {
     if (!current || busy || lines.length >= 20) return;
-    edit([...lines, { ...input, outcome: "SOLD", lotId: current.id, vehicleLabel: current.plate ?? current.vehicleLabel ?? "Veículo do lote" }]);
+    edit([...lines, { ...input, roundNumber: undefined, outcome: "SOLD", lotId: current.id, vehicleLabel: current.plate ?? current.vehicleLabel ?? "Veículo do lote" }]);
     setSelected("");
   }
   async function send() {
@@ -73,11 +73,11 @@ function BatchForm({ eventId, lots, access }: { readonly eventId: string; readon
         <DenseTable key={state.receipt.rows.map((row) => row.row).join("|")} columns={receiptColumns} rows={state.receipt.rows} keyForRow={(row) => String(row.row)} sort={null} onSort={() => undefined} />
         <div className="pat-ab-detail-actions"><Button size="sm" variant="secondary" onClick={() => edit(lines)}>{lines.length ? `Corrigir ${lines.length} resultado(s) recusado(s)` : "Nova seleção"}</Button></div>
       </> : <>
-        <p className="rnota">Adicione até 20 arremates dos veículos carregados nesta lista. Nada é gravado antes da confirmação da seleção. Deserto e sem pagamento aguardam a liberação do retorno à custódia.</p>
+        <p className="rnota">Adicione até 20 arremates dos veículos carregados nesta lista. Nada é gravado antes da confirmação da seleção.</p>
         {state.kind === "editing" && state.error ? <div role="alert"><Alert tone="warning" title="Resultados não confirmados">{state.error}</Alert></div> : null}
         {current && lines.length < 20 ? <>
           <Select label="Veículo para adicionar" value={current.id} disabled={busy} onChange={(event) => setSelected(event.currentTarget.value)}>{eligible.map((lot) => <option key={lot.id} value={lot.id}>{lot.plate ?? lot.vehicleLabel ?? "Veículo do lote"}</option>)}</Select>
-          <SaleForm key={current.id} defaultRound={1} busy={busy} error={null} onSubmit={add} submitLabel="Adicionar à seleção" />
+          <SaleForm key={current.id} defaultRound={0} busy={busy} error={null} onSubmit={add} submitLabel="Adicionar à seleção" />
         </> : <p className="rnota">{lines.length >= 20 ? "Seleção com 20 veículos. Confirme-a antes de preparar outra." : "Nenhum outro veículo disponível nas linhas carregadas. Use o carregamento da lista para ver os demais."}</p>}
         {lines.length > 0 ? <>
           <DenseTable key={lines.map((line) => line.lotId).join("|")} columns={columns} rows={lines} keyForRow={(row) => row.lotId} sort={null} onSort={() => undefined} expandedKey={expanded} onRowClick={(row) => setExpanded(expanded === row.lotId ? null : row.lotId)} renderDetail={(row) => <div className="pat-ab-detail-actions"><Button size="sm" variant="secondary" disabled={busy} onClick={() => { edit(lines.filter((line) => line.lotId !== row.lotId)); setExpanded(null); }}>Retirar da seleção</Button></div>} />

@@ -503,6 +503,21 @@ if (!connectionString) {
     }));
   }
 
+  // Compatibilidade do relote: estes RV exercitam registros do legado que JÁ vieram
+  // LOTTED e com pausa aberta. A volta nova é ACTIVE_CUSTODY (P01-T2/T4/T5/T6).
+  // A fotografia histórica é arranjo explícito; não é efeito esperado do default atual.
+  async function legacyResaleFixture(ctx: Ctx): Promise<void> {
+    assert.equal((await row(ctx)).status, "ACTIVE_CUSTODY");
+    const sale = await withTenantRls(client, ctx.tenantId, tx => tx.auctionAttempt.findFirstOrThrow({ where: { tenant_id: ctx.tenantId, process_id: ctx.processId, outcome: "SOLD" }, orderBy: { round_number: "desc" } }));
+    const cutoff = new Date(await saleCutoff(ctx, sale.round_number));
+    await withTenantRls(client, ctx.tenantId, async tx => {
+      await tx.impoundProcess.update({ where: { id: ctx.processId }, data: { status: "LOTTED" } });
+      await tx.auctionEdict.updateMany({ where: { tenant_id: ctx.tenantId, process_id: ctx.processId, round_number: sale.round_number }, data: { status: "LOTTED" } });
+      await tx.$executeRaw`UPDATE impound_daily_suspensions SET started_at=${cutoff}, ended_at=NULL
+        WHERE id=(SELECT id FROM impound_daily_suspensions WHERE tenant_id=${ctx.tenantId}::uuid AND process_id=${ctx.processId}::uuid AND reason='LEGACY_FREEZE' ORDER BY created_at DESC, id DESC LIMIT 1)`;
+    });
+  }
+
   async function resaleScenario(label: string, options: SeedOptions & { round2Edict?: boolean } = {}): Promise<Ctx> {
     const ctx = await seed(label, { status: "AUCTION_ELIGIBLE", ...options });
     const auction = await createDefaultAuctionService();
@@ -516,7 +531,8 @@ if (!connectionString) {
     }
     await auction.lotForAuction(actor(ctx), ctx.processId, { round_number: 1 });
     await auction.recordSale(actor(ctx), ctx.processId, saleBody("8000.00", 1));
-    await auction.defaultAuction(actor(ctx), ctx.processId, { round_number: 2 });
+    await auction.defaultAuction(actor(ctx), ctx.processId, { custody_seq: (await auction.get(actor(ctx), ctx.processId)).custodySeq, round_number: 2 });
+    await legacyResaleFixture(ctx);
     return ctx;
   }
 
@@ -541,9 +557,10 @@ if (!connectionString) {
     });
     await auction.lotForAuction(actor(ctx), ctx.processId, { round_number: 2 });
     await auction.recordSale(actor(ctx), ctx.processId, saleBody("8000.00", 2));
-    await auction.defaultAuction(actor(ctx), ctx.processId, {
+    await auction.defaultAuction(actor(ctx), ctx.processId, { custody_seq: (await auction.get(actor(ctx), ctx.processId)).custodySeq,
       round_number: 3,
     });
+    await legacyResaleFixture(ctx);
     return ctx;
   }
 
@@ -575,7 +592,8 @@ if (!connectionString) {
     await (await createDefaultChargeService()).accrueProcess(ctx.tenantId, ctx.processId, new Date(), ctx.userId);
     await auctionRepo.recordSaleAtomic({ ...at, expectedFrom: "LOTTED", roundNumber: 1, winnerRef: "Arrematante 1", soldAmount: "8000.00", auctionOn: localDateStr(new Date(), "America/Sao_Paulo"), saleNoteReference: "NOTA-1", ...await saleInstant(ctx) });
     await withTenantRls(client, ctx.tenantId, (tx) => tx.processCharge.deleteMany({ where: { tenant_id: ctx.tenantId, process_id: ctx.processId, kind: "DAILY" } }));
-    await auctionRepo.defaultAuctionAtomic({ ...at, expectedFrom: "AUCTIONED", roundNumber: 2, occurredAt: new Date() });
+    await auctionRepo.defaultAuctionAtomic({ expectedCustodySeq: (await auctionRepo.getState(at.tenantId, at.processId))?.custodySeqHead ?? -1, ...at, expectedFrom: "AUCTIONED", roundNumber: 2, occurredAt: new Date() });
+    await legacyResaleFixture(ctx);
     return ctx;
   }
 
@@ -777,7 +795,8 @@ if (!connectionString) {
     await seedLegacyPause(ctx, prepAt);
     await auctionRepo.lotAuctionAtomic({ tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "AUCTION_PREP", roundNumber: 1, actorId: ctx.userId, occurredAt: new Date(t0 + 92 * MS_PER_DAY) });
     await auction.recordSale(actor(ctx), ctx.processId, saleBody("8000.00", 1));
-    await auction.defaultAuction(actor(ctx), ctx.processId, { round_number: 2 });
+    await auction.defaultAuction(actor(ctx), ctx.processId, { custody_seq: (await auction.get(actor(ctx), ctx.processId)).custodySeq, round_number: 2 });
+    await legacyResaleFixture(ctx);
     const sweep = await charge.accrueProcess(ctx.tenantId, ctx.processId, new Date(), ctx.userId);
     await newRound(ctx, 3);
     const relote = res(await relot(ctx, 3, await readSeq(ctx)));
@@ -848,7 +867,8 @@ if (!connectionString) {
     await newRound(ctx, 3);
     const relote3 = res(await relot(ctx, 3, await readSeq(ctx)));
     const venda3 = await outcome(() => auction.recordSale(actor(ctx), ctx.processId, saleBody("7000.00", 3)));
-    const inadimplencia4 = await outcome(() => auction.defaultAuction(actor(ctx), ctx.processId, { round_number: 4 }));
+    const inadimplencia4 = await outcome(async () => auction.defaultAuction(actor(ctx), ctx.processId, { custody_seq: (await auction.get(actor(ctx), ctx.processId)).custodySeq, round_number: 4 }));
+    await legacyResaleFixture(ctx);
     await newRound(ctx, 5);
     const relote5 = res(await relot(ctx, 5, await readSeq(ctx)));
     const fim = await sellCloseDistribute(ctx, "6000.00", 5);
@@ -900,7 +920,8 @@ if (!connectionString) {
     await seedLegacyPause(ctx, prepAt);
     await auctionRepo.lotAuctionAtomic({ tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "AUCTION_PREP", roundNumber: 1, actorId: ctx.userId, occurredAt: new Date(t0 + 172 * MS_PER_DAY) });
     await auction.recordSale(actor(ctx), ctx.processId, saleBody("8000.00", 1));
-    await auction.defaultAuction(actor(ctx), ctx.processId, { round_number: 2 });
+    await auction.defaultAuction(actor(ctx), ctx.processId, { custody_seq: (await auction.get(actor(ctx), ctx.processId)).custodySeq, round_number: 2 });
+    await legacyResaleFixture(ctx);
     await newRound(ctx, 3);
     const relote = res(await relot(ctx, 3, await readSeq(ctx)));
     const resgate = res(await reclaim(ctx, await readSeq(ctx)));
@@ -1070,9 +1091,10 @@ if (!connectionString) {
     const valores1Prep = await appraisalOf(ctx, 1);
     await auction.lotForAuction(actor(ctx), ctx.processId, { round_number: 2 });
     await auction.recordSale(actor(ctx), ctx.processId, saleBody("8000.00", 2));
-    await auction.defaultAuction(actor(ctx), ctx.processId, {
+    await auction.defaultAuction(actor(ctx), ctx.processId, { custody_seq: (await auction.get(actor(ctx), ctx.processId)).custodySeq,
       round_number: 3,
     });
+    await legacyResaleFixture(ctx);
     await reclaim(ctx, await readSeq(ctx));
     const custodia = res(
       await http(ctx, "POST", "/appraisal", {
@@ -1311,7 +1333,8 @@ if (!connectionString) {
       moments.push({ pendente: data.resalePending, seqInteiro: Number.isInteger(data.custodySeq), aviso: data.closeBlockedReason, gestor: data.samePersonExceptionAvailable, campos: Object.keys(data).sort() });
     };
     await snap();
-    await auction.defaultAuction(actor(ctx), ctx.processId, { round_number: 2 });
+    await auction.defaultAuction(actor(ctx), ctx.processId, { custody_seq: (await auction.get(actor(ctx), ctx.processId)).custodySeq, round_number: 2 });
+    await legacyResaleFixture(ctx);
     await snap();
     await newRound(ctx, 3);
     await relot(ctx, 3, await readSeq(ctx));
@@ -1329,6 +1352,8 @@ if (!connectionString) {
       "financialInstitutionName",
       "internalConductEnabled",
       "maxAttempts",
+      "nextEdictRoundNumber",
+      "nextRoundNumber",
       // Só um sinal para quem lê: nunca diz quem autorizou a retirada vigente.
       "pickupReplacementBlockedForReader",
       "resalePending",

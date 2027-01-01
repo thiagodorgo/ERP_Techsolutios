@@ -175,7 +175,7 @@ export function auctionActionErrorMessage(reason: string | null | undefined, sta
     case "self_pickup_forbidden":
       return "Você registrou este arremate. A retirada do veículo precisa ser registrada por outra pessoa com acesso ao leilão.";
     case "sale_author_unknown":
-      return "Este arremate não tem registro de quem o fez, por isso o pagamento não pode ser confirmado. O retorno do leilão está pausado: peça o acerto ao suporte.";
+      return "Este arremate não tem registro de quem o fez, por isso o pagamento não pode ser confirmado. Confira a origem da venda: peça o acerto ao suporte.";
     // Retirada pelo arrematante (B-LEG-M06-05).
     case "pickup_authorization_conflict":
       return "A retirada já foi autorizada com outros dados. Para mudar, use a correção da autorização.";
@@ -241,6 +241,8 @@ export function auctionActionErrorMessage(reason: string | null | undefined, sta
       return "Veículo com Renajud ativo não pode sair do pátio. Encerre a restrição em Restrições legais, na ficha do veículo.";
     case "permission_required":
       return "Você não tem permissão para esta ação.";
+    case "auction_money_received":
+      return "Já houve recebimento desta venda. A volta ao pátio foi recusada. Confira a prestação de contas.";
     case "default_sale_missing":
       return "A reintegração por inadimplência exige um arremate registrado para inadimplir (art. 42).";
     case "reason_required":
@@ -478,6 +480,8 @@ export function adaptAuctionView(response: unknown): AuctionView | null {
     attempts,
     edicts,
     resalePending: dataRecord.resalePending === true || dataRecord.resale_pending === true,
+    nextRoundNumber: readNumber(dataRecord, ["nextRoundNumber"]),
+    nextEdictRoundNumber: readNumber(dataRecord, ["nextEdictRoundNumber"]),
     custodySeq: readNumber(dataRecord, ["custodySeq", "custody_seq"]) ?? 0,
     closeBlockedReason: readString(dataRecord, ["closeBlockedReason", "close_blocked_reason"]) ?? null,
     directRecyclingEnabled: dataRecord.directRecyclingEnabled === true,
@@ -611,13 +615,17 @@ export function isNewAuctionRound(view: AuctionView, roundNumber: number): boole
 
 // Rodada default sugerida para uma ação por estágio (o edital de maior rodada; a lotada p/ o arremate/consumação).
 export function defaultRoundForStage(view: AuctionView, stage: AuctionStage): number {
+  if (view.resalePending) {
+    const designated = view.edicts.filter(edict => edict.status === "DESIGNATED" && isNewAuctionRound(view, edict.roundNumber)).at(-1);
+    return designated?.roundNumber ?? view.nextRoundNumber ?? 1;
+  }
   if (stage === "lotted" || stage === "auctioned" || stage === "closed") {
     const lotted = view.edicts.find((edict) => edict.status === "LOTTED");
     if (lotted) return lotted.roundNumber;
   }
   const maxEdictRound = view.edicts.filter((edict) => isNewAuctionRound(view, edict.roundNumber)).reduce((max, edict) => Math.max(max, edict.roundNumber), 0);
   if (maxEdictRound > 0) return maxEdictRound;
-  return Math.max(view.strikeCount, ...view.attempts.map((attempt) => attempt.roundNumber)) + 1; // próxima rodada nova a designar
+  return view.nextRoundNumber ?? 1; // próxima rodada fornecida pelo servidor
 }
 
 function readArray(value: unknown): unknown[] | undefined {

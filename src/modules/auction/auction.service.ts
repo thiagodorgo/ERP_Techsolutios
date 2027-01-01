@@ -437,7 +437,7 @@ export class AuctionService {
       tenantId: actor.tenantId,
       processId: normalizedId,
       eventId: body.event_id === undefined || body.event_id === null ? undefined : parseRequiredUuid(body.event_id, "event_id"),
-      roundNumber: parseRoundNumber(body.round_number ?? body.roundNumber),
+      roundNumber: await this.resolveRoundNumber(actor.tenantId, normalizedId, body, "new"),
       classification: requirements.classification,
       // MÉDIO-A: edict_reference OBRIGATÓRIA (piso mínimo de designação REAL — barra o edital vazio/round nu).
       edictReference,
@@ -589,7 +589,7 @@ export class AuctionService {
     return this.repository.setAppraisalAtomic({
       tenantId: actor.tenantId,
       processId: normalizedId,
-      roundNumber: parseRoundNumber(body.round_number ?? body.roundNumber),
+      roundNumber: await this.resolveRoundNumber(actor.tenantId, normalizedId, body, "designated"),
       appraisalAmount: parseOptionalMoney(body.appraisal_amount ?? body.appraisalAmount, "appraisal_amount"),
       minBidAmount: parseOptionalMoney(body.min_bid_amount ?? body.minBidAmount, "min_bid_amount"),
       actorId: actor.userId,
@@ -601,7 +601,7 @@ export class AuctionService {
   async prepareForAuction(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<AuctionView> {
     const normalizedId = parseRequiredUuid(processId, "processId");
     const process = await this.assertAuctionProcessScope(actor, normalizedId);
-    const roundNumber = parseRoundNumber(body.round_number ?? body.roundNumber);
+    const roundNumber = await this.resolveRoundNumber(actor.tenantId, normalizedId, body, "designated");
     const edict = await this.readRoundEdict(actor.tenantId, normalizedId, roundNumber);
     const gate = {
       classificationNotConserved: edict?.classification !== "CONSERVED",
@@ -625,7 +625,7 @@ export class AuctionService {
   async lotForAuction(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<AuctionView> {
     const normalizedId = parseRequiredUuid(processId, "processId");
     const process = await this.assertAuctionProcessScope(actor, normalizedId);
-    const roundNumber = parseRoundNumber(body.round_number ?? body.roundNumber);
+    const roundNumber = await this.resolveRoundNumber(actor.tenantId, normalizedId, body, "designated");
     const edict = await this.readRoundEdict(actor.tenantId, normalizedId, roundNumber);
     const gate = {
       edictIncomplete: edict === undefined || !isEdictComplete(edict),
@@ -655,7 +655,7 @@ export class AuctionService {
   ): Promise<RecordSaleResult> {
     const normalizedId = parseRequiredUuid(processId, "processId");
     const process = await this.assertAuctionProcessScope(actor, normalizedId);
-    const roundNumber = parseRoundNumber(body.round_number ?? body.roundNumber);
+    const roundNumber = await this.resolveRoundNumber(actor.tenantId, normalizedId, body, "lotted");
     const fileDate = readAuctionDate(body);
     const acceptAuctionDate = body.accept_auction_date === true;
     const winnerRef = parseOptionalLabel(body.winner_ref ?? body.winnerRef, "winner_ref");
@@ -782,12 +782,16 @@ export class AuctionService {
     return this.toView(snapshot);
   }
 
-  // POST .../auction/default (impound:transition). AUCTIONED→LOTTED (inadimplência art. 42). Limpa congelamento legado antes da reintegração. Registra
+  // POST .../auction/default (impound:transition). AUCTIONED→ACTIVE_CUSTODY (inadimplência art. 42). Limpa congelamento legado antes da reintegração. Registra
   // NO_PAYMENT (rodada de reintegração; a linha SOLD original permanece imutável) + STATUS_CHANGE default_reintegrated.
   async defaultAuction(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<RecordSaleResult> {
     const normalizedId = parseRequiredUuid(processId, "processId");
     const process = await this.assertAuctionProcessScope(actor, normalizedId);
-    const roundNumber = parseRoundNumber(body.round_number ?? body.roundNumber);
+    const roundNumber = await this.resolveRoundNumber(actor.tenantId, normalizedId, body, "new");
+    const expectedCustodySeq = parseCustodySeq(body.custody_seq ?? body.custodySeq);
+    if (process.custodySeqHead !== expectedCustodySeq) {
+      throw new AuctionError(409, "AUCTION_CONFLICT", "auction_reading_stale", "A leitura do leilão mudou. Atualize a tela e tente novamente.");
+    }
     // Idempotência: se a rodada de reintegração já tem NO_PAYMENT, devolve-a (evita o self-loop numa reentrega).
     if (process.status !== "AUCTIONED") {
       const state = await this.repository.getState(actor.tenantId, normalizedId);
@@ -799,11 +803,12 @@ export class AuctionService {
     // MÉDIO-3: só inadimple se há uma SOLD EFETIVA (não já superada). O repo re-computa/vincula sob o lock.
     const state = await this.repository.getState(actor.tenantId, normalizedId);
     const gate = { saleMissing: findActiveSoldRound(state?.attempts ?? []) === undefined };
-    const decision = resolveTransition(process, "LOTTED", { auctionDefault: gate });
+    const decision = resolveTransition(process, "ACTIVE_CUSTODY", { auctionDefault: gate });
     return this.repository.defaultAuctionAtomic({
       tenantId: actor.tenantId,
       processId: normalizedId,
       expectedFrom: decision.from,
+      expectedCustodySeq,
       roundNumber,
       actorId: actor.userId,
       occurredAt: new Date(),
@@ -837,7 +842,7 @@ export class AuctionService {
   async recordDesertedAfterLot(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<AuctionView> {
     const normalizedId = parseRequiredUuid(processId, "processId");
     const process = await this.assertAuctionProcessScope(actor, normalizedId);
-    const roundNumber = parseRoundNumber(body.round_number ?? body.roundNumber);
+    const roundNumber = await this.resolveRoundNumber(actor.tenantId, normalizedId, body, "lotted");
     const notes = parseNotes(body.notes);
     const desertExpectedSeq = parseCustodySeq(body.custody_seq ?? body.custodySeq);
     const desertReadingFresh = process.custodySeqHead === desertExpectedSeq;
@@ -1094,7 +1099,6 @@ export class AuctionService {
           failedCount++;
           continue;
         }
-        const roundNumber = parseRoundNumber(item.round_number ?? item.roundNumber);
         const lotId = typeof item.lot_id === "string" ? item.lot_id.trim() : undefined;
         const processId = typeof item.process_id === "string" ? item.process_id.trim() : typeof item.processId === "string" ? item.processId.trim() : undefined;
         if (!processId && !lotId) {
@@ -1109,6 +1113,7 @@ export class AuctionService {
           continue;
         }
         const resolvedProcessId = target.processId;
+        const roundNumber = await this.resolveRoundNumber(actor.tenantId, resolvedProcessId, item, outcome === "NO_PAYMENT" ? "new" : "lotted");
         const itemBody: RawRecord = {
           round_number: roundNumber,
           outcome: item.outcome,
@@ -1145,7 +1150,8 @@ export class AuctionService {
           const desertItemBody: RawRecord = { ...itemBody, custody_seq: desertProcess?.custodySeqHead ?? 0 };
           result = await this.recordDesertedAfterLot(actor, resolvedProcessId, desertItemBody);
         } else {
-          const defaulted = await this.defaultAuction(actor, resolvedProcessId, itemBody);
+          const defaultProcess = await this.impound.findProcessById(actor.tenantId, resolvedProcessId);
+          const defaulted = await this.defaultAuction(actor, resolvedProcessId, { ...itemBody, custody_seq: defaultProcess?.custodySeqHead ?? 0 });
           created = defaulted.created;
           result = defaulted;
         }
@@ -1342,7 +1348,8 @@ export class AuctionService {
           const desertItemBody: RawRecord = { ...itemBody, custody_seq: desertProcess.custodySeqHead ?? 0 };
           await this.recordDesertedAfterLot(actor, resolvedProcessId, desertItemBody);
         } else {
-          const defaultRes = await this.defaultAuction(actor, resolvedProcessId, itemBody);
+          const defaultProcess = await this.impound.findProcessById(actor.tenantId, resolvedProcessId);
+          const defaultRes = await this.defaultAuction(actor, resolvedProcessId, { ...itemBody, custody_seq: defaultProcess?.custodySeqHead ?? 0 });
           attemptId = defaultRes.attempt.id;
           replayed = defaultRes.created === false;
         }
@@ -1641,6 +1648,22 @@ export class AuctionService {
   }
 
   // O edital de uma rodada (metadados + SIGILOSOS appraisal/min_bid) p/ o gate da venda. undefined se ausente.
+  // Resultados são imutáveis: SOLD(1), NO_PAYMENT(2), próxima disputa(3).
+  // Sem número no gesto, o servidor escolhe a rodada atual ou a próxima livre.
+  private async resolveRoundNumber(tenantId: string, processId: string, body: RawRecord, mode: "new" | "designated" | "lotted"): Promise<number> {
+    const supplied = body.round_number ?? body.roundNumber;
+    if (supplied !== undefined && supplied !== null) return parseRoundNumber(supplied);
+    const state = await this.repository.getState(tenantId, processId);
+    const next = Math.max(0, ...(state?.attempts ?? []).map((attempt) => attempt.roundNumber)) + 1;
+    if (mode === "new") return next;
+    if (mode === "lotted") {
+      const lotted = state?.edicts.find((edict) => edict.status === "LOTTED" && edict.roundNumber >= next);
+      if (lotted) return lotted.roundNumber;
+    }
+    return state?.edicts.filter((edict) => edict.status === "DESIGNATED" && edict.roundNumber >= next)
+      .sort((a, b) => a.roundNumber - b.roundNumber)[0]?.roundNumber ?? next;
+  }
+
   private async readRoundEdict(tenantId: string, processId: string, roundNumber: number): Promise<AuctionEdict | undefined> {
     const edicts = await this.repository.listEdicts(tenantId, processId);
     return edicts.find((edict) => edict.roundNumber === roundNumber);
@@ -1653,6 +1676,7 @@ export class AuctionService {
       strikeCount: snapshot.attempts.filter((attempt) => attempt.outcome === "DESERTED").length,
       maxAttempts: AUCTION_MAX_ATTEMPTS,
       status: snapshot.status,
+      nextRoundNumber: Math.max(0, ...snapshot.attempts.map((attempt) => attempt.roundNumber)) + 1,
       resalePending: isResalePending(snapshot.status, snapshot.attempts, snapshot.edicts),
       custodySeq: snapshot.custodySeqHead,
       ...(financialInstitutionId !== undefined ? { financialInstitutionId } : {}),

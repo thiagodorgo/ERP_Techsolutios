@@ -243,9 +243,9 @@ export async function closeAuction(context: AuctionApiContext, processId: string
 }
 
 // POST .../auction/default (impound:transition, art. 42) — AUCTIONED→LOTTED (inadimplência; reintegra o lote).
-export async function defaultAuction(context: AuctionApiContext, processId: string, roundNumber: number): Promise<void> {
+export async function defaultAuction(context: AuctionApiContext, processId: string, roundNumber: number, custodySeq: number): Promise<void> {
   try {
-    await apiRequest<unknown>(auctionPath(processId, "/default"), { ...context, method: "POST", body: { round_number: roundNumber } });
+    await apiRequest<unknown>(auctionPath(processId, "/default"), { ...context, method: "POST", body: { round_number: roundNumber, custody_seq: custodySeq } });
   } catch (error) {
     rethrow(error);
   }

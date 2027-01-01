@@ -2,7 +2,6 @@ import { useId, useState } from "react";
 import { DenseTable, type DenseColumn } from "../../../../components/dense-list";
 import { StatePanel } from "../../../../components/patterns/StatePanel";
 import { Alert, Button } from "../../../../components/ui";
-import { AUCTION_RETURN_PAUSED } from "../auction-return-paused";
 import { resultOutcomeLabel, type ResultFileLine, type ResultImportReceipt } from "../auction-result-import";
 import { useEventResultImport } from "../useEventResultImport";
 import type { EventLotAccess } from "./EventLotActions";
@@ -40,7 +39,6 @@ function ImportForm({ eventId, access }: { readonly eventId: string; readonly ac
   const busy = state.phase === "reading" || state.phase === "sending";
   const preview = state.phase === "preview" || state.phase === "sending" ? state.file : null;
   const receipt = state.phase === "receipt" ? state.receipt : null;
-  const blockedReturn = Boolean(AUCTION_RETURN_PAUSED && preview?.hasReturn);
   const count = preview?.lines.length ?? receipt?.rows.length ?? 0;
   const message = "message" in state ? state.message : null;
   return (
@@ -63,7 +61,7 @@ function ImportForm({ eventId, access }: { readonly eventId: string; readonly ac
               {preview ? (
                 <>
                   <p className="rnota">Prévia: {count} linha(s). O servidor confere cada veículo e resultado ao importar; linhas recusadas vêm com o motivo no recibo.</p>
-                  {blockedReturn ? <Alert tone="warning" title="Retorno à custódia pausado">O arquivo contém resultado deserto ou sem pagamento. Esses resultados aguardam a liberação do retorno; este arquivo não será enviado.</Alert> : null}
+                  {preview.hasReturn ? <Alert tone="warning" title="Volta ao pátio">Nos resultados sem lance ou sem pagamento, o veículo volta à custódia e as diárias voltam a contar a partir da volta, até o teto de 180.</Alert> : null}
                 </>
               ) : null}
               {receipt ? (
@@ -82,9 +80,9 @@ function ImportForm({ eventId, access }: { readonly eventId: string; readonly ac
                   {count > PAGE_SIZE ? <div className="pat-ab-detail-actions"><Button size="sm" variant="secondary" disabled={page === 0 || busy} onClick={() => setPage(page - 1)}>Página anterior</Button><span>Página {page + 1} de {Math.ceil(count / PAGE_SIZE)}</span><Button size="sm" variant="secondary" disabled={(page + 1) * PAGE_SIZE >= count || busy} onClick={() => setPage(page + 1)}>Próxima página</Button></div> : null}
                 </>
               ) : null}
-              {preview && !blockedReturn ? <>
+              {preview ? <>
                 <label><input type="checkbox" checked={confirmed} disabled={busy} onChange={(event) => setConfirmed(event.currentTarget.checked)} /> Conferi as {count} linha(s) e quero registrar os resultados aceitos pelo servidor.</label>
-                <div className="pat-ab-detail-actions"><Button size="sm" disabled={!confirmed || busy} onClick={() => { if (confirmed && !blockedReturn) { setConfirmed(false); setPage(0); void send(); } }}>{state.phase === "sending" ? "Importando…" : "Confirmar importação"}</Button></div>
+                <div className="pat-ab-detail-actions"><Button size="sm" disabled={!confirmed || busy} onClick={() => { if (confirmed) { setConfirmed(false); setPage(0); void send(); } }}>{state.phase === "sending" ? "Importando…" : "Confirmar importação"}</Button></div>
               </> : null}
             </>
           )}

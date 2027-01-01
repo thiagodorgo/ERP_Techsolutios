@@ -35,7 +35,7 @@ export const IMPOUND_TRANSITIONS: Readonly<Record<ImpoundStatus, readonly Impoun
   AUCTION_ELIGIBLE: ["AUCTION_PREP", "DIRECT_RECYCLING"], // CTB §§16-18 (reciclagem direta)
   AUCTION_PREP: ["LOTTED"],
   LOTTED: ["AUCTIONED", "ACTIVE_CUSTODY"], // reclamado antes da consumação — art. 26 §1º
-  AUCTIONED: ["AUCTION_CLOSED", "LOTTED"], // inadimplência do arrematante → reintegra o lote (art. 42)
+  AUCTIONED: ["AUCTION_CLOSED", "LOTTED", "ACTIVE_CUSTODY"], // volta sem pagamento à custódia; LOTTED preservado para o legado
   // B-LEG-M06-05a — a única saída do vendido consumado é a retirada pelo arrematante (ato do leilão, gated).
   AUCTION_CLOSED: ["TRANSFERRED_OUT"],
   DIRECT_RECYCLING: ["CLOSED"],
@@ -700,8 +700,9 @@ const GUARDS: Readonly<Record<string, GuardSpec>> = {
   [edgeKey("LOTTED", "AUCTIONED")]: { kind: "enabled", setFrozenAt: false, guard: guardAuctionSale },
   // CONSUMAÇÃO (pagamento + nota): congela no instante do ato (setFrozenAt=true).
   [edgeKey("AUCTIONED", "AUCTION_CLOSED")]: { kind: "enabled", setFrozenAt: true, guard: guardAuctionClose },
-  // INADIMPLÊNCIA (art. 42 → reintegra o lote): setFrozenAt=false; o fluxo limpa congelamento legado antes de voltar ao lote.
+  // Compatibilidade da reintegração do legado (art. 42); o serviço atual volta à custódia e fecha a pausa.
   [edgeKey("AUCTIONED", "LOTTED")]: { kind: "enabled", setFrozenAt: false, guard: guardAuctionDefault },
+  [edgeKey("AUCTIONED", "ACTIVE_CUSTODY")]: { kind: "enabled", setFrozenAt: false, guard: guardAuctionDefault },
   // RECLAMADO antes da venda (art. 26 §1º → reabre a liberação PR-10): setFrozenAt=false EXPLÍCITO (nunca congelou).
   [edgeKey("LOTTED", "ACTIVE_CUSTODY")]: { kind: "enabled", setFrozenAt: false, guard: guardAuctionReclaim },
   // B-LEG-M06-05a — RETIRADA pelo arrematante: não recongela (o frozen_at do arremate fica); o efeito (pickup + exit +

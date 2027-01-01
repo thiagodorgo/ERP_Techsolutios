@@ -1045,7 +1045,7 @@ export interface AuctionRepository {
   getSaleCalendar(tenantId: string, processId: string, eventId?: string): Promise<AuctionSaleCalendar>;
   recordSaleAtomic(input: AuctionSaleWriteInput, accrue?: AuctionSaleAccrual, checkAccrual?: AuctionSaleAccrualCheck): Promise<RecordSaleResult>;                 // LOTTED→AUCTIONED (grava SOLD)
   closeAuctionAtomic(input: CloseAuctionInput): Promise<AuctionStateSnapshot>;         // AUCTIONED→AUCTION_CLOSED
-  defaultAuctionAtomic(input: DefaultAuctionInput): Promise<DefaultAuctionResult>;     // AUCTIONED→LOTTED (NO_PAYMENT)
+  defaultAuctionAtomic(input: DefaultAuctionInput): Promise<DefaultAuctionResult>;     // AUCTIONED→ACTIVE_CUSTODY (NO_PAYMENT)
   desertAfterLotAtomic(input: DesertAfterLotInput): Promise<AuctionStateSnapshot>;     // LOTTED→ACTIVE_CUSTODY (DESERTED)
   reclaimAtomic(input: ReclaimAuctionInput): Promise<AuctionStateSnapshot>;            // LOTTED→ACTIVE_CUSTODY
   relotAtomic(input: RelotForResaleInput): Promise<AuctionStateSnapshot>;
@@ -2033,14 +2033,17 @@ export class InMemoryAuctionRepository implements AuctionRepository, AuctionResu
       soldRound, act: "PAYMENT_CONFIRMATION", reason: exceptionReason, actorId: input.actorId, occurredAt: input.occurredAt }, close);
   }
 
-  // INADIMPLÊNCIA (AUCTIONED→LOTTED, art. 42): idempotente por round_number (NO_PAYMENT da rodada de reintegração).
+  // INADIMPLÊNCIA (AUCTIONED→ACTIVE_CUSTODY, art. 42): idempotente por round_number (NO_PAYMENT da rodada de reintegração).
   // Re-verifica a existência de um arremate SOLD (belt-and-suspenders) + REGISTRA NO_PAYMENT (a linha SOLD original
   // permanece imutável — I2/append-only) + STATUS_CHANGE default_reintegrated. Descongela o legado congelado (frozen_at
-  // vira período LEGACY_FREEZE; a diária volta a contar no resgate).
+  // vira período LEGACY_FREEZE; a diária volta a contar no retorno à custódia).
   async defaultAuctionAtomic(input: DefaultAuctionInput): Promise<DefaultAuctionResult> {
     const process = await this.impound.findProcessById(input.tenantId, input.processId);
     if (!process) {
       throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    if (process.custodySeqHead !== input.expectedCustodySeq) {
+      throw new AuctionError(409, "AUCTION_CONFLICT", "auction_reading_stale", "A leitura do leilão mudou. Atualize a tela e tente novamente.");
     }
     const existing = this.attemptForRound(input.tenantId, input.processId, input.roundNumber);
     if (existing) {
@@ -2072,17 +2075,19 @@ export class InMemoryAuctionRepository implements AuctionRepository, AuctionResu
       updatedAt: now,
     };
     this.attempts.push(attempt);
-    await this.impound.clearLegacyFreeze(input.tenantId, input.processId);
     await this.impound.applyTransition({
       tenantId: input.tenantId,
       processId: input.processId,
       expectedFrom: input.expectedFrom,
-      to: "LOTTED",
+      to: "ACTIVE_CUSTODY",
       setEnteredAt: false,
       setFrozenAt: false,
-      event: { type: "STATUS_CHANGE", payload: { from: input.expectedFrom, to: "LOTTED", reason: "default_reintegrated" }, occurredAt: input.occurredAt, actorId: input.actorId },
+      event: { type: "STATUS_CHANGE", payload: { from: input.expectedFrom, to: "ACTIVE_CUSTODY", reason: "default_reintegrated" }, occurredAt: input.occurredAt, actorId: input.actorId },
     });
-    return { attempt, created: true, status: "LOTTED" };
+    this.closeLottedEdicts(input.tenantId, input.processId);
+    await this.impound.clearLegacyFreeze(input.tenantId, input.processId, process.status);
+    await this.impound.closeDailySuspension(input.tenantId, input.processId, input.occurredAt, { cancelFutureLegacyFreeze: true });
+    return { attempt, created: true, status: "ACTIVE_CUSTODY" };
   }
 
   // RECLAMADO antes da venda (LOTTED→ACTIVE_CUSTODY, art. 26 §1º): o reason (fundamento) é validado no serviço (guarda

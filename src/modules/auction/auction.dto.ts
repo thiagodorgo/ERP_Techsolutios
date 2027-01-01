@@ -169,6 +169,8 @@ export function toAuctionViewDto(view: AuctionView, canAppraise = false, directR
       maxAttempts: view.maxAttempts,
       status: view.status,
       resalePending: view.resalePending,
+      nextRoundNumber: view.nextRoundNumber ?? Math.max(0, ...view.attempts.map((attempt) => attempt.roundNumber)) + 1,
+      nextEdictRoundNumber: Math.max(0, ...view.attempts.map((attempt) => attempt.roundNumber), ...view.edicts.map((edict) => edict.roundNumber)) + 1,
       custodySeq: view.custodySeq ?? null,
       closeBlockedReason: view.closeBlockedReason ?? null,
       ...(view.saleWinner ? { saleWinner: { blockedForReader: view.saleWinner.blockedForReader } } : {}),

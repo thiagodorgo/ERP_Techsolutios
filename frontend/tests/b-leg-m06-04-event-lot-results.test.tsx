@@ -34,7 +34,7 @@ async function mount(access: { canRecordResult?: boolean; canWithdraw?: boolean 
   dom.doc.body.appendChild(container);
   const root = createRoot(container as never);
   await act(async () => {
-    root.render(<EventLotActions eventId="ev-1" lot={lot} access={{ context: { tenantId: "org-a" }, canRecordResult: true, canWithdraw: true, onChanged: () => { changed += 1; }, ...access }} onDone={(message) => done.push(message)} />);
+    root.render(<EventLotActions eventId="ev-1" lot={lot} access={{ context: { tenantId: "org-a", permissions: ["auction:reclaim"] }, canRecordResult: true, canWithdraw: true, onChanged: () => { changed += 1; }, ...access }} onDone={(message) => done.push(message)} />);
   });
   const all = (match: (el: MiniDomElement) => boolean) => elements(container as unknown as MiniDomElement, match);
   const button = (label: string) => all((el) => el.localName === "button" && text(el).trim() === label)[0];
@@ -66,9 +66,8 @@ test("cada ato só aparece com a sua permissão", async () => {
   await soRetirada.unmount();
   const soResultado = await mount({ canWithdraw: false });
   assert.ok(soResultado.button("Arrematado"));
-  // Retorno do leilão pausado: nenhum ato que devolva o veículo aparece, mesmo com todas as chaves.
-  assert.equal(soResultado.button("Deserto"), undefined);
-  assert.equal(soResultado.button("Sem pagamento"), undefined);
+  assert.ok(soResultado.button("Deserto"));
+  assert.ok(soResultado.button("Sem pagamento"));
   assert.equal(soResultado.button("Retirar do leilão"), undefined);
   await soResultado.unmount();
 });
@@ -109,4 +108,20 @@ test("retirada exige motivo", async () => {
   assert.deepEqual(writes.map((write) => [write.path, write.body]), [["/auction-events/ev-1/lots/lot-1/withdraw", { reason: "Pedido do órgão" }]]);
   assert.equal(view.done.length, 1);
   await view.unmount();
+});
+
+
+test("P01-UI-2 · volta do lote exige confirmação e deixa a rodada para o servidor", async () => {
+  const view = await mount();
+  try {
+    await view.click("Sem pagamento");
+    assert.deepEqual(writes, []);
+    assert.match(view.screen(), /volta.*custódia.*diárias voltam a contar/i);
+    assert.equal(view.all(el => el.localName === "input" && propsOf(el).inputMode === "numeric").length, 0);
+    await view.click("Confirmar volta ao pátio");
+    assert.equal(writes.length, 1);
+    const [result] = writes[0].body.results as Record<string, unknown>[];
+    assert.equal(result.outcome, "NO_PAYMENT");
+    assert.equal(result.round_number, undefined);
+  } finally { await view.unmount(); }
 });

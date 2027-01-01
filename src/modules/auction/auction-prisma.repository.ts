@@ -1060,13 +1060,25 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     return { status: "AUCTION_CLOSED", attempts: await this.listAttempts(input.tenantId, input.processId), edicts: await this.listEdicts(input.tenantId, input.processId) };
   }
 
-  // INADIMPLÊNCIA (AUCTIONED→LOTTED, art. 42): idempotente por round_number (NO_PAYMENT da rodada de reintegração).
+  // INADIMPLÊNCIA (AUCTIONED→ACTIVE_CUSTODY, art. 42): idempotente por round_number (NO_PAYMENT da rodada de reintegração).
   // Re-verifica a existência de um SOLD sob FOR UPDATE + INSERT NO_PAYMENT (a linha SOLD original permanece imutável) +
-  // STATUS_CHANGE default_reintegrated. O fluxo limpa congelamento legado antes da reintegração no lote.
+  // STATUS_CHANGE default_reintegrated. O fluxo fecha a pausa e limpa o congelamento legado antes da volta à custódia.
+  private async hasReceivedAuctionMoneyTx(tenantId: string, processId: string, saleId: string): Promise<boolean> {
+    const receipts = await this.client.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM auction_accounting_receipts
+      WHERE tenant_id = ${tenantId}::uuid AND process_id = ${processId}::uuid
+        AND sale_id = ${saleId}::uuid AND received_cents > 0
+      LIMIT 1`;
+    return receipts.length > 0;
+  }
+
   async defaultAuctionAtomic(input: DefaultAuctionInput): Promise<DefaultAuctionResult> {
     const locked = await this.lockProcess(input.tenantId, input.processId);
     if (!locked) {
       throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    if (locked.custody_seq_head !== input.expectedCustodySeq) {
+      throw new AuctionError(409, "AUCTION_CONFLICT", "auction_reading_stale", "A leitura do leilão mudou. Atualize a tela e tente novamente.");
     }
     const existingRows = await this.readAttemptForRound(input.tenantId, input.processId, input.roundNumber);
     if (existingRows.length > 0) {
@@ -1085,6 +1097,10 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     const defaultedSaleRound = findActiveSoldRound(await this.listAttempts(input.tenantId, input.processId));
     if (defaultedSaleRound === undefined) {
       throw new AuctionError(409, "AUCTION_GUARD_FAILED", "default_sale_missing", "Reintegration by default requires a recorded sale (SOLD) to default on (art. 42).");
+    }
+    const sale = (await this.listAttempts(input.tenantId, input.processId)).find((attempt) => attempt.roundNumber === defaultedSaleRound && attempt.outcome === "SOLD")!;
+    if (await this.hasReceivedAuctionMoneyTx(input.tenantId, input.processId, sale.id)) {
+      throw new AuctionError(409, "AUCTION_CONFLICT", "auction_money_received", "Já houve recebimento desta venda. Confira a prestação de contas antes de registrar a volta ao pátio.");
     }
     let attemptRow;
     try {
@@ -1106,14 +1122,16 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     }
     const attempt = mapAttempt(attemptRow);
     await this.convertLegacyFreezeTx(input.tenantId, input.processId, locked.status, locked.frozen_at);
-    await this.client.impoundProcess.update({ where: { id: input.processId }, data: { status: "LOTTED", frozen_at: null } });
+    await this.closeLottedEdicts(input.tenantId, input.processId);
+    await this.closeDailySuspensionTx(input.tenantId, input.processId, input.occurredAt, { cancelFutureLegacyFreeze: true });
+    await this.client.impoundProcess.update({ where: { id: input.processId }, data: { status: "ACTIVE_CUSTODY", frozen_at: null } });
     await this.appendEventTx(input.tenantId, input.processId, locked, {
       type: "STATUS_CHANGE",
-      payload: { from: input.expectedFrom, to: "LOTTED", reason: "default_reintegrated" },
+      payload: { from: input.expectedFrom, to: "ACTIVE_CUSTODY", reason: "default_reintegrated" },
       occurredAt: input.occurredAt,
       actorId: input.actorId,
     });
-    return { attempt, created: true, status: "LOTTED" };
+    return { attempt, created: true, status: "ACTIVE_CUSTODY" };
   }
 
   // RECLAMADO antes da venda (LOTTED→ACTIVE_CUSTODY, art. 26 §1º): reason validado no serviço. Re-verifica expectedFrom

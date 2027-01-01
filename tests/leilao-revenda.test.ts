@@ -67,7 +67,11 @@ async function seedResaleRepository() {
   await auction.prepareAuctionAtomic({ ...base, expectedFrom: "AUCTION_ELIGIBLE", roundNumber: 1, occurredAt: new Date() });
   await auction.lotAuctionAtomic({ ...base, expectedFrom: "AUCTION_PREP", roundNumber: 1, occurredAt: new Date() });
   await auction.recordSaleAtomic({ ...base, expectedFrom: "LOTTED", roundNumber: 1, winnerRef: "Arrematante", soldAmount: "8000.00", auctionOn: localDateStr(new Date(), "America/Sao_Paulo"), saleNoteReference: "NOTA-1", occurredAt: new Date() });
-  await auction.defaultAuctionAtomic({ ...base, expectedFrom: "AUCTIONED", roundNumber: 2, occurredAt: new Date() });
+  await auction.defaultAuctionAtomic({ expectedCustodySeq: (await auction.getState(base.tenantId, base.processId))?.custodySeqHead ?? -1, ...base, expectedFrom: "AUCTIONED", roundNumber: 2, occurredAt: new Date() });
+  assert.equal((await auction.getState(tenantId, processId))?.status, "ACTIVE_CUSTODY");
+  // Arranjo legado: estes casos continuam verificando o relote de veículos já importados em LOTTED.
+  Object.assign((await auction.getState(tenantId, processId))?.edicts.find((edict) => edict.roundNumber === 1)!, { status: "LOTTED" });
+  await impound.applyTransition({ ...base, expectedFrom: "ACTIVE_CUSTODY", to: "LOTTED", setEnteredAt: false, setFrozenAt: false, event: { type: "STATUS_CHANGE", payload: { reason: "legacy_fixture" }, occurredAt: new Date() } });
   await auction.registerEdictAtomic({ ...base, roundNumber: 3, classification: "CONSERVED", edictReference: "EDITAL-3", publishedAt: new Date("2026-02-02T12:00:00.000Z"), businessDays: 15, occurredAt: new Date() });
   await auction.setAppraisalAtomic({ ...base, roundNumber: 3, appraisalAmount: "9000.00", minBidAmount: "4500.00" });
   const state = await auction.getState(tenantId, opened.id);
@@ -208,7 +212,7 @@ test("RV24 · rodada deserta não pode ser reavaliada durante a revenda; a rodad
     auctionOn: localDateStr(new Date(), "America/Sao_Paulo"),
     occurredAt: new Date(),
   });
-  await ctx.auction.defaultAuctionAtomic({
+  await ctx.auction.defaultAuctionAtomic({ expectedCustodySeq: (await ctx.auction.getState(ctx.base.tenantId, ctx.base.processId))?.custodySeqHead ?? -1,
     ...ctx.base,
     expectedFrom: "AUCTIONED",
     roundNumber: 3,
@@ -253,7 +257,7 @@ test("RV24 · rodada deserta não pode ser reavaliada durante a revenda; a rodad
       avaliacao1: "appraisal_round_has_result",
       edital1: "12000.00/6000.00 DESIGNATED",
       avaliacao3: "appraisal_round_has_result",
-      edital1Registro: "resale_round_not_new",
+      edital1Registro: "aceita", // Reentrega do edital original é idempotente na custódia ativa.
       avaliacao4: "aceita",
       edital4: "9000.00/4500.00 DESIGNATED",
     },
@@ -357,19 +361,13 @@ test("RV26 · avaliação de rodada com resultado é recusada no elegível, na p
     auctionOn: localDateStr(new Date(), "America/Sao_Paulo"),
     occurredAt: new Date(),
   });
-  await ctx.auction.defaultAuctionAtomic({
+  await ctx.auction.defaultAuctionAtomic({ expectedCustodySeq: (await ctx.auction.getState(ctx.base.tenantId, ctx.base.processId))?.custodySeqHead ?? -1,
     ...ctx.base,
     expectedFrom: "AUCTIONED",
     roundNumber: 3,
     occurredAt: new Date(),
   });
-  const seq = (await ctx.auction.getState(ctx.tenantId, ctx.processId))?.custodySeqHead ?? -1;
-  await ctx.auction.reclaimAtomic({
-    ...ctx.base,
-    expectedFrom: "LOTTED",
-    expectedCustodySeq: seq,
-    occurredAt: new Date(),
-  });
+  assert.equal((await ctx.auction.getState(ctx.tenantId, ctx.processId))?.status, "ACTIVE_CUSTODY");
   const custodia = await outcomeOf(() =>
     ctx.auction.setAppraisalAtomic({
       ...ctx.base,
