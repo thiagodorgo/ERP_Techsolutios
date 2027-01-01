@@ -62,7 +62,7 @@ export class VehiclePositionRepository {
       const hour = new Date(now);
       hour.setUTCMinutes(0, 0, 0);
       // A mesma pessoa, em vários processos da API, ainda produz só uma linha por hora.
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`vehicle-map:${actor.tenantId}:${actor.userId}:${hour.toISOString()}`}, 0))`;
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`vehicle-map:${actor.tenantId}:${actor.userId}:${hour.toISOString()}`}, 0))::text`;
       const viewed = await tx.auditLog.findFirst({ where: {
         tenant_id: actor.tenantId, actor_user_id: actor.userId, action: "vehicle_positions.viewed",
         created_at: { gte: hour, lt: new Date(hour.getTime() + 3_600_000) },

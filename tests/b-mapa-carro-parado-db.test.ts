@@ -1,18 +1,21 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { createMapaDb } from "./helpers/b-mapa-db.js";
 import type { TraccarPositionCommand } from "../src/integrations/traccar/traccar-position.adapter.js";
 
 test("B-MAPA F6 — último ponto sem chamado", { skip: !process.env.DATABASE_URL, timeout: 900_000 }, async t => {
   const h = await createMapaDb();
+  // A entrada roda sob o papel sem superusuário, como em produção: a descoberta recusa linha de outra organização.
+  const role = await createEphemeralRole(h.db, process.env.DATABASE_URL!);
   try {
     const { createTraccarIngestionService } = await import("../src/integrations/traccar/traccar-ingestion.service.js");
     const { cleanupVehicleLastPositions } = await import("../src/modules/field-location/vehicle-last-position.jobs.js");
     const car = await h.vehicle();
     const instanceKey = `mapa-${randomUUID()}`, device = randomUUID();
     const binding = await h.db.vehicleTrackingBinding.create({ data: { tenant_id: h.org.tenantId, vehicle_id: car.id, instance_key: instanceKey, external_device_key: device, valid_from: new Date(Date.now() - 86_400_000) } });
-    const ingestion = createTraccarIngestionService({ client: h.db, timeoutMs: 3_000,
+    const ingestion = createTraccarIngestionService({ client: role.client, timeoutMs: 3_000,
       resolver: { maxTenants: 500, hintTtlMs: 600_000, negativeTtlMs: 60_000, cacheMax: 10_000 }, publish: async () => {},
       budgets: { phaseTwo: { maxWait: 5_000, timeout: 15_000 }, discovery: { maxWait: 5_000, timeout: 15_000 } } });
     const point = (at: Date, latitude = -23): TraccarPositionCommand => ({ instanceKey, externalDeviceKey: device, traccarDeviceId: "1",
@@ -63,7 +66,7 @@ test("B-MAPA F6 — último ponto sem chamado", { skip: !process.env.DATABASE_UR
       assert.equal((await new VehiclePositionRepository(h.db, () => night).list(actor)).items[0]?.technician, null);
     });
     await t.test("T-22 sem contrato nada se guarda e o velho se apaga", async () => {
-      await h.db.tenant.update({ where: { id: h.org.tenantId }, data: { modules: ["vehicles"] } });
+      await h.db.tenant.update({ where: { id: h.org.tenantId }, data: { modules: ["vehicles", "field_operations"] } });
       const before = await h.db.$queryRaw<Array<{ latitude: number }>>`SELECT latitude FROM vehicle_last_positions WHERE tenant_id=${h.org.tenantId}::uuid`;
       await ingestion.ingest(point(new Date(), -25));
       assert.deepEqual(await h.db.$queryRaw`SELECT latitude FROM vehicle_last_positions WHERE tenant_id=${h.org.tenantId}::uuid`, before);
@@ -95,5 +98,5 @@ test("B-MAPA F6 — último ponto sem chamado", { skip: !process.env.DATABASE_UR
       await cleanupVehicleLastPositions(h.db);
       assert.deepEqual(await h.db.$queryRaw`SELECT vehicle_id FROM vehicle_last_positions WHERE tenant_id=${h.org.tenantId}::uuid`, []);
     });
-  } finally { await h.close(); }
+  } finally { await role.drop(); await h.close(); }
 });

@@ -29,10 +29,11 @@ CREATE POLICY vehicle_operator_assignments_tenant ON vehicle_operator_assignment
   WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 CREATE FUNCTION close_inactive_vehicle_operator_assignment() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public AS $$
 DECLARE previous_tenant text := current_setting('app.current_tenant_id', true);
 BEGIN
   -- O alvo vem exclusivamente da linha desativada, inclusive na administração de plataforma.
+  -- Sem privilégio elevado: quem desativa já escreve nesta tabela, e o contexto abaixo satisfaz a política de RLS.
   PERFORM set_config('app.current_tenant_id', NEW.tenant_id::text, true);
   IF TG_TABLE_NAME = 'vehicles' THEN
     UPDATE public.vehicle_operator_assignments SET ended_at = GREATEST(clock_timestamp(), started_at), ended_by = NULL, end_reason = 'vehicle_inactive'

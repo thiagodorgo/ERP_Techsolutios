@@ -14,7 +14,8 @@ test("T-18 o caminho do carro só com Frota, rastreamento e liberação", { skip
     for (const modules of [[], ["vehicles"], ["telemetry"]]) {
       await h.db.tenant.update({ where: { id: h.org.tenantId }, data: { modules: ["field_operations", ...modules] } });
       const denied = await h.request("GET", path());
-      assert.equal(denied.status, 403); assert.equal(denied.json.error.reason, "tracking_not_contracted");
+      assert.equal(denied.status, 403); // Sem a telemetria contratada, a porta geral de módulos recusa antes da regra do rastreamento.
+      assert.equal(denied.json.error.reason, modules.includes("telemetry") ? "tracking_not_contracted" : "module_not_enabled");
     }
     await h.db.tenant.update({ where: { id: h.org.tenantId }, data: { modules: ["field_operations", "vehicles", "telemetry"] } });
     const empty = await h.request("GET", path());
