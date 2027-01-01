@@ -128,14 +128,40 @@ test("T-04/T-05: erro HTTP na volta preserva ledger, lote e política no Postgre
       method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify({ reasonCode: context.reasonCode, reasonNote: context.reasonNote, clientActionId: "http-execute" }),
     });
+    // T-08: conteúdo não vazio do lote, acervo, mídia e de-para precisa sobreviver à falha e ao sucesso.
+    await withTenantRls(client, tenantId, async (tx) => {
+      const archived = await tx.historicalRecord.create({ data: {
+        tenant_id: tenantId, import_batch_id: batchId, source_system: "drill", source_table: "preserved_record",
+        source_key: "1", record_class: "historical", period_state: "historical",
+        payload: { reference: "preserved", detail: { value: "original" } }, payload_schema_version: "preserved_record@1",
+      } });
+      await tx.historicalAttachment.create({ data: {
+        tenant_id: tenantId, import_batch_id: batchId, historical_record_id: archived.id,
+        source_system: "drill", source_table: "preserved_record", source_key: "1", source_column: "document",
+        piece_role: "pdf", kind: "pdf", status: "missing",
+      } });
+      await tx.historicalLink.create({ data: {
+        tenant_id: tenantId, import_batch_id: batchId, historical_record_id: archived.id,
+        target_entity_type: "LegacyImportBatch", target_entity_id: batchId, relation: "origin", match_confidence: "exact",
+      } });
+      await tx.legacyRecordMap.create({ data: {
+        tenant_id: tenantId, import_batch_id: batchId, source_system: "drill", source_table: "preserved_record",
+        source_key: "1", source_key_normalized: "1", target_model: "HistoricalRecord", target_id: archived.id, relation_type: "1:1",
+      } });
+    });
     const snapshot = () => withTenantRls(client, tenantId, async (tx) => ({
       events: await tx.legacyCutoverEvent.findMany({
         where: { tenant_id: tenantId, import_batch_id: batchId, rollback_id: rollbackId }, orderBy: { sequence_no: "asc" },
       }),
       batch: await tx.legacyImportBatch.findFirstOrThrow({ where: { tenant_id: tenantId, id: batchId } }),
       policy: await tx.legacyCutoverState.findFirstOrThrow({ where: { tenant_id: tenantId, import_batch_id: batchId } }),
+      archive: await tx.historicalRecord.findMany({ where: { tenant_id: tenantId, import_batch_id: batchId }, orderBy: { id: "asc" } }),
+      attachments: await tx.historicalAttachment.findMany({ where: { tenant_id: tenantId, import_batch_id: batchId }, orderBy: { id: "asc" } }),
+      links: await tx.historicalLink.findMany({ where: { tenant_id: tenantId, import_batch_id: batchId }, orderBy: { id: "asc" } }),
+      maps: await tx.legacyRecordMap.findMany({ where: { tenant_id: tenantId, import_batch_id: batchId }, orderBy: { id: "asc" } }),
     }));
     const beforeHttp = await snapshot();
+    for (const kind of ["archive", "attachments", "links", "maps"] as const) assert.equal(beforeHttp[kind].length, 1);
     const interrupted = await post();
     assert.equal(interrupted.status, 409);
     assert.equal(((await interrupted.json()) as { error: { reason: string } }).error.reason, "legacy_rollback_batch_conflict");
@@ -157,6 +183,9 @@ test("T-04/T-05: erro HTTP na volta preserva ledger, lote e política no Postgre
     assert.equal(httpState.batch.state, "rolled_back");
     assert.equal(httpState.policy.operational_mode, "FROZEN_FOR_ROLLBACK");
     assert.equal(httpState.events.length, APPROVAL_SEQUENCE.length + 1);
+    for (const kind of ["archive", "attachments", "links", "maps"] as const) {
+      assert.deepEqual(httpState[kind], beforeHttp[kind], `${kind}: conteúdo integral preservado depois da volta`);
+    }
     // A repetição direta usa a mesma identidade e a mesma ação já confirmadas pela rota.
     context.actorUserId = actorUserId;
     context.clientActionId = "http-execute";
