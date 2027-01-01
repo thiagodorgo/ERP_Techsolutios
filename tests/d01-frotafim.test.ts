@@ -17,7 +17,7 @@ import type { AuthenticatedActor, UpsertUserPermissionGrantInput } from "../src/
 
 // P-R1/P-R2 e nominal-http: regressões funcionais da concessão individual.
 const actor: AuthenticatedActor = {tenantId:"organization-a",userId:"manager-a",roles:["tenant_admin"],permissions:resolvePermissionsForRoles(["tenant_admin"]),explicitPermissions:true};
-const input = (permission="screen:fleet.fuel", accessMode:"view"|"use"="view"):UpsertUserPermissionGrantInput => ({tenantId:actor.tenantId,userId:"person-a",permission,effect:"allow",accessMode,reason:"Acesso individual de teste",expiresAt:new Date("2090-01-01")});
+const input = (permission="screen:fleet.fuel", accessMode:"view"|"use"="view"):UpsertUserPermissionGrantInput => ({tenantId:actor.tenantId,userId:"00000000-0000-4000-8000-000000000002",permission,effect:"allow",accessMode,reason:"Acesso individual de teste",expiresAt:new Date("2090-01-01")});
 const saved = (policy:unknown=null,effect="allow") => ({effect,starts_at:new Date(0),expires_at:null,revoked_at:null,permission:{key:"screen:fleet.fuel"},access_policy:policy});
 async function resolve(grants:ReturnType<typeof saved>[], legacy=false, role="operator") {
  const keys=[...ROLE_PERMISSIONS[role as keyof typeof ROLE_PERMISSIONS],...(legacy?["fuel_logs:read","fuel_logs:create","fuel_logs:update"]:[])];
@@ -27,7 +27,7 @@ async function resolve(grants:ReturnType<typeof saved>[], legacy=false, role="op
   {findStatusForTenant:async()=>({status:"active"})},
   {listByUserForTenant:async()=>grants} as never,
   ()=>new Date("2027-01-01"),()=>["vehicles","telemetry","patios","finance","inventory","operations"],async()=>({organizationWide:true})
- ).resolveForActor({tenantId:actor.tenantId,userId:"person-a"});
+ ).resolveForActor({tenantId:actor.tenantId,userId:"00000000-0000-4000-8000-000000000002"});
 }
 
 test("P-R1 · concessão nova Ver lê com fonte antiga e catálogo novo", async()=>{
@@ -54,10 +54,11 @@ test("P-LEGACY · registro sem política mantém exatamente o acesso anterior",a
  assert.ok(current.permissions.includes("screen:fleet.fuel"));
  assert.ok(!current.permissions.includes("fuel_logs:read"));
  const legacy=await resolve([saved()],true);
- for(const key of ["fuel_logs:read","fuel_logs:create","fuel_logs:update"]) assert.ok(legacy.permissions.includes(key));
+ assert.ok(legacy.permissions.includes("fuel_logs:read"));
+ for(const key of ["fuel_logs:create","fuel_logs:update"]) assert.ok(!legacy.permissions.includes(key), "operador preserva consulta, conforme politica anterior");
 });
 test("P-R2 · marca vigente autoriza política de Frota/Rastreamento para outra pessoa e para si",()=>{
- for(const userId of [actor.userId,"person-a"]) for(const permission of ["screen:fleet.fuel","screen:telemetry.rastreamento"]) {
+ for(const userId of [actor.userId,"00000000-0000-4000-8000-000000000002"]) for(const permission of ["screen:fleet.fuel","screen:telemetry.rastreamento"]) {
   assert.doesNotThrow(()=>assertIndividualGrantActor(actor,userId,true));
   const policy=buildIndividualGrantPolicy({...input(permission),userId},actor,true);
   assert.ok(policy?.allow.includes(permission as never));
@@ -74,7 +75,7 @@ test("P-R1-HTTP · Ver retorna leitura real nas duas fontes",async()=>{
  const app=express();app.use(express.json());app.use("/api/v1",attachAuthenticatedActor(),router);
  const server=app.listen(0,"127.0.0.1");await once(server,"listening");
  try {
-  const token=await signAccessToken({tenant_id:actor.tenantId,user_id:"person-a",roles:["operator"],email:"operator@example.invalid"});
+  const token=await signAccessToken({tenant_id:actor.tenantId,user_id:"00000000-0000-4000-8000-000000000002",roles:["operator"],email:"operator@example.invalid"});
   for(const legacy of [false,true]) {
    auth=await resolve([saved(buildIndividualGrantPolicy(input(),actor,false))],legacy);
    const response=await fetch(`http://127.0.0.1:${(server.address() as any).port}/api/v1/fuel-logs`,{headers:{authorization:`Bearer ${token}`}});

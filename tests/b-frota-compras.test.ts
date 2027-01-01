@@ -128,11 +128,12 @@ test("[CA-01] T-01 fornecedor expõe oficina (padrão falso), especialidades e c
   assert.deepEqual(renamed.workshopSpecialties, ["Pintura"]);
 });
 
-test("[CA-08] T-08a suppliers:workshop nasce bloqueada: no catálogo, em nenhum papel, 403 sem a chave", async () => {
+test("[CA-08] T-08a suppliers:workshop segue o administrador da Frota; 403 sem a chave", async () => {
   assert.ok((PERMISSION_CATALOG as readonly string[]).includes(WORKSHOP_KEY), "chave no catálogo");
   assert.equal((DEFAULT_ADMIN_PERMISSIONS as readonly string[]).includes(WORKSHOP_KEY), false);
   for (const [role, permissions] of Object.entries(ROLE_PERMISSIONS)) {
-    assert.equal((permissions as readonly string[]).includes(WORKSHOP_KEY), false, `papel ${role} recebeu a chave nova`);
+    // D-DONO-0101-FROTA-TABELA-APROVADA: administrador opera toda a Frota.
+    assert.equal((permissions as readonly string[]).includes(WORKSHOP_KEY), role === "tenant_admin", `oficina no papel ${role}`);
   }
 
   const svc = supplierService();
@@ -428,7 +429,7 @@ test("[CA-04b] pedido que gera contas a pagar só se decide por finance ou tenan
 
 test("[CA-08] cotação segue a distribuição nominal de 01/01 e recusa quem não tem a ação", async () => {
   const holders: Record<string, readonly string[]> = {
-    "purchase_quotes:read": ["tenant_admin", "manager", "inventory", "finance"],
+    "purchase_quotes:read": ["tenant_admin", "manager", "inventory", "finance", "auditor"],
     "purchase_quotes:create": ["tenant_admin", "manager", "inventory"],
     "purchase_quotes:approve": ["tenant_admin"],
   };

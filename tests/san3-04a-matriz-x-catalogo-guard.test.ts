@@ -133,7 +133,7 @@ const VOCAB: Record<string, { u: string[]; q: string[]; none?: boolean }> = {
   "budget-check": { u: ["read"], q: [] },
   "stock-driven-request": { u: ["read", "create"], q: [] },
   "tenant-finance-admin": { u: ["FULLADMIN"], q: [] },
-  "manager-view": { u: ["FULLREAD"], q: [] },
+  "manager-view": { u: ["manager-read"], q: [] },
   "stock-cost-view": { u: [], q: ["stock-cost-view"] },
   "finance-scoped": { u: ["read"], q: [] },
   "inventory-scoped": { u: ["read"], q: [] },
