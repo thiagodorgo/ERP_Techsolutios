@@ -206,8 +206,10 @@ class LocationConsentUsageLabel extends StatelessWidget {
     padding: const EdgeInsets.fromLTRB(2, 14, 2, 6),
     child: Text(
       'Como usamos sua localização',
-      style: Theme.of(context).textTheme.titleSmall
-          ?.copyWith(fontWeight: FontWeight.w800, color: context.psCores.texto),
+      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+        fontWeight: FontWeight.w800,
+        color: context.psCores.texto,
+      ),
     ),
   );
 }
@@ -495,7 +497,8 @@ class LocationConsentView extends StatelessWidget {
       key: Key('consent-b-intro'),
       icon: Icons.location_on_outlined,
       title: 'Localização em campo',
-      message: 'Sua organização usa a sua localização para o mapa do despacho, o trajeto e a quilometragem do dia.',
+      message:
+          'Sua organização usa a sua localização para o mapa do despacho, o trajeto e a quilometragem do dia.',
     );
     final statusBlocks = Padding(
       padding: const EdgeInsets.only(top: 12),
