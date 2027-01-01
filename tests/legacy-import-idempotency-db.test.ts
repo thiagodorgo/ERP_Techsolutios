@@ -32,6 +32,7 @@ if (!connectionString) {
   after(async () => {
     if (!harnessPromise) return;
     const h = await harnessPromise;
+    await h.admin.historicalAttachment.deleteMany({ where: { tenant_id: h.tenantId } });
     await h.admin.legacyRecordMap.deleteMany({ where: { tenant_id: h.tenantId } });
     await h.admin.historicalRecord.deleteMany({ where: { tenant_id: h.tenantId } });
     await h.admin.legacyImportBatch.deleteMany({ where: { tenant_id: h.tenantId } });
@@ -162,6 +163,58 @@ if (!connectionString) {
     assert.equal(completed.state, "done");
     assert.deepEqual(completed.checkpoint, checkpoint);
     assert.deepEqual(await tableCommitState(h, input.batchId), { ...written, batch: completed });
+  });
+
+  test("T-P12-03: commitTable de duvidas preserva anexo pendente e replay mantém a mesma origem", async () => {
+    const h = await harness();
+    const repository = new PrismaLegacyImportRepository(h.role.client);
+    const batch = await repository.createBatch(h.tenantId, identity);
+    const sourceKey = randomUUID();
+    const input: CommitLegacyImportTableInput = {
+      ...identity,
+      batchId: batch.id,
+      table: "duvidas",
+      nextTableIndex: 1,
+      records: [{
+        sourceSystem: "synthetic_legacy",
+        sourceTable: "duvidas",
+        sourceKey,
+        recordClass: "historical",
+        periodState: "closed",
+        businessDate: null,
+        payload: { dv_id: sourceKey, dv_assunto: "Dúvida sintética" },
+        payloadSchemaVersion: payloadSchemaVersion("duvidas"),
+        integritySha256: "b".repeat(64),
+        attachments: [{ sourceColumn: "dv_obs", kind: "legacy_base64", status: "pending_ingestion" }],
+        recordMaps: [],
+      }],
+      issues: [],
+      counters: { rowsRead: 1n, rowsWritten: 1n, rowsHeld: 0n, rowsSkippedStructureOnly: 0n },
+    };
+    const committed = await repository.commitTable(h.tenantId, input);
+    assert.equal(committed.records.length, 1);
+    const record = committed.records[0]!;
+    const where = { tenant_id: h.tenantId, historical_record_id: record.id };
+    const first = await h.admin.historicalAttachment.findMany({ where });
+    assert.equal(first.length, 1);
+    assert.equal(first[0]!.source_system, "synthetic_legacy");
+    assert.equal(first[0]!.source_key, sourceKey);
+    assert.equal(first[0]!.piece_role, "message_body");
+    assert.equal(first[0]!.source_table, "duvidas");
+    assert.equal(first[0]!.source_column, "dv_obs");
+    assert.equal(first[0]!.kind, "legacy_base64");
+    assert.equal(first[0]!.status, "pending_ingestion");
+    assert.equal(first[0]!.import_batch_id, batch.id);
+    assert.equal(first[0]!.storage_key, null);
+    assert.equal(first[0]!.checksum_sha256, null);
+    assert.ok(record.payload && typeof record.payload === "object" && !Array.isArray(record.payload));
+    assert.equal("dv_obs" in record.payload, false, "o conteúdo não entra no JSON do acervo");
+
+    const replay = await repository.commitTable(h.tenantId, input);
+    assert.deepEqual(replay.records.map(({ id }) => id), [record.id]);
+    assert.deepEqual(await h.admin.historicalAttachment.findMany({ where }), first);
+    const savedBatch = await h.admin.legacyImportBatch.findUniqueOrThrow({ where: { id: batch.id } });
+    assert.equal(savedBatch.rows_written, 1n, "replay não duplica o contador");
   });
 
   test("07a: projeção M03 mantém seu erro de versão do dicionário", async () => {

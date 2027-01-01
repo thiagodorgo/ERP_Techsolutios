@@ -14,7 +14,13 @@ function expectBoundError(
     (error: unknown) =>
       error instanceof ChargeError
       && error.statusCode === 422
-      && error.reason === reason,
+      && error.reason === reason
+      && "field" in error
+      && error.field === ({
+        informed_quantity_out_of_range: "informedQuantity",
+        unit_amount_out_of_range: "unitAmount",
+        total_amount_out_of_range: "totalAmount",
+      } as Record<string, string>)[reason],
   );
 }
 
