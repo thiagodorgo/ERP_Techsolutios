@@ -92,6 +92,7 @@ void main() {
     NavSettings settings = const NavSettings(mode: NavMode.open),
     Size size = const Size(390, 812),
     ThemeData? theme,
+    bool statusPermission = true,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -123,6 +124,9 @@ void main() {
     addTearDown(router.dispose);
     final container = ProviderContainer(
       overrides: [
+        bootstrapSessionProvider.overrideWith(
+          (ref) async => session(statusPermission: statusPermission),
+        ),
         navMapBuilderProvider.overrideWithValue((spec) {
           maps.add(spec);
           return const ColoredBox(color: Colors.grey, key: Key('map-double'));
@@ -259,6 +263,22 @@ void main() {
     expect(rig.awake.enabled, isFalse);
     await unmount(tester);
   });
+
+  testWidgets(
+    'T-33 chegada oculta confirmação sem permissão de alterar status',
+    (tester) async {
+      await mount(tester, statusPermission: false);
+      rig.fixes.stream.add(fix());
+      await tester.pump();
+      rig.engine.status = NavStatus.arrived;
+      rig.fixes.stream.add(fix(1));
+      await tester.pump();
+      expect(find.text('Você chegou ao destino'), findsOneWidget);
+      expect(find.text('Cheguei ao local'), findsNothing);
+      expect(find.text('Voltar ao atendimento'), findsOneWidget);
+      await unmount(tester);
+    },
+  );
 
   testWidgets(
     'T-25 recálculo e limite exibidos sem retirar o mapa; ciclo de vida mantém GPS',

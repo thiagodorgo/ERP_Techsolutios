@@ -12,6 +12,17 @@ Widget buildNavMap(
   Future<void> Function(int)? cacheLimit,
 }) => _NavMap(spec: spec, platformView: platformView, cacheLimit: cacheLimit);
 
+/// Rumo geográfico: a seta gira junto do mapa, inclusive ao recentralizar.
+/// Camada só de ícone: não depende da fonte tipográfica do fornecedor.
+SymbolLayerProperties navPositionLayerProperties() => SymbolLayerProperties(
+  iconImage: 'navigation-arrow',
+  iconSize: .8,
+  iconRotate: const ['get', 'heading'],
+  iconRotationAlignment: 'map',
+  iconAllowOverlap: true,
+  iconIgnorePlacement: true,
+);
+
 /// O mapa só nasce depois que o SDK confirmou cache de disco desligado.
 /// Nenhuma região offline, arquivo de estilo ou tile é gravado pelo app.
 class _NavMap extends StatefulWidget {
@@ -27,7 +38,7 @@ class _NavMapState extends State<_NavMap> {
   MapLibreMapController? _map;
   late final Future<void> _privacy;
   Line? _line;
-  Symbol? _arrow;
+  bool _positionReady = false;
   Object? _paintedRoute;
   bool _ready = false;
   bool _follow = true;
@@ -36,6 +47,23 @@ class _NavMapState extends State<_NavMap> {
 
   LatLng get _point =>
       LatLng(widget.spec.position.latitude, widget.spec.position.longitude);
+
+  Map<String, Object> get _positionGeoJson => {
+    'type': 'FeatureCollection',
+    'features': [
+      {
+        'type': 'Feature',
+        'properties': {'heading': widget.spec.heading},
+        'geometry': {
+          'type': 'Point',
+          'coordinates': [
+            widget.spec.position.longitude,
+            widget.spec.position.latitude,
+          ],
+        },
+      },
+    ],
+  };
 
   @override
   void initState() {
@@ -59,7 +87,7 @@ class _NavMapState extends State<_NavMap> {
     if (widget.spec.style != oldWidget.spec.style) {
       _ready = false;
       _line = null;
-      _arrow = null;
+      _positionReady = false;
       _paintedRoute = null;
     }
     _queueDraw();
@@ -87,13 +115,7 @@ class _NavMapState extends State<_NavMap> {
           }
           _paintedRoute = widget.spec.route;
           if (!mounted) return;
-          final arrowOptions = SymbolOptions(
-            geometry: _point,
-            iconImage: 'navigation-arrow',
-            iconSize: .8,
-            iconRotate: widget.spec.heading,
-          );
-          if (_arrow == null) {
+          if (!_positionReady) {
             final recorder = ui.PictureRecorder();
             final canvas = Canvas(recorder);
             final arrow = Path()
@@ -123,9 +145,15 @@ class _NavMapState extends State<_NavMap> {
             }
             image.dispose();
             picture.dispose();
-            _arrow = await map.addSymbol(arrowOptions);
+            await map.addGeoJsonSource('navigation-position', _positionGeoJson);
+            await map.addSymbolLayer(
+              'navigation-position',
+              'navigation-position',
+              navPositionLayerProperties(),
+            );
+            _positionReady = true;
           } else {
-            await map.updateSymbol(_arrow!, arrowOptions);
+            await map.setGeoJsonSource('navigation-position', _positionGeoJson);
           }
           if (_follow) {
             await map.moveCamera(

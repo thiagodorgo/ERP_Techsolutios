@@ -9,6 +9,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'nav_test_doubles.dart';
 
 void main() {
+  test(
+    'T-34 seta acompanha o rumo do mapa sem depender de fonte do fornecedor',
+    () {
+      final properties = navPositionLayerProperties();
+      expect(properties.iconRotationAlignment, 'map');
+      expect(properties.iconRotate, ['get', 'heading']);
+      expect(properties.iconAllowOverlap, isTrue);
+      expect(properties.iconIgnorePlacement, isTrue);
+      expect(properties.textField, isNull);
+    },
+  );
   testWidgets('T-27 mapa só nasce depois de desligar cache em disco', (
     tester,
   ) async {

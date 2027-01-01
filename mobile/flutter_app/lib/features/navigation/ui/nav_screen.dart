@@ -176,6 +176,14 @@ class NavJourneyViewState extends ConsumerState<NavJourneyView>
       networkStatusProvider,
       (_, next) => _controller.setOnline(next == NetworkStatus.online),
     );
+    final canConfirmArrival =
+        ref
+            .watch(bootstrapSessionProvider)
+            .asData
+            ?.value
+            .permissions
+            .contains('work_orders:status') ??
+        false;
     return AnimatedBuilder(
       animation: _controller,
       builder: (context, _) {
@@ -193,7 +201,11 @@ class NavJourneyViewState extends ConsumerState<NavJourneyView>
                     : AuthorityMapTheme.light,
               );
         final next = progress?.nextStep;
-        final panel = _guidance(progress, next);
+        final panel = _guidance(
+          progress,
+          next,
+          canConfirmArrival: canConfirmArrival,
+        );
         return PopScope(
           canPop: false,
           onPopInvokedWithResult: (didPop, _) {
@@ -366,7 +378,11 @@ class NavJourneyViewState extends ConsumerState<NavJourneyView>
     );
   }
 
-  Widget _guidance(NavState? progress, NavStep? step) {
+  Widget _guidance(
+    NavState? progress,
+    NavStep? step, {
+    required bool canConfirmArrival,
+  }) {
     final arrived = _controller.phase == NavPhase.arrived;
     final eta = DateTime.now().add(
       Duration(seconds: (progress?.remainingSeconds ?? 0).ceil()),
@@ -408,12 +424,14 @@ class NavJourneyViewState extends ConsumerState<NavJourneyView>
           ],
           if (arrived) ...[
             const Text(
-              'Confirme a chegada no atendimento. Nada foi marcado automaticamente.',
+              'Nada foi marcado automaticamente. Continue no atendimento.',
             ),
             FilledButton(
               onPressed: () => _leave(arrived: true),
               child: Text(
-                widget.leg == NavLeg.pickup
+                !canConfirmArrival
+                    ? 'Voltar ao atendimento'
+                    : widget.leg == NavLeg.pickup
                     ? 'Cheguei ao local'
                     : 'Continuar entrega no pátio',
               ),
