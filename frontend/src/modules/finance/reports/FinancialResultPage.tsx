@@ -116,10 +116,14 @@ export function financialResultBridgeSteps(data: FinancialResult): readonly Step
   const values = definitions.map(({ field }) => BigInt(data.totals[field].replace(".", "")));
   const absolute = (value: bigint) => value < 0n ? -value : value;
   const maximum = values.reduce((largest, value) => absolute(value) > largest ? absolute(value) : largest, 1n);
-  return definitions.map(({ key, label, field, kind }, index) => ({
-    key, label, kind, value: Number(values[index] * 10_000n / maximum),
-    displayValue: financialResultAmount(data.totals[field], data.currency).replace(`${data.currency} -`, `-${data.currency} `),
-  }));
+  return definitions.map(({ key, label, field, kind }, index) => {
+    const scaled = values[index] * 10_000n / maximum;
+    // A ponte usa o sinal geométrico para exibir créditos: um negativo pequeno não pode virar zero.
+    return {
+      key, label, kind, value: Number(scaled === 0n && values[index] < 0n ? -1n : scaled),
+      displayValue: financialResultAmount(data.totals[field], data.currency).replace(`${data.currency} -`, `-${data.currency} `),
+    };
+  });
 }
 
 const RESULT_EXPLANATIONS = {
