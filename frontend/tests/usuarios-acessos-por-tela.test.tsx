@@ -21,7 +21,8 @@ const json = (data: unknown, status = 200) => new Response(JSON.stringify(data),
 // Molde da resposta real de readUserScreenAccess (src/modules/core-saas/routes/users-screen-access.ts).
 const row = (screenId: string, label: string, over: Record<string, unknown> = {}) => ({
   screenId, label, moduleLabel: "Pátios", adjustable: true, default: "closed", adjustment: "none", adjustmentId: null,
-  adjustmentExpiresAt: null, result: "closed", blockedByAction: false, ...over,
+  adjustmentExpiresAt: null, result: "closed", blockedByAction: false, canGrantView: true, canGrantUse: true,
+  canBlock: true, canRestore: true, requiresExpiration: true, moduleKeys: ["patios"], ...over,
 });
 
 async function mount(role = "tenant_admin", manageable = true, failPost?: { status: number; reason: string }) {
@@ -47,7 +48,7 @@ async function mount(role = "tenant_admin", manageable = true, failPost?: { stat
         row("patios.cash", "Caixa do pátio"),
         row("patios.payouts", "Repasses", { adjustment: "disabled", adjustmentId: "g1" }),
         row("patios.map", "Mapa", { adjustable: false, default: "open", result: "open" }),
-      ] } });
+      ].map((screen) => manageable ? screen : { ...screen, canGrantView: false, canGrantUse: false, canBlock: false, canRestore: false }) } });
     }
     if (url === "/users/operador/permission-grants" && init?.method === "POST") {
       posts.push(JSON.parse(String(init.body)));
@@ -94,8 +95,8 @@ async function mount(role = "tenant_admin", manageable = true, failPost?: { stat
   };
 }
 
-test("Acessos por tela · só o administrador da empresa vê o botão", async () => {
-  for (const [role, count] of [["tenant_admin", 1], ["manager", 0]] as const) {
+test("Acessos por tela · administrador e gestores de unidade veem o botão", async () => {
+  for (const [role, count] of [["tenant_admin", 1], ["legacy_unit_manager", 1], ["legacy_unit_authority_manager", 1], ["manager", 0]] as const) {
     const page = await mount(role);
     try { assert.equal(page.buttons("Acessos por tela").length, count, role); }
     finally { await page.unmount(); }

@@ -91,9 +91,9 @@ export async function readUserScreenAccess(context: UsersApiContext, userId: str
 }
 
 export async function setUserScreenGrant(context: UsersApiContext, userId: string, screenId: string,
-  effect: "allow" | "deny", reason: string, expiresAt: string | null): Promise<void> {
+  effect: "allow" | "deny", reason: string, expiresAt: string | null, accessMode: "view" | "use" = "view", moduleKey?: string): Promise<void> {
   await apiRequest(`/users/${encodeURIComponent(userId)}/permission-grants`, {
-    ...context, method: "POST", body: { permission: `screen:${screenId}`, effect, reason, expiresAt },
+    ...context, method: "POST", body: { permission: `screen:${screenId}`, effect, reason, expiresAt, accessMode, ...(moduleKey ? { moduleKey } : {}) },
   });
 }
 

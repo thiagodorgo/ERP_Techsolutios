@@ -1,4 +1,4 @@
-import { assertNotLiveGroupManager, type UserWriteActor } from "./group-manager-guard.js";
+import { assertNotLiveGroupManager, isLiveGroupManager, type UserWriteActor } from "./group-manager-guard.js";
 import {
   assertAssignableRole,
   getRolePermissions,
@@ -10,7 +10,8 @@ import {
   validateRole,
   isValidPermission,
 } from "../permissions/catalog.js";
-import { assertTenantMayGrant } from "../permissions/fleet-grant-authority.js";
+import { assertIndividualGrantActor, assertIndividualPermissionHeld, buildIndividualGrantPolicy, grantRequiresExpiration, readScreenGrantPolicy, restoredGrantPermissions } from "../permissions/individual-grant-policy.js";
+import { createPersistentAuthorizationResolver } from "../middleware/persistent-rbac-context.middleware.js";
 import { assertRoleAssignmentWithinHierarchy, assertTenantAdminAssignmentAllowed, targetNotManageableError } from "./tenant-admin-guard.js";
 import { PrismaCoreSaasStore, mapTenantFromPrisma, mapUserFromPrisma } from "../store/prisma-core-saas.store.js";
 import {
@@ -572,19 +573,30 @@ export class PrismaCoreSaasService {
     if (!writerManagesTarget(reach)) throw targetNotManageableError(); // USR-PATIO:liberacoes-alcance-na-tx
   }
 
+  private async individualGrantWriter(tx: Prisma.TransactionClient, actor: UserWriteActor, userId: string) {
+    // Ordem única de travas para o autor e a pessoa; releitura dentro da mesma transação da escrita.
+    await tx.$queryRaw`SELECT id FROM users WHERE tenant_id = ${actor.tenantId}::uuid AND id IN (${actor.userId}::uuid, ${userId}::uuid) ORDER BY id FOR NO KEY UPDATE`;
+    const result = await createPersistentAuthorizationResolver({ transaction: tx })({ tenantId: actor.tenantId, userId: actor.userId });
+    const current = { ...actor, roles: result.roles, permissions: result.permissions, deniedPermissions: result.deniedPermissions, explicitPermissions: true };
+    const groupManager = result.roles.includes("tenant_admin") && await isLiveGroupManager(tx, actor);
+    assertIndividualGrantActor(current, userId, groupManager);
+    return { actor: current, groupManager };
+  }
+
   async upsertUserPermissionGrant(
     input: UpsertUserPermissionGrantInput,
     actor: UserWriteActor,
   ): Promise<UserPermissionGrant> {
     const normalized = validatePermissionGrantInput(input);
     if (actor.tenantId !== normalized.tenantId) throw notFound("user_not_found", "User not found.");
-    assertTenantMayGrant(normalized.permission, normalized.effect);
     const client = await this.identityPrisma();
 
     return withTenantRls(client, normalized.tenantId, async (tx) => {
+      const authority = await this.individualGrantWriter(tx, actor, normalized.userId);
+      const accessPolicy = buildIndividualGrantPolicy(normalized, authority.actor, authority.groupManager);
       const permission = await tx.permission.findUnique({ where: { key: normalized.permission } });
       if (!permission) throw new CoreSaasError(400, "BAD_REQUEST", "unknown_permission", "Unknown permission.");
-      await this.assertManagesGrantTargetInTx(tx, actor, normalized.userId);
+      if (!authority.groupManager) await this.assertManagesGrantTargetInTx(tx, authority.actor, normalized.userId);
       const writer = {
         tenantId: normalized.tenantId,
         actor: actor.authenticatedActor,
@@ -615,6 +627,7 @@ export class PrismaCoreSaasService {
           starts_at: normalized.startsAt,
           expires_at: normalized.expiresAt,
           reason: normalized.reason,
+          access_policy: accessPolicy,
           actor_user_id: actor.userId,
         });
       } catch (error) {
@@ -661,6 +674,8 @@ export class PrismaCoreSaasService {
     if (actor.tenantId !== tenantId) throw notFound("grant_not_found", "Grant not found.");
     const client = await this.identityPrisma();
     await withTenantRls(client, tenantId, async (tx) => {
+      if (userId === undefined) throw notFound("grant_not_found", "Grant not found.");
+      const authority = await this.individualGrantWriter(tx, actor, userId);
       const before = await tx.userPermissionGrant.findFirst({
         where: { id: grantId, tenant_id: tenantId, revoked_at: null },
         include: { permission: true },
@@ -668,7 +683,17 @@ export class PrismaCoreSaasService {
       // B-USUARIOS-POR-PATIO — a liberação tem de ser da pessoa do pedido; sem `userId` não há como conferir
       // a titularidade, e de outra pessoa responde como a inexistente (fail-closed).
       if (userId === undefined || before?.user_id !== userId) throw notFound("grant_not_found", "Grant not found."); // USR-PATIO:liberacao-da-pessoa-servico
-      await this.assertManagesGrantTargetInTx(tx, actor, before.user_id);
+      if (!authority.groupManager) await this.assertManagesGrantTargetInTx(tx, authority.actor, before.user_id);
+      if (before.effect === "deny") {
+        assertIndividualPermissionHeld(authority.actor, before.permission.key, authority.groupManager);
+      }
+      const policy = readScreenGrantPolicy(before.access_policy);
+      if (policy?.deny.length && !authority.groupManager) {
+        const profile = await createPersistentAuthorizationResolver({ transaction: tx }, { ignoreIndividualGrants: true, includeTargetState: true })({ tenantId, userId });
+        const grants = await new UserPermissionGrantRepository(tx).listByUserForTenant(userId, tenantId);
+        const restored = restoredGrantPermissions(mapPermissionGrant(before), profile.targetState === "active" ? profile.permissions : null, grants.map(mapPermissionGrant));
+        for (const key of restored) assertIndividualPermissionHeld(authority.actor, key, false);
+      }
       const writer = {
         tenantId: tenantId,
         actor: actor.authenticatedActor,
@@ -1210,6 +1235,7 @@ type PermissionGrantRow = {
   readonly created_at: Date;
   readonly updated_at: Date;
   readonly permission: { readonly key: string };
+  readonly access_policy?: unknown;
 };
 
 function mapPermissionGrant(row: PermissionGrantRow): UserPermissionGrant {
@@ -1220,6 +1246,7 @@ function mapPermissionGrant(row: PermissionGrantRow): UserPermissionGrant {
     id: row.id,
     userId: row.user_id,
     permission: row.permission.key,
+    accessPolicy: readScreenGrantPolicy(row.access_policy),
     effect: row.effect,
     startsAt: row.starts_at,
     expiresAt: row.expires_at,
@@ -1234,6 +1261,7 @@ function permissionGrantAuditSnapshot(row: PermissionGrantRow) {
   return {
     userId: row.user_id,
     permission: row.permission.key,
+    accessPolicy: readScreenGrantPolicy(row.access_policy),
     effect: row.effect,
     startsAt: row.starts_at.toISOString(),
     expiresAt: row.expires_at?.toISOString() ?? null,
@@ -1242,9 +1270,9 @@ function permissionGrantAuditSnapshot(row: PermissionGrantRow) {
   };
 }
 
-function validatePermissionGrantInput(input: UpsertUserPermissionGrantInput): Required<
-  Omit<UpsertUserPermissionGrantInput, "expiresAt">
-> & { readonly expiresAt: Date | null } {
+function validatePermissionGrantInput(input: UpsertUserPermissionGrantInput): Omit<
+  UpsertUserPermissionGrantInput, "startsAt" | "expiresAt"
+> & { readonly startsAt: Date; readonly expiresAt: Date | null } {
   assertTenantId(input.tenantId);
   const permission = input.permission.trim();
   const reason = input.reason.trim();
@@ -1255,19 +1283,8 @@ function validatePermissionGrantInput(input: UpsertUserPermissionGrantInput): Re
     throw new CoreSaasError(400, "BAD_REQUEST", "unknown_permission", "Unknown permission.");
   }
   if (!reason) throw new CoreSaasError(400, "BAD_REQUEST", "grant_reason_required", "Reason is required.");
-  if (
-    input.effect === "allow" &&
-    expiresAt === null &&
-    (permission === "mobile:tow:intake" || permission === "work_orders:create" || permission === "auction:pickup_authorization_revoke") // concessões individuais permanentes
-  ) {
-    // Estas permissões individuais podem valer até a revogação.
-  } else if (input.effect === "allow" && expiresAt === null) {
-    throw new CoreSaasError(
-      400,
-      "BAD_REQUEST",
-      "allow_expiration_required",
-      "Allow grants require an expiration.",
-    );
+  if (input.effect === "allow" && expiresAt === null && grantRequiresExpiration(input)) {
+    throw new CoreSaasError(400, "BAD_REQUEST", "allow_expiration_required", "Allow grants involving money require an expiration.");
   }
   if (Number.isNaN(startsAt.getTime()) || (expiresAt && Number.isNaN(expiresAt.getTime()))) {
     throw new CoreSaasError(400, "BAD_REQUEST", "invalid_grant_validity", "Invalid grant validity.");

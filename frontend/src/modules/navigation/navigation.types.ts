@@ -39,6 +39,7 @@ export type BackendNavigationMenuResponse = {
     screenRoutes?: NavigationScreenRoute[];
     // B-TELAS-PERMISSAO-POR-USUARIO-b — chaves `screen:*` efetivas do próprio ator (deny aplicado, sem bypass).
     allowedScreenPermissions?: string[];
+    effectivePermissions?: string[];
   };
 };
 
@@ -55,5 +56,6 @@ export type NavigationMenuState = {
   screenRoutes: NavigationScreenRoute[];
   // B-TELAS-PERMISSAO-POR-USUARIO-b — chaves de tela efetivas do próprio ator; vazio até o menu carregar (fail-closed).
   allowedScreenPermissions: string[];
+  effectivePermissions?: string[];
   refetch: () => Promise<void>;
 };

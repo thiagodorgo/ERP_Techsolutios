@@ -90,11 +90,11 @@ test("T-E1/2/3/5 · diagnóstico, guarda, ajustes, paridade do menu e 404 fixo",
     const response = await fetch(path);
     assert.equal(response.status, 200);
     const payload = await response.json();
-    assert.deepEqual(Object.keys(payload.data).sort(), ["catalogVersion", "screens", "target"]);
+    assert.deepEqual(Object.keys(payload.data).sort(), ["catalogVersion", "modules", "screens", "target"]);
     assert.deepEqual(payload.data.target, { state: "active" });
     const item = payload.data.screens.find(({ screenId }: { screenId: string }) => screenId === "registry.tariffs");
     assert.deepEqual(Object.keys(item).sort(), [
-      "adjustable", "adjustment", "adjustmentExpiresAt", "adjustmentId", "blockedByAction", "default", "label", "moduleLabel", "result", "screenId",
+      "adjustable", "adjustment", "adjustmentExpiresAt", "adjustmentId", "adjustmentMode", "adjustmentModuleKey", "blockedByAction", "canBlock", "canGrantUse", "canGrantView", "canRestore", "default", "label", "moduleKeys", "moduleLabel", "requiresExpiration", "result", "screenId",
     ]);
     assert.equal(item.label, "Tarifas");
     assert.equal(item.moduleLabel, "Cadastros");

@@ -127,7 +127,7 @@ async function mount(permissions: readonly string[], route = "/cadastros/reboque
       React.createElement(
         MemoryRouter,
         { initialEntries: [route] },
-        React.createElement(AuthProvider, null, React.createElement(TenantProvider, null, React.createElement(PermissionSnapshotProvider, { navigation: { allowedScreenPermissions: permissions.filter((key) => key.startsWith("screen:")), loading: false, error: null, refetch: async () => undefined } }, React.createElement(ReboquesPage)))),
+        React.createElement(AuthProvider, null, React.createElement(TenantProvider, null, React.createElement(PermissionSnapshotProvider, { navigation: { effectivePermissions: [...permissions], allowedScreenPermissions: permissions.filter((key) => key.startsWith("screen:")), loading: false, error: null, refetch: async () => undefined } }, React.createElement(ReboquesPage)))),
       ),
     );
   });
