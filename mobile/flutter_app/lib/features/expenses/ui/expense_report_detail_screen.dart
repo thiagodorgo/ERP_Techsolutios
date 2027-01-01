@@ -375,9 +375,14 @@ class _TotalsHeader extends StatelessWidget {
                     value: formatCurrency(totals.total),
                   ),
                 ),
-                OperationalStatusChip(
-                  label: report.status.label,
-                  status: report.status.statusTone,
+                Flexible(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: OperationalStatusChip(
+                      label: report.status.label,
+                      status: report.status.statusTone,
+                    ),
+                  ),
                 ),
               ],
             ),

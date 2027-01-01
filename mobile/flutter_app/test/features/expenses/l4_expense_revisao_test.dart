@@ -71,6 +71,7 @@ _pump(
   ExpenseReport report,
   String path, {
   bool offline = false,
+  double scale = 1,
 }) async {
   tester.view.physicalSize = const Size(390, 812);
   tester.view.devicePixelRatio = 1;
@@ -118,7 +119,15 @@ _pump(
   await tester.pumpWidget(
     UncontrolledProviderScope(
       container: container,
-      child: MaterialApp.router(routerConfig: router),
+      child: MaterialApp.router(
+        routerConfig: router,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(scale)),
+          child: child!,
+        ),
+      ),
     ),
   );
   await tester.pumpAndSettle();
@@ -265,5 +274,19 @@ void main() {
     final actions = await h.queue.load();
     expect(actions, hasLength(1));
     expect(actions.single.type, ExpenseSyncActionTypes.reportCreate);
+  });
+  testWidgets('L4-05 selo longo e letra 1,5 cabem junto ao total', (
+    tester,
+  ) async {
+    final report = _report().copyWith(
+      status: ExpenseReportStatus.approvedFinance,
+    );
+    await _pump(tester, report, '/expenses/pc', scale: 1.5);
+    expect(find.text('Aprovado pelo financeiro'), findsOneWidget);
+    expect(find.text('Total'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    final selo = tester.getRect(find.text('Aprovado pelo financeiro'));
+    expect(selo.left, greaterThanOrEqualTo(0));
+    expect(selo.right, lessThanOrEqualTo(390));
   });
 }
