@@ -73,6 +73,50 @@ O formato de cada medição está em `go-no-go.md`.
 A adulteração de qualquer hash do pacote devolve `blocked` (T-10D-02). O ensaio seco conserva a abertura bloqueada:
 a autorização (`--verify-authorization`) exige junta unânime + ordem expressa e nunca abre sozinha.
 
+### Do candidato ao pacote final
+
+Depois dos dois ensaios, monte a entrada privada do selo com os recibos medidos.
+`bash scripts/legacy-import/cutover.sh --seal-package <entrada.json> <pacote-novo.json>`
+chama `sealCutoverPackage`, sem conexão com banco, carga ou abertura. O destino deve
+ser novo e ficar fora do repositório. O comando grava também o resultado bloqueado:
+código 1 significa que há impedimentos; código 0 significa pacote pronto para
+conferência. Ambos conservam `opening: blocked` na saída. Código 2 indica uso inválido.
+Erro de leitura, entrada ou gravação retorna 1 e não deve ser tratado como pacote produzido.
+
+A entrada usa o contrato `CutoverPackageInput` de `src/modules/legacy-import/cutover-package.ts`:
+
+| Campo | Origem |
+|---|---|
+| `identity` | Escopo aprovado completo, incluindo a referência opaca da organização. |
+| `acceptance_rehearsal` | Recibo medido do segundo ensaio, também em `operational_evidence.acceptance_rehearsal`. |
+| `comparison` | Escopo aprovado, `consistent` e `differences`, calculados com os agregados dos dois ensaios. |
+| `restore` | Recibo medido do restore, também em `operational_evidence.measured_restore`. |
+| `rollback_pre_open`, `rollback_post_open` | Recibos das duas voltas, do mesmo escopo e versões. |
+| `load`, `counts`, `approvals` | Recibos privados conferidos, com digest do próprio conteúdo. |
+| `final_manifest` | Escopo aprovado e digest do manifesto final medido. |
+| `window` | Escopo aprovado e `window_ms` calculado e acordado. |
+| `operational_evidence` | Recibos `technical_rehearsal`, `acceptance_rehearsal`, `measured_restore` e, no fechamento, `final_dry_run`. |
+
+1. Sele um **candidato** com os três primeiros recibos operacionais. Só prossiga
+   quando `blocker_codes` for exatamente `["operational_rehearsal_pending"]` e
+   `missing_evidence` for exatamente `["final_dry_run"]`. Qualquer outro impedimento
+   exige completar ou corrigir a evidência de origem.
+2. A conferência privada fixa `identity` e `integrity_sha256` desse candidato na
+   aprovação. O comando de selo não gera essa aprovação nem a ordem do dono.
+3. Rode `cutover.sh --dry-run <solicitacao-opening> --origins <indice>
+   --record <candidato> <aprovacao-candidato> <recibo-seco-novo>`. Esse passo exige
+   a janela de banco descartável e todas as origens operacionais; não roda em produção.
+4. Acrescente somente o recibo retornado em `operational_evidence.final_dry_run`
+   e sele novamente, com outro destino. O `content_sha256` deve permanecer igual
+   ao do candidato; o `integrity_sha256` muda porque agora inclui a medição final.
+5. Confira o novo pacote e fixe seu digest na aprovação final. Uma aprovação do
+   candidato não serve para o pacote final. Conserve candidato, recibo e pacote final.
+
+Mudança de prova após o ensaio seco exige nova conferência e nova medição; mudança
+de snapshot ou versões exige nova série de dois ensaios. Nunca edite digest ou
+`status` para remover impedimento. Mesmo um pacote `ready` não autoriza o corte:
+a junta do dia e a ordem expressa continuam pertencendo ao evento operacional.
+
 ### Gravação das medições
 
 `cutover.sh` mede e grava os quatro recibos. O pedido traz só o que não se mede (escopo, referência, comandos, arquivo);

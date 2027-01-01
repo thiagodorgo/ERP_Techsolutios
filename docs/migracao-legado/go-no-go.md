@@ -4,6 +4,14 @@ O verificador recebe a etapa da solicitação. A composição do serviço vincul
 
 A F10a entrega o contrato e os validadores puros. A leitura operacional dos registros privados e do ambiente pertence à F10b. Enquanto não existir a origem operacional comprovada para a etapa, o gate correspondente fica bloqueado. A junta de virada e a ordem expressa do dono autorizam a abertura.
 
+As ferramentas de medição e leitura operacional já estão disponíveis em
+`cutover.sh --record-evidence`, `rehearsal-step.ts` e `cutover.sh --dry-run --origins`.
+As faltas de execução e registros abaixo não são prova de ausência dessas ferramentas:
+referem-se às evidências privadas do lote aprovado, ainda necessárias para o aceite.
+O fechamento por `cutover.sh --seal-package` segue a sequência
+[candidato, dry-run e pacote final](roteiro-corte.md#do-candidato-ao-pacote-final).
+Gerar o arquivo selado não preenche esses aceites.
+
 | Gate | Origem de prova | Verificação | Teste |
 |---|---|---|---|
 | 01 | Resultado da sonda de congelamento da fonte no ambiente do corte | Prova do bloqueio de escrita; falta a sonda da F10b. | T-10A-01 |
