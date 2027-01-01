@@ -245,6 +245,8 @@ inicial e blocos exclusivos, e vem da **sessão/claims** — nunca de seletor de
 
 ## 4. Web (React em `frontend/`)
 
+Tela de montar algo permite arrastar: o item disponível entra onde for solto e a ordem muda arrastando; clique e teclado continuam (decisão do dono, 2027-01-01, D-DONO-0101-PADRAO-ARRASTAR).
+
 Siga o roteamento, a camada de dados e o design system atuais do `frontend/`. Shell: sidebar de 236 px,
 sem barra de cima; a busca e o sino ficam na sidebar. A sidebar recolhe para 74 px (os rótulos somem, os
 ícones centralizam, os contadores permanecem). A pele é a do modelo aprovado em 27/11/2026

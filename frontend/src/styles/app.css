@@ -14247,3 +14247,17 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
   .saidas-table-scroll .pat-ab-table col:first-child { width: 80px !important; }
   .saidas-table-scroll .pat-ab-table col:last-child { width: 24px !important; }
 }
+
+
+/* Montagem: mesmos cartões e linha indicadora; fontes disponíveis também arrastam. */
+.ckb-ed-pal-item[draggable="true"] { cursor: grab; }
+[draggable="true"][data-assembly-dragging="true"] { cursor: grabbing; opacity: 0.45; }
+.assembly-drag-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
