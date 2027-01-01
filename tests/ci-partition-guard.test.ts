@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
@@ -31,41 +30,6 @@ const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 const testsDir = path.join(repoRoot, "tests");
 const PARTS = 4;
 const BACKEND_PARTS = 6; // 28/12: a suíte do servidor encostava no teto de 45 min com 4 fatias
-
-test("o processo Node executa a ordem recebida, sem reordenar por nome", () => {
-  const files = ["z-heavy.mjs", "a-light.mjs"].map((file) => path.join(testsDir, "fixtures/runner-order", file));
-  const env = { ...process.env };
-  delete env.NODE_TEST_CONTEXT;
-  const result = spawnSync(process.execPath, [path.join(repoRoot, "scripts/backend-test-entry.mjs"), ...files], { encoding: "utf8", timeout: 10000, windowsHide: true, env });
-  assert.equal(result.status, 0, result.stderr + result.stdout);
-  assert.match(result.stdout, /# tests 2/);
-  assert.match(result.stdout, /# fail 0/);
-  assert.ok(result.stdout.indexOf("ok 1 - heavy-first") >= 0, result.stdout);
-  assert.ok(result.stdout.indexOf("ok 2 - light-second") >= 0, result.stdout);
-});
-
-test("a execução de cada fatia começa pelo maior custo, com desempate estável", () => {
-  const weights = { reserveDbMs: 1, reserveNonDbMs: 1, files: {
-    "tests/a.test.ts": 1, "tests/b.test.ts": 9, "tests/c.test.ts": 9,
-  } };
-  const input = ["tests/c.test.ts", "tests/a.test.ts", "tests/b.test.ts"];
-  const parts = partitionFiles(input, weights, 1);
-  assert.deepEqual(parts, [["tests/b.test.ts", "tests/c.test.ts", "tests/a.test.ts"]]);
-  assert.deepEqual(input, ["tests/c.test.ts", "tests/a.test.ts", "tests/b.test.ts"]);
-  assertCoverageNoDup(parts, [...input].sort());
-});
-
-test("o censo 07c tem custo medido e começa sua fatia sem perder cobertura", () => {
-  const weights = loadWeights();
-  const census = "tests/o6r07c-census-guard.test.ts";
-  assert.equal(weights.files[census], 530595, "T0 + T12 no TAP verde, arredondados para cima");
-  const full = serverFileSet();
-  const parts = partitionFiles(full, weights, BACKEND_PARTS);
-  const slice = parts.find((files) => files.includes(census));
-  assert.ok(slice);
-  assert.equal(slice[0], census);
-  assertCoverageNoDup(parts, full);
-});
 
 /** Chave canônica "tests/<arquivo>" de um caminho absoluto ou relativo. */
 function canonical(file) {

@@ -419,10 +419,10 @@ test("main(): fixture SEM arquivo de teste ⇒ status 1 e a mensagem do guard de
   });
 });
 
-test("main(): execução vazia com status 0 ⇒ o runner recusa o verde", () => {
+test("main(): `node --test` que sai 0 SEM emitir sumário ⇒ o runner recusa o verde", () => {
   // O caminho ligado do guard de TAP, com um ambiente que acontece de verdade: invocado de dentro de
-  // um processo de teste (`NODE_TEST_CONTEXT` herdada), a API PULA os arquivos e declara
-  // `# tests 0`. Sem a leitura do TAP na `main()`, o runner propagaria status 0 — nenhum
+  // um processo de teste (`NODE_TEST_CONTEXT` herdada), o `node --test` PULA os arquivos, não emite
+  // `# tests` e sai **0**. Sem a leitura do TAP na `main()`, o runner propagaria esse 0 — nenhum
   // teste executado, exit 0, ninguém avisado. MUTAÇÃO QUE ESTE CASO MATA: a `main()` deixar de
   // chamar `parseTapSummary`.
   withTempDir((dir) => {
@@ -431,8 +431,7 @@ test("main(): execução vazia com status 0 ⇒ o runner recusa o verde", () => 
     const run = runRunner(dir, { NODE_TEST_CONTEXT: "child-v8" });
 
     assert.notEqual(run.status, 0, `o runner aceitou uma execução que não rodou teste nenhum: ${run.stderr}`);
-    assert.match(run.stdout, /# tests 0/, "a API declara explicitamente que não executou testes");
-    assert.match(run.stderr, /o TAP declara "# tests 0"/i);
+    assert.match(run.stderr, /não consegui ler "# tests"/i);
   });
 });
 

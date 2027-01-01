@@ -78,8 +78,8 @@ function filesGet(weights, key) {
 /**
  * Fatia `files` em `parts` listas disjuntas, cada arquivo exatamente uma vez.
  * Ordena por peso descrescente (empate pelo caminho) e atribui a cada vez ao bin de MENOR
- * custo acumulado (empate pelo menor índice). Cada parte mantém a ordem de custo decrescente
- * (empate pelo caminho), para iniciar cedo as suítes caras sem perder estabilidade. Não altera `files`.
+ * custo acumulado (empate pelo menor índice). O resultado de cada parte é reordenado por
+ * caminho, para estabilidade. Não altera `files`.
  *
  * @param {string[]} files caminhos (absolutos ou relativos) da suíte completa
  * @param {ReturnType<typeof loadWeights>} weights
@@ -100,7 +100,7 @@ export function partitionFiles(files, weights, parts) {
     bins[target].sum += weight;
     bins[target].files.push(file);
   }
-  return bins.map((bin) => bin.files);
+  return bins.map((bin) => bin.files.sort());
 }
 
 /** Cobre o conjunto de entrada a partir das partes (só para conferência do guard). */

@@ -442,13 +442,14 @@ function main(argv = process.argv.slice(2)) {
 
   console.error(`[run-backend-tests] ${files.length} arquivo(s) de teste — executando...`);
 
-  const childEnv = { ...process.env, [PERSISTENCE_VAR]: persistence.mode };
   const child = spawn(
     process.execPath,
     [
+      "--test",
       "--import",
       "tsx",
-      path.join(repoRoot, "scripts", "backend-test-entry.mjs"),
+      `--test-reporter=${pathToFileURL(path.join(repoRoot, "scripts", "backend-test-reporter.mjs")).href}`,
+      "--test-reporter-destination=stdout",
       ...files,
     ],
     {
@@ -459,7 +460,7 @@ function main(argv = process.argv.slice(2)) {
       // O modo vai no ambiente do FILHO, não em `process.env` deste processo: é lá que o `env.ts` congela o
       // snapshot, e é lá que ele precisa chegar ANTES do primeiro import. Presente no ambiente, o dotenv não
       // sobrepõe — o `.env` deixa de sequestrar a suíte.
-      env: childEnv,
+      env: { ...process.env, [PERSISTENCE_VAR]: persistence.mode },
     },
   );
 

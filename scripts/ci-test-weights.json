@@ -3,7 +3,6 @@
   "reserve_db_ms": 12000,
   "reserve_non_db_ms": 2000,
   "files": {
-    "tests/o6r07c-census-guard.test.ts": 530595,
     "tests/authority-removal-queue-alarm-db.test.ts": 12000,
     "tests/b-cad-virada-patio-complete-route-db.test.ts": 12000,
     "tests/b-cad-virada-recorte-runner-db.test.ts": 12000,
