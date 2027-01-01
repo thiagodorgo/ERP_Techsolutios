@@ -20,7 +20,7 @@ void main() {
     await tester.pumpAndSettle();
 
     await _scrollDown(tester);
-    expect(find.text('Despesas'), findsOneWidget);
+    expect(find.text('Finanças'), findsOneWidget);
   });
 
   testWidgets('home shows enabled expense module with all permissions', (
@@ -32,7 +32,7 @@ void main() {
     await tester.pumpAndSettle();
 
     await _scrollDown(tester);
-    expect(find.text('Despesas'), findsOneWidget);
+    expect(find.text('Finanças'), findsOneWidget);
   });
 
   testWidgets('home hides expense module with create alone', (tester) async {
@@ -40,7 +40,7 @@ void main() {
     await tester.pumpAndSettle();
 
     await _scrollDown(tester);
-    expect(find.text('Despesas'), findsNothing);
+    expect(find.text('Finanças'), findsNothing);
   });
 
   testWidgets(

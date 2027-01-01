@@ -526,7 +526,9 @@ void main() {
         ),
       );
       expect(
-        find.textContaining('Este tipo de pergunta ainda não é suportado'),
+        find.textContaining(
+          'Este campo não abre nesta versão. Atualize o app.',
+        ),
         findsOneWidget,
       );
     });

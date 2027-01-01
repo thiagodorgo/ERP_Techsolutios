@@ -82,7 +82,10 @@ void main() {
   ) async {
     final store = await abrir(t, remoto: true);
     expect(find.text('Iniciar'), findsNothing);
-    expect(find.text('Toque para tentar atualizar novamente'), findsOneWidget);
+    expect(
+      find.text('Não foi possível atualizar. Tente de novo.'),
+      findsOneWidget,
+    );
     expect(
       await store.loadTemplates(devBootstrapSession.activeTenant.tenantId),
       isEmpty,

@@ -454,10 +454,10 @@ class NavJourneyViewState extends ConsumerState<NavJourneyView>
           if (!arrived)
             Text(
               _distance(progress?.metersToNextStep ?? 0),
-              style: const TextStyle(
-                fontSize: PsLetra.tituloTela * 1.5,
-                fontWeight: FontWeight.bold,
-              ),
+              // Grande para ler de relance dirigindo.
+              style: Theme.of(
+                context,
+              ).textTheme.displaySmall?.copyWith(fontWeight: FontWeight.bold),
             ),
           Row(
             children: [

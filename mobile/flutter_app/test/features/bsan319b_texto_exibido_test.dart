@@ -527,7 +527,7 @@ void main() {
       await tester.pumpAndSettle();
 
       final textos = _todosOsTextos(tester);
-      expect(textos, contains('Crie uma prestação de contas para começar.'));
+      expect(textos, contains('Nenhuma prestação'));
       final ruins = textos.where((t) => _termo.hasMatch(t));
       expect(ruins, isEmpty, reason: ruins.join('\n'));
     });

@@ -395,9 +395,13 @@ void main() {
         expect(finder, findsOneWidget);
 
         if (entry.key == 'registrado') {
-          // A linha "Registro na organização" abre o detalhe logo abaixo, com
-          // a mesma linha de estado.
-          await _tapRow(t, 'registro');
+          // O bloco "Organização" abre o detalhe logo abaixo, com a mesma
+          // linha de estado.
+          final bloco = find.byKey(const Key('consent-b-block-organization'));
+          await t.ensureVisible(bloco);
+          await t.pumpAndSettle();
+          await t.tap(bloco);
+          await t.pumpAndSettle();
           expect(finder, findsNWidgets(2));
         }
       });

@@ -130,12 +130,15 @@ void main() {
     },
   );
 
-  testWidgets('CA-19 chamado sem carro informa a ausência', (tester) async {
+  testWidgets('CA-19 chamado sem carro não mostra viatura', (tester) async {
     final remote = _Remote(_summary(plate: null));
     final queue = InMemorySyncQueueRepository();
     await tester.pumpWidget(_app(_repository(remote, queue), queue));
     await tester.pumpAndSettle();
-    expect(find.text('Viatura não informada'), findsOneWidget);
+    // L1-11: campo vazio não ocupa a tela; a OS continua à mostra.
+    expect(find.byKey(const Key('dispatch-tow-vehicle')), findsNothing);
+    expect(find.textContaining('Viatura'), findsNothing);
+    expect(find.byType(FieldDispatchDecisionScreen), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
