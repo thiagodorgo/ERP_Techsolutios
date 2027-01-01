@@ -739,6 +739,31 @@ test("T-04 · filial, UOP e pátio fora do recorte do ator ficam de fora da list
 // T-11 (Emenda 1 · E1) — allowlist de privacidade nos três endpoints novos e no metadado de auditoria.
 // -----------------------------------------------------------------------------------------------------------
 
+test("D01-T-YARD: operador com alcance de pátio A não lê nem cria vistoria em B", async () => {
+  await withYardApi(async (ctx) => {
+    const { seed } = ctx;
+    const operador = ator(seed.tenantA.id, seed.guincheiroA.id, "operator");
+    const processoOutroPatio = randomUUID();
+    ctx.repo.registerYardProcessForTests(seed.tenantA.id, processoOutroPatio, "TRUCK", {
+      hasServiceOrder: false, branchId: seed.filialA, yardId: randomUUID(), status: "ACTIVE_CUSTODY",
+    });
+    const service = await ctx.createYardService({
+      listByUserForTenant: async () => [{ scope_type: "YARD", yard_id: seed.patioA }],
+    });
+    const lista = await service.listYardProcesses(operador, {});
+    assert.deepEqual(lista.items.map((item: Json) => item.id).sort(), Object.values(seed.processos).sort());
+    // Fronteira de domínio: não concede a permissão de sync que este perfil ainda não possui.
+    for (const processId of [processoOutroPatio, seed.processoB]) {
+      await assert.rejects(service.getYardChecklistAvailability(operador, processId, "entry"),
+        (error: any) => error.statusCode === 404 && error.reason === "process_not_found");
+      await assert.rejects(service.createYardChecklistRunFromSync(operador, {
+        processId, phase: "entry", clientActionId: `yard-${randomUUID()}`,
+      }), (error: any) => error.statusCode === 404 && error.reason === "process_not_found");
+      assert.deepEqual(await ctx.repo.listChecklistRunsForProcess(seed.tenantA.id, processId), []);
+    }
+  });
+});
+
 test("T-11 · respostas dos três endpoints novos e metadado de auditoria não vazam tenant, token, path, bucket, key, base64, binário, placa, nome ou documento", async () => {
   await withYardApi(async (ctx) => {
     const { seed } = ctx;

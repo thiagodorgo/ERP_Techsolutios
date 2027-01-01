@@ -26,6 +26,7 @@ import {
   type MobileTowAccess,
   type MobileTowResult,
 } from "./mobile-tow-access.js";
+import { disabledMobileYardAccess, hasMobileYardPermissions, type MobileYardAccess } from "./mobile-yard-access.js";
 
 export const MOBILE_ACCESS_VERSION = "2026-12-05.m10-01";
 
@@ -99,6 +100,7 @@ export type MobileAccess = {
   // B-LEG-M10-01p: dados do guincho do ator (allowlist id/name, id/name, id/plate/kind).
   // `null` sempre que o canal está fora (`profile_without_tow_app`) ou não há vínculo único.
   readonly tow: MobileTowAccess | null;
+  readonly yard: MobileYardAccess;
 };
 
 // B-LEG-M10-01p: segundo argumento opcional — o resultado do resolvedor `access.tow` (MobileTowResult).
@@ -109,7 +111,9 @@ export function buildMobileAccess(
   resolution: MobileTowResult | null = null,
   // Sem perfil informado: fora do app (fail-closed).
   appEntry: MobileAppEntry = { roles: [], adminEntry: false },
+  yard: MobileYardAccess = disabledMobileYardAccess(),
 ): MobileAccess {
+  const effectiveYard = hasMobileYardPermissions(permissions) ? yard : disabledMobileYardAccess();
   const allowed = permissions.includes(MOBILE_TOW_APP_PERMISSION);
   const screens = allowed
     ? MOBILE_SCREEN_ACCESS.filter((screen) => permissions.includes(screen.permission)).map(
@@ -131,10 +135,11 @@ export function buildMobileAccess(
     version: MOBILE_ACCESS_VERSION,
     channel: {
       tow_app: { allowed, reason },
-      mobile_app: resolveMobileAppChannel(permissions, appEntry),
+      mobile_app: effectiveYard.enabled ? { allowed: true, reason: null } : resolveMobileAppChannel(permissions, appEntry),
     },
     home: home as MobileScreenId | null,
     screens,
     tow,
+    yard: effectiveYard,
   };
 }
