@@ -249,21 +249,18 @@ String _textoDe(Text w) => w.data ?? w.textSpan?.toPlainText() ?? '';
 
 void main() {
   group('B-SAN3-15b T-H1 — sem valor em reais na conclusão', () {
-    testWidgets(
-      'nenhum "R\$ <número>" na tela; o cartão Comissão só com o texto',
-      (t) async {
-        final h = _Conclusao(_wo());
-        await h.pump(t);
-        expect(find.byKey(const Key('commission-card')), findsOneWidget);
-        expect(find.textContaining(RegExp(r'R\$\s?\d')), findsNothing);
-        expect(
-          find.text(
-            'A comissão deste atendimento é calculada pela empresa depois que a OS for enviada.',
-          ),
-          findsOneWidget,
-        );
-      },
-    );
+    testWidgets('nenhum valor em reais nem cartão Comissão na tela', (t) async {
+      final h = _Conclusao(_wo());
+      await h.pump(t);
+      expect(find.byKey(const Key('commission-card')), findsNothing);
+      expect(find.textContaining(RegExp(r'R\$\s?\d')), findsNothing);
+      expect(
+        find.text(
+          'A comissão deste atendimento é calculada pela empresa depois que a OS for enviada.',
+        ),
+        findsNothing,
+      );
+    });
   });
 
   group('B-SAN3-15b T-H2 — decisão 1.C: o aviso do checklist antes do toque', () {

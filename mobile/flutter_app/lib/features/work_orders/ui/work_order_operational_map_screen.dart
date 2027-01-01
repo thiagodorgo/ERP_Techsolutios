@@ -66,7 +66,7 @@ class WorkOrderOperationalMapScreen extends ConsumerWidget {
             body: EmptyState(
               icon: Icons.navigation_outlined,
               title: 'Use o GPS do aparelho',
-              message: 'Abra a OS e toque em Abrir no GPS para ver a rota.',
+              message: '',
             ),
           );
         }
@@ -80,10 +80,10 @@ class WorkOrderOperationalMapScreen extends ConsumerWidget {
               Card(
                 child: ListTile(
                   leading: const Icon(Icons.map_outlined),
-                  title: const Text('Mapa operacional simples conectado a OS'),
+                  title: const Text('Localização'),
                   subtitle: Text(
                     workOrder == null
-                        ? 'Selecione uma OS para visualizar ponto de atendimento e último fix do técnico.'
+                        ? 'Nenhuma OS selecionada'
                         : '${workOrder.code} - ${workOrder.customerName}',
                   ),
                 ),
@@ -100,9 +100,7 @@ class WorkOrderOperationalMapScreen extends ConsumerWidget {
                   key: const Key('field-map-sem-os'),
                   icon: Icons.local_shipping_outlined,
                   title: 'Nenhuma OS em andamento',
-                  message:
-                      'Quando você estiver a caminho ou em atendimento, o mapa '
-                      'da OS aparece aqui.',
+                  message: '',
                   action: FilledButton(
                     onPressed: () => context.go('/work-orders'),
                     child: const Text('Ver minhas OS'),

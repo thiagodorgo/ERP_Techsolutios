@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:geolocator/geolocator.dart';
 
 import '../../../core/bootstrap/app_entry_provider.dart';
 import '../../../core/bootstrap/bootstrap_repository.dart';
@@ -39,8 +40,6 @@ import 'detalhe_os_view.dart'
     show detalheOsHora, detalheOsJanela, detalheOsServico;
 import 'work_order_conclusion_screen.dart' show TowSend, readTowSend;
 import 'work_order_detail_screen.dart' show WorkOrderConflictResolutionPanel;
-import 'work_order_operational_map_screen.dart';
-import 'work_order_stepper.dart';
 
 /// A OS ainda está na chegada (antes do atendimento).
 bool _antesDoAtendimento(WorkOrderStatus s) => switch (s) {
@@ -52,10 +51,8 @@ bool _antesDoAtendimento(WorkOrderStatus s) => switch (s) {
 };
 
 const kCheckinChegadaNaFila =
-    'Chegada salva no aparelho. Ela vai para o servidor quando o sinal '
-    'voltar, e o servidor confere a placa de novo.';
-const kCheckinPendente =
-    'Alterações salvas no aparelho, aguardando envio ao servidor.';
+    'Chegada guardada · a central confere a placa no envio';
+const kCheckinPendente = 'Guardado no aparelho · a enviar';
 
 // ---------------------------------------------------------------------------
 // Data container for OS + checklist runs
@@ -370,11 +367,6 @@ class _WorkOrderExecuteScreenState
     }
   }
 
-  // B-SAN3-16 (P7, Pergunta 3 = A) — "Solicitar aprovação" leva ao pedido de aprovação que o servidor recebe (a mesma
-  // rota do detalhe da OS). Não enfileira mudança de status: o servidor não tem "aguardando aprovação".
-  void _openApprovalRequest(WorkOrder wo) =>
-      context.go('/work-orders/${wo.localId}/approval-request');
-
   void _openComparison(_ExecData data) {
     context.push(
       checklistComparisonLocation(
@@ -395,7 +387,15 @@ class _WorkOrderExecuteScreenState
     });
     try {
       await repo.updateStatus(wo.localId, next);
-      if (mounted) context.go('/work-orders/${widget.workOrderId}');
+      if (mounted) {
+        if (next == WorkOrderStatus.paused ||
+            (wo.status == WorkOrderStatus.paused &&
+                next == WorkOrderStatus.inService)) {
+          setState(() => _dataFuture = null);
+        } else {
+          context.go('/work-orders/${widget.workOrderId}');
+        }
+      }
     } on StateError catch (e) {
       setState(() => _safeError = e.message);
     } on ApiError catch (e) {
@@ -461,21 +461,30 @@ class _WorkOrderExecuteScreenState
   // F0 (`bguifid1_f0_caracterizacao_test.dart`): as mesmas mudanças de situação, a mesma conferência da placa.
   // ---------------------------------------------------------------------------
 
-  Future<void> _checkinStatus(
+  Future<bool> _checkinStatus(
     WorkOrder wo,
     WorkOrderStatus next, {
     String? lastDigits,
   }) async {
+    if (_isLoading) return false;
     setState(() => _isLoading = true);
     try {
       await ref
           .read(workOrderRepositoryProvider)
           .updateStatus(wo.localId, next, lastDigits: lastDigits);
-    } on StateError catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(e.message.toString())));
+      return true;
+    } catch (e) {
+      if (mounted) {
+        final message = e is StateError
+            ? e.message.toString()
+            : e is ApiError
+            ? e.safeMessage
+            : 'Não foi possível iniciar · tente novamente';
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(message)));
+      }
+      return false;
     } finally {
       if (mounted) {
         setState(() {
@@ -484,6 +493,36 @@ class _WorkOrderExecuteScreenState
         });
       }
     }
+  }
+
+  bool _arrivalIntentHandled = false;
+
+  Future<void> _activateLocation() async {
+    await Geolocator.openLocationSettings();
+    if (mounted) ref.invalidate(gpsAvailableProvider);
+  }
+
+  void _handleArrivalIntent(_ExecData data, WorkOrderRepository repo) {
+    if (_arrivalIntentHandled) return;
+    final intent = GoRouterState.of(context).uri.queryParameters['chegada'];
+    if (intent == null) return;
+    _arrivalIntentHandled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _isLoading) return;
+      if (intent == '1' && data.wo.status == WorkOrderStatus.enRoute) {
+        unawaited(_checkinArrive(data.wo));
+      } else if (intent == 'entrega' &&
+          data.towLeg == TowLeg.deliveryRoute &&
+          !data.wo.status.isFinal) {
+        unawaited(
+          _registerYardArrival(
+            repo,
+            data.confirmedDelivery!.checklistId,
+            data.wo.localId,
+          ),
+        );
+      }
+    });
   }
 
   /// "Cheguei ao local": o GPS é lido antes de abrir o diálogo da placa; quem confere a placa é o servidor.
@@ -536,6 +575,11 @@ class _WorkOrderExecuteScreenState
     return CheckinChegadaTela(
       os: CampoOs(
         codigo: wo.code,
+        prioridade:
+            wo.priority == WorkOrderPriority.high ||
+                wo.priority == WorkOrderPriority.critical
+            ? wo.priority.label
+            : null,
         servico: detalheOsServico(wo),
         cliente: wo.customerName,
         veiculo: CampoVeiculo(
@@ -586,7 +630,21 @@ class _WorkOrderExecuteScreenState
       onVerFila: () => context.push('/sync'),
       onIniciar: () => _checkinStatus(wo, WorkOrderStatus.enRoute),
       onCheguei: () => _checkinArrive(wo),
-      onComecar: () => _checkinStatus(wo, WorkOrderStatus.inService),
+      onAtivarLocalizacao: _activateLocation,
+      onComecar: () async {
+        final success = await _checkinStatus(wo, WorkOrderStatus.inService);
+        if (!mounted || !success) return;
+        final canInspect = ref
+            .read(mobileScreenAccessProvider)
+            .allows(MobileScreen.towInspection);
+        if (canInspect && wo.checklistId != null) {
+          _openRun(
+            wo.checklistId!,
+            wo.localId,
+            MobileChecklistRunKind.collection,
+          );
+        }
+      },
       onNaoFoiPossivel: etapa == CheckinEtapa.rota
           ? () => _checkinUnableToStart(wo)
           : null,
@@ -687,6 +745,10 @@ class _WorkOrderExecuteScreenState
 
         final data = snapshot.data!;
         final wo = data.wo;
+        final yardArrival = ref.watch(yardArrivalProvider(wo.localId)).value;
+        final yardArrivalPending =
+            yardArrival != null && yardArrival.status != SyncStatus.synced;
+        _handleArrivalIntent(data, woRepo);
         final allTransitions = wo.status.allowedTransitions.toList();
         // B-SAN3-16 (P7) — "Ag. aprovação", "Aprovada" e "Exceção" não existem no servidor (o lote os recusa,
         // `invalid_status`): saem dos botões de status. O pedido de aprovação tem botão próprio, abaixo.
@@ -728,74 +790,50 @@ class _WorkOrderExecuteScreenState
                   ),
                 ),
               ),
-              if (offline)
-                const Padding(
-                  padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
-                  child: NetworkStatusBanner(
-                    key: ValueKey('bsan314-sem-conexao'),
-                    status: NetworkStatus.offline,
-                    offlineMessage: _kSemConexao,
+              if (offline ||
+                  wo.syncStatus == SyncStatus.pending ||
+                  data.hasQueuedTowRuns ||
+                  yardArrivalPending)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                  child: InkWell(
+                    onTap: () => context.push('/sync'),
+                    child: offline
+                        ? const NetworkStatusBanner(
+                            key: ValueKey('bsan314-sem-conexao'),
+                            status: NetworkStatus.offline,
+                            offlineMessage: _kSemConexao,
+                          )
+                        : const SyncStatusBanner(
+                            status: SyncStatus.pending,
+                            message: 'Enviando o que falta',
+                          ),
                   ),
                 ),
               Expanded(
                 child: ListView(
                   padding: const EdgeInsets.all(16),
                   children: [
-                    if (wo.syncStatus == SyncStatus.pending ||
-                        data.hasQueuedTowRuns)
-                      const SyncStatusBanner(
-                        status: SyncStatus.pending,
-                        message:
-                            'Alterações locais aguardando sincronização com o servidor.',
-                      ),
                     if (data.isTow && MobileGates.towIntake.permite(session))
                       _TowSendBanner(wo: wo),
-                    const SizedBox(height: 8),
-                    Card(
-                      child: ListTile(
-                        leading: const Icon(Icons.build_outlined),
-                        title: Text('${wo.code} · ${wo.title}'),
-                        // O selo vai abaixo do texto: ao lado, ele espreme
-                        // o título numa coluna de poucas letras.
-                        subtitle: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(wo.customerName),
-                            const SizedBox(height: 6),
-                            OperationalStatusChip(
-                              label: wo.status.label,
-                              status: wo.status.statusTone,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 12,
-                        ),
-                        child: WorkOrderStepper(
-                          serviceType: wo.serviceType,
-                          status: wo.status,
-                          towLeg: data.towLeg,
-                        ),
+                    if (wo.title.trim().isNotEmpty &&
+                        wo.title != wo.code &&
+                        wo.title != wo.customerName)
+                      Text(wo.title),
+                    CampoPassos(
+                      nomes: data.isTow
+                          ? CampoPassos.guincho
+                          : CampoPassos.prestador,
+                      atual: workOrderActiveStepIndex(
+                        wo.serviceType,
+                        wo.status,
+                        towLeg: data.towLeg,
                       ),
                     ),
                     if (data.towLeg == TowLeg.deliveryRoute &&
                         !wo.status.isFinal) ...[
                       const SizedBox(height: 8),
-                      _RotaPatioCard(
-                        wo: wo,
-                        avarias: data.collectionDamages,
-                        onChegou: () => _registerYardArrival(
-                          woRepo,
-                          data.confirmedDelivery!.checklistId,
-                          wo.localId,
-                        ),
-                      ),
+                      _RotaPatioCard(wo: wo, avarias: data.collectionDamages),
                     ],
                     if (data.towLeg != TowLeg.deliveryRoute &&
                         abrirGpsDaEntrega(
@@ -806,7 +844,14 @@ class _WorkOrderExecuteScreenState
                       _EntregaGpsCard(wo: wo),
                     ],
                     const SizedBox(height: 8),
-                    OperationalLocationCard(session: session, workOrder: wo),
+                    if (ref.watch(gpsAvailableProvider).asData?.value == false)
+                      CampoFaixa(
+                        tom: CampoTom.atencao,
+                        icone: Icons.gps_off,
+                        texto: 'Localização desligada',
+                        acao: 'Ativar',
+                        onAcao: _activateLocation,
+                      ),
                     const SizedBox(height: 8),
                     if (_safeError != null)
                       SyncStatusBanner(
@@ -819,19 +864,13 @@ class _WorkOrderExecuteScreenState
                         child: ListTile(
                           leading: const Icon(Icons.check_circle_outline),
                           title: Text('OS ${wo.status.label.toLowerCase()}'),
-                          subtitle: const Text(
-                            'Status final — sem transições possíveis.',
-                          ),
                         ),
                       )
                     else if (allTransitions.isEmpty)
                       const Card(
                         child: ListTile(
                           leading: Icon(Icons.block_outlined),
-                          title: Text('Nenhuma transição disponível'),
-                          subtitle: Text(
-                            'Este status não permite alterações no momento.',
-                          ),
+                          title: Text('Nada a fazer agora'),
                         ),
                       )
                     else ...[
@@ -885,89 +924,7 @@ class _WorkOrderExecuteScreenState
                               onPressed: () => _doTransition(woRepo, wo, next),
                             ),
                           ),
-                        if (canUpdateWorkOrder &&
-                            allTransitions.contains(
-                              WorkOrderStatus.pendingApproval,
-                            ))
-                          OutlinedButton.icon(
-                            onPressed: () => _openApprovalRequest(wo),
-                            icon: const Icon(Icons.approval_outlined),
-                            label: const Text('Solicitar aprovação'),
-                          ),
                         const SizedBox(height: 8),
-                      ],
-                      if (canComplete) ...[
-                        const Divider(),
-                        const SizedBox(height: 8),
-                        Text(
-                          data.isTow ? 'Conferir' : 'Concluir OS',
-                          style: Theme.of(context).textTheme.titleSmall,
-                        ),
-                        const SizedBox(height: 8),
-                        if (data.isTow) _ConferirLinhas(data: data),
-                        if (!data.canConclude) ...[
-                          CampoCartaoTom(
-                            tom: CampoTom.erro,
-                            builder: (_) => ListTile(
-                              leading: const Icon(Icons.warning_amber_outlined),
-                              title: Text(_lockTitle(data)),
-                              subtitle: Text(_lockMessage(data)),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                        ],
-                        // Estado 7 da opção A: sem a resposta do servidor e sem
-                        // entrega no aparelho, a conclusão pode ser recusada.
-                        if (data.isTow &&
-                            data.deliveryUnverified &&
-                            data.confirmedDelivery == null) ...[
-                          const SyncStatusBanner(
-                            key: ValueKey('bsan314-aviso-nao-verificada'),
-                            status: SyncStatus.pending,
-                            icon: Icons.info_outline,
-                            message: _kAvisoNaoVerificada,
-                          ),
-                          const SizedBox(height: 8),
-                        ],
-                        // Estado 6 (C3-F2): sem sinal, entrega concluída e na
-                        // fila; a OS conclui depois que a entrega subir.
-                        if (data.isTow &&
-                            offline &&
-                            data.isDeliveryComplete &&
-                            data.isQueued(data.confirmedDelivery)) ...[
-                          const SyncStatusBanner(
-                            key: ValueKey('bsan314-aviso-fila'),
-                            status: SyncStatus.pending,
-                            message: _kAvisoFilaConclusao,
-                          ),
-                          const SizedBox(height: 8),
-                        ],
-                        SizedBox(
-                          width: double.infinity,
-                          child: FilledButton.icon(
-                            onPressed: _isLoading || !data.canConclude
-                                ? null
-                                : () => _concluir(woRepo, data, session),
-                            icon: _isLoading
-                                ? const SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator.adaptive(
-                                      strokeWidth: 2,
-                                    ),
-                                  )
-                                : const Icon(Icons.check_circle_outline),
-                            label: const Text('Concluir OS'),
-                            style: FilledButton.styleFrom(
-                              backgroundColor: data.canConclude
-                                  ? context.psCores.sucesso
-                                  : null,
-                              foregroundColor: data.canConclude
-                                  ? context.psCores.superficie
-                                  : null,
-                            ),
-                          ),
-                        ),
                       ],
                     ],
                     const SizedBox(height: 16),
@@ -997,6 +954,53 @@ class _WorkOrderExecuteScreenState
                   ],
                 ),
               ),
+              if (!wo.status.isFinal &&
+                  (data.towLeg == TowLeg.deliveryRoute || canComplete))
+                MobileStickyBar(
+                  supportingText: data.towLeg == TowLeg.deliveryRoute
+                      ? null
+                      : !data.canConclude
+                      ? _lockTitle(data)
+                      : data.hasQueuedTowRuns
+                      ? _kAvisoFilaConclusao
+                      : data.isTow &&
+                            data.deliveryUnverified &&
+                            data.confirmedDelivery == null
+                      ? _kAvisoNaoVerificada
+                      : null,
+                  children: [
+                    Expanded(
+                      child: data.towLeg == TowLeg.deliveryRoute
+                          ? FilledButton.icon(
+                              key: const ValueKey('rota-patio-cheguei'),
+                              onPressed: _isLoading
+                                  ? null
+                                  : () => _registerYardArrival(
+                                      woRepo,
+                                      data.confirmedDelivery!.checklistId,
+                                      wo.localId,
+                                    ),
+                              icon: const Icon(Icons.flag_outlined),
+                              label: const Text('Cheguei no pátio'),
+                            )
+                          : FilledButton.icon(
+                              onPressed: _isLoading || !data.canConclude
+                                  ? null
+                                  : () => _concluir(woRepo, data, session),
+                              icon: const Icon(Icons.check_circle_outline),
+                              label: const Text('Concluir OS'),
+                              style: FilledButton.styleFrom(
+                                backgroundColor: data.canConclude
+                                    ? context.psCores.sucesso
+                                    : null,
+                                foregroundColor: data.canConclude
+                                    ? context.psCores.superficie
+                                    : null,
+                              ),
+                            ),
+                    ),
+                  ],
+                ),
             ],
           ),
         );
@@ -1007,15 +1011,11 @@ class _WorkOrderExecuteScreenState
 
 // B-SAN3-14 — textos da opção A aprovada
 // (docs/claude-code-handoff/screen-refs/execucao-guincho-3opcoes.reference.html).
-const _kSemConexao =
-    'Sem conexão. O que você fizer fica salvo no aparelho e é enviado quando '
-    'o sinal voltar.';
+const _kSemConexao = 'Sem conexão · fica guardado no aparelho';
 const _kAvisoNaoVerificada =
-    'Sem sinal, o aparelho não confirma se esta OS tem vistoria de entrega. '
-    'Se tiver, a conclusão só é aceita depois dela.';
+    'Entrega não verificada · conecte-se para atualizar';
 const _kAvisoFilaConclusao =
-    'A vistoria de entrega e a conclusão da OS ficam na fila. Quando o sinal '
-    'voltar, a entrega é enviada primeiro e a OS conclui logo depois.';
+    'Há vistoria ainda não enviada. Ela fica guardada no aparelho.';
 const _kDadosDesatualizados =
     'Não foi possível atualizar as vistorias agora. Os dados podem estar '
     'desatualizados.';
@@ -1027,15 +1027,6 @@ String _lockTitle(_ExecData data) {
   return data.isCollectionComplete
       ? 'Vistoria de entrega pendente'
       : 'Vistoria de coleta pendente';
-}
-
-String _lockMessage(_ExecData data) {
-  if (!data.isTow) {
-    return 'Conclua o checklist obrigatório antes de finalizar a OS.';
-  }
-  return data.isCollectionComplete
-      ? 'Conclua a vistoria de entrega antes de concluir a OS.'
-      : 'Conclua a vistoria de coleta antes de concluir a OS.';
 }
 
 // ---------------------------------------------------------------------------
@@ -1082,15 +1073,10 @@ class _EntregaGpsCard extends StatelessWidget {
 /// F4 — a perna "coleta feita, falta chegar ao pátio": o destino, o GPS, o
 /// resumo do que vai no guincho e o passo seguinte (a vistoria de entrega).
 class _RotaPatioCard extends ConsumerWidget {
-  const _RotaPatioCard({
-    required this.wo,
-    required this.avarias,
-    required this.onChegou,
-  });
+  const _RotaPatioCard({required this.wo, required this.avarias});
 
   final WorkOrder wo;
   final int avarias;
-  final VoidCallback onChegou;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1130,24 +1116,8 @@ class _RotaPatioCard extends ConsumerWidget {
                   message: 'A chegada não foi enviada. Veja em Sincronização.',
                 ),
                 const SizedBox(height: 12),
-              ] else if (chegada.status != SyncStatus.synced) ...[
-                const SyncStatusBanner(
-                  status: SyncStatus.pending,
-                  message:
-                      'Alterações locais aguardando sincronização com o servidor.',
-                ),
-                const SizedBox(height: 12),
               ],
             ],
-            FilledButton.icon(
-              key: const ValueKey('rota-patio-cheguei'),
-              style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(48),
-              ),
-              onPressed: onChegou,
-              icon: const Icon(Icons.flag_outlined),
-              label: const Text('Cheguei no pátio'),
-            ),
           ],
         ),
       ),
@@ -1163,37 +1133,6 @@ String _horaDaChegada(SyncAction chegada) {
   final local = ocorrida.toLocal();
   return '${local.hour.toString().padLeft(2, '0')}:'
       '${local.minute.toString().padLeft(2, '0')}';
-}
-
-/// F5 (tela 9) — o que já está feito antes de concluir, com dados reais.
-class _ConferirLinhas extends ConsumerWidget {
-  const _ConferirLinhas({required this.data});
-
-  final _ExecData data;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final chegada = ref.watch(yardArrivalProvider(data.wo.localId)).value;
-    final linhas = [
-      if (data.wo.checklistId != null)
-        'Vistoria de coleta: ${data.isCollectionComplete ? 'concluída' : 'pendente'}',
-      if (data.deliveryRequired)
-        'Vistoria de entrega: ${data.isDeliveryComplete ? 'concluída' : 'pendente'}',
-      data.hasQueuedTowRuns ||
-              data.wo.syncStatus == SyncStatus.pending ||
-              (chegada != null && chegada.status != SyncStatus.synced)
-          ? 'Envio: há itens na fila'
-          : 'Envio: nada na fila',
-    ];
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Column(
-        key: const ValueKey('conferir-linhas'),
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [for (final linha in linhas) Text(linha)],
-      ),
-    );
-  }
 }
 
 /// F5 (tela 10) — o estado real do envio da pré-entrada, visto na fila.
@@ -1212,23 +1151,18 @@ class _TowSendBanner extends ConsumerWidget {
         ref.watch(bootstrapSessionProvider).asData?.value.user.userId,
       ),
       builder: (context, snapshot) => switch (snapshot.data) {
-        TowSend.naFila => const SyncStatusBanner(
-          status: SyncStatus.pending,
-          message: 'Pré-entrada na fila',
-        ),
+        TowSend.naFila => const Text('Pré-entrada a enviar'),
         TowSend.comProblema => const SyncStatusBanner(
           status: SyncStatus.failed,
           message: 'A pré-entrada não foi enviada. Abra a conclusão.',
         ),
         TowSend.descartada => const SyncStatusBanner(
           status: SyncStatus.failed,
-          message:
-              'A pré-entrada não foi enviada porque foi descartada. Abra a conclusão.',
+          message: 'Pré-entrada descartada · abra a conclusão',
         ),
         TowSend.gestor => const SyncStatusBanner(
           status: SyncStatus.failed,
-          message:
-              'A pré-entrada não foi enviada porque foi mantida a versão do gestor. Abra a conclusão.',
+          message: 'Versão do gestor mantida · abra a conclusão',
         ),
         TowSend.indisponivel => const SizedBox.shrink(),
         TowSend.enviada => const SyncStatusBanner(
@@ -1384,7 +1318,7 @@ String? _phaseSubtitle(
   final answered = run == null
       ? 0
       : required.where((f) => run.answers[f.id]?.hasValue ?? false).length;
-  return '${schema.title}\n$answered de ${required.length} obrigatórios';
+  return 'faltam ${required.length - answered}';
 }
 
 // C3-F2 — a vistoria com ação ainda na fila do aparelho: "Na fila" quando
@@ -1413,11 +1347,9 @@ String _unconfirmedDeliveryMessage(_ExecData data) {
     return 'Entrega não verificada — conecte-se para atualizar.';
   }
   if (data.deliveryRun != null) {
-    return 'A central ainda não liberou a vistoria de entrega desta OS. '
-        'Ela não impede concluir a OS.';
+    return 'Entrega ainda não liberada pela central. Não impede concluir.';
   }
-  return 'Esta OS não tem vistoria de entrega e conclui só com a coleta, '
-      'como antes.';
+  return 'Sem vistoria de entrega: conclui só com a coleta.';
 }
 
 // C3-F4 — o ícone do cartão da entrega sem confirmação, como na opção A.
@@ -1458,6 +1390,17 @@ class _PhaseCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final (label, tone) = status;
     final queue = pill;
+    if (label == 'Concluída') {
+      return Card(
+        margin: EdgeInsets.zero,
+        child: ListTile(
+          onTap: onAction,
+          title: Text('Vistoria de ${title.toLowerCase()} · concluída'),
+          subtitle: queue == null ? null : Text(queue.$1),
+          trailing: const Icon(Icons.chevron_right),
+        ),
+      );
+    }
     return Card(
       margin: EdgeInsets.zero,
       child: Column(
@@ -1624,6 +1567,17 @@ class _TransitionButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final icon = _iconFor(targetStatus);
+    final pause = targetStatus == WorkOrderStatus.paused;
+    final resume =
+        workOrder.status == WorkOrderStatus.paused &&
+        targetStatus == WorkOrderStatus.inService;
+    if (pause || resume) {
+      return OutlinedButton.icon(
+        onPressed: isLoading ? null : onPressed,
+        icon: Icon(icon),
+        label: Text(pause ? 'Pausar atendimento' : 'Retomar atendimento'),
+      );
+    }
     return FilledButton.icon(
       onPressed: isLoading ? null : onPressed,
       icon: isLoading

@@ -12,7 +12,8 @@ import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_re
 import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_steps.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_execute_screen.dart';
-import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_stepper.dart';
+import 'package:erp_techsolutions_mobile/shared/ui/campo_kit.dart'
+    show CampoPassos;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -187,10 +188,13 @@ void main() {
       await t.pumpAndSettle();
 
       for (var i = 0; i < 6; i++) {
-        expect(find.byKey(Key('wo-step-$i')), findsOneWidget);
+        expect(
+          t.widget<CampoPassos>(find.byType(CampoPassos)).nomes,
+          hasLength(6),
+        );
       }
-      expect(find.text('Rota coleta'), findsOneWidget);
-      expect(find.text('Rota entrega'), findsOneWidget);
+      expect(find.text('Rota\ncoleta'), findsOneWidget);
+      expect(find.text('Rota\nentrega'), findsOneWidget);
     });
 
     testWidgets('11. Prestador renderiza 4 celulas de passo', (t) async {
@@ -200,9 +204,15 @@ void main() {
       await t.pumpAndSettle();
 
       for (var i = 0; i < 4; i++) {
-        expect(find.byKey(Key('wo-step-$i')), findsOneWidget);
+        expect(
+          t.widget<CampoPassos>(find.byType(CampoPassos)).nomes,
+          hasLength(4),
+        );
       }
-      expect(find.byKey(const Key('wo-step-4')), findsNothing);
+      expect(
+        t.widget<CampoPassos>(find.byType(CampoPassos)).nomes,
+        CampoPassos.prestador,
+      );
       // B-123: o header da tela tambem exibe 'Atendimento' (fiel ao
       // prototipo); a celula do stepper ja e coberta pelas Keys acima.
       expect(find.text('Atendimento'), findsWidgets);
@@ -212,7 +222,7 @@ void main() {
       await t.pumpWidget(_execApp(_wo(serviceType: WorkOrderServiceType.tow)));
       await t.pumpAndSettle();
 
-      expect(find.byType(WorkOrderStepper), findsOneWidget);
+      expect(find.byType(CampoPassos), findsOneWidget);
     });
   });
 }

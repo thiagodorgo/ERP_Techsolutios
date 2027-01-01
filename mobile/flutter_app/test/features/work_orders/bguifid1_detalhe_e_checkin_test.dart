@@ -14,6 +14,7 @@
 import 'dart:async';
 
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
+import 'package:erp_techsolutions_mobile/core/bootstrap/app_entry_provider.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/location/gps_service.dart';
 import 'package:erp_techsolutions_mobile/core/network/connectivity_repository.dart';
@@ -149,6 +150,17 @@ class _Offline extends NetworkStatusNotifier {
   NetworkStatus build() => NetworkStatus.offline;
 }
 
+class _FailStartStore extends InMemoryWorkOrderLocalStore {
+  _FailStartStore(super.orders);
+  @override
+  Future<void> saveWorkOrder(WorkOrder order) async {
+    if (order.status == WorkOrderStatus.inService) {
+      throw StateError('Não foi possível iniciar · tente novamente');
+    }
+    return super.saveWorkOrder(order);
+  }
+}
+
 class _Mundo {
   _Mundo(
     this.wo, {
@@ -158,9 +170,13 @@ class _Mundo {
     this.stale = false,
     this.missing = false,
     this.sessionLoading = false,
+    this.inspect = true,
+    this.failStart = false,
     List<SyncAction> fila = const [],
   }) : queue = InMemorySyncQueueRepository(),
-       store = InMemoryWorkOrderLocalStore(missing ? const [] : [wo]) {
+       store = failStart
+           ? _FailStartStore([wo])
+           : InMemoryWorkOrderLocalStore(missing ? const [] : [wo]) {
     final session = _session(perms);
     repo = stale
         ? _StaleRepo(
@@ -190,6 +206,8 @@ class _Mundo {
   final bool stale;
   final bool missing;
   final bool sessionLoading;
+  final bool inspect;
+  final bool failStart;
   final InMemorySyncQueueRepository queue;
   final InMemoryWorkOrderLocalStore store;
   late final WorkOrderRepository repo;
@@ -253,7 +271,12 @@ class _Mundo {
     );
     return ProviderScope(
       overrides: [
-        towMobileScreenOverride,
+        if (inspect)
+          towMobileScreenOverride
+        else
+          mobileScreenAccessProvider.overrideWithValue(
+            const MobileScreenAccess.closed(),
+          ),
         bootstrapSessionProvider.overrideWith(
           (_) => sessionLoading
               ? Completer<BootstrapSession>().future
@@ -580,7 +603,7 @@ void main() {
         isNull,
       );
       expect(
-        find.text('Os dígitos não conferem com a placa do veículo.'),
+        find.text('Placa não confere · confira os caracteres'),
         findsOneWidget,
       );
       expect(await m.acoes(), isEmpty);
@@ -691,6 +714,80 @@ void main() {
   // -------------------------------------------------------------------------
   // F5 — continuam alcançáveis
   // -------------------------------------------------------------------------
+  for (final inspect in [true, false]) {
+    testWidgets('L2-10 coleta abre vistoria: permissão $inspect', (t) async {
+      _telaAlta(t);
+      final m = _Mundo(
+        _order(WorkOrderStatus.arrived, checklistId: _modelo),
+        inspect: inspect,
+      );
+      await t.pumpWidget(m.app(initial: '/work-orders/$_wo/execute'));
+      await t.pumpAndSettle();
+      await _tocar(t, find.byKey(const Key('checkin-start-service')));
+      expect(await m.acoes(), [
+        _statusAcao('arrived', 'inService', 'Mobile started work order.'),
+      ]);
+      if (inspect) {
+        expect(find.text('Vistoria'), findsOneWidget);
+        expect(m.visited.last, contains('kind=collection'));
+      } else {
+        expect(find.text('Atendimento'), findsOneWidget);
+      }
+    });
+  }
+
+  testWidgets('L2-10 erro ao iniciar não abre a vistoria', (t) async {
+    _telaAlta(t);
+    final m = _Mundo(
+      _order(WorkOrderStatus.arrived, checklistId: _modelo),
+      failStart: true,
+    );
+    await t.pumpWidget(m.app(initial: '/work-orders/$_wo/execute'));
+    await t.pumpAndSettle();
+    await _tocar(t, find.byKey(const Key('checkin-start-service')));
+    expect(find.text('Vistoria'), findsNothing);
+    expect(
+      find.text('Não foi possível iniciar · tente novamente'),
+      findsOneWidget,
+    );
+    expect(m.visited.last, '/work-orders/$_wo/execute');
+  });
+
+  testWidgets('L2-16 pausar e retomar mantém a execução e a ação na fila', (
+    t,
+  ) async {
+    _telaAlta(t);
+    final m = _Mundo(_order(WorkOrderStatus.inService));
+    await t.pumpWidget(m.app(initial: '/work-orders/$_wo/execute'));
+    await t.pumpAndSettle();
+    await _tocar(t, find.text('Pausar atendimento'));
+    expect(find.text('Atendimento'), findsOneWidget);
+    expect(
+      m.visited.every((uri) => uri == '/work-orders/$_wo/execute'),
+      isTrue,
+    );
+    expect((await m.acoes()).single['new_status'], 'paused');
+    await _tocar(t, find.text('Retomar atendimento'));
+    expect(find.text('Atendimento'), findsOneWidget);
+    expect((await m.acoes()).last['new_status'], 'inService');
+  });
+
+  testWidgets(
+    'L2-26 intenção de chegada abre placa só uma vez sem registrar antes',
+    (t) async {
+      _telaAlta(t);
+      final m = _Mundo(_order(WorkOrderStatus.enRoute));
+      await t.pumpWidget(m.app(initial: '/work-orders/$_wo/execute?chegada=1'));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('plate-input')), findsOneWidget);
+      expect(await m.acoes(), isEmpty);
+      await t.tap(find.byKey(const Key('plate-cancel')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('plate-input')), findsNothing);
+      expect(await m.acoes(), isEmpty);
+    },
+  );
+
   group('F5 continuam alcançáveis', () {
     Future<void> naoFoiPossivel(
       WidgetTester t,
@@ -698,9 +795,7 @@ void main() {
       String motivo = 'Cliente ausente no local',
       String? rotulo,
     }) async {
-      // Na chegada a ação rara mora em "Mais ações"; no detalhe, na tela.
-      final mais = find.byKey(const Key('checkin-mais-acoes'));
-      if (mais.evaluate().isNotEmpty) await _tocar(t, mais);
+      expect(find.byKey(const Key('checkin-mais-acoes')), findsNothing);
       final entrada = find.byKey(const Key('checkin-block'));
       expect(entrada, findsOneWidget, reason: '"Não foi possível iniciar"');
       await _tocar(t, entrada);

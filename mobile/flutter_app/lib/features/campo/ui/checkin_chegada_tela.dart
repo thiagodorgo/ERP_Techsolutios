@@ -248,7 +248,9 @@ class CheckinChegadaTela extends StatelessWidget {
     final contato = os.contatoTelefone;
     return CampoTela(
       key: const Key('checkin-chegada'),
-      situacao: situacao,
+      situacao: situacao == CampoSituacao.offline
+          ? CampoSituacao.normal
+          : situacao,
       naFila: naFila,
       cabecalho: CampoCabecalho(
         titulo: switch (etapa) {
@@ -277,15 +279,21 @@ class CheckinChegadaTela extends StatelessWidget {
       corpo: [
         ...avisos,
         if (mostraTopo)
-          CampoTopoSituacao(
-            key: situacao == CampoSituacao.offline
-                ? const ValueKey('checkin-sem-conexao')
-                : null,
-            situacao: situacao,
-            minutos: minutosAtualizado ?? 0,
-            onAtualizar: onAtualizar,
-            textoSemRede: 'Sem conexão · fica guardado no aparelho',
-          ),
+          if (situacao == CampoSituacao.offline)
+            CampoFaixa(
+              key: const ValueKey('checkin-sem-conexao'),
+              tom: CampoTom.atencao,
+              icone: Icons.cloud_off_outlined,
+              texto: 'Sem conexão · fica guardado no aparelho',
+              acao: onVerFila == null ? null : 'Ver fila',
+              onAcao: onVerFila,
+            )
+          else
+            CampoTopoSituacao(
+              situacao: situacao,
+              minutos: minutosAtualizado ?? 0,
+              onAtualizar: onAtualizar,
+            ),
         CampoCartaoEnvio(situacao: situacao, oQue: '"Iniciar atendimento"'),
         if (envioPendente != null && situacao != CampoSituacao.offline)
           CampoFaixa(

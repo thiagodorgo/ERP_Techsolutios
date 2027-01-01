@@ -351,8 +351,7 @@ Rect _material(WidgetTester t, Finder of) =>
     t.getRect(find.descendant(of: of, matching: find.byType(Material)).first);
 
 const _avisoNaoVerificada =
-    'Sem sinal, o aparelho não confirma se esta OS tem vistoria de entrega. '
-    'Se tiver, a conclusão só é aceita depois dela.';
+    'Entrega não verificada · conecte-se para atualizar';
 const _desatualizado =
     'Não foi possível atualizar as vistorias agora. Os dados podem estar '
     'desatualizados.';
@@ -429,7 +428,8 @@ void main() {
       await t.pumpAndSettle();
       expect(_inDeliveryCard('Não iniciada'), findsOneWidget);
       expect(_inDeliveryCard('Abrir vistoria de entrega'), findsOneWidget);
-      expect(_concluir(t).onPressed, isNull);
+      expect(find.text('Concluir OS'), findsNothing);
+      expect(find.text('Cheguei no pátio'), findsOneWidget);
     });
   });
 
@@ -475,10 +475,7 @@ void main() {
       await _pump(t, repo);
 
       expect(
-        find.text(
-          'Sem conexão. O que você fizer fica salvo no aparelho e é enviado '
-          'quando o sinal voltar.',
-        ),
+        find.text('Sem conexão · fica guardado no aparelho'),
         findsOneWidget,
       );
       expect(_inDeliveryCard('Salvo no aparelho'), findsOneWidget);
@@ -487,7 +484,7 @@ void main() {
         findsNothing,
       );
       expect(
-        find.text('Alterações locais aguardando sincronização com o servidor.'),
+        find.text('Sem conexão · fica guardado no aparelho'),
         findsOneWidget,
       );
       expect(find.text(_desatualizado), findsNothing);
@@ -511,9 +508,7 @@ void main() {
 
       expect(_inDeliveryCard('Na fila'), findsOneWidget);
       final aviso = find.text(
-        'A vistoria de entrega e a conclusão da OS ficam na fila. Quando o '
-        'sinal voltar, a entrega é enviada primeiro e a OS conclui logo '
-        'depois.',
+        'Há vistoria ainda não enviada. Ela fica guardada no aparelho.',
       );
       expect(aviso, findsOneWidget);
       expect(
@@ -557,12 +552,12 @@ void main() {
         expect(
           _inCard(
             'bsan314-fase-coleta',
-            find.text('Vistoria de veículo leve\n3 de 3 obrigatórios'),
+            find.text('Vistoria de coleta · concluída'),
           ),
           findsOneWidget,
         );
         expect(
-          _inDeliveryCard('Vistoria de veículo leve\n1 de 3 obrigatórios'),
+          _inDeliveryCard('faltam 2'),
           findsOneWidget,
           reason: 'o opcional respondido não conta',
         );
@@ -774,7 +769,7 @@ void main() {
         'Próxima ação',
         'Evidências',
         'Registrar evidência',
-        'Alterações locais aguardando sincronização com o servidor.',
+        'Enviando o que falta',
       ]) {
         expect(find.text(texto), findsOneWidget, reason: texto);
       }
@@ -854,10 +849,11 @@ void main() {
       await _pump(t, repo, theme: ErpMobileTheme.light());
 
       expect(t.takeException(), isNull);
-      expect(find.text('Localização operacional'), findsOneWidget);
+      expect(find.text('Localização operacional'), findsNothing);
+      expect(find.text('Localização desligada'), findsOneWidget);
       expect(
         find.text('Nenhuma localização registrada nesta OS.'),
-        findsOneWidget,
+        findsNothing,
       );
       expect(find.text('Abrir mapa'), findsNothing);
       expect(find.text('Aceitar captura manual'), findsNothing);
@@ -875,13 +871,13 @@ void main() {
       );
       await t.pumpAndSettle();
       await t.scrollUntilVisible(
-        find.text('Localização operacional'),
+        find.text('Localização desligada'),
         200,
         scrollable: find.byType(Scrollable).first,
       );
       await t.pumpAndSettle();
       expect(t.takeException(), isNull);
-      expect(find.text('Sem registro'), findsOneWidget);
+      expect(find.text('Localização desligada'), findsOneWidget);
       expect(find.text('Abrir mapa'), findsNothing);
     });
   }

@@ -386,13 +386,7 @@ String _hora(SyncAction a) {
 MobileChecklistRun _entrega() =>
     _local('clrun-e_1', MobileChecklistRunKind.delivery, serverId: 'srv-e');
 
-final _cartao = find.byKey(const ValueKey('rota-patio'));
-final _aviso = find.descendant(
-  of: _cartao,
-  matching: find.text(
-    'Alterações locais aguardando sincronização com o servidor.',
-  ),
-);
+final _aviso = find.text('Enviando o que falta');
 
 void main() {
   testWidgets(
@@ -411,7 +405,8 @@ void main() {
       expect(chegada.status, SyncStatus.pending);
       expect(find.text(_hora(chegada)), findsOneWidget);
       expect(_aviso, findsOneWidget);
-      expect(find.text('Envio: há itens na fila'), findsOneWidget);
+      expect(find.text('Envio: há itens na fila'), findsNothing);
+      expect((await _chegadas(fila)).single.status, SyncStatus.pending);
 
       final servidor = _Servidor();
       await _enviar(fila, servidor);
@@ -431,7 +426,8 @@ void main() {
       expect((await _chegadas(fila)).single.status, SyncStatus.synced);
       expect(find.text(_hora(chegada)), findsOneWidget);
       expect(_aviso, findsNothing);
-      expect(find.text('Envio: nada na fila'), findsOneWidget);
+      expect(find.text('Envio: nada na fila'), findsNothing);
+      expect((await _chegadas(fila)).single.status, SyncStatus.synced);
     },
   );
 
