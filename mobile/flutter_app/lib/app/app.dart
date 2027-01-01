@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -245,6 +246,10 @@ class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
     };
 
     return MaterialApp.router(
+      // Calendário, menus de texto e avisos do sistema em português.
+      locale: const Locale('pt', 'BR'),
+      supportedLocales: const [Locale('pt', 'BR')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
       title: patiosulNome,
       theme: theme,
       themeMode: ThemeMode.light,
