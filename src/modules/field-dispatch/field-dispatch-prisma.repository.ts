@@ -293,21 +293,9 @@ export class PrismaFieldDispatchRepository implements Omit<FieldDispatchReposito
   // em que a transição foi validada: sob READ COMMITTED, quem chega depois espera a linha e reavalia o `where` sobre a
   // versão que o vencedor gravou — zero linhas, sem evento. Uma linha → o evento → o gancho (a atribuição da OS).
   async transitionWithEvent(input: TransitionFieldDispatchInput, hooks?: FieldDispatchWriteHooks): Promise<FieldDispatchTransitionResult> {
-    if (input.patch.kind === "reassign" || (input.patch.kind === "status" && ["accepted", "arrived", "in_service", "completed"].includes(input.patch.status))) {
-      const current = await this.client.fieldDispatch.findFirst({
-        where: { tenant_id: input.tenantId, id: input.dispatchId },
-        select: { work_order_id: true },
-      });
-      if (current) {
-        await this.client.$queryRaw`SELECT id FROM work_orders WHERE tenant_id = ${input.tenantId}::uuid AND id = ${current.work_order_id}::uuid FOR UPDATE`;
-        const cancelled = await this.client.authorityRemovalRequest.findFirst({
-          where: { tenant_id: input.tenantId, work_order_id: current.work_order_id, status: "CANCELLED" },
-          select: { id: true },
-        });
-        if (cancelled) throw new FieldDispatchError(409, "FIELD_DISPATCH_CONFLICT", "call_cancelled", "The associated call is cancelled.");
-      }
-    }
     if (input.validateOnly) {
+      const dispatch = await this.findById(input.tenantId, input.dispatchId);
+      if (dispatch) await this.lockWorkOrderForTransition(input.tenantId, dispatch.workOrderId);
       const current = await this.client.fieldDispatch.findFirst({
         where: { tenant_id: input.tenantId, id: input.dispatchId },
         select: { status: true, operator_user_id: true, tow_vehicle_id: true },
@@ -347,10 +335,35 @@ export class PrismaFieldDispatchRepository implements Omit<FieldDispatchReposito
       dispatchId: dispatch.id,
       workOrderId: dispatch.workOrderId,
     });
+    // A ponte da OS segura OS → despacho. Aqui o CAS segura primeiro o despacho; nunca esperamos
+    // pela OS mantendo essa linha: NOWAIT devolve conflito e a mãe desfaz CAS/evento por inteiro.
+    // O gancho só lê/revalida/atribui a OS DEPOIS de obter a trava, na mesma transação.
+    if (hooks?.beforeCommit || (input.patch.kind === "status" && ["accepted", "arrived", "in_service", "completed"].includes(input.patch.status))) {
+      await this.lockWorkOrderForTransition(input.tenantId, dispatch.workOrderId);
+    }
     const result = { kind: "ok", dispatch, event } as const;
     if (hooks?.beforeCommit) await hooks.beforeCommit(result.dispatch, this.txScope());
 
     return result;
+  }
+
+  private async lockWorkOrderForTransition(tenantId: string, workOrderId: string): Promise<void> {
+    try {
+      // NO KEY UPDATE é compatível com a FK do evento, inclusive de outro despacho da mesma OS.
+      await this.client.$queryRaw`SELECT id FROM work_orders WHERE tenant_id = ${tenantId}::uuid AND id = ${workOrderId}::uuid FOR NO KEY UPDATE NOWAIT`;
+    } catch (error) {
+      const record = error as { code?: unknown; meta?: { code?: unknown; driverAdapterError?: { cause?: { code?: unknown; originalCode?: unknown } } }; cause?: { code?: unknown; originalCode?: unknown } } | null;
+      const codes = [record?.code, record?.meta?.code, record?.meta?.driverAdapterError?.cause?.code, record?.meta?.driverAdapterError?.cause?.originalCode, record?.cause?.code, record?.cause?.originalCode];
+      if (codes.includes("55P03")) {
+        throw new FieldDispatchError(409, "FIELD_DISPATCH_STATUS_CONFLICT", "dispatch_changed_concurrently", "Work order is busy; reload and try again.");
+      }
+      throw error;
+    }
+    const cancelled = await this.client.authorityRemovalRequest.findFirst({
+      where: { tenant_id: tenantId, work_order_id: workOrderId, status: "CANCELLED" },
+      select: { id: true },
+    });
+    if (cancelled) throw new FieldDispatchError(409, "FIELD_DISPATCH_CONFLICT", "call_cancelled", "The associated call is cancelled.");
   }
 
   private async assertTowVehicleAvailable(tenantId: string, towVehicleId: string, actorUserId?: string): Promise<void> {

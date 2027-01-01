@@ -757,8 +757,8 @@ export class PrismaWorkOrderRepository implements WorkOrderRepository {
     // B-SAN3-26 (C26-08) — `on_site` só com um veredito emitido por `verifyCheckin`, ANTES de tocar o banco.
     assertCheckinVerdictForStatus(input);
     assertApprovalRequestOnlyOnCompletion(input);
-    // P01: both directions lock the OS before the dispatch.
-    await this.client.$queryRaw`SELECT id FROM work_orders WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.workOrderId}::uuid FOR UPDATE`;
+    // P01: OS → despacho. Preserve KEY SHARE das FKs: o caminho inverso tenta NO KEY UPDATE NOWAIT.
+    await this.client.$queryRaw`SELECT id FROM work_orders WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.workOrderId}::uuid FOR NO KEY UPDATE`;
     if (input.recoverDispatchAcceptance) {
       if (input.expectedStatus !== "assigned" || input.status !== "on_route" || !input.actorUserId
         || !await this.hasAcceptedDispatch(input.tenantId, input.workOrderId, input.actorUserId)) return undefined;
@@ -854,7 +854,7 @@ export class PrismaWorkOrderRepository implements WorkOrderRepository {
   async runTowIntakeCompletionUnit(input: RunTowIntakeCompletionUnitInput): Promise<RunTowIntakeCompletionUnitResult | undefined> {
     return this.client.$transaction(async (tx) => { // B-LEG-M10-03:atomic-unit
       // A trava exclusiva da OS, no idioma do cancelamento: quem espera relê a linha já commitada (READ COMMITTED).
-      await tx.$queryRaw`SELECT id FROM work_orders WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.workOrderId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM work_orders WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.workOrderId}::uuid FOR NO KEY UPDATE`;
       const existing = await tx.towIntakeActionReceipt.findUnique({
         where: {
           tenant_id_actor_user_id_client_action_id: {

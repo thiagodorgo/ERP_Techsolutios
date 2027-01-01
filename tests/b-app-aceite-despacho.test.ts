@@ -18,6 +18,56 @@ const LOTE = "/api/v1/mobile/sync/dispatch-actions";
 const DESPACHOS = "/api/v1/operations/dispatches";
 const INTERNOS = ["sync_client_action_id", "sync_actor_user_id", "sync_payload_fingerprint"] as const;
 
+test("P01-T10 · ponte de status e pré-entrada preservam KEY SHARE da FK do evento de despacho", async () => {
+  const { PrismaWorkOrderRepository } = await import("../src/modules/work-orders/work-order-prisma.repository.js");
+  const queries: string[] = [];
+  const stop = new Error("receipt-read");
+  const tx = {
+    $queryRaw: async (sql: TemplateStringsArray) => { queries.push(sql.join("?")); return []; },
+    workOrder: { updateManyAndReturn: async () => [] },
+    towIntakeActionReceipt: { findUnique: async () => { throw stop; } },
+  };
+  const repository = new PrismaWorkOrderRepository({ ...tx, $transaction: async (fn: any) => fn(tx) } as never);
+  assert.equal(await repository.changeStatus({ tenantId: "tenant", workOrderId: "order", status: "accepted", expectedStatus: "assigned" }), undefined);
+  await assert.rejects(() => repository.runTowIntakeCompletionUnit({ tenantId: "tenant", workOrderId: "order" } as never), (e: unknown) => e === stop);
+  assert.equal(queries.length, 2);
+  for (const sql of queries) assert.match(sql, /FROM work_orders .*FOR NO KEY UPDATE$/);
+});
+
+test("P01-T9 · despacho só tenta a trava da OS depois do evento, sem esperar pela ponte inversa", async () => {
+  const { PrismaFieldDispatchRepository } = await import("../src/modules/field-dispatch/field-dispatch-prisma.repository.js");
+  for (const patch of [{ kind: "reassign", operatorUserId: "next" }, { kind: "status", status: "accepted" }] as const) {
+    for (const busy of [false, true]) {
+      const steps: string[] = [];
+      const client = {
+        fieldDispatch: {
+          findFirst: async () => ({ work_order_id: "order" }),
+          updateManyAndReturn: async () => {
+            steps.push("dispatch");
+            return [{ id: "dispatch", tenant_id: "tenant", work_order_id: "order", operator_user_id: "next", status: "accepted" }];
+          },
+        },
+        fieldDispatchEvent: { create: async ({ data }: any) => { steps.push("event"); return { ...data, id: "event" }; } },
+        authorityRemovalRequest: { findFirst: async () => null },
+        $queryRaw: async (sql: TemplateStringsArray, ...values: unknown[]) => {
+          steps.push("order");
+          assert.match(sql.join("?"), /FOR NO KEY UPDATE NOWAIT/);
+          assert.deepEqual(values, ["tenant", "order"]);
+          if (busy) throw { code: "P2010", meta: { code: "55P03" } };
+          return [{ id: "order" }];
+        },
+      };
+      const request = () => new PrismaFieldDispatchRepository(client as never).transitionWithEvent({
+        tenantId: "tenant", dispatchId: "dispatch", expected: { status: "assigned", operatorUserId: "next" },
+        patch: { ...patch, actorUserId: "next" }, event: { eventType: "field_dispatch_status_changed", message: "Aceite" },
+      }, { beforeCommit: async () => { steps.push("hook"); } });
+      if (busy) await assert.rejects(request, (e: any) => e.statusCode === 409 && e.reason === "dispatch_changed_concurrently");
+      else assert.equal((await request()).kind, "ok");
+      assert.deepEqual(steps, busy ? ["dispatch", "event", "order"] : ["dispatch", "event", "order", "hook"]);
+    }
+  }
+});
+
 type Seed = {
   readonly tenantA: Tenant;
   readonly tenantB: Tenant;

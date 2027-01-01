@@ -243,6 +243,26 @@ if (!connectionString) {
     }
   }
 
+  test("P01-DB7 · OS ocupada devolve conflito sem deixar aceite, evento ou recibo parcial", async () => {
+    await comCenario(async (c) => {
+      const d = await c.despachar(c.tecnicoA);
+      const before = { row: await c.linha(d), events: await c.eventos(d) };
+      const id = randomUUID();
+      await c.admin.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM work_orders WHERE tenant_id = ${c.tenantId}::uuid AND id = ${before.row.work_order_id}::uuid FOR NO KEY UPDATE`;
+        const result = await c.decidir(c.tecnicoA, { id, dispatchId: d, decision: "accept" });
+        assert.equal(result.status, "conflict", JSON.stringify(result));
+        assert.equal(result.error.reason, "assignment_changed_pending_review", JSON.stringify(result));
+        assert.deepEqual({ row: await c.linha(d), events: await c.eventos(d) }, before);
+        assert.equal(await c.recibos(id), 0);
+        const order = await tx.workOrder.findFirstOrThrow({ where: { tenant_id: c.tenantId, id: before.row.work_order_id } });
+        assert.equal(order.status, "assigned");
+      });
+      assert.equal((await c.decidir(c.tecnicoA, { id, dispatchId: d, decision: "accept" })).status, "applied");
+      assert.equal(await c.recibos(id), 1);
+    });
+  });
+
   test("P01-DB1 · aceite, replay e sync da OS atualizam despacho e duas linhas do tempo", async () => {
     await comCenario(async c => {
       const d = await c.despachar(c.tecnicoA);
