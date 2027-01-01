@@ -104,6 +104,12 @@ function assemble({ base, source, target, mirrors, bills }: M03ReconciliationInp
     const read = readBills(base, bills, holds);
     sides.source.push(...read.source);
     sides.target.push(...read.target);
+  } else {
+    // A dimensão opcional só pode faltar quando a carga não contém contas a conferir.
+    for (const table of base.tables) {
+      if (table.sourceTable !== "contas" && table.sourceTable !== m04PrivateSourceTable("contas")) continue;
+      for (const key of table.sourceKeys) holds.push({ side: "source", table: "contas", key, reason: "row_missing" });
+    }
   }
   const held = (side: "source" | "target") => holds.filter((hold) => hold.side === side).map(() => HELD);
   return {

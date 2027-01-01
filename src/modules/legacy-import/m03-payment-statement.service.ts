@@ -90,6 +90,7 @@ function paymentFact(group: readonly StatementRow[], accountCredits: Map<string,
   // Currency is fixed for the group. Mixing currencies within a payment is rejected below.
   const recipientTotals = new Map<string, bigint>();
   const splitStates = new Set<SplitState>();
+  const paymentCredits = new Set<string>();
   let totalCredits = 0n;
   for (const row of group) {
     if (row.old_charge_ref !== oldChargeRef || row.currency !== currency ||
@@ -106,6 +107,11 @@ function paymentFact(group: readonly StatementRow[], accountCredits: Map<string,
     const recipientRef = reference(row.recipient_ref);
     const creditRef = reference(row.recipient_credit_ref);
     const cents = positiveInteger(row.recipient_credit_cents);
+    // O crédito repetido não gera outro fato na conta, mas continua compondo este pagamento.
+    if (!paymentCredits.has(creditRef)) {
+      paymentCredits.add(creditRef);
+      totalCredits += cents;
+    }
     const existing = accountCredits.get(creditRef);
     if (existing) {
       if (existing.recipientRef !== recipientRef || existing.currency !== currency || existing.cents !== cents) {
@@ -117,7 +123,6 @@ function paymentFact(group: readonly StatementRow[], accountCredits: Map<string,
     accountCredits.set(creditRef, { ...credit, currency });
     credits.push(credit);
     recipientTotals.set(recipientRef, (recipientTotals.get(recipientRef) ?? 0n) + cents);
-    totalCredits += cents;
   }
   return {
     kind: "payment", oldChargeRef, paymentRef: first.payment_ref, currency, settledAt,
