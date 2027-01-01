@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import type { Permission, Role } from "../src/modules/core-saas/permissions/catalog.js";
+import { reportKeyApplies } from "../src/modules/core-saas/permissions/legacy-finance-reports.js";
 import { dossierKeyApplies } from "../src/modules/core-saas/permissions/finance-dossier-reader.js";
 import type { ScreenAccessEntry } from "../src/modules/navigation/screen-access.registry.js";
 import { instalarRegistroDeCaminhos, percorrerApp } from "./helpers/route-walk.js";
@@ -149,7 +150,8 @@ async function respostaDaRota(rota: RotaComPortoes, ator: Ator, cabecalho?: stri
  */
 function temAsPermissoes(rota: RotaComPortoes, ator: Ator): boolean {
   return rota.portoes.every((portao) => portao.permissoes.some((permissao) => ator.permissoes.has(permissao)
-    && (permissao !== "impound:read" || dossierKeyApplies(ator.papeis, rota.metodo, rota.caminho))));
+    && (permissao !== "impound:read" || dossierKeyApplies(ator.papeis, rota.metodo, rota.caminho))
+    && reportKeyApplies({ roles: ator.papeis, permissions: [...ator.permissoes] }, permissao, rota.caminho)));
 }
 
 const segmentos = (caminho: string) => caminho.toLowerCase().replace(/\?.*$/, "").split("/").filter(Boolean);
@@ -162,6 +164,10 @@ const mesmaPagina = (tela: ScreenAccessEntry, caminho: string) => {
 /** A regra ANTIGA com o melhor cabeçalho possível: algum caminho de página faria esta chamada passar? */
 function passavaAntes(rota: RotaComPortoes, ator: Ator): boolean {
   if (!temAsPermissoes(rota, ator)) return false;
+  // D-DONO-0101-FROTA-TABELA-APROVADA: consulta de veículos já nasce no perfil.
+  if (["GET /api/v1/vehicles", "GET /api/v1/vehicles/:vehicleId"].includes(rota.operacao)) {
+    return ator.permissoes.has("screen:registry.vehicles") && ator.permissoes.has("vehicles:read");
+  }
   if (NASCERAM_DEPOIS.has(rota.operacao)) return rota.telasDepois.some((tela) => ator.permissoes.has(tela.permission));
   if (rota.telasAntes.length === 0 || SEM_TELA_NA_BASE.has(rota.operacao)) return true;
   return rota.telasAntes.some((pagina) => {
@@ -591,6 +597,8 @@ test("T-TOP-04 nome literal não casa com parâmetro e nenhuma rota fica solta",
     "GET /api/v1/impound-processes/:processId/inspection/suggestion": "patios.processDetail,patios.yardDetail",
     // A opção de viatura tem permissão própria e não herda a tela da rota /work-orders/:workOrderId.
     "GET /api/v1/work-orders/vehicle-options": "",
+    // Seletor compartilhado da Frota; o portão próprio exige tela e leitura.
+    "GET /api/v1/vehicles/options": "",
     "GET /api/v1/provider-vehicles": "patios.processDetail,patios.yardDetail,registry.providerVehicles",
     "PATCH /api/v1/provider-vehicles/:vehicleId": "patios.processDetail,patios.yardDetail,registry.providerVehicles",
     "GET /api/v1/auction-pickups/export": "patios.auctions",
@@ -617,6 +625,7 @@ test("T-TOP-04 nome literal não casa com parâmetro e nenhuma rota fica solta",
   // Os moldes literais não herdam as telas de detalhe da OS ou da Frota.
   assert.deepEqual(todas.filter((rota) => rota.telasAntes.length > 0 && rota.telasDepois.length === 0).map((rota) => rota.operacao), [
     "GET /api/v1/work-orders/vehicle-options",
+    "GET /api/v1/vehicles/options",
     "GET /api/v1/fuel-logs/payable-review",
     "GET /api/v1/fuel-logs/fleet-consumption",
     "GET /api/v1/maintenance-orders/payable-review",
