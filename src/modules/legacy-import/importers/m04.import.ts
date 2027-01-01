@@ -1190,7 +1190,8 @@ export function prepareM04Archive(
         : unprovenKey ? { kind: "hold", motive: "par_incompleto" }
         : projectMoney ? prepareM04Money(plan, origin, source.row, sourceProof)
         : input.financialMoney && (table === "atendimento_seguradora" || table === "veiculos_custo")
-          ? { kind: "hold", motive: "status_desconhecido" }
+          // D-DONO-3012-CARGA-FINANCEIRA-SO-HISTORICO: estas fontes nunca geram dinheiro.
+          ? { kind: "history" }
           : undefined;
       const record: LegacyHistoricalRecordInput = {
         sourceSystem,
