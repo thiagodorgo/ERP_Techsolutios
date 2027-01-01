@@ -137,7 +137,8 @@ test("T-D01 banco: só gestor confirma, designação não autoriza e recusa pres
   assert.deepEqual(rows, [{ status: "applied", approval_basis: "second_user", confirmer_designation_id: null }]);
   const audit = await owner.auditLog.findFirstOrThrow({ where: { tenant_id: tenantId, entity_id: request.id, action: "provider_change.applied" } });
   assert.equal((audit.metadata as Record<string, unknown>).confirmedVia, "group_manager");
-  assert.equal((audit.metadata as Record<string, unknown>).confirmerDesignationId, null);
+  // A trilha omite campo vazio: sem designação, a chave não aparece.
+  assert.equal("confirmerDesignationId" in (audit.metadata as Record<string, unknown>), false);
   assert.equal((audit.metadata as Record<string, unknown>).decidedBy, manager.id);
   await assert.rejects(() => owner.$executeRaw`
     UPDATE provider_change_requests SET approval_basis = 'group_manager', decided_by = proposed_by,
