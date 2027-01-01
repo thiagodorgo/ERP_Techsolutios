@@ -220,7 +220,8 @@ test("[item 38] inventory tem rótulo Estoque, kind próprio e o conjunto EXATO 
   assert.deepEqual(
     visible.map((v) => `${v.group}/${v.label}`),
     // B-SAN3-06a (D-TELAS-SAN3-06a): Pedidos e Relatórios saíram do menu e da rota (telas literais, sem servidor).
-    ["OPERAÇÃO/Checklists", "GESTÃO/Estoque", "ADMINISTRAÇÃO/Notificações"],
+    // Decisões de 01/01/2027: D-DONO-0101-VIATURAS-E-COMPRAS-NO-PERFIL e D-DONO-0101-COTACAO-QUEM-PEDE-E-APROVA.
+    ["OPERAÇÃO/Checklists", "GESTÃO/Estoque", "COMPRAS/Pedidos de compra", "COMPRAS/Cotações", "ADMINISTRAÇÃO/Notificações"],
   );
   assert.equal(visible.some((v) => v.path === "/dashboard"), false, "/dashboard é governado e o inventory ainda não tem dashboard:read (P-SAN3-04A-DASHBOARD-SCOPED → B-SAN3-04b)");
   assert.equal(ROLE_SUBTITLE.inventory, "Estoque");
@@ -254,8 +255,10 @@ test("[mutação] tirar o ramo Estoque de roleKindFor → inventory cai em gesto
   const semEstoque = { ...ROLE_KIND_FOR, rules: ROLE_KIND_FOR.rules.filter((r) => !r.terms.some((and) => and.some((a) => a.atom === "Estoque"))) };
   const { kind, negados, visible } = sidebarFor("inventory", NAV_BY_ROLE, (roles) => roleKindFor(roles, semEstoque));
   assert.equal(kind, "gestor");
+  // Decisões de 01/01/2027: D-DONO-0101-VIATURAS-E-COMPRAS-NO-PERFIL e D-DONO-0101-COTACAO-QUEM-PEDE-E-APROVA.
+  // Estoque pede cotação e lê Fornecedores; os demais itens continuam negados.
   assert.deepEqual(negados.sort(), [
-    "Aprovações", "Clientes", "Equipes", "Filiais", "Fornecedores", "Pontos de Interesse",
+    "Aprovações", "Clientes", "Equipes", "Filiais", "Pontos de Interesse",
     "Profissionais", "Remunerações", "Tabela de Valores", "Tags", "Tipos de Veículo", "Usuários",
   ]);
   assert.equal(visible.some((item) => item.path === "/controle/usuarios/sessoes"), false, "Sessões já é ocultada pelo servidor sem sessions:read");

@@ -1,3 +1,4 @@
+import { addIndividualGrantWriterFixture } from "./helpers/individual-grant-writer-fixture.js";
 import { jwtFixtureActor } from "./helpers/auth-identity-fixture.js";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -38,7 +39,8 @@ test("categoria e complemento concedem somente as ações declaradas", () => {
   assert.ok(ROLE_PERMISSIONS.legacy_yard_supervisor.includes("charging:settle"));
   assert.ok(ROLE_PERMISSIONS.legacy_unit_manager.includes("charging:settle"));
   assert.ok(!ROLE_PERMISSIONS.legacy_unit_authority_manager.includes("charging:settle"));
-  assert.ok(!ROLE_PERMISSIONS.legacy_finance.includes("charging:settle"));
+  // D-DONO-0101-FINANCEIRO-RESPONSAVEL-PELO-CAIXA.
+  assert.ok(ROLE_PERMISSIONS.legacy_finance.includes("charging:settle"));
   assert.ok(!ROLE_PERMISSIONS.legacy_unit_authority_manager.includes("charging:online_payment"));
   assert.deepEqual(ROLE_PERMISSIONS.legacy_complement_void_impound, ["impound:void"]);
   assert.ok(!ROLE_PERMISSIONS.legacy_consultation.includes("impound:update"));
@@ -98,7 +100,7 @@ test("ajuste individual é tenant-scoped, validado e auditado no adaptador de me
     tenantId: tenantA.id,
     userId: admin.id,
     roles: ["tenant_admin"],
-    permissions: ROLE_PERMISSIONS.tenant_admin,
+    permissions: [...ROLE_PERMISSIONS.tenant_admin, "mobile:tow:intake", "auction:pickup_authorization_revoke"],
     explicitPermissions: false,
   } as const;
   const saved = core.upsertUserPermissionGrant({
@@ -141,7 +143,7 @@ test("concessão individual allow exige início e fim explícitos", () => {
     tenantId: tenant.id,
     userId: admin.id,
     roles: ["tenant_admin"],
-    permissions: ROLE_PERMISSIONS.tenant_admin,
+    permissions: [...ROLE_PERMISSIONS.tenant_admin, "mobile:tow:intake", "auction:pickup_authorization_revoke"],
     explicitPermissions: false,
   } as const;
 
@@ -172,7 +174,7 @@ test("T-03A-10P: grant permanente de tow intake vale até a revogação (ramo A,
     tenantId: tenant.id,
     userId: admin.id,
     roles: ["tenant_admin"],
-    permissions: ROLE_PERMISSIONS.tenant_admin,
+    permissions: [...ROLE_PERMISSIONS.tenant_admin, "mobile:tow:intake", "auction:pickup_authorization_revoke"],
     explicitPermissions: false,
   } as const;
 
@@ -209,7 +211,7 @@ test("M06-02 P8: concessão de correção de retirada sem data final pode ser re
     tenantId: tenant.id,
     userId: admin.id,
     roles: ["tenant_admin"],
-    permissions: ROLE_PERMISSIONS.tenant_admin,
+    permissions: [...ROLE_PERMISSIONS.tenant_admin, "mobile:tow:intake", "auction:pickup_authorization_revoke"],
     explicitPermissions: false,
   } as const;
 
@@ -242,7 +244,7 @@ test("T-03A-10R: revogar grant permanente remove intake e preserva o item de con
     tenantId: tenant.id,
     userId: admin.id,
     roles: ["tenant_admin"],
-    permissions: ROLE_PERMISSIONS.tenant_admin,
+    permissions: [...ROLE_PERMISSIONS.tenant_admin, "mobile:tow:intake", "auction:pickup_authorization_revoke"],
     explicitPermissions: false,
   } as const;
 
@@ -291,7 +293,7 @@ test("outra allow sem expiração continua 400 no adaptador Prisma (regressão r
       tenantId: "00000000-0000-4000-8000-000000000001",
       userId: "00000000-0000-4000-8000-000000000003",
       roles: ["tenant_admin"],
-      permissions: ROLE_PERMISSIONS.tenant_admin,
+      permissions: [...ROLE_PERMISSIONS.tenant_admin, "mobile:tow:intake", "auction:pickup_authorization_revoke"],
       explicitPermissions: false,
     }),
     (error: unknown) => error instanceof CoreSaasError && error.reason === "allow_expiration_required",
@@ -342,6 +344,7 @@ async function assertGrantRevokesSessions(permission: string, expiresAt: Date | 
     },
     auditLog: { create: async () => ({ id: "audit" }) },
   };
+  addIndividualGrantWriterFixture(tx, [...ROLE_PERMISSIONS.tenant_admin, permission]);
   const prisma = {
     $transaction: async <T>(work: (client: typeof tx) => Promise<T>) => work(tx),
   };
@@ -363,7 +366,7 @@ async function assertGrantRevokesSessions(permission: string, expiresAt: Date | 
     userId: actorUserId,
     authenticatedActor: jwtFixtureActor(tenantId, actorUserId),
     roles: ["tenant_admin"],
-    permissions: ROLE_PERMISSIONS.tenant_admin,
+    permissions: [...ROLE_PERMISSIONS.tenant_admin, "mobile:tow:intake", "auction:pickup_authorization_revoke"],
     explicitPermissions: false,
   });
 

@@ -44,7 +44,7 @@ const catalogKeys = PERMISSION_CATALOG as readonly string[];
 
 function service(roleKeys: readonly string[], grants: readonly ReturnType<typeof grant>[] = []) {
   return new PersistentAuthorizationService(
-    { listByUserForTenant: async () => [{ role: { id: "role-1", key: "legacy_yard_operator" } }] },
+    { listByUserForTenant: async () => [{ role: { id: "role-1", key: "legacy_management_consultation" } }] },
     { listPermissionsByRoleId: async () => roleKeys.map((key) => ({ permission: { key } })) },
     { findStatusForTenant: async () => ({ status: "active" }) },
     { listByUserForTenant: async () => grants },

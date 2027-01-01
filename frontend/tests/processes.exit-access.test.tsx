@@ -1,4 +1,5 @@
-import { getMockNavigationMenu } from "../src/modules/navigation/navigation.mock";
+import { fixtureMenuMetadata as individualGrantFixtureMetadata } from "./helpers/fixture-menu";
+import { fixtureNavigationMenu as getMockNavigationMenu } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -46,7 +47,7 @@ function installBrowser(pathname: string, permissions: readonly string[]): void 
     value: async (input: RequestInfo | URL) => {
       const path = new URL(String(input), "http://localhost").pathname;
       if (path === "/api/v1/navigation/menu") {
-        return Response.json({ data: getMockNavigationMenu().data, metadata: { allowedScreenPermissions: permissions.filter((key) => key.startsWith("screen:")) } });
+        return Response.json({ data: getMockNavigationMenu().data, metadata: { get effectivePermissions() { return individualGrantFixtureMetadata().effectivePermissions; }, allowedScreenPermissions: permissions.filter((key) => key.startsWith("screen:")) } });
       }
       return Response.json({ data: [] });
     },

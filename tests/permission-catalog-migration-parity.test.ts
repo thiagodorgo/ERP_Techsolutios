@@ -42,6 +42,8 @@ const MIGRATIONS_DIR = fileURLToPath(new URL("../prisma/migrations/", import.met
  * existe para fechar — deve ser reprovado na revisão do PR. Ela só ENCOLHE: quando uma destas
  * chaves finalmente ganhar migração, o teste de higiene abaixo manda removê-la daqui.
  */
+// D-DONO-0101-FINANCEIRO-RESPONSAVEL-PELO-CAIXA: cheques:read/reports:read
+// agora possuem SQL na migracao 20270120960100_d01_caixaop_profiles.
 const PERMISSOES_HERDADAS_DO_SEED = new Set<string>([
   "platform:cloud-charge-rules:read",
   "platform:cloud-charge-rules:write",
@@ -80,7 +82,6 @@ const PERMISSOES_HERDADAS_DO_SEED = new Set<string>([
   "service_quotes:read",
   "work_order_financials:read",
   "professional_statements:read",
-  "cheques:read",
   "service_catalog:create",
   "tags:create",
   "pois:create",
@@ -139,7 +140,6 @@ const PERMISSOES_HERDADAS_DO_SEED = new Set<string>([
   "logistics_routes:read",
   "invoices:read",
   "payments:read",
-  "reports:read",
   "commissions:read",
   "commissions:read_own",
   "commissions:manage_policy",

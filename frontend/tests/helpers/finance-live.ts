@@ -1,3 +1,4 @@
+import { fixtureMenuMetadata as individualGrantFixtureMetadata } from "./fixture-menu";
 import assert from "node:assert/strict";
 import { after } from "node:test";
 
@@ -165,7 +166,7 @@ export async function mount(
           id: "finance.dashboard", label: "Financeiro", path: "/finance", icon: "ChartNoAxesCombined",
           group: "finance", order: 400, status: "implemented", requiredPermissions: [],
         }],
-        metadata: {
+        metadata: { get effectivePermissions() { return individualGrantFixtureMetadata().effectivePermissions; },
           enabledModules: options.modules ?? ["dashboard", "finance"],
           allowedScreenPermissions: permissions.filter((key) => key.startsWith("screen:")),
         },

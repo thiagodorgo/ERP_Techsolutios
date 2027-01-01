@@ -1,3 +1,4 @@
+import { addIndividualGrantWriterFixture } from "./helpers/individual-grant-writer-fixture.js";
 import { jwtFixtureActor } from "./helpers/auth-identity-fixture.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -107,6 +108,7 @@ test("[CA-07] adaptador Prisma grava validade nula e encerra sessões", async ()
     authSession: { updateMany: async () => { revoked = true; return { count: 1 }; } },
     auditLog: { create: async () => ({ id: "audit" }) },
   };
+  addIndividualGrantWriterFixture(tx);
   const prisma = { $transaction: async <T>(work: (client: typeof tx) => Promise<T>) => work(tx) };
   const service = new PrismaCoreSaasService({} as ConstructorParameters<typeof PrismaCoreSaasService>[0], prisma as unknown as ConstructorParameters<typeof PrismaCoreSaasService>[1]);
   await service.upsertUserPermissionGrant({ tenantId, userId: subjectUserId, permission: "work_orders:create", effect: "allow", reason: "operação" },

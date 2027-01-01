@@ -1,4 +1,4 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { prisma } from "../../../database/prisma.js";
 
@@ -12,6 +12,7 @@ export type UpsertUserPermissionGrantData = {
   readonly starts_at: Date;
   readonly expires_at?: Date | null;
   readonly reason: string;
+  readonly access_policy?: Prisma.InputJsonValue | null;
   readonly actor_user_id: string;
   readonly actor_source?: "platform";
 };
@@ -66,6 +67,7 @@ export class UserPermissionGrantRepository {
         starts_at: data.starts_at,
         expires_at: data.expires_at ?? null,
         reason: data.reason,
+        access_policy: data.access_policy ?? Prisma.DbNull,
         created_by: platformActor ? null : data.actor_user_id,
         created_by_platform: platformActor ? data.actor_user_id : null,
         ...updater,
@@ -75,6 +77,7 @@ export class UserPermissionGrantRepository {
         expires_at: data.expires_at ?? null,
         revoked_at: null,
         reason: data.reason,
+        access_policy: data.access_policy ?? Prisma.DbNull,
         ...updater,
       },
       include: { permission: true },

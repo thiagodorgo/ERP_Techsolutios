@@ -67,7 +67,7 @@ async function renderNotifications(permissions: readonly string[]): Promise<stri
   const { setStoredSessionPermissions } = await import("./helpers/session-permissions");
   const { AuthProvider } = await import("../src/providers/AuthProvider");
   const { TenantProvider } = await import("../src/providers/TenantProvider");
-  const { PermissionProvider } = await import("../src/providers/PermissionProvider");
+  const { PermissionSnapshotProvider } = await import("../src/providers/PermissionProvider");
   const { NotificationsPage } = await import("../src/modules/notifications/pages/NotificationsPage");
 
   setStoredSessionPermissions(mockSessionForEmail("gestor.web@techsolutions.example"), permissions);
@@ -77,9 +77,9 @@ async function renderNotifications(permissions: readonly string[]): Promise<stri
     <MemoryRouter initialEntries={["/notifications"]}>
       <AuthProvider>
         <TenantProvider>
-          <PermissionProvider>
+          <PermissionSnapshotProvider navigation={{ effectivePermissions: [...permissions], allowedScreenPermissions: permissions.filter((key) => key.startsWith("screen:")), loading: false, error: null, refetch: async () => {} }}>
             <NotificationsPage />
-          </PermissionProvider>
+          </PermissionSnapshotProvider>
         </TenantProvider>
       </AuthProvider>
     </MemoryRouter>,
@@ -120,7 +120,7 @@ async function renderShell(): Promise<string> {
   const { PermissionSnapshotProvider } = await import("../src/providers/PermissionProvider");
   const { AppShell } = await import("../src/layouts/AppShell");
   const { adaptNavigationAccess } = await import("../src/modules/navigation/navigation.adapter");
-  const { getMockNavigationMenu } = await import("../src/modules/navigation/navigation.mock");
+  const { fixtureNavigationMenu: getMockNavigationMenu } = await import("./helpers/fixture-menu");
   const { fixtureMenuMetadata } = await import("./helpers/fixture-menu");
 
   // Papel de administração: era o item de menu com badge estático "4" (P-011).

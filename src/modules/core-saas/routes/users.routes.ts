@@ -1,3 +1,4 @@
+import { requireIndividualGrantRole } from "../permissions/individual-grant-policy.js";
 import { Router, type Request } from "express";
 import { env } from "../../../config/env.js";
 import { withTenantRls } from "../../../database/rls.js";
@@ -415,7 +416,7 @@ export function createUsersRouter(
 
   router.get(
     "/:userId/permission-grants",
-    requireRole("tenant_admin"),
+    requireIndividualGrantRole,
     handleAsyncRoute(async (request, response) => {
       const actor = requireTenantContext(request);
       const requestedId = readRouteParam(request.params.userId);
@@ -429,24 +430,24 @@ export function createUsersRouter(
 
   router.get(
     "/:userId/screen-access",
-    requireRole("tenant_admin"),
+    requireIndividualGrantRole,
     handleAsyncRoute(async (request, response) => {
       const actor = requireTenantContext(request);
       const requestedId = readRouteParam(request.params.userId);
       const target = await requireUserInTenant(service, requestedId, actor.tenantId);
-      await assertSees(actor, target, requestedId, userNotFound); // USR-PATIO:diagnostico-le
-      response.status(200).json({ data: await readUserScreenAccess(service, target) });
+      const manageable = await assertSees(actor, target, requestedId, userNotFound); // USR-PATIO:diagnostico-le
+      response.status(200).json({ data: await readUserScreenAccess(service, target, authenticatedWriter(request), manageable) });
     }),
   );
 
   router.post(
     "/:userId/permission-grants",
-    requireRole("tenant_admin"),
+    requireIndividualGrantRole,
     handleAsyncRoute(async (request, response) => {
       const actor = authenticatedWriter(request);
       const requestedId = readRouteParam(request.params.userId);
       const target = await service.getUserForTenant(requestedId, actor.tenantId);
-      await assertManages(actor, target, requestedId); // USR-PATIO:liberacoes-da
+      if (env.CORE_SAAS_PERSISTENCE !== "prisma" && !isSamePerson(actor.userId, target.id)) await assertManages(actor, target, requestedId); // USR-PATIO:liberacoes-da
       const body = request.body as Record<string, unknown>;
       const startsAt = typeof body.startsAt === "string" ? new Date(body.startsAt) : undefined;
       const expiresAt = typeof body.expiresAt === "string" ? new Date(body.expiresAt) : null;
@@ -464,6 +465,8 @@ export function createUsersRouter(
           tenantId: actor.tenantId,
           userId: target.id,
           permission: readString(body.permission),
+          accessMode: body.accessMode as "view" | "use" | undefined,
+          moduleKey: body.moduleKey === undefined ? undefined : readString(body.moduleKey),
           effect,
           startsAt,
           expiresAt,
@@ -477,7 +480,7 @@ export function createUsersRouter(
 
   router.delete(
     "/:userId/permission-grants/:grantId",
-    requireRole("tenant_admin"),
+    requireIndividualGrantRole,
     handleAsyncRoute(async (request, response) => {
       const actor = authenticatedWriter(request);
       // CA-03 (M-03): o DELETE/restore exige motivo não branco no contrato da rota, igual ao upsert.
@@ -489,7 +492,7 @@ export function createUsersRouter(
       // Resolve o usuário no mesmo tenant antes de revogar: id de outro tenant nunca vira oráculo.
       const requestedId = readRouteParam(request.params.userId);
       const target = await service.getUserForTenant(requestedId, actor.tenantId);
-      await assertManages(actor, target, requestedId); // USR-PATIO:liberacoes-tira
+      if (env.CORE_SAAS_PERSISTENCE !== "prisma" && !isSamePerson(actor.userId, target.id)) await assertManages(actor, target, requestedId); // USR-PATIO:liberacoes-tira
       const grantId = readRouteParam(request.params.grantId);
       // A liberação tem de ser desta pessoa; a de outra responde como a que não existe. O serviço confere de novo.
       const ownGrant = (await service.listUserPermissionGrants(target.id, actor.tenantId)).find((grant) => grant.id === grantId.toLowerCase());

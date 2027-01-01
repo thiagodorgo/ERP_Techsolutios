@@ -1,4 +1,4 @@
-import { buildSidebarNav, computeHiddenNavPaths } from "../../layouts/appSidebarNav";
+import { MODULE_NAV, buildSidebarNav, computeHiddenNavPaths } from "../../layouts/appSidebarNav";
 import type { ReportNavigationSession } from "../../modules/navigation/report-navigation.access";
 import { canOpenDestination } from "./route-access";
 
@@ -38,7 +38,7 @@ export function buildCommandDestinations(
     ? computeHiddenNavPaths(reportSession.menu.items, reportSession.menu.governedPaths, reportSession.permissions, reportSession.backendRoles)
     : new Set<string>();
 
-  for (const group of openableNav(buildSidebarNav(roles, hidden, groupPanelOrganizations, [], reportSession), can, reportSession)) {
+  for (const group of openableNav(buildSidebarNav(roles, hidden, groupPanelOrganizations, Object.keys(MODULE_NAV), reportSession), can, reportSession)) {
     for (const item of group.items) {
       if (seen.has(item.path)) continue;
       seen.add(item.path);

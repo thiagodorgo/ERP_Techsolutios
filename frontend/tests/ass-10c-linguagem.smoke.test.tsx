@@ -1,3 +1,4 @@
+import { fixtureMenuMetadata } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
@@ -129,7 +130,7 @@ test("T-LIN-2 o painel do canal (os 2 provedores, com credencial, aviso automát
   const channel = { ...model.channel, payment: payProvider };
   assert.ok(channel.payment && channel.invoice, "controle: os 2 cartões do canal têm provedor");
   const panel = React.createElement(ProviderPanel, { channel, actions: billingOpsActions(FULL), onDialog: noop, onClose: noop, onReread: noop, onServerOff: noop });
-  const navigation = { allowedScreenPermissions: [], loading: false, error: null, refetch: noop };
+  const navigation = { get effectivePermissions() { return fixtureMenuMetadata().effectivePermissions; }, allowedScreenPermissions: [], loading: false, error: null, refetch: noop };
   const shown = await visibleText(React.createElement(AuthProvider, null, React.createElement(TenantProvider, null, React.createElement(PermissionSnapshotProvider, { navigation, children: panel }))));
   assert.match(shown, /Canal de cobrança/);
   assert.match(shown, /Registrado em/, "controle: o aviso automático registrado aparece");

@@ -1,3 +1,7 @@
+import { withTenantRls } from "../../../database/rls.js";
+import { isLiveGroupManager, type UserWriteActor } from "../services/group-manager-guard.js";
+import { assertIndividualGrantActor, assertIndividualPermissionHeld, buildIndividualGrantPolicy, grantRequiresExpiration, readScreenGrantPolicy, restoredGrantPermissions } from "../permissions/individual-grant-policy.js";
+import { isValidPermission } from "../permissions/catalog.js";
 import { env } from "../../../config/env.js";
 import { canReachWholeOrganization } from "../access-scope/user-target-reach.js";
 import {
@@ -21,9 +25,9 @@ function enabledGrants(grants: readonly UserPermissionGrant[], now: Date) {
 function indexScreenGrants(grants: readonly UserPermissionGrant[]) {
   const index = new Map<string, UserPermissionGrant>();
   for (const grant of grants) {
-    if (grant.permission.startsWith("screen:") && (grant.effect === "deny" || !index.has(grant.permission))) {
-      index.set(grant.permission, grant);
-    }
+    const policy = readScreenGrantPolicy(grant.accessPolicy);
+    const keys = [grant.permission, ...(grant.effect === "allow" ? policy?.allow ?? [] : policy?.deny ?? [])];
+    for (const key of keys) if (key.startsWith("screen:") && (grant.effect === "deny" || !index.has(key))) index.set(key, grant);
   }
   return index;
 }
@@ -43,8 +47,8 @@ async function resolveTarget(
   const active = target.status === "active";
   const permissions = active ? resolvePermissionsForRoles(target.roles) : [];
   const roles = active ? target.roles : [];
-  const deniedPermissions = grants.filter(({ effect }) => effect === "deny").map(({ permission }) => permission);
-  const granted = grants.filter(({ effect }) => effect === "allow").map(({ permission }) => permission);
+  const deniedPermissions = grants.flatMap((grant) => [...(grant.effect === "deny" ? [grant.permission] : []), ...(grant.accessPolicy?.deny ?? [])]);
+  const granted = grants.filter(({ effect }) => effect === "allow").flatMap((grant) => [grant.permission, ...(grant.accessPolicy?.allow ?? [])]);
   const denied = new Set(deniedPermissions);
   const source = "persistent_rbac" as const;
   return [
@@ -69,7 +73,7 @@ function screenSnapshot(target: User, authorization: PersistentAuthorizationResu
   };
 }
 
-export async function readUserScreenAccess(service: ICoreSaasService, target: User) {
+export async function readUserScreenAccess(service: ICoreSaasService, target: User, viewer?: UserWriteActor, manageable = false) {
   const [tenant, grants] = await Promise.all([
     service.getTenantForActor(target.tenantId, target.tenantId),
     service.listUserPermissionGrants(target.id, target.tenantId),
@@ -85,11 +89,42 @@ export async function readUserScreenAccess(service: ICoreSaasService, target: Us
   const profile = screenSnapshot(target, standard, enabledModules, organizationWide);
   const result = screenSnapshot(target, effective, enabledModules, organizationWide);
   const adjustments = indexScreenGrants(currentGrants);
+  let groupManager = false;
+  if (viewer && env.CORE_SAAS_PERSISTENCE === "prisma") {
+    const { prisma } = await import("../../../database/prisma.js");
+    const client = (globalThis as { prisma?: typeof prisma }).prisma ?? prisma;
+    groupManager = await withTenantRls(client, viewer.tenantId, (tx) => isLiveGroupManager(tx, viewer));
+  }
+  const canChange = () => {
+    if (!viewer || (!manageable && !groupManager)) return false;
+    try { assertIndividualGrantActor(viewer, target.id, groupManager); return true; } catch { return false; }
+  };
+  const capability = (permission: string, accessMode: "view" | "use", moduleKey?: string) => {
+    if (!canChange() || !viewer) return false;
+    try {
+      buildIndividualGrantPolicy({ tenantId: target.tenantId, userId: target.id, permission, effect: "allow", accessMode, moduleKey, reason: "Consulta de capacidade" }, viewer, groupManager);
+      return true;
+    } catch { return false; }
+  };
+  const modulesForGrant = [...new Set(SCREEN_ACCESS_CATALOG.filter(({ id }) => !id.startsWith("platform.")).flatMap(({ modules }) => modules))].map((key) => {
+    const first = SCREEN_ACCESS_CATALOG.find((entry) => !entry.id.startsWith("platform.") && entry.modules.includes(key))!;
+    return { key, label: moduleLabels.get(key) ?? key, canGrantView: capability(first.permission, "view", key),
+      canGrantUse: capability(first.permission, "use", key), canBlock: canChange(),
+      requiresExpiration: grantRequiresExpiration({ tenantId: target.tenantId, userId: target.id, permission: first.permission, effect: "allow", moduleKey: key, reason: "Consulta de capacidade" }) };
+  });
 
   const screens = SCREEN_ACCESS_CATALOG.filter(({ id }) => !id.startsWith("platform.")).map((screen) => {
     const { label, listedInMenu } = getUserScreenPresentation(screen.id);
-    const adjustable = screen.gatePermissions.length === 1 && screen.gatePermissions[0] === screen.permission;
-    const adjustment = adjustable ? adjustments.get(screen.permission) : undefined;
+    const adjustable = isValidPermission(screen.permission);
+    const adjustment = adjustable ? adjustments.get(screen.permission) ?? screen.gatePermissions.map((key) => adjustments.get(key)).find(Boolean) : undefined;
+    const policy = readScreenGrantPolicy(adjustment?.accessPolicy);
+    let canRestore = canChange();
+    if (canRestore && viewer && adjustment) {
+      try {
+        if (adjustment.effect === "deny") assertIndividualPermissionHeld(viewer, adjustment.permission, groupManager);
+        for (const key of restoredGrantPermissions(adjustment, state === "active" ? standard.permissions : null, currentGrants)) assertIndividualPermissionHeld(viewer, key, groupManager);
+      } catch { canRestore = false; }
+    }
     const enabled = (snapshot: typeof profile) => snapshot.openGates.has(screen.id) && (listedInMenu
       ? snapshot.menu.has(screen.id)
       : screen.modules.every((key) => modules.has(key)) &&
@@ -98,6 +133,14 @@ export async function readUserScreenAccess(service: ICoreSaasService, target: Us
     return {
       screenId: screen.id,
       label,
+      moduleKeys: [...screen.modules],
+      canGrantView: adjustable && capability(screen.permission, "view"),
+      canGrantUse: adjustable && capability(screen.permission, "use"),
+      canBlock: adjustable && canChange(),
+      canRestore: adjustable && canRestore,
+      requiresExpiration: grantRequiresExpiration({ tenantId: target.tenantId, userId: target.id, permission: screen.permission, effect: "allow", reason: "Consulta de capacidade" }),
+      adjustmentMode: adjustment?.effect === "allow" ? policy?.mode ?? null : null,
+      adjustmentModuleKey: policy?.moduleKey ?? null,
       moduleLabel: screen.modules.map((key) => moduleLabels.get(key)).filter(Boolean).join(" / ") || "Núcleo",
       adjustable,
       default: state === "active" && enabled(profile) ? "open" : "closed",
@@ -108,5 +151,5 @@ export async function readUserScreenAccess(service: ICoreSaasService, target: Us
       blockedByAction: state === "active" && result.openGates.has(screen.id) && !open,
     };
   });
-  return { screens, target: { state }, catalogVersion: SCREEN_ACCESS_CATALOG_VERSION };
+  return { screens, modules: modulesForGrant, target: { state }, catalogVersion: SCREEN_ACCESS_CATALOG_VERSION };
 }

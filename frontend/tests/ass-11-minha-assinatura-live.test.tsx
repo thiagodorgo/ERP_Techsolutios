@@ -1,3 +1,4 @@
+import { fixtureMenuMetadata as individualGrantFixtureMetadata } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
@@ -85,7 +86,7 @@ function installFetch(reply: Reply) {
     const call: Call = { method: init?.method ?? "GET", url: String(input) };
     if (call.method === "GET" && call.url.split("?")[0]?.endsWith("/api/v1/navigation/menu")) {
       assert.doesNotMatch(call.url, /tenantId=/);
-      return json(200, { data: [], metadata: { allowedScreenPermissions: [] } });
+      return json(200, { data: [], metadata: { get effectivePermissions() { return individualGrantFixtureMetadata().effectivePermissions; }, allowedScreenPermissions: [] } });
     }
     calls.push(call);
     if (call.method === "GET" && /\/api\/v1\/billing\/subscription$/.test(call.url)) return reply(call, calls.filter((c) => c.url === call.url).length);

@@ -128,10 +128,11 @@ test("[CA-01] T-01 fornecedor expõe oficina (padrão falso), especialidades e c
   assert.deepEqual(renamed.workshopSpecialties, ["Pintura"]);
 });
 
-test("[CA-08] T-08a suppliers:workshop só nasce para o administrador; sem a chave continua 403", async () => {
+test("[CA-08] T-08a suppliers:workshop segue o administrador da Frota; 403 sem a chave", async () => {
   assert.ok((PERMISSION_CATALOG as readonly string[]).includes(WORKSHOP_KEY), "chave no catálogo");
   assert.equal((DEFAULT_ADMIN_PERMISSIONS as readonly string[]).includes(WORKSHOP_KEY), false);
   for (const [role, permissions] of Object.entries(ROLE_PERMISSIONS)) {
+    // D-DONO-0101-FROTA-TABELA-APROVADA: administrador opera toda a Frota.
     assert.equal((permissions as readonly string[]).includes(WORKSHOP_KEY), role === "tenant_admin", `oficina no papel ${role}`);
   }
 
