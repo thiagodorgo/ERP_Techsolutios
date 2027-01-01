@@ -1229,7 +1229,7 @@ export function ChecklistEditorPage({
                       ))}
                       {dropAt?.section === sectionIndex && dropAt.beforeId === null ? <div className="ckl-drop-line" aria-hidden="true" {...assembly.targetProps({ section: sectionIndex, beforeId: null })} /> : null}
                       {items.length === 0 ? (
-                        <div className="ckb-ed-section-empty">Seção vazia — adicione um campo pela coluna da esquerda</div>
+                        <div className="ckb-ed-section-empty">Solte um campo aqui</div>
                       ) : null}
                     </div>
                   </div>
@@ -1378,7 +1378,7 @@ export function ChecklistEditorPage({
 }
 
 /**
- * Paleta 264px — clique adiciona ao formulário (o protótipo não faz arrastar-e-soltar aqui).
+ * Paleta 264px — arraste o campo até o lugar ou clique para acrescentar (D-DONO-0101-PADRAO-ARRASTAR).
  * PR-02d: com a pré-visualização em dock ela COLAPSA para 76px de ícones (`palFull` do protótipo);
  * o rótulo continua acessível pelo `title`/`aria-label` de cada botão, nunca só pela cor do tile.
  */
@@ -1408,7 +1408,7 @@ function EditorPalette({
         <div className="ckb-ed-col-head ckb-ed-col-head--stack">
           <div>
             <div className="ckb-ed-col-title">Campos disponíveis</div>
-            <div className="ckb-ed-col-sub">Clique para adicionar ao formulário</div>
+            <div className="ckb-ed-col-sub">Arraste ou clique</div>
           </div>
         </div>
       )}

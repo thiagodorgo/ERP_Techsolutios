@@ -253,7 +253,7 @@ test("editor: paleta em PT-BR do mapa local (nunca o rótulo cru do backend nem 
   const html = await renderEditor(WRITE_PERMISSIONS);
 
   assert.match(html, /Campos disponíveis/);
-  assert.match(html, /Clique para adicionar ao formulário/);
+  assert.match(html, /Arraste ou clique/);
   // Rótulos e descrições ACENTUADOS — o catálogo injetado vem sem acento de propósito.
   assert.match(html, /Seletor de veículo/);
   assert.match(html, /Escolha única/);
@@ -316,7 +316,7 @@ test("editor (somente-leitura): banner verbatim, ZERO escrita — sem paleta, se
   assert.match(html, /Fotos do veículo/);
   // …mas nenhuma superfície de escrita é oferecida.
   assert.doesNotMatch(html, /Campos disponíveis/);
-  assert.doesNotMatch(html, /Clique para adicionar ao formulário/);
+  assert.doesNotMatch(html, /Arraste ou clique/);
   assert.doesNotMatch(html, /Salvar/);
   assert.doesNotMatch(html, /Nova seção/);
   assert.doesNotMatch(html, /Mover para cima|Mover para baixo|Duplicar campo|Remover campo/);
