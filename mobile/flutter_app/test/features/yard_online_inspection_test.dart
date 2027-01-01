@@ -13,6 +13,12 @@ import 'package:erp_techsolutions_mobile/features/yard_operation/yard_operation_
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:erp_techsolutions_mobile/core/network/connectivity_bridge.dart';
+import 'package:erp_techsolutions_mobile/field_web/field_web_app.dart';
+import 'package:erp_techsolutions_mobile/field_web/field_web_session.dart';
+import 'package:erp_techsolutions_mobile/field_web/field_web_destinations.dart';
+import '../field_web/field_web_session_test.dart' show Transport, enter;
+import 'package:erp_techsolutions_mobile/shared/ui/pending_work.dart';
 
 final _png = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=',
@@ -184,6 +190,93 @@ Future<ProviderContainer> _mount(WidgetTester tester, _Api api) async {
 }
 
 void main() {
+  for (final photo in [true, false]) {
+    testWidgets('G01 guarda inclui evidencia sem resposta textual $photo', (
+      tester,
+    ) async {
+      final api = _Api(photo: photo, signature: !photo);
+      final container = await _mount(tester, api);
+      final guard = container.read(pendingWorkProvider);
+      expect(guard.hasPending, isFalse);
+      if (photo) {
+        await tester.tap(find.text('Adicionar foto'));
+        await tester.pumpAndSettle();
+      } else {
+        await tester.ensureVisible(find.byType(SignaturePad));
+        await tester.pumpAndSettle();
+        final gesture = await tester.startGesture(
+          tester.getCenter(find.byType(SignaturePad)),
+        );
+        await gesture.moveBy(const Offset(60, 10));
+        await gesture.up();
+        await tester.pump();
+      }
+      expect(guard.hasPending, isTrue);
+      expect(api.writes, 0);
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(guard.hasPending, isFalse);
+      api.dio.close();
+    });
+  }
+  for (final action in ['Sair', 'Escolher operação', 'Trocar organização']) {
+    testWidgets('G01 vistoria preservada ao cancelar $action', (tester) async {
+      final api = _Api();
+      final session = (await tester.runAsync(
+        () => enter(Transport()..tow = true),
+      ))!;
+      final source = ManualConnectivitySource();
+      addTearDown(source.dispose);
+      final container = ProviderContainer(
+        overrides: [
+          fieldWebSessionProvider.overrideWithValue(session),
+          connectivitySourceProvider.overrideWithValue(source),
+          yardOperationAccessProvider.overrideWithValue(
+            const YardOperationAccess(enabled: true),
+          ),
+          fieldYardWebDestinationProvider.overrideWithValue(
+            (_, _, _) => Navigator(
+              onGenerateRoute: (_) => MaterialPageRoute<void>(
+                builder: (_) => YardOnlineInspectionScreen(
+                  client: api.dio,
+                  processId: 'process',
+                  isOnline: () => true,
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const FieldWebApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Pátio'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'VISTORIA NÃO ENVIADA');
+      if (action == 'Escolher operação') {
+        await tester.tap(find.text(action));
+      } else {
+        await tester.tap(find.byTooltip(action));
+        if (action == 'Trocar organização') {
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Outra organização'));
+        }
+      }
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.tap(find.text('Continuar'));
+      await tester.pumpAndSettle();
+      expect(find.text('VISTORIA NÃO ENVIADA'), findsOneWidget);
+      expect(api.writes, 0);
+      expect(session.session?.user.tenantId, 'org-test');
+      await tester.pumpWidget(const SizedBox.shrink());
+      api.dio.close();
+    });
+  }
   testWidgets(
     'C01-T1 acrescentar foto preserva vínculos já salvos após reabrir',
     (tester) async {
@@ -266,9 +359,9 @@ void main() {
         tester.element(find.byType(YardOnlineInspectionScreen)),
       ).maybePop();
       await tester.pumpAndSettle();
-      expect(find.text('Há respostas não enviadas'), findsOneWidget);
-      expect(find.text('Sair sem enviar'), findsOneWidget);
-      await tester.tap(find.text('Continuar vistoria'));
+      expect(find.text('Descartar trabalho não enviado?'), findsOneWidget);
+      expect(find.text('Descartar'), findsOneWidget);
+      await tester.tap(find.text('Continuar'));
       await tester.pumpAndSettle();
       expect(find.text('Trabalho pendente'), findsOneWidget);
       expect(find.text('Não enviado. Não feche esta página.'), findsOneWidget);

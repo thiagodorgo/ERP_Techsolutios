@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../shared/ui/pending_work.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -25,7 +26,11 @@ class YardArrivalPhotosScreen extends ConsumerStatefulWidget {
 }
 
 class _YardArrivalPhotosScreenState
-    extends ConsumerState<YardArrivalPhotosScreen> {
+    extends ConsumerState<YardArrivalPhotosScreen>
+    with PendingWorkState<YardArrivalPhotosScreen> {
+  @override
+  bool get hasPendingWork => _busy || _pending.isNotEmpty;
+
   late Future<YardArrivalPhotos> _photos = _load();
   final _pending = <String, ({String id, EvidencePickerResult photo})>{};
   bool _busy = false;

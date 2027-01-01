@@ -923,8 +923,9 @@ void main() {
       h.source.emit(NetworkStatus.online);
       await delivered.timeout(const Duration(seconds: 5));
     });
-    await tester.pump();
-    expect(h.requests.length, count);
+    await tester.pumpAndSettle();
+    expect(h.requests.length, count + 2);
+    expect(h.requests.skip(count).map((r) => r.method), ['GET', 'GET']);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

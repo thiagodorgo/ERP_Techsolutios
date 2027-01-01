@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import '../../shared/ui/pending_work.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
@@ -31,10 +32,21 @@ class YardOnlineAcknowledgementScreen extends ConsumerStatefulWidget {
 }
 
 class _YardOnlineAcknowledgementScreenState
-    extends ConsumerState<YardOnlineAcknowledgementScreen> {
+    extends ConsumerState<YardOnlineAcknowledgementScreen>
+    with PendingWorkState<YardOnlineAcknowledgementScreen> {
+  @override
+  bool get hasPendingWork =>
+      !_submitted &&
+      (_busy ||
+          _confirmed ||
+          _name.text.isNotEmpty ||
+          _role.text.isNotEmpty ||
+          _signature.isNotEmpty);
+
   final _name = TextEditingController();
   final _role = TextEditingController();
   final _signature = SignaturePadController();
+  bool _submitted = false;
   bool _confirmed = false;
   bool _busy = false;
   String? _error;
@@ -102,7 +114,10 @@ class _YardOnlineAcknowledgementScreenState
           'metadata': {'signatureAttachmentId': _attachmentId},
         },
       );
-      if (mounted && _allowed) Navigator.pop(context, true);
+      if (mounted && _allowed) {
+        _submitted = true;
+        Navigator.pop(context, true);
+      }
     } catch (_) {
       if (mounted) {
         setState(
@@ -132,9 +147,8 @@ class _YardOnlineAcknowledgementScreenState
         body: Center(child: Text('Sem acesso à operação do pátio.')),
       );
     }
-    return PopScope(
-      canPop: !_busy,
-      child: Scaffold(
+    return protectPendingWork(
+      Scaffold(
         appBar: AppBar(title: const Text('Declaração de ciência')),
         body: ListView(
           padding: const EdgeInsets.all(16),

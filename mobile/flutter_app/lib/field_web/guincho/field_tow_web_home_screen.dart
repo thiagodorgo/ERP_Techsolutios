@@ -14,6 +14,8 @@ import '../../features/work_orders/domain/work_order_models.dart';
 import '../../features/work_orders/ui/abrir_no_gps_simples.dart';
 import '../../features/work_orders/ui/tow_intake_form.dart';
 import '../../shared/theme/ps_cores.dart';
+import '../../shared/ui/pending_work.dart';
+import '../../shared/ui/session_list_refresh.dart';
 import 'field_tow_web_api.dart';
 import 'field_tow_web_inspection_screen.dart';
 
@@ -54,7 +56,7 @@ class _TowHome extends StatefulWidget {
   State<_TowHome> createState() => _TowHomeState();
 }
 
-class _TowHomeState extends State<_TowHome> {
+class _TowHomeState extends State<_TowHome> with PendingWorkState<_TowHome> {
   List<WorkOrder> _orders = [];
   List<FieldDispatchSummary> _dispatches = [];
   List<RemoteChecklistRun> _runs = [];
@@ -66,11 +68,17 @@ class _TowHomeState extends State<_TowHome> {
   String? _confirmation;
   StreamSubscription<NetworkStatus>? _networkSubscription;
   bool _offline = false;
-  TowIntakeDraft _draft = const TowIntakeDraft.empty();
+  final _drafts = <String, TowIntakeDraft>{};
+  TowIntakeDraft get _draft =>
+      _drafts[_selected?.serverId] ?? const TowIntakeDraft.empty();
+  @override
+  bool get hasPendingWork => _drafts.isNotEmpty;
+  late final SessionListRefresh _refresh;
 
   @override
   void initState() {
     super.initState();
+    _refresh = SessionListRefresh(_refreshList);
     widget.api.connectivity.fetchCurrent().then(_networkChanged);
     _networkSubscription = widget.api.connectivity.statusStream.listen(
       _networkChanged,
@@ -79,13 +87,34 @@ class _TowHomeState extends State<_TowHome> {
   }
 
   void _networkChanged(NetworkStatus status) {
-    if (mounted) setState(() => _offline = status != NetworkStatus.online);
+    if (!mounted) return;
+    final online = status == NetworkStatus.online;
+    setState(() => _offline = !online);
+    _refresh.setOnline(online);
   }
 
   @override
   void dispose() {
+    _refresh.dispose();
     _networkSubscription?.cancel();
     super.dispose();
+  }
+
+  Future<void> _refreshList() async {
+    if (_loading || _busy || !mounted) return;
+    try {
+      final orders = await widget.api.orders();
+      final dispatches = widget.api.canReadDispatch
+          ? await widget.api.dispatches()
+          : <FieldDispatchSummary>[];
+      if (!mounted) return;
+      setState(() {
+        _orders = orders;
+        _dispatches = dispatches;
+      });
+    } catch (error) {
+      if (mounted) setState(() => _error = fieldTowWebSafeError(error));
+    }
   }
 
   Future<void> _load({String? id}) async {
@@ -190,7 +219,7 @@ class _TowHomeState extends State<_TowHome> {
   Widget build(BuildContext context) {
     final order = _selected;
     final locked = _busy || _loading;
-    return Scaffold(
+    final screen = Scaffold(
       appBar: AppBar(
         title: Text(order == null ? 'Minhas OS' : order.code),
         leading: order == null
@@ -202,7 +231,6 @@ class _TowHomeState extends State<_TowHome> {
                         setState(() {
                           _selected = null;
                           _intake = false;
-                          _draft = const TowIntakeDraft.empty();
                           _confirmation = null;
                         });
                       },
@@ -387,11 +415,16 @@ class _TowHomeState extends State<_TowHome> {
                     ),
                   if (_intake)
                     TowIntakeForm(
+                      embedded: true,
                       workOrderCode: order.code,
                       draft: _draft,
-                      onChanged: (d) => setState(() => _draft = d),
+                      onChanged: (d) =>
+                          setState(() => _drafts[order.serverId!] = d),
                       onSubmit: () => _send(
-                        () => widget.api.complete(order, _draft),
+                        () async {
+                          await widget.api.complete(order, _draft);
+                          if (mounted) _drafts.remove(order.serverId);
+                        },
                         id: order.serverId,
                         message:
                             'OS concluída e pré-entrada confirmada pelo servidor.',
@@ -412,6 +445,7 @@ class _TowHomeState extends State<_TowHome> {
         ),
       ),
     );
+    return protectPendingWork(screen);
   }
 }
 
@@ -428,7 +462,11 @@ class _TowTextDialog extends StatefulWidget {
   State<_TowTextDialog> createState() => _TowTextDialogState();
 }
 
-class _TowTextDialogState extends State<_TowTextDialog> {
+class _TowTextDialogState extends State<_TowTextDialog>
+    with PendingWorkState<_TowTextDialog> {
+  @override
+  bool get hasPendingWork => _controller.text.isNotEmpty;
+
   final _controller = TextEditingController();
   @override
   void dispose() {

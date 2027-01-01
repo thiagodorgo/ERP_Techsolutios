@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import '../../shared/ui/pending_work.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
@@ -48,7 +49,11 @@ class YardOnlineInspectionScreen extends ConsumerStatefulWidget {
 }
 
 class _YardOnlineInspectionScreenState
-    extends ConsumerState<YardOnlineInspectionScreen> {
+    extends ConsumerState<YardOnlineInspectionScreen>
+    with PendingWorkState<YardOnlineInspectionScreen> {
+  @override
+  bool get hasPendingWork => _dirty || _busy;
+
   late final _load = _prepare();
   final _answers = <String, ChecklistAnswer>{};
   final _files =
@@ -579,25 +584,7 @@ class _YardOnlineInspectionScreenState
       canPop: !_busy && !_dirty,
       onPopInvokedWithResult: (didPop, _) async {
         if (didPop || _busy) return;
-        final leave = await showDialog<bool>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            title: const Text('Há respostas não enviadas'),
-            content: const Text(
-              'Sair descarta as respostas não enviadas. Sair mesmo?',
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('Continuar vistoria'),
-              ),
-              TextButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('Sair sem enviar'),
-              ),
-            ],
-          ),
-        );
+        final leave = await confirmPendingWork();
         if (leave == true && context.mounted) {
           setState(() => _dirty = false);
           Navigator.pop(context);
