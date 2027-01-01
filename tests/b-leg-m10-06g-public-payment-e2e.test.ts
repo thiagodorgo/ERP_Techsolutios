@@ -52,7 +52,7 @@ test("T-06G-01 · jornada pública de cartão à vista com baixa única e recibo
   await yards.updateYard({ tenantId, yardId: yard.id, financialAccountId: account.id });
   const process = await impound.openFromRemovalAtomic({
     tenantId, yardId: yard.id, serviceOrderId: randomUUID(), profileId: randomUUID(),
-    originAuthority: "Autoridade", unidentifiedReason: "Vistoria pendente", completedAt: paidAt, actorId: randomUUID(),
+    ownerName: "Pessoa proprietaria", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintetico", vehicleColor: "Prata", originAuthority: "Autoridade", unidentifiedReason: "Vistoria pendente", completedAt: paidAt, actorId: randomUUID(),
   });
   impound.seedProcessForTests({ ...process, status: "ACTIVE_CUSTODY" });
   await charges.createManualCharge({

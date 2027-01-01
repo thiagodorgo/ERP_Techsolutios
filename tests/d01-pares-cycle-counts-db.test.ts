@@ -23,7 +23,7 @@ test("T-PARES-DB-01: Prisma filtra ABC antes da página e devolve progresso do r
         sessions.push(await tx.cycleCount.create({ data: {
           tenant_id: tenant.id, abc_class: abcClass, created_at: new Date(Date.UTC(2026, 11, index + 1)),
           entries: { create: items.map((item, itemIndex) => ({
-            tenant_id: tenant.id, item_id: item.id, system_quantity: 5,
+            item_id: item.id, system_quantity: 5,
             counted_quantity: itemIndex === 0 ? 0 : null,
           })) },
         } }));

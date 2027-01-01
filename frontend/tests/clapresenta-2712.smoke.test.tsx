@@ -241,7 +241,7 @@ test("histórico e fotos: só o que a resposta traz; foto de outra obrigação e
   reset(); listItems = [item("VOIDED")];
   history = {
     versions: [
-      { version: 1, kind: "ORIGINAL", reason: null, recordedAt: "2026-11-01T12:00:00.000Z", snapshot: { dueAt: DUE, ownerName: "NAO-MOSTRAR" } },
+      { version: 1, kind: "ORIGINAL", reason: null, recordedAt: "2026-11-01T12:00:00.000Z", snapshot: { dueAt: DUE, ownerName: "Proprietário Exemplo", campoInterno: "NAO-MOSTRAR" } },
       { version: 2, kind: "CORRECTION", reason: "termo retificado", recordedAt: "2026-11-02T12:00:00.000Z", snapshot: { dueAt: DUE } },
     ],
     acts: [{ kind: "VOIDED", occurredAt: "2026-12-17T13:00:00.000Z", reason: "decisão registrada", proofId: "p", actorId: "ator-interno" }],
@@ -253,6 +253,8 @@ test("histórico e fotos: só o que a resposta traz; foto de outra obrigação e
     await openRow(mounted.container);
     const content = text(mounted.container);
     assert.match(content, /Criada · .*Corrigida · .*termo retificado.*Anulada · .*decisão registrada/);
+    // CA-06 do M05-08: cada versão mostra os campos previstos; chave fora da lista nunca aparece.
+    assert.match(content, /Dados da versão 1.*Proprietário Exemplo/);
     assert.doesNotMatch(content, /Baixada|NAO-MOSTRAR|ator-interno/);
     const strip = elements(mounted.container, (el) => el.hasAttribute("data-fotos-reparo"))[0];
     assert.ok(strip);

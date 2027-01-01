@@ -65,8 +65,8 @@ async function seed(db: typeof admin, nextCheckAt: Date, tenantId?: string) {
       VALUES (${tenant}::uuid, ${mark}, 'PUBLIC_AGREEMENT', 'ROLLING_24H', 'SIX_MONTHS') RETURNING id
     `;
     const [process] = await tx.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO impound_processes (tenant_id, profile_id, yard_id, origin_authority, vehicle_unidentified, unidentified_reason, status)
-      VALUES (${tenant}::uuid, ${profile.id}::uuid, ${yard.id}::uuid, 'Autoridade', true, 'Aguardando vistoria', 'ACTIVE_CUSTODY') RETURNING id
+      INSERT INTO impound_processes (tenant_id, profile_id, yard_id, owner_name, vehicle_plate, vehicle_model, vehicle_color, origin_authority, vehicle_unidentified, unidentified_reason, status)
+      VALUES (${tenant}::uuid, ${profile.id}::uuid, ${yard.id}::uuid, 'Pessoa proprietaria', 'ABC1D23', 'Modelo sintetico', 'Prata', 'Autoridade', true, 'Aguardando vistoria', 'ACTIVE_CUSTODY') RETURNING id
     `;
     const connection = (await tx.paymentConnection.findFirst({ where: { tenant_id: tenant, provider: "stripe" } })) ??
       (await tx.$queryRaw<Array<{ id: string }>>`
