@@ -3,6 +3,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { resolvePermissionsForRoles, type Role } from "../src/modules/core-saas/permissions/catalog.js";
 import { getMenuForCurrentUser } from "../src/modules/navigation/navigation.service.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 import { ApprovalService } from "../src/modules/work-orders/approval.service.js";
 import { InMemoryApprovalRepository } from "../src/modules/work-orders/approval.repository.js";
 import { mountMovements } from "../src/modules/financial-cash-sessions/yard-cash-movements.js";
@@ -42,6 +43,7 @@ test("T-10 cotação fail-closed: Financeiro com concessão explícita ainda agu
   repository.setPurchaseCreator("org", "purchase_quote", "quote", "solicitante");
   const pending = await service.request({ tenantId: "org", entityType: "purchase_quote", entityId: "quote", requestedByUserId: "solicitante", pendingReason: "Compra" });
   const actor = { tenantId: "org", userId: "financeiro", roles: ["finance"], permissions: ["purchase_quotes:read", "purchase_quotes:approve"] } as const;
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: actor.tenantId, userId: actor.userId, actorUserId: actor.userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
   await assert.rejects(() => service.approve(actor, pending.id, {}), { statusCode: 403, reason: "purchase_quote_spending_limit_required" });
   assert.equal((await repository.findById("org", pending.id))?.status, "pending_approval");
 });

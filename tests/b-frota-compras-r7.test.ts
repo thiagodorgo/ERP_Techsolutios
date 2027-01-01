@@ -34,8 +34,10 @@ async function world(t: TestContext) {
   const tenantId = randomUUID();
   const yardId = randomUUID();
   const repository = getMemoryApprovalRepository();
-  const approvals = await createDefaultApprovalService();
   const scopes = new Map<string, PersistedUserAccessScope[]>();
+  const approvals = new ApprovalService(repository, undefined, undefined, undefined, {
+    listByUserForTenant: async (userId: string) => scopes.get(userId) ?? [],
+  });
   const roles = new Map<string, Role>();
   const actor = (role: Role = "tenant_admin", yard?: string | null) => {
     const userId = randomUUID();
