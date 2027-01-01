@@ -39,19 +39,19 @@ class AbrirNoGpsBotao extends ConsumerWidget {
         !canNavigate(wo, session, android: true, settings: settings)) {
       return gps;
     }
-    return Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Flexible(child: gps),
-        const SizedBox(width: 8),
-        TextButton.icon(
-          style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+        FilledButton.icon(
+          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(56)),
           onPressed: () => context.push(
             '/work-orders/${Uri.encodeComponent(wo.localId)}/navigate?leg=${entrega ? 'dropoff' : 'pickup'}',
           ),
-          icon: const Icon(Icons.directions),
+          icon: const Icon(Icons.map_outlined),
           label: const Text('Navegar'),
         ),
+        gps,
       ],
     );
   }
