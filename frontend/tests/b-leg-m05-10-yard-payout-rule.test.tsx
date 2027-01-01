@@ -980,8 +980,16 @@ test("T-F3-05 item vigente abre seu próprio exemplo Pix sem repetir a regra ger
 
 test("T-F3-09 percentual geral de perfil aparece separado da divisão dos sócios, inclusive zero", async () => {
   for (const yardPercentage of ["80.125000", "0.000000"]) {
-    rule = { ...activeRule, recipientId: null, percentage: null, profileId: OTHER, yardPercentage,
-      shares: [{ recipientId: R1, recipientName: "Recebedor Um", percentage: "100.000000" }] };
+    const { toPayoutRuleViewDto } = await import("../../src/modules/payouts/payout.dto");
+    const timestamp = new Date("2026-12-01T03:00:00.000Z");
+    const domain: import("../../src/modules/payouts/payout.types").PayoutRuleView = {
+      id: RULE, tenantId: "organizacao-sintetica", yardId: YARD, scope: "YARD", profileId: OTHER, yardPercentage,
+      status: "ACTIVE", version: 3, reason: "Regra confirmada", effectiveFrom: timestamp,
+      createdBy: R1, updatedBy: R1, createdAt: timestamp, updatedAt: timestamp,
+      shares: [{ recipientId: R1, recipientName: "Recebedor Um", percentage: "100.000000" }],
+    };
+    rule = toPayoutRuleViewDto(domain);
+    assert.equal(JSON.stringify(rule).includes("organizacao-sintetica"), false);
     const view = await mount({ manage: false });
     try {
       assert.match(text(card(view.container, "Regra em vigor")), yardPercentage.startsWith("0") ? /0%/ : /80,125%/);

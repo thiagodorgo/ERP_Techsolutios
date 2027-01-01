@@ -146,6 +146,10 @@ test("B-LEG-M05-10 (F1): o livro só conta o que foi pago, com organização e p
   assert.deepEqual((await reader.list(onlySouth, FIRST_PAGE, now)).rows.map((row) => row.yardId), [south]);
   assert.equal((await reader.list(onlySouth, { ...FIRST_PAGE, yardId: north }, now)).total, 0);
   const southSummary = await reader.summary(onlySouth, now);
+  assert.ok(southSummary.yardMonthlyPayouts.length > 0);
+  assert.ok(southSummary.yardMonthlyPayouts.every((row) => row.yardId === south));
+  assert.deepEqual((await reader.summary({ tenantId: org.tenantId, yardIds: [] }, now)).yardMonthlyPayouts, []);
+  assert.deepEqual((await reader.summary({ tenantId: other.tenantId }, now)).yardMonthlyPayouts, []);
   assert.deepEqual([southSummary.toPay.amount, southSummary.retained.amount, southSummary.yards.map((yard) => yard.id)], ["0.00", "93.00", [south]]);
   assert.equal(await reader.find(onlySouth, ruled.chargeId), null);
   assert.equal((await reader.list({ tenantId: org.tenantId, yardIds: [] }, FIRST_PAGE, now)).total, 0, "sem alcance gravado, nada");

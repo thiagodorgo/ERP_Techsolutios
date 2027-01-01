@@ -57,6 +57,8 @@ test("T-F3-DB-04: ativação HTTP de rascunho comum de repasse", { timeout: 120_
     const snapshot = () => withTenantRls(h.client, tenantId, async (tx) => ({
       rules: await tx.payoutRule.findMany({ where: { tenant_id: tenantId }, orderBy: { id: "asc" } }),
       recipients: await tx.payoutRecipient.findMany({ where: { tenant_id: tenantId }, orderBy: { id: "asc" } }),
+      profiles: await tx.yardPayoutProfile.findMany({ where: { tenant_id: tenantId }, orderBy: { id: "asc" } }),
+      shares: await tx.yardPayoutProfileShare.findMany({ where: { tenant_id: tenantId }, orderBy: { id: "asc" } }),
       audit: await tx.auditLog.findMany({ where: { tenant_id: tenantId }, orderBy: { id: "asc" } }),
     }));
 
@@ -166,6 +168,9 @@ test("T-F3-DB-04: ativação HTTP de rascunho comum de repasse", { timeout: 120_
       assert.equal(after.rules.filter((row) => row.status === "ACTIVE").length, 1);
       assert.equal(after.rules.length, beforeProfile.rules.length + 1);
       assert.equal(after.audit.length, beforeProfile.audit.length + 1);
+      assert.deepEqual(after.profiles, beforeProfile.profiles);
+      assert.deepEqual(after.shares, beforeProfile.shares);
+      assert.deepEqual(after.recipients, beforeProfile.recipients);
       const active = await requestJson(h.baseUrl, `/api/v1/payouts/yards/${yardId}/rules?scope=YARD`, { headers: finance.headers });
       assert.deepEqual(active.body.shares.map((part: { recipientId: string; percentage: string }) => [part.recipientId, part.percentage]), [
         [originalRecipient, "62.500000"], [selectedRecipient, "37.500000"],

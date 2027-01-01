@@ -319,3 +319,16 @@ test("T-F1-11 avisos preservam centavos grandes e recusam contrato malformado", 
     assert.throws(() => adaptPayoutSummary({ ...RAW_SUMMARY, yardMonthlyPayouts: [{ ...item, ...invalid }] }));
   }
 });
+
+
+test("T-F1-12 queda para zero mantém o mês sem pagamentos disponível no filtro", async () => {
+  const summary = adaptPayoutSummary({ ...RAW_SUMMARY, yardMonthlyPayouts: [{
+    yardId: YARD, month: "2026-08", closed: true, payoutCents: "0", previousPayoutCents: "8000", dropAlert: true,
+  }] });
+  const h = await mount({ summary, filtersOpen: true, filters: { page: 1, month: "2026-08", yardId: YARD } });
+  try {
+    const options = elements(h.container, (el) => el.localName === "option");
+    assert.ok(options.some((option) => propsOf(option).value === "2026-08" && /agosto de 2026/.test(text(option))));
+    assert.match(h.shown(), /Pátio Norte.*agosto de 2026.*R\$ 0,00.*R\$ 80,00/);
+  } finally { await h.close(); }
+});
