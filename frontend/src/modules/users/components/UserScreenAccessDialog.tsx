@@ -148,7 +148,7 @@ function ScreenDetail({ row, canAdjust, modules, onSubmit }: {
   readonly canAdjust: boolean;
   readonly onSubmit: (action: ScreenAction, reason: string, expiresAt: string | null, accessMode: "view" | "use", moduleKey?: string) => Promise<void>;
 }) {
-  const action = screenAction(row);
+  const [action, setAction] = useState(() => screenAction(row));
   const [reason, setReason] = useState("");
   const [until, setUntil] = useState("");
   const [accessMode, setAccessMode] = useState<"view" | "use">(row.canGrantView ? "view" : "use");
@@ -206,6 +206,12 @@ function ScreenDetail({ row, canAdjust, modules, onSubmit }: {
         ) : (
           <form className="acessos-tela__form" onSubmit={review} noValidate>
             <Input label="Motivo" value={reason} onChange={(event) => setReason(event.target.value)} />
+            {row.adjustment === "none" && row.result === "open" && row.canBlock && (row.canGrantView || row.canGrantUse) ? (
+              <Select label="Alteração" value={action} onChange={(event) => { setAction(event.target.value as ScreenAction); setModuleKey(""); setError(""); }}>
+                <option value="deny">Bloquear</option>
+                <option value="allow">Liberar Ver ou Usar</option>
+              </Select>
+            ) : null}
             {action === "allow" ? (
               <Select label="Acesso" value={accessMode} onChange={(event) => { setAccessMode(event.target.value as "view" | "use"); setModuleKey(""); }}>
                 {row.canGrantView ? <option value="view">Ver</option> : null}
