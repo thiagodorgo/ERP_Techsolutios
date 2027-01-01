@@ -45,7 +45,7 @@ test("T-N7-DB: as duas portas gravam auditoria de sucesso somente na entrada com
         const email = `audit-${id}@example.test`;
         const password = "AuditFixturePassword!";
         const org = await createOrgWithUser(db, {
-          name: `Audit ${id}`, slug: `audit-${id}`, email, password, roleKey: "operator",
+          name: `Audit ${id}`, slug: `audit-${id}`, email, password, roleKey: "field_dispatcher",
         });
         tenantIds.push(org.tenantId);
         const where = { tenant_id: org.tenantId, actor_user_id: org.userId };
@@ -105,7 +105,7 @@ test("T-N7-DB: as duas portas gravam auditoria de sucesso somente na entrada com
       const email = `audit-${id}@example.test`;
       const password = "AuditFixturePassword!";
       const org = await createOrgWithUser(db, {
-        name: `Audit ${id}`, slug: `audit-${id}`, email, password, roleKey: "operator",
+        name: `Audit ${id}`, slug: `audit-${id}`, email, password, roleKey: "field_dispatcher",
       });
       tenantIds.push(org.tenantId);
       await db.user.update({
