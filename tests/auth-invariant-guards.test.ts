@@ -280,7 +280,7 @@ test("guard 11: imports do catálogo não podem alcançar env — é o que mant�
   const imports = [...catalogo.matchAll(/\bimport[\s\S]*?\bfrom\s+["']([^"']+)["'];/g)].map((m) => m[1]);
   assert.deepEqual(
     imports,
-    ["./legacy-access.catalog.js", "./admin-inheritance.baseline.js"],
+    ["./legacy-access.catalog.js", "./admin-inheritance.baseline.js", "./fleet-profile-policy.js"],
     "catalog.ts só pode importar o catálogo legado estático auditado por este guard; outro import pode " +
       "alcançar src/config/env.ts antes de a suíte -db fixar o modo Prisma.",
   );
@@ -306,6 +306,10 @@ test("guard 11: imports do catálogo não podem alcançar env — é o que mant�
     false,
     "admin-inheritance.baseline.ts não pode alcançar nem consultar configuração de ambiente",
   );
+  // D-DONO-0101: a política da Frota compõe o catálogo como folha declarativa auditada.
+  const fleet = readFileSync(fileURLToPath(new URL("../src/modules/core-saas/permissions/fleet-profile-policy.ts", import.meta.url)), "utf8");
+  assert.doesNotMatch(fleet, /^\s*import\b|\bimport\s*\(|\brequire\s*\(/m, "política da Frota deve continuar folha");
+  assert.doesNotMatch(fleet, /(?:config\/env|process\.env|CORE_SAAS_PERSISTENCE)/, "política da Frota não pode consultar ambiente");
   const declarativeDependencies = [
     "../src/modules/core-saas/permissions/legacy-access.catalog.ts",
     "../src/modules/navigation/screen-access.registry.ts",
