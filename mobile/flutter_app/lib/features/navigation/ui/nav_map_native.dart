@@ -68,6 +68,7 @@ class _NavMapState extends State<_NavMap> {
   MapLibreMapController? _map;
   late final Future<void> _privacy;
   Line? _line;
+  Circle? _destination;
   bool _positionReady = false;
   Object? _paintedRoute;
   bool _ready = false;
@@ -136,6 +137,7 @@ class _NavMapState extends State<_NavMap> {
       _ready = false;
       _identified = !isAwsMapStyle(widget.spec.style);
       _line = null;
+      _destination = null;
       _positionReady = false;
       _paintedRoute = null;
     }
@@ -147,8 +149,10 @@ class _NavMapState extends State<_NavMap> {
         .then((_) async {
           if (!mounted || !_ready || _map == null) return;
           final map = _map!;
-          if (_line == null || !identical(_paintedRoute, widget.spec.route)) {
-            final points = widget.spec.route.geometry
+          final route = widget.spec.route;
+          if (route != null &&
+              (_line == null || !identical(_paintedRoute, route))) {
+            final points = route.geometry
                 .map((p) => LatLng(p.latitude, p.longitude))
                 .toList();
             final options = LineOptions(
@@ -162,7 +166,30 @@ class _NavMapState extends State<_NavMap> {
               await map.updateLine(_line!, options);
             }
           }
-          _paintedRoute = widget.spec.route;
+          if (route == null && _line != null) {
+            await map.removeLine(_line!);
+            _line = null;
+          }
+          _paintedRoute = route;
+          final destination = widget.spec.destination;
+          if (destination != null) {
+            final options = CircleOptions(
+              geometry: LatLng(destination.latitude, destination.longitude),
+              circleRadius: 8,
+              circleColor: _corDoTrajetoHex,
+              circleStrokeWidth: 2,
+              circleStrokeColor:
+                  '#${(PsCores.claro.superficie.toARGB32() & 0xffffff).toRadixString(16).padLeft(6, '0')}',
+            );
+            if (_destination == null) {
+              _destination = await map.addCircle(options);
+            } else {
+              await map.updateCircle(_destination!, options);
+            }
+          } else if (_destination != null) {
+            await map.removeCircle(_destination!);
+            _destination = null;
+          }
           if (!mounted) return;
           if (!_positionReady) {
             final recorder = ui.PictureRecorder();
@@ -209,7 +236,7 @@ class _NavMapState extends State<_NavMap> {
               CameraUpdate.newCameraPosition(
                 CameraPosition(
                   target: _point,
-                  zoom: 17,
+                  zoom: widget.spec.route == null ? 14 : 17,
                   bearing: widget.spec.heading,
                 ),
               ),
@@ -243,7 +270,7 @@ class _NavMapState extends State<_NavMap> {
         styleString: _identified ? widget.spec.style : navMapBlankStyle,
         initialCameraPosition: CameraPosition(
           target: _point,
-          zoom: 17,
+          zoom: widget.spec.route == null ? 14 : 17,
           bearing: widget.spec.heading,
         ),
         compassEnabled: false,

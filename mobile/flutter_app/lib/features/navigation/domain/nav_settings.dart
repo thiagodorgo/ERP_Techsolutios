@@ -19,6 +19,8 @@ class NavSettings {
           uri.userInfo.isEmpty) {
         return NavSettings(mode: NavMode.aws, mapStyleUrl: style as String);
       }
+      // Continua desligada, mas a tela distingue falta de configuração.
+      return const NavSettings(mode: NavMode.aws);
     }
     return const NavSettings.off();
   }

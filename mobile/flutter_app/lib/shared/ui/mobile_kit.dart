@@ -763,12 +763,14 @@ class MobileBottomNav extends StatelessWidget {
     required this.showHome,
     required this.showWorkOrders,
     required this.showExpenses,
+    this.showMap = false,
     super.key,
   });
 
   final bool showHome;
   final bool showWorkOrders;
   final bool showExpenses;
+  final bool showMap;
   final int currentIndex;
   final ValueChanged<int> onTap;
 
@@ -777,6 +779,7 @@ class MobileBottomNav extends StatelessWidget {
     MobileBottomNavItem(icon: Icons.assignment_outlined, label: 'OS'),
     MobileBottomNavItem(icon: Icons.attach_money_outlined, label: 'Finanças'),
     MobileBottomNavItem(icon: Icons.person_outline, label: 'Perfil'),
+    MobileBottomNavItem(icon: Icons.map_outlined, label: 'Mapa'),
   ];
 
   @override
@@ -797,8 +800,10 @@ class MobileBottomNav extends StatelessWidget {
         height: math.max(58, 22 + 3 + rotulo + 12),
         child: Row(
           children: [
-            for (var i = 0; i < items.length; i++)
-              if ((i != 0 || showHome) &&
+            // Preserva os índices públicos de Finanças e Perfil.
+            for (final i in const [0, 1, 4, 2, 3])
+              if ((i != 4 || showMap) &&
+                  (i != 0 || showHome) &&
                   (i != 1 || showWorkOrders) &&
                   (i != 2 || showExpenses))
                 Expanded(

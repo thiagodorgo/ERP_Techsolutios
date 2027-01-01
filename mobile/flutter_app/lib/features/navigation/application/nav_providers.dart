@@ -45,6 +45,25 @@ final navSettingsProvider = Provider<NavSettings>(
       const NavSettings.off(),
 );
 
+/// Direito de usar a navegação, independente da configuração da plataforma.
+/// A aba permanece acessível para explicar quando o serviço está desligado.
+bool canUseNavigation(BootstrapSession session, {required bool android}) =>
+    android &&
+    session.screenAccess.allows(MobileScreen.towExecution) &&
+    session.permissions.permissions.contains('mobile:tow:access') &&
+    session.permissions.permissions.contains('work_orders:update');
+
+/// A barra e a tela usam o mesmo acesso efetivo vindo do login.
+bool canOpenTowMap(
+  BootstrapSession session,
+  MobileScreenAccess access, {
+  required bool android,
+}) =>
+    canUseNavigation(session, android: android) &&
+    access.allows(MobileScreen.workOrders) &&
+    access.allows(MobileScreen.towExecution) &&
+    session.permissions.contains('work_orders:read');
+
 /// A mesma condição da porta da tela. A atribuição é reconferida pelo servidor.
 bool canNavigate(
   WorkOrder order,
@@ -52,11 +71,8 @@ bool canNavigate(
   required bool android,
   NavSettings? settings,
 }) =>
-    android &&
+    canUseNavigation(session, android: android) &&
     (settings ?? session.navigation).enabled &&
-    session.screenAccess.allows(MobileScreen.towExecution) &&
-    session.permissions.permissions.contains('mobile:tow:access') &&
-    session.permissions.permissions.contains('work_orders:update') &&
     order.serviceType == WorkOrderServiceType.tow &&
     order.tenantId == session.activeTenant.tenantId &&
     order.serverId != null &&
