@@ -80,7 +80,10 @@ test("[CA-01] migração é transacional, literal e não revoga chave alheia", a
   ] as const;
   for (const role of targetedRoles) {
     for (const expected of FLEET_SCREENS) {
-      assert.equal(ROLE_PERMISSIONS[role].includes(expected.screen), false, `${role} não recria ${expected.screen}`);
+      // D-DONO-0101-FROTA-TABELA-APROVADA supera a revogação histórica para estes perfis.
+      const granted = role === "tenant_admin"
+        || (role === "legacy_yard_operator" && expected.screen === "screen:registry.vehicles");
+      assert.equal(ROLE_PERMISSIONS[role].includes(expected.screen), granted, `${role}: ${expected.screen}`);
     }
   }
 });

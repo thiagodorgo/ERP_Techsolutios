@@ -32,9 +32,18 @@ const allAreas = Object.keys(FLEET_PROFILE_SCREENS) as FleetArea[];
 const screens = new Set(definitions.map(entry => entry.screen));
 const prefixes = [...new Set(definitions.filter(entry => entry.read !== "telemetry:read").map(entry => entry.read.split(":")[0] + ":"))];
 
-// Primeiro commit: gestor do grupo e administrador. Os demais padrões entram na mesma entrega.
+// Padrões aprovados. Complementos e concessões individuais continuam com sua própria fonte.
 export const FLEET_PROFILE_PLANS: Readonly<Record<string, FleetProfile>> = {
   tenant_admin: { mode: "operate", areas: allAreas },
+  manager: { mode: "operate", areas: ["vehicles", "trailers", "drivers", "fuel", "maintenance", "damages", "mileage", "tracking"] },
+  operator: { mode: "read", areas: ["vehicles", "trailers", "drivers", "tracking"] },
+  field_dispatcher: { mode: "read", areas: ["vehicles", "drivers", "tracking"] },
+  finance: { mode: "operate", areas: ["fuel", "maintenance", "fines", "insurance", "statement", "statementDetail"] },
+  inventory: { mode: "operate", areas: ["maintenance", "orders"] },
+  auditor: { mode: "read", areas: allAreas },
+  legacy_yard_operator: { mode: "read", areas: ["vehicles"] },
+  field_technician: { mode: "read", areas: [] },
+  technician: { mode: "read", areas: [] },
 };
 
 function permissionsFor(profile: FleetProfile, administrator: boolean): string[] {
