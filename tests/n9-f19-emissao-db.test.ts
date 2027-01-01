@@ -206,6 +206,40 @@ test("T-2 PostgreSQL: portas autorizadas, recusa atômica, replay v2, recuperaç
     assert.deepEqual(numberedLegacy.body?.data, issued.body?.data);
     assert.deepEqual(await sequence(), [1n]);
 
+    await t.test("P-NFSE-REPETICAO-ANTIGA PostgreSQL: replay nacional pelo bruto preserva nota e sequência", async () => {
+      const discountId = randomUUID();
+      const paidAt = new Date();
+      const chargeBefore = await h.admin.processCharge.findUniqueOrThrow({ where: { id: seed.charge.id } });
+      await withTenantRls(h.admin, tenantId, async (tx) => {
+        await tx.processCharge.create({ data: {
+          id: discountId, tenant_id: tenantId, process_id: seed.process.id,
+          kind: "ADJUSTMENT", adjustment_of_charge_id: seed.charge.id,
+          unit_amount: 30, total_amount: -30, created_at: new Date(paidAt.getTime() - 1),
+        } });
+        await tx.processCharge.update({ where: { id: seed.charge.id }, data: { updated_at: paidAt } });
+        await tx.fiscalDocument.update({ where: { id: documentId }, data: { status: "CONFIRMED", dispatch_state: "DONE" } });
+      });
+      try {
+        const beforeReplay = await documents();
+        const replay = await call("POST", path(), token, attempt);
+        assert.equal(replay.status, 202, JSON.stringify(replay.body));
+        assert.equal(replay.body?.data.id, documentId);
+        assert.equal(replay.body?.data.totalAmount, "150.00");
+        const preview = await call("GET", lookup(seed.process.id, seed.charge.id, attempt.clientActionId));
+        assert.equal(preview.body?.data.status, "reserved");
+        assert.deepEqual(await documents(), beforeReplay);
+        assert.deepEqual(await sequence(), [1n]);
+      } finally {
+        await withTenantRls(h.admin, tenantId, async (tx) => {
+          await tx.processCharge.delete({ where: { id: discountId } });
+          await tx.processCharge.update({ where: { id: seed.charge.id }, data: { updated_at: chargeBefore.updated_at } });
+          await tx.fiscalDocument.update({ where: { id: documentId }, data: {
+            status: beforeLegacy.status, dispatch_state: beforeLegacy.dispatch_state, updated_at: beforeLegacy.updated_at,
+          } });
+        });
+      }
+    });
+
     const legacyAction = randomUUID();
     await withTenantRls(h.admin, tenantId, (tx) => tx.fiscalDocument.create({ data: {
       tenant_id: tenantId, process_id: seed.process.id, charge_id: seed.legacyCharge.id, yard_id: seed.yard.id,

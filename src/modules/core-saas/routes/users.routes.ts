@@ -118,6 +118,9 @@ function parseUsersListPage(query: Request["query"]): { limit: number; offset: n
     }
     return parsed;
   };
+  if (query.search !== undefined && typeof query.search !== "string") {
+    throw new CoreSaasError(400, "BAD_REQUEST", "invalid_search", "A busca de usuários é inválida.");
+  }
   return { limit: read("limit", 20), offset: read("offset", 0) };
 }
 
