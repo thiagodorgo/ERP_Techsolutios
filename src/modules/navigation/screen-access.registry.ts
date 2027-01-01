@@ -217,6 +217,8 @@ export const TENANT_SCREEN_PERMISSION_KEYS = SCREEN_ACCESS_CATALOG
 const NOMINAL_ONLY_SCREEN_KEYS: ReadonlySet<string> = new Set<string>([
   "screen:telemetry.rastreamento", "screen:telemetry.quilometragem",
   ...FLEET_SCREEN_PERMISSION_KEYS,
+  // O padrão de Frota vem da tabela de perfis; uma ação usada pelo aplicativo não cria uma tela web.
+  "screen:registry.guincheiros",
   ...Object.keys(FINANCE_SUBSCREEN_READ),
   "screen:registry.authorityCredentials",
   "screen:registry.providerVehicles",

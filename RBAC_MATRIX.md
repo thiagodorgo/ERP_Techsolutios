@@ -448,3 +448,31 @@ O menu, a busca lateral, a preferência de tela inicial e os endereços das tela
 
 ## Localização — liberação nominal (F8)
 Rastreamento e Quilometragem exigem `telemetry:read`, a concessão pessoal da respectiva tela pelo administrador da plataforma e Frota com rastreamento contratado. Nenhum papel herda as duas telas. Falta de contratação ou falha de leitura fecha as rotas e oculta as entradas do menu. As outras telas de Telemetria preservam suas regras. A migração não revoga concessões pessoais.
+
+## Frota por perfil — decisão de 01/01/2027
+
+A decisão `D-DONO-0101-FROTA-TABELA-APROVADA` substitui a exigência de liberação nominal como único caminho para a Frota. O perfil fornece o padrão abaixo; concessões individuais existentes permanecem armazenadas e as negações individuais prevalecem. Nenhum perfil amplia o alcance de organização ou de pátio da pessoa.
+
+| Perfil técnico | Padrão da Frota |
+|---|---|
+| `tenant_admin` — gestor do grupo / administrador | Veículos, Reboques, Guincheiros, Abastecimento, Manutenção, Pedidos de compra, Cotações, Multas, Seguros, Danos, Extrato do Profissional, Quilometragem e Rastreamento; leitura e operação |
+| `manager` | Veículos, Reboques, Guincheiros, Abastecimento, Manutenção, Danos, Quilometragem e Rastreamento; leitura e operação |
+| `operator` | Veículos, Reboques, Guincheiros e Rastreamento; somente leitura |
+| `field_dispatcher` | Veículos, Guincheiros e Rastreamento; somente leitura |
+| `finance` | Abastecimento, Manutenção, Multas, Seguros e Extrato do Profissional; leitura e operação |
+| `inventory` | Manutenção e Pedidos de compra; leitura e operação; não recebe Cotações pelo padrão |
+| `legacy_yard_operator` | Veículos do alcance de pátio; somente leitura |
+| `auditor` | Todas as áreas da Frota, inclusive Cotações; somente leitura |
+| `field_technician`, `technician` | Nenhuma tela de Frota pelo padrão web; utilização do aplicativo mantém suas regras próprias |
+
+As chaves de escrita não fazem parte do padrão dos perfis de consulta. Cotações usa as ações existentes `purchase_quotes:read/create/approve/share` e a chave de tela da página de Pedidos de compra, onde já existe como aba. Não há nova chave de permissão ou mudança da rota de Veículos (`/cadastros/viaturas`). O nome exibido passa a **Veículos**.
+
+O padrão é resolvido também para organizações existentes, sem depender de novo provisionamento de papéis. As concessões nominais vigentes continuam sendo consideradas, com suas ações já concedidas; uma concessão de tela não inventa uma ação ausente. Negação individual e alcance de pátio continuam superiores à concessão.
+
+### Alcance limitado a pátio
+
+Veículos usa `base_yard_id`; Reboques e Guincheiros usam `yard_id`; Pedidos e Cotações usam seu `yard_id`. Registros sem pátio não são disponibilizados ao perfil limitado a pátio.
+
+**DEPENDE:** Abastecimento, Manutenção, Multas, Seguros, Danos, Extrato do Profissional, Quilometragem e Rastreamento não têm pátio próprio garantido no registro ou na projeção inteira. Seus vínculos a veículo, OS ou profissional têm regras próprias. Essas áreas ficam fechadas para alcance limitado, inclusive suas ações, até haver recorte próprio confiável; a liberação nominal não substitui esse recorte. Com alcance da organização, aplica-se integralmente a tabela aprovada. Os serviços existentes dessas áreas permanecem com suas regras de negócio.
+
+Os seletores das telas autorizadas recebem somente a lista resumida de veículos, pelo mesmo recorte de pátio. Isso permite escolher um veículo sem receber a tela ou as operações do cadastro completo. Frota aparece aberta após Visão geral para gestor do grupo e administrador, usando o menu efetivo do servidor.

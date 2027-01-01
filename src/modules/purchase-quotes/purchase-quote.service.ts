@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { env } from "../../config/env.js";
 import {
   canAccessScopedResource,
-  resolveActorAccessScope,
+  resolveEffectiveActorAccessScope,
   type EffectiveUserAccessScope,
   type UserAccessScopeReader,
 } from "../core-saas/access-scope/user-access-scope.js";
@@ -293,7 +293,7 @@ export class PurchaseQuoteService {
   }
 
   private scopeOf(actor: PurchaseQuoteActorContext): Promise<EffectiveUserAccessScope> {
-    return resolveActorAccessScope(this.deps.accessScopes, actor);
+    return resolveEffectiveActorAccessScope(this.deps.accessScopes, actor);
   }
 }
 

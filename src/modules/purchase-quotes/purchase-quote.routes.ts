@@ -9,7 +9,7 @@ import {
   createPersistentRbacContextMiddleware,
   type PersistentAuthorizationResolver,
 } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
-import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
+import { requirePermission, requireGrantedScreen } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute, readRouteParam } from "../core-saas/routes/http.js";
 import { CutoverInProgress } from "../legacy-import/cutover-work.js";
@@ -35,6 +35,8 @@ export function createPurchaseQuoteRouter(options: PurchaseQuoteRouterOptions = 
 
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware(options.resolveAuthorization ? { resolveAuthorization: options.resolveAuthorization } : {}));
+  // A aba usa a tela de Pedidos; negar essa tela fecha também as operações de Cotações.
+  router.use("/purchase-quotes", requireGrantedScreen("screen:fleet.purchase-orders"));
 
   router.get(
     "/purchase-quotes",

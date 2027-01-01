@@ -1,4 +1,5 @@
 import { deriveScreenPermissions } from "../../navigation/screen-access.registry.js";
+import { applyFleetProfileDefaults, existingFleetActionsForScreen, restrictFleetToReach } from "../permissions/fleet-profile-policy.js";
 import {
   applyFinancialEntriesReverseBornBlock,
   applySettlementReverseBornBlock,
@@ -134,6 +135,7 @@ export class PersistentAuthorizationService {
     private readonly grants?: UserPermissionGrantRepositoryLike,
     private readonly now: () => Date = () => new Date(),
     private readonly tenantModules?: TenantModuleSourceLike,
+    private readonly fleetScope?: (actor: ResolvePersistentAuthorizationInput) => Promise<{ readonly organizationWide: boolean }>,
   ) {}
 
   async resolveForActor(
@@ -200,7 +202,14 @@ export class PersistentAuthorizationService {
         isPlatformRole(role.key) ? [] : (permissionRecords[index]?.records ?? []).map((entry) => entry.permission.key),
       ),
     );
-    const effective = new Set<Permission>(basePermissions);
+    // O padrão vale também nas organizações antigas. A fonte de cada papel permanece separada dos complementos.
+    const profilePermissions = permissionRecords.flatMap(({ role, records }) => {
+      const recorded = records.map(entry => entry.permission.key).filter(isValidPermission)
+        .filter(key => passesAdminSourceGate(role as Role, key));
+      return applyFleetProfileDefaults(recorded, [role]).filter(isValidPermission)
+        .filter(key => passesAdminSourceGate(role as Role, key));
+    });
+    const effective = new Set<Permission>(profilePermissions);
     const vigenteDenials = new Set<Permission>();
     const denied = new Set<Permission>();
 
@@ -224,7 +233,12 @@ export class PersistentAuthorizationService {
         if (grant.effect === "deny") denied.add(permission);
       }
 
-      for (const permission of allowed) effective.add(permission);
+      for (const permission of allowed) {
+        effective.add(permission);
+        for (const action of existingFleetActionsForScreen(permission, basePermissions, validRoles)) {
+          if (isValidPermission(action)) effective.add(action);
+        }
+      }
     }
 
     // B-LEG-M05-08a (EMENDA 2): born-block ABSOLUTO sobre o efetivo FINAL (papéis + união + grants allow), uma
@@ -268,9 +282,12 @@ export class PersistentAuthorizationService {
       }
     }
 
+    // O alcance é o persistido da mesma organização, depois dos grants e da derivação. Ausência fecha as áreas sem pátio.
+    const scope = this.fleetScope ? await this.fleetScope(input) : { organizationWide: false };
+    const scopedPermissions = restrictFleetToReach([...effective], scope.organizationWide).filter(isValidPermission);
     return {
       roles: [...new Set(validRoles)],
-      permissions: [...effective].sort(),
+      permissions: scopedPermissions.sort(),
       deniedPermissions: [...vigenteDenials].sort(),
       source: "persistent_rbac",
       ...(includeTargetState ? { targetState: "active" } as const : {}),

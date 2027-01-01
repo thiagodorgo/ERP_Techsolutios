@@ -1302,8 +1302,8 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
   },
   {
     id: "registry.vehicles",
-    label: "Viaturas",
-    description: "Cadastro das viaturas da frota.",
+    label: "Veículos",
+    description: "Cadastro dos veículos da frota.",
     path: "/cadastros/viaturas",
     icon: "Truck",
     group: "tenant",

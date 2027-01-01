@@ -8,7 +8,7 @@ import type { VehiclesData, VehiclesFilters } from "./vehicles.types";
 
 const EMPTY_VEHICLES: VehiclesData = { items: [], pagination: { limit: 20, offset: 0, total: 0 }, source: "api" };
 
-export function useVehicles(filters: VehiclesFilters, enabled = true) {
+export function useVehicles(filters: VehiclesFilters, enabled = true, purpose: "registry" | "fleet" = "registry") {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const [data, setData] = useState(EMPTY_VEHICLES);
@@ -37,13 +37,13 @@ export function useVehicles(filters: VehiclesFilters, enabled = true) {
     if (background) setIsRefreshing(true);
     else setLoading(true);
     setError(null);
-    const nextData = await readAllPages((page) => listVehiclesFromApi(context, { ...filters, ...page }));
+    const nextData = await readAllPages((page) => listVehiclesFromApi(context, { ...filters, ...page }, purpose));
     if (current !== request.current) return;
     setData(nextData);
     if (nextData.source === "fallback") setError(nextData.fallbackReason ?? "Fallback local ativo.");
     setLoading(false);
     setIsRefreshing(false);
-  }, [activeContext, context, enabled, filters]);
+  }, [activeContext, context, enabled, filters, purpose]);
 
   useEffect(() => {
     if (enabled) {

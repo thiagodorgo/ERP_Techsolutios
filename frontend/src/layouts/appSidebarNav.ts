@@ -1,4 +1,5 @@
 import { FINANCE_TITLE_SCREENS, hasFinanceTitleScreen } from "../modules/finance/screen-access";
+import { FLEET_PROFILE_SCREENS } from "../../../src/modules/core-saas/permissions/fleet-profile-policy";
 import { canAccessGovernedMenuPath, BILLING_REPORT_NAVIGATION, NOTICE_EDICT_NAVIGATION, STOCK_CUSTODY_NAVIGATION, isReportNavigationVisible, reportNavigationItem, type ReportNavigationSession } from "../modules/navigation/report-navigation.access";
 import { PlugZap,
   UserCheck,
@@ -88,7 +89,7 @@ const CHECKLISTS: NavItem = { label: "Checklists", path: "/operations/checklists
 const CHECKLIST_BUILD_PATH = "/administrator/checklists";
 const ORCAMENTOS: NavItem = { label: "Orçamentos", path: "/operations/quotes", icon: Calculator };
 
-const VIATURAS: NavItem = { label: "Viaturas", path: "/cadastros/viaturas", icon: Truck };
+const VIATURAS: NavItem = { label: "Veículos", path: "/cadastros/viaturas", icon: Truck };
 const REBOQUES: NavItem = { label: "Reboques", path: "/cadastros/reboques", icon: Truck };
 // B-CADASTROS-COMPLETOS (F9) — Guincheiros (motoristas terceirizados). Gate real = tow_drivers:read (rota + esconde-fino).
 const GUINCHEIROS: NavItem = { label: "Guincheiros", path: "/cadastros/guincheiros", icon: IdCard };
@@ -489,8 +490,24 @@ export function buildSidebarNav(
   // O papel de apresentação escolhe o grupo dos relatórios. A sessão decide o acesso.
   const reportPathsInRole = new Set(roleGroups.flatMap((group) => group.items.map((item) => item.path)));
   const otherReports = [ESTOQUE_CUSTODIA, FATURAMENTO, EDITAL_NOTIFICACAO].filter((item) => !reportPathsInRole.has(item.path));
-  const groups = [...roleGroups, { label: G_RELATORIOS.label, items: otherReports }];
+  const fleetItems = [...G_FROTA_FULL.items, TELE_QUILOMETRAGEM, TELE_RASTREAMENTO];
+  const fleetPaths = new Set(fleetItems.map(item => item.path));
+  const groups = [
+    ...roleGroups.filter(group => group.label !== "FROTA")
+      .map(group => ({ ...group, items: group.items.filter(item => !fleetPaths.has(item.path)) })),
+    { label: G_RELATORIOS.label, items: otherReports },
+  ];
+  const fleetFirst = reportSession?.backendRoles?.includes("tenant_admin") || roleKindFor(roles) === "admin";
+  const formerFleetIndex = roleGroups.findIndex(group => group.label === "FROTA");
+  groups.splice(fleetFirst ? 1 : Math.max(2, formerFleetIndex), 0, { label: "FROTA", items: fleetItems });
   const isVisible = (item: NavItem) => {
+    const fleetScreen = Object.values(FLEET_PROFILE_SCREENS).find(entry => entry.path === item.path);
+    if (fleetScreen) {
+      return !hidden.has(item.path) && reportSession !== undefined
+        && canAccessGovernedMenuPath(reportSession.menu, item.path)
+        && reportSession.permissions.includes(fleetScreen.screen)
+        && reportSession.permissions.includes(fleetScreen.read);
+    }
     if (item === DOCUMENTOS_FISCAIS && reportSession) {
       return !hidden.has(item.path)
         && reportSession.permissions.includes("fiscal_documents:read")

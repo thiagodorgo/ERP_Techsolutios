@@ -8,6 +8,7 @@ import {
   type LegacyAccessRole,
 } from "./legacy-access.catalog.js";
 import { ADMIN_INHERITANCE_BASELINE } from "./admin-inheritance.baseline.js";
+import { applyFleetProfileDefaults, FLEET_ADMIN_PERMISSIONS } from "./fleet-profile-policy.js";
 
 // B-LEG-M13-02 — telas de Relatorios de movimento e de remocoes (DONO Q1..Q5=A).
 const SCREEN_REPORTS_PROCESS_MOVEMENTS = "screen:reports.processMovements" as const;
@@ -1182,6 +1183,10 @@ export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "screen:reports.noticeEdict", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2996" },
   // B-LEG-M09-02 (02b) — Órgãos e unidades: cadastro da organização; quem já lê unidades ou jurisdições vê a tela.
   { permission: "screen:registry.authorityUnits", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1212" },
+  // D-DONO-0101-FROTA-TABELA-APROVADA: aprovação fechada somente para o administrador da organização.
+  ...FLEET_ADMIN_PERMISSIONS
+    .filter(permission => !["screen:registry.providerVehicles", "screen:registry.guincheiros", "damages:approve_discount", "purchase_orders:approve"].includes(permission))
+    .map(permission => ({ permission: permission as Permission, roles: ["tenant_admin"] as const, decisionRef: "decisoes-dono.md:4211-4225" })),
 ];
 
 export const ADMIN_POST_MARK_WITHDRAWN = [
@@ -2193,6 +2198,7 @@ for (const role of DEFAULT_ROLES) {
     ...screens,
     ...registryScreenGrants.filter(([action]) => permissions.includes(action)).map(([, screen]) => screen),
   ])];
+  rolePermissions[role] = applyFleetProfileDefaults(rolePermissions[role], [role]).filter(isValidPermission);
 }
 export const ROLE_PERMISSIONS: Readonly<typeof rolePermissions> = rolePermissions;
 

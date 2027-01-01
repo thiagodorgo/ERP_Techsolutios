@@ -265,8 +265,8 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
   private supplierYardWhere(actor: ChildActor, access: SupplierActorAccess, reach: EffectiveUserAccessScope): Prisma.ProviderVehicleWhereInput[] {
     const parent = buildSupplierChildParentWhere(actor, access);
     const where: Prisma.ProviderVehicleWhereInput[] = parent ? [{ supplier: { is: parent } }] : [];
-    if (access.isLinkedDriver) return where;
-    if (!reach.organizationWide) where.push({ OR: [{ yard_id: null }, { yard_id: { in: [...reach.yardIds] } }] });
+    // O vínculo de motorista restringe o prestador, mas não substitui o alcance de pátio.
+    if (!reach.organizationWide) where.push({ yard_id: { in: [...reach.yardIds] } });
     return where;
   }
 

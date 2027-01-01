@@ -1,6 +1,8 @@
-import { Router, type Response } from "express";
+import { Router, type Response, type Request, type NextFunction } from "express";
 
-import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
+import { createPersistentRbacContextMiddleware, readDeniedPermissions } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
+import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
+import { canReadFleetVehicleOptions } from "../core-saas/permissions/fleet-profile-policy.js";
 import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
@@ -26,6 +28,15 @@ export function createVehicleRouter(resolveService: VehicleServiceResolver = cre
 
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());
+
+  // Projeção resumida já usada na lista; o cadastro completo continua com suas duas permissões próprias.
+  router.get(
+    "/vehicles/options",
+    requireFleetVehicleOptions,
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.list(request));
+    }),
+  );
 
   router.get(
     "/vehicles",
@@ -64,6 +75,21 @@ export function createVehicleRouter(resolveService: VehicleServiceResolver = cre
   );
 
   return router;
+}
+
+async function requireFleetVehicleOptions(request: Request, response: Response, next: NextFunction): Promise<void> {
+  const actor = request.tenantContext;
+  if (actor?.tenantId && actor.roles.length > 0
+      && canReadFleetVehicleOptions(actor.permissions, readDeniedPermissions(actor))) {
+    next();
+    return;
+  }
+  const reason = !actor?.tenantId ? "tenant_required" : actor.roles.length === 0 ? "role_required" : "permission_required";
+  await recordRequestAuditBestEffort(request, {
+    action: "permission.denied", resourceType: "http_route", resourceId: `${request.method} ${request.path}`,
+    outcome: "denied", severity: "warning", metadata: { reason, requiredPermissions: ["vehicles:read", "screen:registry.vehicles"] },
+  });
+  response.status(403).json({ error: { code: "FORBIDDEN", reason, message: "A tela e a leitura da Frota são necessárias para selecionar veículos." } });
 }
 
 function sendResult(response: Response, result: ControllerResult): void {
