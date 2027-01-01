@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import 'campo_kit.dart';
 import '../../core/bootstrap/bootstrap_repository.dart';
@@ -251,7 +252,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
           // conectividade Online/Offline.
           MobileScreenHeader(
             title: 'Envios',
-            onBack: () => Navigator.of(context).maybePop(),
+            onBack: () => context.canPop() ? context.pop() : context.go('/'),
             trailing: MobilePill(label: networkLabel, tone: networkTone),
           ),
           Expanded(

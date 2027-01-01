@@ -36,7 +36,13 @@ SyncAction _conflict(String id, {String type = 'work_order.status_update'}) =>
 Widget _wrap(InMemorySyncActionStore store) {
   final router = GoRouter(
     initialLocation: '/sync',
-    routes: [GoRoute(path: '/sync', builder: (_, _) => const SyncScreen())],
+    routes: [
+      GoRoute(
+        path: '/',
+        builder: (_, _) => const Scaffold(body: Text('Início de teste')),
+      ),
+      GoRoute(path: '/sync', builder: (_, _) => const SyncScreen()),
+    ],
   );
   return ProviderScope(
     overrides: [
@@ -53,6 +59,13 @@ Widget _wrap(InMemorySyncActionStore store) {
 }
 
 void main() {
+  testWidgets('L5 Envios aberto como raiz volta ao início', (t) async {
+    await t.pumpWidget(_wrap(InMemorySyncActionStore()));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Voltar'));
+    await t.pumpAndSettle();
+    expect(find.text('Início de teste'), findsOneWidget);
+  });
   testWidgets('L5 Envios vazio não exibe blocos zerados', (t) async {
     await t.pumpWidget(_wrap(InMemorySyncActionStore()));
     await t.pumpAndSettle();
