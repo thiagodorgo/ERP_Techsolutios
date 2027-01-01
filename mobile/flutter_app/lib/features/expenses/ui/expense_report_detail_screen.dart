@@ -367,14 +367,6 @@ class _TotalsHeader extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Align(
-              alignment: Alignment.centerRight,
-              child: OperationalStatusChip(
-                label: report.status.label,
-                status: report.status.statusTone,
-              ),
-            ),
-            const SizedBox(height: 8),
             Row(
               children: [
                 Expanded(
@@ -383,6 +375,15 @@ class _TotalsHeader extends StatelessWidget {
                     value: formatCurrency(totals.total),
                   ),
                 ),
+                OperationalStatusChip(
+                  label: report.status.label,
+                  status: report.status.statusTone,
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
                 Expanded(
                   child: _AmountCell(
                     label: 'Adiantamento',
