@@ -34,7 +34,9 @@ export async function createMapaDb() {
     await db.$executeRaw`INSERT INTO permissions (key, description) VALUES (${key}, ${key}) ON CONFLICT (key) DO NOTHING`;
     await db.$executeRaw`INSERT INTO role_permissions (role_id, permission_id) SELECT ${org.roleId}::uuid, id FROM permissions WHERE key = ${key} ON CONFLICT DO NOTHING`;
   };
-  for (const key of ROLE_PERMISSIONS.manager) await grant(key);
+  // Os drills de feriados e de tipos de documento conferem estas chaves nos papéis de organização do banco compartilhado, e este papel tem chave própria.
+  const measuredByDrills: readonly string[] = ["holidays:read", "holidays:manage", "document_types:read", "document_types:manage"];
+  for (const key of ROLE_PERMISSIONS.manager) if (!measuredByDrills.includes(key)) await grant(key);
   await db.$executeRaw`UPDATE tenants SET modules = ARRAY['field_operations','vehicles','telemetry']::text[] WHERE id = ${org.tenantId}::uuid`;
   await db.$executeRaw`INSERT INTO user_access_scopes (tenant_id,user_id,scope_type,created_by,updated_by)
     VALUES (${org.tenantId}::uuid,${org.userId}::uuid,'ORGANIZATION',${org.userId}::uuid,${org.userId}::uuid)`;
