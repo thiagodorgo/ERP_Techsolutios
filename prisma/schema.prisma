@@ -7,6 +7,8 @@ datasource db {
 }
 
 model Tenant {
+  vehicle_operator_assignments VehicleOperatorAssignment[]
+  vehicle_last_positions VehicleLastPosition[]
   provider_change_confirmers ProviderChangeConfirmer[]
   vehicle_direct_charge_attempts VehicleDirectChargeAttempt[]
   vehicle_direct_charge_outbox VehicleDirectChargeOutbox[]
@@ -522,6 +524,9 @@ model GeographicCode {
 }
 
 model User {
+  fixed_vehicle_assignments VehicleOperatorAssignment[] @relation("VehicleAssignmentOperator")
+  started_vehicle_assignments VehicleOperatorAssignment[] @relation("VehicleAssignmentStarter")
+  ended_vehicle_assignments VehicleOperatorAssignment[] @relation("VehicleAssignmentEnder")
   provider_confirmations ProviderChangeConfirmer[] @relation("ProviderConfirmer")
   provider_confirmer_designations ProviderChangeConfirmer[] @relation("ProviderConfirmerDesignator")
   provider_confirmer_revocations ProviderChangeConfirmer[] @relation("ProviderConfirmerRevoker")
@@ -1827,6 +1832,7 @@ model FieldOperatorLocation {
 //   vehicle_tracking_bindings_tenant_probe_idx   (tenant_id, instance_key, external_device_key) WHERE valid_to IS NULL.
 // Desativar = gravar valid_to (delete lógico). CHECK valid_to IS NULL OR valid_to > valid_from.
 model VehicleTrackingBinding {
+  last_positions      VehicleLastPosition[]
   id                  String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id           String                  @db.Uuid
   vehicle_id          String                  @db.Uuid
@@ -1972,6 +1978,8 @@ model Customer {
 }
 
 model Vehicle {
+  operator_assignments VehicleOperatorAssignment[]
+  last_positions     VehicleLastPosition[]
   id                 String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id          String                   @db.Uuid
   plate              String
@@ -2015,6 +2023,43 @@ model Vehicle {
   @@index([tenant_id, created_at])
   @@index([tenant_id, base_yard_id])
   @@map("vehicles")
+}
+
+model VehicleOperatorAssignment {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id String @db.Uuid
+  vehicle_id String @db.Uuid
+  operator_user_id String @db.Uuid
+  started_at DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  started_by String @db.Uuid
+  ended_at DateTime? @db.Timestamptz(6)
+  ended_by String? @db.Uuid
+  end_reason String?
+  tenant Tenant @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  vehicle Vehicle @relation(fields: [tenant_id, vehicle_id], references: [tenant_id, id], onDelete: Restrict)
+  operator User @relation("VehicleAssignmentOperator", fields: [tenant_id, operator_user_id], references: [tenant_id, id], onDelete: Restrict)
+  starter User @relation("VehicleAssignmentStarter", fields: [tenant_id, started_by], references: [tenant_id, id], onDelete: Restrict)
+  ender User? @relation("VehicleAssignmentEnder", fields: [tenant_id, ended_by], references: [tenant_id, id], onDelete: Restrict)
+
+  @@index([tenant_id, vehicle_id, started_at(sort: Desc)], map: "vehicle_operator_assignments_history")
+  @@map("vehicle_operator_assignments")
+}
+
+model VehicleLastPosition {
+  tenant_id       String @db.Uuid
+  vehicle_id      String @db.Uuid
+  binding_id      String @db.Uuid
+  latitude        Float
+  longitude       Float
+  accuracy_meters Float?
+  fix_time        DateTime @db.Timestamptz(6)
+  received_at     DateTime @db.Timestamptz(6)
+  tenant          Tenant @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  vehicle         Vehicle @relation(fields: [tenant_id, vehicle_id], references: [tenant_id, id], onDelete: Restrict)
+  binding         VehicleTrackingBinding @relation(fields: [tenant_id, binding_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@id([tenant_id, vehicle_id])
+  @@map("vehicle_last_positions")
 }
 
 model FuelLog {

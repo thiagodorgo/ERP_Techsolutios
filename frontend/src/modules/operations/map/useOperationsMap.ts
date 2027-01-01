@@ -4,6 +4,7 @@ import { isMockMode } from "../../../config/env";
 import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { getLatestFieldLocations, subscribeOperationsMapEvents } from "./operations-map.service";
+import { getOperationalVehiclePositions, type VehiclePositionLayer } from "./vehicle-assignments.service";
 import type { OperationsMapData, OperationsMapRealtimeState, OperationsMapRealtimeStatus } from "./operations-map.types";
 
 import { OPERATIONS_ROUTE_REFRESH_MS, postOperationsMapRoutes } from "./operations-map-routes.service";
@@ -145,6 +146,7 @@ export function useOperationsMap() {
     [activeContext, session?.accessToken],
   );
 
+  const vehiclePositions = useVehiclePositions(context);
   const refresh = useCallback(async (background = false) => {
     if (!activeContext) return;
     if (background && refreshingRef.current) return;
@@ -275,10 +277,33 @@ export function useOperationsMap() {
 
   return {
     ...state,
+    vehiclePositions,
     refresh,
     autoRefresh,
     setAutoRefresh,
   };
+}
+
+function useVehiclePositions(context: OperationsMapApiContext): VehiclePositionLayer & { loading: boolean } {
+  const [snapshot, setSnapshot] = useState<{ context: OperationsMapApiContext; layer: VehiclePositionLayer }>();
+  useEffect(() => {
+    const controller = new AbortController();
+    let inFlight = false;
+    const load = async () => {
+      if (inFlight || controller.signal.aborted) return;
+      inFlight = true;
+      try {
+        const layer = await getOperationalVehiclePositions(context, controller.signal);
+        if (!controller.signal.aborted) setSnapshot({ context, layer });
+      } finally { inFlight = false; }
+    };
+    void load();
+    // Também atualiza sem eventos: carro parado e encerramento de contrato não dependem do celular.
+    const interval = setInterval(() => void load(), POLL_INTERVAL_MS);
+    return () => { controller.abort(); clearInterval(interval); };
+  }, [context]);
+  // Uma troca de organização ou permissão nunca reutiliza a camada anterior.
+  return snapshot?.context === context ? { ...snapshot.layer, loading: false } : { enabled: false, items: [], loading: true };
 }
 
 // Estado "dados desatualizados" (CLAUDE.md §7) sem violar D-007: quando um refresh

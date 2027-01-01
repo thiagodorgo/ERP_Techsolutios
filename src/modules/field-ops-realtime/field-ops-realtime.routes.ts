@@ -8,12 +8,35 @@ import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { fieldOpsRealtimeBroker, type FieldOpsRealtimeEvent } from "./field-ops-realtime.broker.js";
 import { readerSeesEveryPerson } from "./field-ops-realtime.subscriber-filter.js";
+import { organizationShowsVehicles } from "../field-location/vehicle-position-access.js";
 
 const keepAliveIntervalMs = 25_000;
 // B-USERS-SEG-DESATIVADO (Emenda 1, A1) — falhas SEGUIDAS da conferência da sessão que encerram o stream (50 s).
 const SSE_LIVENESS_MAX_FAILURES = 2;
 
 type EventGate = (actor: ReturnType<typeof requireTenantContext>, event: FieldOpsRealtimeEvent) => Promise<boolean>;
+
+export class VehicleStreamGate {
+  private visible = false;
+  private generation = 0;
+  constructor(private readonly tenantId: string, private readonly read: (tenantId: string) => Promise<boolean> = organizationShowsVehicles) {}
+  async refresh(): Promise<void> {
+    const generation = ++this.generation;
+    this.visible = false;
+    const visible = await this.read(this.tenantId).catch(() => false);
+    if (generation === this.generation) this.visible = visible === true;
+  }
+  deliver(event: Pick<FieldOpsRealtimeEvent, "payload">, deliver: () => void): void {
+    const showsVehicles = this.visible;
+    if (event.payload.source === "traccar" && !showsVehicles) return;
+    deliver();
+  }
+  allows(event: Pick<FieldOpsRealtimeEvent, "payload">): boolean {
+    let allowed = false;
+    this.deliver(event, () => { allowed = true; });
+    return allowed;
+  }
+}
 
 export function createFieldOpsRealtimeRouter(mayReceive: EventGate = canReceiveEvent): Router {
   const router = Router();
@@ -45,6 +68,8 @@ export function createFieldOpsRealtimeRouter(mayReceive: EventGate = canReceiveE
     requirePermission("field_location:read"),
     handleAsyncRoute(async (request, response) => {
       const tenantContext = requireTenantContext(request);
+      const vehicleGate = new VehicleStreamGate(tenantContext.tenantId);
+      await vehicleGate.refresh();
       configureSseResponse(response);
       writeSseEvent(response, "ready", {
         tenantId: tenantContext.tenantId,
@@ -66,6 +91,7 @@ export function createFieldOpsRealtimeRouter(mayReceive: EventGate = canReceiveE
           if (response.writableEnded || !(await mayReceive(tenantContext, event))) return; // OS-PATIO:tempo-real
           if (!(await sessionAllowsDelivery())) return;
           if (response.writableEnded) return;
+          if (!vehicleGate.allows(event)) return;
           writeSseEvent(response, "field_ops_event", event);
         }).catch(() => undefined); // usuario-alvo=sse-fila-catch
       });
@@ -96,6 +122,7 @@ export function createFieldOpsRealtimeRouter(mayReceive: EventGate = canReceiveE
       const keepAlive = setInterval(() => {
         if (!response.writableEnded) {
           response.write(": keep-alive\n\n");
+          void vehicleGate.refresh();
         }
         if (!actor || livenessInFlight || response.writableEnded) {
           return;

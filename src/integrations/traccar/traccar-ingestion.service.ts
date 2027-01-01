@@ -33,6 +33,7 @@ import type { Express } from "express";
 import type { Logger } from "pino";
 
 import { env } from "../../config/env.js";
+import { VehicleLastPositionRepository } from "./vehicle-last-position.repository.js";
 import { assertRowsBelongToTenant, withTenantRlsBudget } from "../../database/rls.js";
 import { findOperatorsForVehicleAt } from "../../modules/field-dispatch/field-dispatch-prisma.repository.js";
 import type { OperatorAtFixTime } from "../../modules/field-dispatch/field-dispatch.types.js";
@@ -159,6 +160,7 @@ function errorCode(error: unknown): string {
 }
 
 export class TraccarIngestionService {
+  private readonly lastPositions = new VehicleLastPositionRepository();
   private readonly resolver: TraccarTenantResolver;
   private readonly now: () => Date;
   private readonly telemetry = new PrismaVehicleTelemetryRepository();
@@ -425,6 +427,9 @@ export class TraccarIngestionService {
       await repository.markConflict(existing.id);
       return { kind: "confirmed", value: { kind: "conflict", reason: "digest_mismatch" } };
     }
+
+    // Último ponto, sem pessoa, recibo nem amostra: participa da mesma transação e porta de commit.
+    await this.lastPositions.saveIfNewer(tx, tenantId, binding, command);
 
     // 5. o operador no instante do fix (A2-12).
     const operator = await operatorAt(command.fixedAt, binding.vehicleId);

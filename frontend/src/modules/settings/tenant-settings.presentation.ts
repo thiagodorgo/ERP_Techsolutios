@@ -36,6 +36,7 @@ export const TENANT_SETTINGS_UNCATEGORIZED = {
 
 // Rótulo PT-BR curado por chave conhecida (decoração). Chave desconhecida → humanização da key.
 export const TENANT_SETTINGS_KEY_LABELS: Record<string, string> = {
+  "field_operations.work_hours": "Expediente da operação (horário de São Paulo)",
   "organization.business_name": "Razão social",
   "organization.currency": "Moeda",
   "organization.timezone": "Fuso horário",

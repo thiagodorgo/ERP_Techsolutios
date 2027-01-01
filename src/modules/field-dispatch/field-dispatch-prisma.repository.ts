@@ -84,7 +84,7 @@ export async function findOperatorsForVehicleAt(
                FROM field_dispatch_events e
               WHERE e.tenant_id = d.tenant_id
                 AND e.dispatch_id = d.id
-                AND e.event_type = 'field_dispatch_reassigned'
+                AND e.event_type IN ('field_dispatch_reassigned', 'field_dispatch_vehicle_changed')
                 AND e.created_at > ${input.at}
            ) AS "vehicleAssignedAfterFix"
       FROM field_dispatches d
@@ -109,6 +109,15 @@ export function createFieldDispatchWithEventInTx(
 }
 
 export class PrismaFieldDispatchRepository implements FieldDispatchRepository {
+  async vehicleOfWorkOrders(tenantId: string, ids: readonly string[]): Promise<Map<string, { vehicleId: string | null; managed: boolean }>> {
+    if (!ids.length) return new Map();
+    const rows = await this.client.$queryRaw<Array<{ workOrderId: string; vehicleId: string | null; managed: boolean }>>`
+      SELECT DISTINCT ON (work_order_id) work_order_id::text AS "workOrderId", tow_vehicle_id::text AS "vehicleId",
+        bool_or(status NOT IN ('draft', 'completed')) OVER (PARTITION BY work_order_id) AS managed
+      FROM field_dispatches WHERE tenant_id = ${tenantId}::uuid AND work_order_id = ANY(${[...ids]}::uuid[])
+        AND status NOT IN ('failed', 'cancelled') ORDER BY work_order_id, created_at DESC, id DESC`;
+    return new Map(rows.map(row => [row.workOrderId, { vehicleId: row.vehicleId, managed: row.managed }]));
+  }
   constructor(private readonly client: PrismaExecutor) {}
 
   // O INSERT cru, preso a um `tx` (as fixtures do Traccar o usam direto, R-A9). B-O6R-09 (P3) — com chave, a violação do
@@ -116,7 +125,7 @@ export class PrismaFieldDispatchRepository implements FieldDispatchRepository {
   // chega com a chave de uma transação ainda aberta ESPERA por ela no índice, e só falha se ela fizer commit.
   async create(input: CreateFieldDispatchInput, idempotencyKey?: string): Promise<FieldDispatch> {
     try {
-      if (input.towVehicleId !== undefined) await this.assertTowVehicleAvailable(input.tenantId, input.towVehicleId);
+      if (input.towVehicleId !== undefined) await this.assertTowVehicleAvailable(input.tenantId, input.towVehicleId, input.createdBy);
       const dispatch = await this.client.fieldDispatch.create({
         data: {
           tenant_id: input.tenantId,
@@ -282,17 +291,18 @@ export class PrismaFieldDispatchRepository implements FieldDispatchRepository {
     if (input.validateOnly) {
       const current = await this.client.fieldDispatch.findFirst({
         where: { tenant_id: input.tenantId, id: input.dispatchId },
-        select: { status: true, operator_user_id: true },
+        select: { status: true, operator_user_id: true, tow_vehicle_id: true },
       });
       if (!current) return { kind: "not_found" };
       return current.status === input.expected.status && current.operator_user_id === input.expected.operatorUserId
+        && (input.expected.towVehicleId === undefined || current.tow_vehicle_id === input.expected.towVehicleId)
         ? { kind: "noop" } : { kind: "conflict" };
     }
-    if (input.patch.kind === "reassign" && input.patch.towVehicleId !== undefined) {
-      await this.assertTowVehicleAvailable(input.tenantId, input.patch.towVehicleId);
+    if ((input.patch.kind === "reassign" || input.patch.kind === "vehicle") && input.patch.towVehicleId) {
+      await this.assertTowVehicleAvailable(input.tenantId, input.patch.towVehicleId, input.patch.actorUserId);
     } else if (input.patch.kind === "status" && input.expected.status === "draft" && input.patch.status === "assigned") {
       const current = await this.findById(input.tenantId, input.dispatchId);
-      if (current?.towVehicleId) await this.assertTowVehicleAvailable(input.tenantId, current.towVehicleId);
+      if (current?.towVehicleId) await this.assertTowVehicleAvailable(input.tenantId, current.towVehicleId, input.patch.actorUserId);
     }
     const updated = await this.client.fieldDispatch.updateManyAndReturn({
       where: {
@@ -300,6 +310,7 @@ export class PrismaFieldDispatchRepository implements FieldDispatchRepository {
         id: input.dispatchId,
         status: input.expected.status,
         operator_user_id: input.expected.operatorUserId,
+        ...(input.expected.towVehicleId !== undefined ? { tow_vehicle_id: input.expected.towVehicleId } : {}),
       },
       data: transitionData(input.patch, new Date()),
     });
@@ -323,33 +334,30 @@ export class PrismaFieldDispatchRepository implements FieldDispatchRepository {
     return result;
   }
 
-  private async assertTowVehicleAvailable(tenantId: string, towVehicleId: string): Promise<void> {
+  private async assertTowVehicleAvailable(tenantId: string, towVehicleId: string, actorUserId?: string): Promise<void> {
+    const { readEffectiveReachInTx } = await import("../core-saas/access-scope/effective-reach.js");
+    const scope = await readEffectiveReachInTx(this.client as Prisma.TransactionClient, { tenantId, userId: actorUserId ?? "00000000-0000-4000-8000-000000000000" });
     const rows = await this.client.$queryRaw<Array<{ id: string }>>`
       SELECT v.id::text AS id
         FROM vehicles v
-        JOIN vehicle_tracking_bindings b
-          ON b.tenant_id = v.tenant_id
-         AND b.vehicle_id = v.id
-         AND b.valid_to IS NULL
-         AND b.valid_from <= now()
        WHERE v.tenant_id = ${tenantId}::uuid
          AND v.id = ${towVehicleId}::uuid
-         AND v.is_active = true
+         AND v.is_active = true -- TOW_VEHICLE_AVAILABLE
+         AND (${scope.organizationWide}::boolean OR v.base_yard_id IS NULL OR v.base_yard_id = ANY(${[...scope.yardIds]}::uuid[]))
        LIMIT 1
-       FOR SHARE OF v, b`;
+       FOR SHARE OF v`;
     if (rows.length === 1) {
       // A consulta vem depois do FOR SHARE; confirmar oficina toma FOR UPDATE na mesma viatura.
       const maintenance = await this.client.$queryRaw<Array<{ active: boolean }>>`
         SELECT EXISTS (SELECT 1 FROM maintenance_orders WHERE tenant_id = ${tenantId}::uuid AND vehicle_id = ${towVehicleId}::uuid
           AND is_active AND (status = 'em_execucao' OR workshop_status IN ('confirmed', 'in_service'))) AS active`;
       if (!maintenance[0]?.active) return;
-      throw new FieldDispatchError(409, "FIELD_DISPATCH_CONFLICT", "vehicle_in_maintenance", "Vehicle is in maintenance.");
     }
     throw new FieldDispatchError(
       422,
       "FIELD_DISPATCH_TOW_VEHICLE_UNAVAILABLE",
       "tow_vehicle_unavailable",
-      "Tow vehicle was not found or has no active tracking binding.",
+      "Este veículo não está disponível.",
     );
   }
 
@@ -434,6 +442,9 @@ export class PrismaFieldDispatchRepository implements FieldDispatchRepository {
 }
 
 export class RlsPrismaFieldDispatchRepository implements FieldDispatchRepository {
+  vehicleOfWorkOrders(tenantId: string, ids: readonly string[]): Promise<Map<string, { vehicleId: string | null; managed: boolean }>> {
+    return withTenantRls(this.prismaClient, tenantId, tx => new PrismaFieldDispatchRepository(tx).vehicleOfWorkOrders(tenantId, ids));
+  }
   constructor(private readonly prismaClient: PrismaClient) {}
 
   async readOwnTowTracking(tenantId: string, dispatchId: string, operatorUserId: string) {
@@ -716,10 +727,12 @@ function originalCreateRequest(event: FieldDispatchEvent): FieldDispatchCreateRe
 }
 
 function transitionData(patch: FieldDispatchTransitionPatch, now: Date) {
+  if (patch.kind === "vehicle") return { tow_vehicle_id: patch.towVehicleId, metadata: patch.metadata as Prisma.InputJsonObject, updated_by: patch.actorUserId };
   if (patch.kind === "reassign") {
     return compactRecord({
       operator_user_id: patch.operatorUserId,
       tow_vehicle_id: patch.towVehicleId,
+      metadata: patch.metadata as Prisma.InputJsonObject | undefined,
       status: "reassigned",
       reason: patch.reason,
       observation: patch.observation,

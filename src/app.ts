@@ -40,7 +40,8 @@ import { createExpenseManagementRouter } from "./modules/expense-management/inde
 import { createFieldDispatchRouter } from "./modules/field-dispatch/index.js";
 import { createTechnicianPerformanceRouter } from "./modules/technician-performance/index.js";
 import { createWorkOrderTimeseriesRouter } from "./modules/work-order-timeseries/index.js";
-import { createFieldLocationRouter } from "./modules/field-location/index.js";
+import { createFieldLocationRouter, createVehiclePositionRouter } from "./modules/field-location/index.js";
+import { createVehicleAssignmentRouter } from "./modules/vehicle-assignments/index.js";
 import { createGeoRoutingRouter } from "./modules/geo-routing/index.js";
 import { createFieldOpsRealtimeRouter } from "./modules/field-ops-realtime/index.js";
 import { createFleetCardRouter } from "./modules/fleet-cards/fleet-card.routes.js";
@@ -323,6 +324,8 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   app.use("/api/v1", attachAuthenticatedActor(), createChecklistRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createFieldOpsRealtimeRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createFieldLocationRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createVehiclePositionRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createVehicleAssignmentRouter(service));
   app.use("/api/v1", attachAuthenticatedActor(), createGeoRoutingRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createVehicleOptionsRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createWorkOrderRouter(undefined, resolveUserName, archiveInclusion?.resolveApprovalService));

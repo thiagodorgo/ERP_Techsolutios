@@ -34,7 +34,7 @@ type OperationsMapEventHandlers = {
 // Lista vazia vinda da API é estado vazio LEGÍTIMO (source "api"), não fallback.
 export async function getLatestFieldLocations(context: OperationsMapApiContext): Promise<OperationsMapData> {
   const data = await getLatestTechnicianLocations(context);
-  if (data.locations.length === 0) return data;
+  if (data.source === "mock") return data;
   return enrichOperationsMapData(context, data);
 }
 

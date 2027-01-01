@@ -31,6 +31,7 @@ export const FIELD_DISPATCH_TRANSITION_EVENT_TYPES: ReadonlySet<FieldDispatchEve
   "field_dispatch_status_changed",
   "field_dispatch_cancelled",
   "field_dispatch_reassigned",
+  "field_dispatch_vehicle_changed",
 ]);
 
 export function assertNotTransitionEventType(eventType: FieldDispatchEventType): void {
@@ -71,6 +72,7 @@ export function classifyOperatorsAtFixTime(candidates: readonly OperatorAtFixTim
 }
 
 export interface FieldDispatchRepository {
+  vehicleOfWorkOrders(tenantId: string, ids: readonly string[]): Promise<Map<string, { vehicleId: string | null; managed: boolean }>>;
   /**
    * B-O6R-09 (P1/P4 do plano v2) — o despacho e o evento `field_dispatch_created` numa transação só. O gancho
    * `beforeCommit` roda DENTRO dela, depois das duas escritas: se lança (a OS recusou a atribuição), nada fica.
@@ -118,6 +120,17 @@ export type CreateFieldDispatchEventInput = {
 };
 
 export class InMemoryFieldDispatchRepository implements FieldDispatchRepository {
+  async vehicleOfWorkOrders(tenantId: string, ids: readonly string[]): Promise<Map<string, { vehicleId: string | null; managed: boolean }>> {
+    const result = new Map<string, { vehicleId: string | null; managed: boolean }>();
+    const rows = [...this.dispatches.values()].filter(row => row.tenantId === tenantId && ids.includes(row.workOrderId) && row.status !== "failed" && row.status !== "cancelled")
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id));
+    for (const row of rows) {
+      const managed = !["draft", "completed"].includes(row.status);
+      if (!result.has(row.workOrderId)) result.set(row.workOrderId, { vehicleId: row.towVehicleId, managed });
+      else if (managed) result.get(row.workOrderId)!.managed = true;
+    }
+    return result;
+  }
   private readonly dispatches = new Map<string, FieldDispatch>();
   private readonly events = new Map<string, FieldDispatchEvent>();
   private readonly dispatchLocks = new Map<string, Promise<void>>();
@@ -177,7 +190,7 @@ export class InMemoryFieldDispatchRepository implements FieldDispatchRepository 
       dispatch,
       original:
         created?.toStatus && typeof operatorUserId === "string"
-          ? { workOrderId: created.workOrderId, operatorUserId, status: created.toStatus }
+          ? { workOrderId: created.workOrderId, operatorUserId, towVehicleId: typeof created.metadata.towVehicleId === "string" ? created.metadata.towVehicleId : undefined, status: created.toStatus }
           : undefined,
     };
   }
@@ -267,7 +280,8 @@ export class InMemoryFieldDispatchRepository implements FieldDispatchRepository 
     return this.withDispatchLock(input.dispatchId, async () => {
       const current = await this.findById(input.tenantId, input.dispatchId);
       if (!current) return { kind: "not_found" } as const;
-      if (current.status !== input.expected.status || current.operatorUserId !== input.expected.operatorUserId) {
+      if (current.status !== input.expected.status || current.operatorUserId !== input.expected.operatorUserId
+        || (input.expected.towVehicleId !== undefined && current.towVehicleId !== input.expected.towVehicleId)) {
         return { kind: "conflict" } as const;
       }
       if (input.validateOnly) return { kind: "noop" } as const;
@@ -355,11 +369,13 @@ function idempotencyIdOf(tenantId: string, createdBy: string | undefined, idempo
 }
 
 function applyTransitionPatch(current: FieldDispatch, patch: FieldDispatchTransitionPatch, now: Date): FieldDispatch {
+  if (patch.kind === "vehicle") return { ...current, towVehicleId: patch.towVehicleId, metadata: patch.metadata, updatedBy: patch.actorUserId, updatedAt: now };
   if (patch.kind === "reassign") {
     return {
       ...current,
       operatorUserId: patch.operatorUserId,
-      towVehicleId: patch.towVehicleId ?? current.towVehicleId,
+      towVehicleId: patch.towVehicleId === undefined ? current.towVehicleId : patch.towVehicleId,
+      metadata: patch.metadata ?? current.metadata,
       status: "reassigned",
       reason: patch.reason ?? current.reason,
       observation: patch.observation ?? current.observation,
