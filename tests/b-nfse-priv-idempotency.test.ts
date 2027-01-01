@@ -33,6 +33,26 @@ test("T-IDEM-11 timeout consulta antes de reenviar e conserva o provedor da rese
   assert.equal((await repository.findById("org-test", document.id))?.status, "PROCESSING");
 });
 
+test("T-IDEM-11 dois workers privados reservam um documento e fazem um POST", async () => {
+  const { repository, request, document, now } = fixture();
+  let posts = 0;
+  const issuer = createPrivateNfseRuntime({ enabled: true, national: new ClosedNfseIssuer(), credentialsAvailable: async () => true, readSecret: async () => "synthetic-secret", transport: async req => {
+    assert.equal(req.method, "POST"); posts++;
+    return { status: 202, location: "/v1/companies/company-test/serviceinvoices/invoice-test", body: { id: "invoice-test" } };
+  } });
+  const deps = { repository, issuer, buildRequest: async () => request };
+  const outcomes = await Promise.all([
+    dispatchNextPendingNfse("org-test", deps, { now }),
+    dispatchNextPendingNfse("org-test", deps, { now }),
+  ]);
+  assert.deepEqual(outcomes.map(result => result.outcome).sort(), ["accepted", "idle"]);
+  assert.equal(posts, 1);
+  const stored = await repository.findById("org-test", document.id);
+  assert.equal(stored?.status, "PROCESSING");
+  assert.equal(stored?.externalId, "invoice-test");
+  assert.equal(stored?.providerCode, "NFEIO");
+});
+
 test("T-IDEM-11 limite 429 devolve à fila e respeita Retry-After sem consumir outra tentativa", async () => {
   const { repository, request, document, now } = fixture(); let calls = 0;
   const issuer = createPrivateNfseRuntime({ enabled: true, national: new ClosedNfseIssuer(), credentialsAvailable: async () => true, readSecret: async () => "synthetic-secret", transport: async () => {
