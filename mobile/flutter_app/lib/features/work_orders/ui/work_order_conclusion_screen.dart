@@ -16,15 +16,10 @@ import '../../../core/sync/sync_providers.dart';
 import '../../../core/sync/sync_queue_repository.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
+import '../../../shared/ui/mobile_kit.dart';
 import '../../campo/ui/atendimento_concluido_tela.dart';
 import '../../../shared/ui/campo_kit.dart'
-    show
-        CampoCartaoTom,
-        CampoCartaoSituacao,
-        CampoFaixa,
-        CampoSituacao,
-        CampoTom,
-        CampoVeiculo;
+    show CampoCartaoTom, CampoFaixa, CampoSituacao, CampoTom, CampoVeiculo;
 import '../../checklists/data/checklist_repository.dart';
 import '../../checklists/domain/checklist_models.dart';
 import '../../checklists/ui/checklist_navigation.dart';
@@ -39,9 +34,6 @@ import 'tow_intake_form.dart';
 
 // B-SAN3-15b (P10, Pergunta 3 (a)) — textos da opção A aprovada
 // (docs/claude-code-handoff/screen-refs/prestador-atendimento-3opcoes.reference.html).
-const _kComissao =
-    'A comissão deste atendimento é calculada pela empresa depois que a OS for '
-    'enviada.';
 const _kChecklistTitulo = 'Checklist obrigatório pendente';
 const _kChecklistTexto =
     'Conclua o checklist obrigatório antes de finalizar a OS.';
@@ -421,7 +413,68 @@ class _WorkOrderConclusionScreenState
     }
   }
 
-  Future<void> _saveTowDraft(TowIntakeDraft draft) async {
+  final Set<Future<void>> _towSaves = {};
+  bool _leaving = false;
+
+  Future<void> _saveTowDraft(TowIntakeDraft draft) {
+    final saving = _persistTowDraft(draft);
+    _towSaves.add(saving);
+    saving.whenComplete(() => _towSaves.remove(saving));
+    return saving;
+  }
+
+  Future<void> _leaveConclusion() async {
+    if (_leaving || _towCompleting) return;
+    _leaving = true;
+    try {
+      while (_towSaves.isNotEmpty) {
+        await Future.wait(_towSaves.toList());
+      }
+      if (!mounted) return;
+      if (_towError == _kTowFalhaSalvar) {
+        final leave = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text(
+              'Rascunho não salvo · sair e descartar as alterações?',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Ficar'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Sair'),
+              ),
+            ],
+          ),
+        );
+        if (leave != true || !mounted) return;
+      }
+      context.go('/work-orders/${widget.workOrderId}/execute');
+    } finally {
+      _leaving = false;
+    }
+  }
+
+  Widget _page({required String title, required Widget body}) => PopScope(
+    canPop: false,
+    onPopInvokedWithResult: (didPop, _) {
+      if (!didPop) _leaveConclusion();
+    },
+    child: ErpScaffold(
+      showAppBar: false,
+      body: Column(
+        children: [
+          MobileScreenHeader(title: title, onBack: _leaveConclusion),
+          Expanded(child: body),
+        ],
+      ),
+    ),
+  );
+
+  Future<void> _persistTowDraft(TowIntakeDraft draft) async {
     final repo = _repo;
     if (repo == null) return;
     final workOrderId = widget.workOrderId;
@@ -491,7 +544,7 @@ class _WorkOrderConclusionScreenState
       builder: (context, snapshot) {
         if (snapshot.hasError && !snapshot.hasData) {
           final error = snapshot.error;
-          return ErpScaffold(
+          return _page(
             title: 'Conclusão',
             body: ErrorState(
               message: error is StateError
@@ -504,7 +557,7 @@ class _WorkOrderConclusionScreenState
           );
         }
         if (!snapshot.hasData) {
-          return const ErpScaffold(
+          return _page(
             title: 'Conclusão',
             body: Center(child: CircularProgressIndicator.adaptive()),
           );
@@ -519,7 +572,7 @@ class _WorkOrderConclusionScreenState
           return _towBody(context, data, offline: offline);
         }
         if (_done) return _receipt(context, data, offline: offline);
-        return ErpScaffold(
+        return _page(
           title: 'Conclusão',
           body: _body(context, data, offline: offline),
         );
@@ -538,7 +591,7 @@ class _WorkOrderConclusionScreenState
   }) {
     final draft = _towDraft;
     if (draft == null) {
-      return ErpScaffold(
+      return _page(
         title: 'Pré-entrada',
         body: ListView(
           padding: const EdgeInsets.all(16),
@@ -590,7 +643,7 @@ class _WorkOrderConclusionScreenState
       TowSend.comProblema => CampoSituacao.falha,
       _ => null,
     };
-    return ErpScaffold(
+    return _page(
       title: 'Pré-entrada',
       body: TowIntakeForm(
         key: retainedRevision ? const ValueKey('tow-intake-accepted') : null,
@@ -640,21 +693,12 @@ class _WorkOrderConclusionScreenState
               modelo: data.wo.attendedVehicleModel,
               cor: data.wo.attendedVehicleColor,
             ),
-      tempo: s.elapsedLabel,
+      tempo: s.elapsed == null ? null : s.elapsedLabel,
       pecas: data.materials.isEmpty ? null : '${s.materialsCount}',
       fotos: data.photos,
       situacao: offline ? CampoSituacao.offline : CampoSituacao.fila,
       filaNoRodape: false,
       minutosAtualizado: null,
-      avisos: const [
-        CampoCartaoSituacao(
-          key: Key('commission-card'),
-          tom: CampoTom.informacao,
-          icone: Icons.payments_outlined,
-          titulo: 'Comissão',
-          texto: _kComissao,
-        ),
-      ],
       onOk: () => context.go('/work-orders/${widget.workOrderId}'),
     );
   }
@@ -682,52 +726,35 @@ class _WorkOrderConclusionScreenState
           ),
           const SizedBox(height: 12),
         ],
-        // Comissão (Pergunta 3 (a)): só o texto, nenhum valor.
-        CampoCartaoTom(
-          key: const Key('commission-card'),
-          tom: CampoTom.informacao,
-          builder: (context) => Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(Icons.payments_outlined, size: 16),
-                    const SizedBox(width: 6),
-                    Text('Comissão'),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Text(_kComissao, style: Theme.of(context).textTheme.bodyMedium),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
         // Tempo e Peças
         Row(
           children: [
-            Expanded(
-              child: _StatCard(
-                icon: Icons.timer_outlined,
-                caption: 'Tempo',
-                value: s.elapsedLabel,
+            if (s.elapsed != null)
+              Expanded(
+                child: _StatCard(
+                  icon: Icons.timer_outlined,
+                  caption: 'Tempo',
+                  value: s.elapsedLabel,
+                ),
               ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: _StatCard(
-                key: const Key('conclusion-parts'),
-                icon: Icons.inventory_2_outlined,
-                caption: 'Peças',
-                value: '${s.materialsCount}',
-                expanded: data.materials.isEmpty ? null : _partsOpen,
-                onTap: data.materials.isEmpty
-                    ? null
-                    : () => setState(() => _partsOpen = !_partsOpen),
+            if (s.elapsed != null &&
+                (data.wo.serviceType == WorkOrderServiceType.provider ||
+                    s.materialsCount > 0))
+              const SizedBox(width: 10),
+            if (data.wo.serviceType == WorkOrderServiceType.provider ||
+                s.materialsCount > 0)
+              Expanded(
+                child: _StatCard(
+                  key: const Key('conclusion-parts'),
+                  icon: Icons.inventory_2_outlined,
+                  caption: 'Peças',
+                  value: '${s.materialsCount}',
+                  expanded: data.materials.isEmpty ? null : _partsOpen,
+                  onTap: data.materials.isEmpty
+                      ? null
+                      : () => setState(() => _partsOpen = !_partsOpen),
+                ),
               ),
-            ),
           ],
         ),
         if (_partsOpen && data.materials.isNotEmpty) ...[
@@ -759,7 +786,7 @@ class _WorkOrderConclusionScreenState
             children: [
               _SummaryRow(label: 'Serviço', value: s.service),
               _SummaryRow(label: 'Cliente', value: s.customer),
-              if (s.assetLabel != null)
+              if (s.assetLabel != null && s.assetValue != null)
                 _SummaryRow(label: s.assetLabel!, value: s.assetValue ?? ''),
             ],
           ),

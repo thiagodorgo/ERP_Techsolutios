@@ -157,6 +157,10 @@ Widget _wrap(
             WorkOrderDetailScreen(workOrderId: s.pathParameters['id']!),
       ),
       GoRoute(
+        path: '/work-orders/:id/execute',
+        builder: (_, _) => const Scaffold(body: Text('Atendimento de volta')),
+      ),
+      GoRoute(
         path: '/work-orders/:id/conclusion',
         builder: (_, s) =>
             WorkOrderConclusionScreen(workOrderId: s.pathParameters['id']!),
@@ -375,6 +379,24 @@ void main() {
     },
   );
 
+  testWidgets('L2-32 voltar pelo topo preserva o texto digitado', (t) async {
+    final session = _session(permissions: _fullPerms());
+    final store = InMemoryTowIntakeDraftStore();
+    final repo = _repo(session: session, draftStore: store);
+    await t.pumpWidget(_wrap(repo, session));
+    await t.pumpAndSettle();
+    final plate = find.byWidgetPredicate(
+      (widget) =>
+          widget is TextField && widget.decoration?.labelText == 'Placa *',
+    );
+    await t.enterText(plate, 'ABC1');
+    await t.pump();
+    await t.tap(find.byTooltip('Voltar'));
+    await t.pumpAndSettle();
+    expect(find.text('Atendimento de volta'), findsOneWidget);
+    expect((await repo.loadTowIntakeDraft(_localId))?.vehicle.plate, 'ABC1');
+  });
+
   testWidgets('falha no autosave aparece sem apagar o campo editado', (
     t,
   ) async {
@@ -402,6 +424,15 @@ void main() {
     expect(find.text('ABC1'), findsOneWidget);
     expect(find.textContaining('falha interna'), findsNothing);
     expect(await queue.actionsForTenant(_tenant), isEmpty);
+    await t.tap(find.byTooltip('Voltar'));
+    await t.pumpAndSettle();
+    expect(
+      find.text('Rascunho não salvo · sair e descartar as alterações?'),
+      findsOneWidget,
+    );
+    await t.tap(find.text('Ficar'));
+    await t.pumpAndSettle();
+    expect(find.text('ABC1'), findsOneWidget);
   });
 
   testWidgets('gesto de preentrada fica oculto sem as duas permissoes', (
