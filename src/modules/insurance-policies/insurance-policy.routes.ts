@@ -119,6 +119,8 @@ export function createInsurancePolicyRouter(
   // paga não muda. A desativação de UMA parcela só não existe (recusa parcial).
   router.use(
     "/insurance-policies",
+    requirePermission(INSURANCE_POLICY_PERMISSIONS.read),
+    requirePermission(INSURANCE_SCREEN_PERMISSION),
     createPayableSourceRoutes({
       sourceType: "insurance_policy",
       resolveOwnership: async (actor, sourceId) => {
