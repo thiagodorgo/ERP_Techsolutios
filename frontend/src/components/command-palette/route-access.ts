@@ -92,6 +92,7 @@ const ERP_RULES: Readonly<Record<string, Rule>> = {
   "/patios/tarifas": one("price_tables:read"),
   "/fleet/fuel": screen("fuel_logs:read", "screen:fleet.fuel"),
   "/fleet/maintenance": screen("maintenance_orders:read", "screen:fleet.maintenance"),
+  "/fleet/purchase-quotes": screen("purchase_quotes:read", "screen:fleet.purchase-quotes"),
   "/fleet/purchase-orders": screen("purchase_orders:read", "screen:fleet.purchase-orders"),
   "/fleet/fines": screen("fines:read", "screen:fleet.fines"),
   "/fleet/insurance": screen("insurance_policies:read", "screen:fleet.insurance"),

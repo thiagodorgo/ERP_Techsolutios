@@ -1,3 +1,4 @@
+import { fleetSession } from "./helpers/fleet-session";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -369,7 +370,7 @@ test("sidebar visual: support nao ve FROTA/GESTAO/OPERACAO; finance recupera FRO
   const supportLabels = support.map((group) => group.label);
   assert.deepEqual(supportLabels, ["ADMINISTRAÇÃO"]);
 
-  const finance = buildSidebarNav(["Financeiro"]);
+  const finance = buildSidebarNav(["Financeiro"], new Set(), null, [], fleetSession("finance"));
   const financeLabels = finance.map((group) => group.label);
   assert.equal(financeLabels.includes("FROTA"), true);
   assert.equal(financeLabels.includes("GESTÃO"), true);
@@ -387,13 +388,13 @@ test("sidebar visual: support nao ve FROTA/GESTAO/OPERACAO; finance recupera FRO
 test("sidebar visual: gestor/admin recebem os grupos aprovados; dispatcher tem FROTA/GESTAO/TELEMETRIA sem admin restrito", async () => {
   const { buildSidebarNav } = await import("../src/layouts/appSidebarNav");
 
-  const gestor = buildSidebarNav(["Gestor Operacional"]).map((group) => group.label);
+  const gestor = buildSidebarNav(["Gestor Operacional"], new Set(), null, [], fleetSession("manager")).map((group) => group.label);
   assert.deepEqual(gestor, IA_GROUP_LABELS);
 
-  const admin = buildSidebarNav(["Administrador"]).map((group) => group.label);
-  assert.deepEqual(admin, IA_GROUP_LABELS);
+  const admin = buildSidebarNav(["Administrador"], new Set(), null, [], fleetSession("tenant_admin")).map((group) => group.label);
+  assert.deepEqual(admin, ["VISÃO GERAL", "FROTA", "OPERAÇÃO", "GESTÃO", "PÁTIOS", "TELEMETRIA", "ADMINISTRAÇÃO"]);
 
-  const dispatcher = buildSidebarNav(["Operador Logistico"]);
+  const dispatcher = buildSidebarNav(["Operador Logistico"], new Set(), null, [], fleetSession("field_dispatcher"));
   const dispatcherLabels = dispatcher.map((group) => group.label);
   assert.equal(dispatcherLabels.includes("FROTA"), true);
   assert.equal(dispatcherLabels.includes("GESTÃO"), true);

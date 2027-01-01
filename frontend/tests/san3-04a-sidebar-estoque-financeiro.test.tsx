@@ -1,3 +1,4 @@
+import { fleetSession } from "./helpers/fleet-session";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -48,44 +49,39 @@ test("o auditor usa o menu do gestor, mas o subtítulo diz Auditor", () => {
 });
 
 test("[item 38] buildSidebarNav([\"Estoque\"], hidden={/dashboard}) = grupos e itens EXATOS do §4.5", () => {
-  // Sessão do Estoque com as duas chaves de Cotações concedidas pela decisão de 01/01/2027.
-  const nav = buildSidebarNav(["Estoque"], new Set(["/dashboard"]), null, [], {
-    backendRoles: ["inventory"],
-    permissions: ["purchase_quotes:read", "screen:fleet.purchase-quotes"],
-    menu: { items: [], governedPaths: [], enabledModules: [] },
-  });
+  const nav = buildSidebarNav(["Estoque"], new Set(["/dashboard"]), null, [], fleetSession("inventory"));
   assert.deepEqual(
     nav.map((g) => ({ label: g.label, items: g.items.map((i) => i.label) })),
     [
       { label: "OPERAÇÃO", items: ["Checklists"] },
+      { label: "FROTA", items: ["Manutenção", "Pedidos de compra", "Cotações"] },
       { label: "GESTÃO", items: ["Estoque"] },
       // Decisões de 01/01/2027: D-DONO-0101-VIATURAS-E-COMPRAS-NO-PERFIL e D-DONO-0101-COTACAO-QUEM-PEDE-E-APROVA.
-      { label: "COMPRAS", items: ["Pedidos de compra", "Cotações"] },
       { label: "ADMINISTRAÇÃO", items: ["Notificações"] },
     ],
   );
 });
 
 test("[item 38] o Dashboard fica no grupo do Estoque e só o esconde-fino o oculta (04b concede dashboard:read sem mexer no menu)", () => {
-  const nav = buildSidebarNav(["Estoque"]);
+  const nav = buildSidebarNav(["Estoque"], new Set(), null, [], fleetSession("inventory"));
   assert.deepEqual(nav[0], { label: "VISÃO GERAL", items: [{ ...nav[0].items[0] }] });
   assert.equal(nav[0].items[0].path, "/dashboard");
   assert.deepEqual(
     nav.map((g) => g.label),
     // Decisões de 01/01/2027: D-DONO-0101-VIATURAS-E-COMPRAS-NO-PERFIL e D-DONO-0101-COTACAO-QUEM-PEDE-E-APROVA.
-    ["VISÃO GERAL", "OPERAÇÃO", "GESTÃO", "COMPRAS", "ADMINISTRAÇÃO"],
+    ["VISÃO GERAL", "OPERAÇÃO", "FROTA", "GESTÃO", "ADMINISTRAÇÃO"],
   );
 });
 
 test("[item 38] o Estoque nunca vê Frota, Cadastros mestres, Pátios, Telemetria nem o núcleo administrativo", () => {
-  const paths = pathsOf(buildSidebarNav(["Estoque"]));
+  const paths = pathsOf(buildSidebarNav(["Estoque"], new Set(), null, [], fleetSession("inventory")));
   for (const p of ["/fleet/fuel", "/cadastros/viaturas", "/cadastros/clientes", "/patios/patios", "/telemetria/quilometragem", "/users", "/audit", "/administrator/settings", "/work-orders", "/finance"]) {
     assert.equal(paths.includes(p), false, `Estoque não deveria ver ${p}`);
   }
 });
 
 test("[P1/P2/item 13] Financeiro vê OS, Clientes, Serviços, Checklists, Financeiro, Cobranças e Pagamentos — e não vê Auditoria", () => {
-  const nav = buildSidebarNav(["Financeiro"]);
+  const nav = buildSidebarNav(["Financeiro"], new Set(), null, [], fleetSession("finance"));
   const labels = labelsOf(nav);
   for (const l of ["Ordens de Serviço", "Orçamentos", "Aprovações", "Checklists", "Clientes", "Serviços", "Estoque", "Remunerações", "Financeiro", "Cobranças", "Pagamentos", "Notificações"]) {
     assert.ok(labels.includes(l), `Financeiro sem "${l}"`);
@@ -103,7 +99,7 @@ test("[P1/P2/item 13] Financeiro vê OS, Clientes, Serviços, Checklists, Financ
 });
 
 test("[item 38] usuário com os dois rótulos (Financeiro + Estoque) recebe o menu do Financeiro (precedência declarada)", () => {
-  const nav = buildSidebarNav(["Financeiro", "Estoque"]);
+  const nav = buildSidebarNav(["Financeiro", "Estoque"], new Set(), null, [], fleetSession("finance"));
   assert.equal(labelsOf(nav).includes("Cobranças"), true);
   assert.equal(nav.map((g) => g.label).includes("FROTA"), true);
 });

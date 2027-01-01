@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { once } from "node:events";
+import { FuelLogService } from "../src/modules/fuel-logs/fuel-log.service.js";
+import { InMemoryFuelLogRepository } from "../src/modules/fuel-logs/fuel-log.repository.js";
 import express from "express";
 import { ROLE_PERMISSIONS, resolvePermissionsForRoles } from "../src/modules/core-saas/permissions/catalog.js";
 import { PersistentAuthorizationService } from "../src/modules/core-saas/services/persistent-authorization.service.js";
@@ -64,11 +66,12 @@ test("P-R2 · marca vigente autoriza política de Frota/Rastreamento para outra 
 });
 test("P-R1-HTTP · Ver retorna leitura real nas duas fontes",async()=>{
  let auth:Awaited<ReturnType<typeof resolve>>;
- const router=createFuelLogRouter(async()=>({list:async()=>({items:[],total:0,limit:20,offset:0})}) as never);
+ const service = new FuelLogService(new InMemoryFuelLogRepository(), { resolveVehicle: async () => true, isActiveOperator: async () => true });
+ const router=createFuelLogRouter(async()=>service);
  const injection=express.Router();injection.use(createPersistentRbacContextMiddleware({resolveAuthorization:async()=>auth}));
  assert.equal((router as any).stack[0].handle.name,"tenantContextMiddleware");
  (router as any).stack.splice(2,0,(injection as any).stack[0]);
- const app=express();app.use("/api/v1",attachAuthenticatedActor(),router);
+ const app=express();app.use(express.json());app.use("/api/v1",attachAuthenticatedActor(),router);
  const server=app.listen(0,"127.0.0.1");await once(server,"listening");
  try {
   const token=await signAccessToken({tenant_id:actor.tenantId,user_id:"person-a",roles:["operator"],email:"operator@example.invalid"});
@@ -77,6 +80,16 @@ test("P-R1-HTTP · Ver retorna leitura real nas duas fontes",async()=>{
    const response=await fetch(`http://127.0.0.1:${(server.address() as any).port}/api/v1/fuel-logs`,{headers:{authorization:`Bearer ${token}`}});
    assert.equal(response.status,200,await response.text());
   }
+  const url=`http://127.0.0.1:${(server.address() as any).port}/api/v1/fuel-logs`;
+  const post=()=>fetch(url,{method:"POST",headers:{authorization:`Bearer ${token}`,"content-type":"application/json"},
+    body:JSON.stringify({vehicle_id:"00000000-0000-4000-8000-000000000001",operator_id:"00000000-0000-4000-8000-000000000002",liters:10,total_value:0,odometer:100})});
+  assert.equal((await post()).status,403,"Ver nao grava");
+  auth=await resolve([saved(buildIndividualGrantPolicy(input(undefined,"use"),actor,false))]);
+  const created=await post();
+  assert.equal(created.status,201,await created.text());
+  const listed=await fetch(url,{headers:{authorization:`Bearer ${token}`}});
+  assert.equal(listed.status,200);
+  assert.equal((await listed.json()).pagination.total,1,"Usar gravou no repositorio em memoria");
  } finally {server.closeAllConnections();await new Promise<void>((done,reject)=>server.close(error=>error?reject(error):done()));}
 });
 test("P-R2-HTTP · administrador com posse concede Frota na rota de usuários",async()=>{

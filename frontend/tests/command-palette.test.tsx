@@ -1,3 +1,4 @@
+import { fleetSession } from "./helpers/fleet-session";
 import { fixtureMenuMetadata } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -159,7 +160,7 @@ test("paleta: a11y (combobox, listbox, option ativo) e rótulos PT-BR permitidos
 
 // ── 8. A regra de módulo do menu lateral vale na paleta, para toda entrada ──
 test("paleta: o que o menu lateral esconde por módulo desligado não é oferecido", () => {
-  const all = buildCommandDestinations(GESTOR_ROLES, canAll).map((d) => d.path);
+  const all = buildCommandDestinations(GESTOR_ROLES, canAll, fleetSession("manager")).map((d) => d.path);
   assert.ok(all.includes("/finance") && all.includes("/cadastros/viaturas"));
   const permissions = ["financial_entries:read", "vehicles:read", "screen:registry.vehicles", "dashboard:read"];
   const can = (permission: string) => permissions.includes(permission);

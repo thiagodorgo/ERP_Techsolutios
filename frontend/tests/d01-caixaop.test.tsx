@@ -15,11 +15,11 @@ test("D01-T-UI-01 Caixa e Cotações aparecem para Financeiro; Compras para Esto
   assert.ok(inventory.includes("/fleet/purchase-orders"));
   assert.ok(inventory.includes("/fleet/purchase-quotes"));
   const hidden = computeHiddenNavPaths([], ["/patios/caixa", "/fleet/purchase-quotes"], [], ["legacy_yard_operator"]);
-  const denied = buildSidebarNav(["finance"], hidden, null, [], { permissions: [], backendRoles: ["legacy_yard_operator"] } as never).flatMap((group) => group.items.map((item) => item.path));
+  const denied = buildSidebarNav(["finance"], hidden, null, [], { permissions: [], backendRoles: ["legacy_yard_operator"], menu: {items:[],governedPaths:[],enabledModules:[]} } as never).flatMap((group) => group.items.map((item) => item.path));
   assert.equal(denied.includes("/patios/caixa"), false);
   assert.equal(denied.includes("/fleet/purchase-quotes"), false);
   for (const partial of [["purchase_quotes:read"], ["screen:fleet.purchase-quotes"]]) {
-    const paths = buildSidebarNav(["finance"], new Set(), null, [], { permissions: partial, backendRoles: ["finance"] } as never).flatMap((group) => group.items.map((item) => item.path));
+    const paths = buildSidebarNav(["finance"], new Set(), null, [], { permissions: partial, backendRoles: ["finance"], menu: { items: [{path:"/fleet/purchase-quotes",status:"implemented"}], governedPaths:["/fleet/purchase-quotes"],enabledModules:["vehicles"] } } as never).flatMap((group) => group.items.map((item) => item.path));
     assert.equal(paths.includes("/fleet/purchase-quotes"), false, "cada chave sozinha não expõe a entrada");
   }
 });
