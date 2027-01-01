@@ -4,12 +4,17 @@ import 'package:erp_techsolutions_mobile/core/local_db/app_database.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 // D-DONO-2312-RECEBER-CARRO-SO-NA-WEB e D-DONO-2512-OPERADOR-PATIO-SO-WEB: o
-// guincheiro só entrega no pátio; receber e vistoriar no pátio é só na web.
+// guincheiro só entrega no pátio. D-DONO-0101 trouxe o operador de pátio para o
+// app, em telas só dele (`yard_operation`), abertas pelo acesso do servidor. O
+// guincheiro continua sem receber nem vistoriar no pátio.
+
+const _operadorDePatio = 'lib/features/yard_operation/';
 
 String _lib() => Directory('lib')
     .listSync(recursive: true)
     .whereType<File>()
     .where((f) => f.path.endsWith('.dart'))
+    .where((f) => !f.path.replaceAll(r'\', '/').startsWith(_operadorDePatio))
     .map((f) => f.readAsStringSync())
     // Só o que a pessoa lê: comentários não contam.
     .expand((s) => s.split('\n'))
@@ -36,6 +41,20 @@ void main() {
     final home = File('lib/shared/ui/home_screen.dart').readAsStringSync();
     expect(home, isNot(contains('Vistoria de pátio')));
     expect(home, isNot(contains('yard-processes')));
+  });
+
+  test('a operação do pátio só abre pelo acesso do servidor', () {
+    final router = File('lib/app/router.dart').readAsStringSync();
+    expect(
+      router,
+      contains(
+        "if ((yardRoute || loc == '/field-operations') && !yard) return home;",
+      ),
+    );
+    final screen = File(
+      '${_operadorDePatio}yard_operation_home_screen.dart',
+    ).readAsStringSync();
+    expect(screen, contains('if (!access.enabled)'));
   });
 
   test('a tabela local de rascunho da recepção continua no aparelho', () async {

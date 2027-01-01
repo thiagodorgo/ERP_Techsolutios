@@ -83,12 +83,22 @@ const _uiPorHerancaDeclarada = <String>{
   'lib/features/auth/personal_data_screen.dart',
   'lib/features/auth/second_factor_screen.dart',
   'lib/features/auth/splash_screen.dart',
+  // D-DONO-0101: operação do pátio. Toda gravação passa pelo serviço de fotos e
+  // de vistoria, com await; a tela não toca na fila.
+  'lib/features/yard_operation/field_operation_choice_screen.dart',
+  'lib/features/yard_operation/yard_arrival_photos_screen.dart',
+  'lib/features/yard_operation/yard_online_acknowledgement_screen.dart',
+  'lib/features/yard_operation/yard_online_inspection_screen.dart',
+  'lib/features/yard_operation/yard_operation_home_screen.dart',
   // D-DONO-0101: telas da porta web de campo; não gravam na fila local.
   'lib/field_web/field_web_app.dart',
   'lib/field_web/field_web_login_screen.dart',
   'lib/field_web/field_web_tow_destination.dart',
+  'lib/field_web/field_web_yard_destination.dart',
   'lib/field_web/guincho/field_tow_web_home_screen.dart',
   'lib/field_web/guincho/field_tow_web_inspection_screen.dart',
+  // Acabamento visual: só desenho e movimento.
+  'lib/shared/theme/ps_acabamento.dart',
 };
 
 /// Raízes de evento: quem dispara não tem a quem devolver a `Future`. Teto medido no objeto.

@@ -8,6 +8,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../core/evidence/evidence_picker.dart';
 import '../../core/network/connectivity_repository.dart';
+import '../../shared/theme/ps_cores.dart';
 import '../checklists/data/checklist_remote_api.dart';
 import '../checklists/domain/checklist_models.dart';
 import '../checklists/domain/checklist_template_models.dart';
@@ -541,12 +542,7 @@ class _YardOnlineInspectionScreenState
                     'Sem internet. Nada foi salvo no navegador. Mantenha esta página aberta para enviar quando a conexão voltar.',
                   ),
                 if (_error != null)
-                  Text(
-                    _error!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                  ),
+                  Text(_error!, style: TextStyle(color: context.psCores.erro)),
                 if (_completed) const Text('Vistoria já concluída.'),
                 Text(
                   available.schema.title,

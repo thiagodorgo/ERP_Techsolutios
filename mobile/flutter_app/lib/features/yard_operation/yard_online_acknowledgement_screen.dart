@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/network/connectivity_repository.dart';
+import '../../shared/theme/ps_cores.dart';
 import '../checklists/domain/signature_image.dart';
 import '../checklists/ui/signature_pad.dart';
 import 'yard_operation_access.dart';
@@ -142,10 +143,7 @@ class _YardOnlineAcknowledgementScreenState
               'Ao confirmar, o responsável declara estar ciente das informações registradas neste checklist e autoriza a conclusão do serviço.',
             ),
             if (_error != null)
-              Text(
-                _error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
+              Text(_error!, style: TextStyle(color: context.psCores.erro)),
             AbsorbPointer(
               absorbing: _busy || !_allowed,
               child: Column(

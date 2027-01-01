@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../core/evidence/evidence_picker.dart';
 import '../../core/network/connectivity_repository.dart';
+import '../../shared/theme/ps_cores.dart';
 import '../checklists/domain/yard_entry_photo.dart';
 import 'yard_operation_access.dart';
 import 'yard_operation_backend.dart';
@@ -193,9 +194,7 @@ class _YardArrivalPhotosScreenState
                   padding: const EdgeInsets.all(16),
                   child: Text(
                     _error!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
+                    style: TextStyle(color: context.psCores.erro),
                   ),
                 ),
               if (_busy) const LinearProgressIndicator(),
