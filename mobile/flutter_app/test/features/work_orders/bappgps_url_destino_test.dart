@@ -82,7 +82,13 @@ void main() {
   // T-01 · CA-01 — lista fechada de dependências
   // -------------------------------------------------------------------------
   test('T-01 · CA-01 só entram dependências diretas autorizadas', () {
-    expect(_dependenciasDiretas(), {..._medidas, 'url_launcher'});
+    // `flutter_localizations` vem do próprio SDK: calendário e menus em
+    // português (k01, autorizado em 01/01/2027).
+    expect(_dependenciasDiretas(), {
+      ..._medidas,
+      'url_launcher',
+      'flutter_localizations',
+    });
   });
 
   // -------------------------------------------------------------------------

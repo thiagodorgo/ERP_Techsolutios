@@ -83,7 +83,7 @@ void main() {
         find.text('Aguardando a confirmação da OS para enviar a foto.'),
         findsOneWidget,
       );
-      expect(find.text('Pendente'), findsWidgets);
+      expect(find.text('A enviar'), findsWidgets);
     },
   );
 
