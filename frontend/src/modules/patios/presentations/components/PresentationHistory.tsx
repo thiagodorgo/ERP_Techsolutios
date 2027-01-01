@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
+import { Printer } from "lucide-react";
 
 import { PhotoStrip, type PhotoStripItem } from "../../../../components/photo-strip";
+import { DetailProp } from "../../../../components/patterns";
 import { useInspectionPhoto } from "../../processes/useInspectionPhoto";
-import { EVENT_LABELS, formatInstantDate, formatInstantDateTime, isAccessRefusal } from "../presentations.adapter";
+import { EVENT_LABELS, PRESENTATION_HISTORY_FIELDS, formatInstantDate, formatInstantDateTime, isAccessRefusal } from "../presentations.adapter";
 import { fetchPresentationHistory, fetchRepairPhotos } from "../presentations.service";
-import type { PresentationItem, PresentationsApiContext, RepairPhoto } from "../presentations.types";
+import type { PresentationEvent, PresentationItem, PresentationsApiContext, RepairPhoto } from "../presentations.types";
 
 // Histórico e fotos de reparo do detalhe: só o que o servidor devolve. Relê quando a obrigação muda (versão ou
 // situação). Recusa de acesso avisa a página, que relê a lista e apaga tudo.
@@ -37,18 +39,71 @@ function Failure({ message, onRetry }: { readonly message: string; readonly onRe
   );
 }
 
+function SnapshotFields({ snapshot }: { readonly snapshot: NonNullable<PresentationEvent["snapshot"]> }) {
+  return <div>{Object.entries(PRESENTATION_HISTORY_FIELDS).map(([field, label]) => {
+    if (!Object.hasOwn(snapshot, field)) return null;
+    const value = snapshot[field];
+    const display = value == null ? "não informado ou indisponível" : value === "" ? "(vazio)"
+      : field === "dueAt" || field === "releasedAt" ? formatInstantDate(value) : value;
+    return <DetailProp key={field} label={label}>{display}</DetailProp>;
+  })}</div>;
+}
+
+/** A impressão usa a mesma projeção do histórico, que o servidor já recortou e mascarou. */
+export function PresentationHistorySheet({ events }: { readonly events: readonly PresentationEvent[] }) {
+  return <article data-presentation-history-print="">
+    <h2>Histórico de reapresentação</h2>
+    {events.length === 0 ? <p>Nenhum registro no histórico.</p> : null}
+    {events.map((event, index) => <section key={`${event.kind}:${index}`}>
+      <h3>{EVENT_LABELS[event.kind]} · {event.at ? formatInstantDateTime(event.at) : "data não informada"}</h3>
+      {event.version !== null ? <p>Versão {event.version}</p> : null}
+      {event.originLabel ? <p>Origem: {event.originLabel}</p> : null}
+      <p>Autor: {event.authorName ?? "não informado"}</p>
+      {event.reason ? <p>Motivo: {event.reason}</p> : null}
+      {event.proofId ? <p>Com comprovante anexado</p> : null}
+      {event.snapshot ? <SnapshotFields snapshot={event.snapshot} /> : null}
+    </section>)}
+  </article>;
+}
+
+const HISTORY_PRINT_STYLE = `@page { size: A4; margin: 16mm; }
+@media print {
+  body * { visibility: hidden !important; }
+  [data-presentation-history-print], [data-presentation-history-print] * { visibility: visible !important; }
+  [data-presentation-history-print] { position: absolute; top: 0; left: 0; width: 100%; }
+  [data-presentation-history-print] section { break-inside: avoid; }
+}`;
+
 function Events({ item, context, onRefused }: Props) {
   const read = useCallback(
     () => fetchPresentationHistory(context, item.processId, item.id),
     [context, item.processId, item.id, item.version, item.state],
   );
   const { load, retry } = useLoad(read, onRefused);
+  const [printing, setPrinting] = useState(false);
+  const [printFailed, setPrintFailed] = useState(false);
+  useEffect(() => {
+    if (!printing) return;
+    try {
+      if (load.status === "ready") window.print();
+    } catch {
+      setPrintFailed(true);
+    } finally {
+      setPrinting(false);
+    }
+  }, [printing, load]);
   return (
     <div className="pat-ab-detail-col" data-historico="">
       <span className="pat-ab-detail-label">Histórico</span>
       {load.status === "loading" ? <p className="pat-ab-detail-note" role="status">Carregando o histórico…</p> : null}
       {load.status === "error" ? <Failure message="Não foi possível carregar o histórico." onRetry={retry} /> : null}
       {load.status === "ready" && load.value.length === 0 ? <p className="pat-ab-detail-note">Nenhum registro no histórico.</p> : null}
+      {load.status === "ready" && context.permissions?.includes("presentation:read") ? (
+        <button type="button" className="pat-btn" disabled={printing} onClick={() => { setPrintFailed(false); setPrinting(true); }}>
+          <Printer size={14} aria-hidden="true" /> Imprimir histórico
+        </button>
+      ) : null}
+      {printFailed && load.status === "ready" ? <p role="alert">Não foi possível abrir a impressão. Tente de novo.</p> : null}
       {load.status === "ready" ? load.value.map((event, index) => {
         const date = formatInstantDateTime(event.at);
         return (
@@ -62,9 +117,17 @@ function Events({ item, context, onRefused }: Props) {
             {event.dueAt || event.reason ? (
               <div className="pat-ab-detail-note">{[event.dueAt ? `Prazo ${formatInstantDate(event.dueAt)}` : null, event.reason].filter(Boolean).join(" · ")}</div>
             ) : null}
+            {event.snapshot ? <details>
+              <summary>Dados da versão {event.version}</summary>
+              <SnapshotFields snapshot={event.snapshot} />
+            </details> : null}
           </div>
         );
       }) : null}
+      {printing && load.status === "ready" ? <>
+        <style>{HISTORY_PRINT_STYLE}</style>
+        <PresentationHistorySheet events={load.value} />
+      </> : null}
     </div>
   );
 }

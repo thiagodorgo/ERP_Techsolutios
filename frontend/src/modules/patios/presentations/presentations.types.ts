@@ -11,7 +11,7 @@ export type PresentationMonth = { readonly month: string; readonly onTime: numbe
 export type PresentationTarget = "vencidas" | "no-prazo" | "sem-notificacao" | "apresentados" | "anuladas";
 export type PresentationCounts = Readonly<Record<PresentationTarget, number>>;
 export type PresentationEventKind = "CREATED" | "IMPORTED" | "CORRECTED" | "NOTIFIED" | "PRESENTED" | "VOIDED";
-export type PresentationEvent = { readonly kind: PresentationEventKind; readonly at: string | null; readonly reason: string | null; readonly dueAt: string | null; readonly version: number | null; readonly proofId: string | null; readonly authorName?: string; /** "importado do sistema antigo", quando o servidor diz; ausente no registro feito no sistema. */ readonly originLabel?: string };
+export type PresentationEvent = { readonly kind: PresentationEventKind; readonly at: string | null; readonly reason: string | null; readonly dueAt: string | null; readonly version: number | null; readonly proofId: string | null; readonly authorName?: string; readonly snapshot?: Readonly<Record<string, string | null>>; /** "importado do sistema antigo", quando o servidor diz; ausente no registro feito no sistema. */ readonly originLabel?: string };
 export type RepairPhoto = { readonly id: string; readonly fileUrl: string; readonly createdAt: string | null; readonly uploadedByName: string | null };
 export type RepairTermPrintSnapshot = {
   readonly vehicle: PresentationVehicle;
