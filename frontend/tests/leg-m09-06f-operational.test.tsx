@@ -226,7 +226,7 @@ test("T-F07: edição recusada mantém formulário, mensagem e validade anterior
     await act(async () => { await (propsOf(form).onSubmit as (event: unknown) => Promise<void>)({ preventDefault() {} }); });
     assert.match(text(dom.doc.body), /Não foi possível salvar/);
     assert.ok(elements(dom.doc.body, (el) => el.getAttribute("id") === "reboque-plate").length, "recusa não fecha formulário");
-    assert.ok(text(page.container).includes(rows[0].authorizedUntil!.split("-").reverse().join("/")));
+    assert.ok(text(page.container).includes(rows[0].authorizedUntil!.split("-").reverse().join("/")), "A validade anterior permanece visível após a recusa.");
     assert.deepEqual(calls.filter((call) => call.method === "PATCH").map((call) => call.body), [{ plate: "NOV6F66" }]);
   } finally { await page.close(); }
 });
