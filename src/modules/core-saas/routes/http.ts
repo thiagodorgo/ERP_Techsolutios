@@ -1,4 +1,5 @@
 import type { Request, RequestHandler, Response } from "express";
+import { sendPasswordWorkBusy } from "../../../infra/http/password-work.js";
 
 import { isTransientDbError } from "../../../database/transient-db-error.js";
 import { createLogger } from "../../../infra/logging/logger.js";
@@ -41,6 +42,7 @@ export function handleAsyncRoute(
 }
 
 export function sendRouteError(response: Response, error: unknown, databaseBusyReason?: string): void {
+  if (sendPasswordWorkBusy(response, error)) return;
   if (error instanceof CoreSaasError) {
     response.status(error.statusCode).json({
       error: {

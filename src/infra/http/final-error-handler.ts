@@ -11,6 +11,7 @@
 // Nunca devolve `error.message` nem stack, em `NODE_ENV` nenhum.
 import type { Express, NextFunction, Request, Response } from "express";
 import type { Logger } from "pino";
+import { sendPasswordWorkBusy } from "./password-work.js";
 
 /** O status 4xx de um erro `http-errors` exposto (o do `body-parser`), ou `undefined` para qualquer outro erro. */
 function exposedClientStatus(error: unknown): number | undefined {
@@ -30,6 +31,7 @@ function pathWithoutQuery(request: Request): string | undefined {
 
 export function installFinalErrorHandler(app: Express, logger: Pick<Logger, "error">): void {
   app.use(function finalErrorHandler(error: unknown, request: Request, response: Response, _next: NextFunction): void {
+    if (!response.headersSent && sendPasswordWorkBusy(response, error)) return;
     const method = typeof request.method === "string" ? request.method : undefined;
     const path = pathWithoutQuery(request);
     logger.error({ err: error, method, path }, "unhandled route error");
