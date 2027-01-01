@@ -18,8 +18,12 @@ progresso já aceito. A escolha pondera distância, continuidade e rumo; o progr
 nunca diminui. O deslocamento observado também limita a janela, para que uma
 velocidade ou um rumo espúrios não antecipem a pista paralela depois do retorno.
 Leituras com velocidade abaixo de 1 m/s e deslocamento dentro da
-incerteza mantêm o encaixe parado. Distância e tempo restantes são estimativas
-proporcionais ao progresso geométrico, usando os totais do fornecedor. O tempo
+incerteza mantêm o encaixe parado, desde que o deslocamento acumulado em relação
+ao encaixe também esteja nessa tolerância. A janela considera todo o intervalo
+válido entre leituras (até 15 s), limitada pelo deslocamento observado.
+Uma manobra ultrapassada em mais de 0,5 m dá lugar à próxima, inclusive quando
+as duas estão separadas por poucos metros. Distância e tempo restantes são
+estimativas proporcionais ao progresso geométrico, usando os totais do fornecedor. O tempo
 não é uma nova previsão de trânsito. Distância até a próxima manobra segue a
 geometria, não a linha reta até ela.
 

@@ -99,17 +99,22 @@ class _NavEngine implements NavEngine {
     final moved = _lastGoodPoint == null
         ? 0.0
         : _distance(_lastGoodPoint!, fix.point);
+    final stationaryTolerance = math.max(10.0, fix.accuracyMeters * 2);
+    final cumulativeMoved = _state == null
+        ? 0.0
+        : _distance(_state!.snapped, fix.point);
     final stationary =
         _lastGoodPoint != null &&
         speed < 1.0 &&
-        moved <= math.max(10.0, fix.accuracyMeters * 2);
+        moved <= stationaryTolerance &&
+        cumulativeMoved <= stationaryTolerance;
     // Janela ao longo da linha, não uma busca global pelo segmento mais perto.
     // Após túnel/lacuna não há orçamento acumulado para saltar quarteirões.
     final motionBudget = stationary
         ? 0.0
         : lastAt == null
         ? 80.0
-        : math.max(30.0, speed * math.min(elapsed, 5.0) * 1.5 + 15);
+        : math.max(30.0, speed * elapsed * 1.5 + 15);
     // Uma velocidade/rumo espúrios sem deslocamento não autorizam cruzar para
     // a pista de retorno próxima. Tolerância cobre a incerteza entre leituras.
     final budget = _lastGoodPoint == null
@@ -208,7 +213,7 @@ class _NavEngine implements NavEngine {
   NavStep? _nextStep() {
     for (final step in _route!.steps) {
       if (step.type == 'depart') continue;
-      if (_offsets[step.geometryOffset] + 12 >= _progress) return step;
+      if (_offsets[step.geometryOffset] + 0.5 >= _progress) return step;
     }
     return null;
   }
