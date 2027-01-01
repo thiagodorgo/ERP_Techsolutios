@@ -3,7 +3,7 @@ import { readdir, readFile } from "node:fs/promises";
 import test from "node:test";
 
 import { buildApplyOrder } from "../scripts/migration-apply-order.mjs";
-import { dropDisposableGlobalRoles, ensureSharedGlobalRole, withPlatformAdminFixtureLock } from "./helpers/shared-global-roles.js";
+import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
 
 const MIGRATION_NAME = "20261220130000_grant_provider_vehicles_screen";
 const MIGRATION_URL = new URL(`../prisma/migrations/${MIGRATION_NAME}/migration.sql`, import.meta.url);
@@ -36,46 +36,31 @@ test("B-LEG-M09-07: migração da tela de reboques é transacional, aditiva e id
 
 test("B-LEG-M09-07: catálogo aplicado contém a permissão da tela de reboques", async () => {
   if (!process.env.DATABASE_URL) return;
-  const { createPrismaClient } = await import("../src/database/pg-connection.js");
   const { Client } = await import("pg");
-  const db = createPrismaClient(process.env.DATABASE_URL);
   const client = new Client({ connectionString: process.env.DATABASE_URL });
+  await client.connect();
   try {
-    // `platform_admin` não pode ter linha global sobrando: a suíte cria, usa e apaga sob a trava das fixtures.
-    await withPlatformAdminFixtureLock(db, async () => {
-      const disposable: string[] = [];
-      try {
-        for (const role of ROLES) {
-          const { id, created } = await ensureSharedGlobalRole(db, { key: role, name: role });
-          if (created && role === "platform_admin") disposable.push(id);
-        }
-
-        const sql = await readFile(MIGRATION_URL, "utf8");
-        await client.connect();
-        await client.query(sql);
-        const secondApplication = await client.query(sql);
-        const commands = Array.isArray(secondApplication) ? secondApplication : [secondApplication];
-        const insertCounts = commands.filter((result) => result.command === "INSERT").map((result) => result.rowCount);
-        assert.deepEqual(insertCounts, [0, 0], "2ª aplicação precisa devolver INSERT 0 0 para chave e grants");
-
-        const rows = await db.$queryRawUnsafe<Array<{ role: string }>>(
-          `SELECT r.key AS role
-             FROM role_permissions rp
-             JOIN roles r ON r.id = rp.role_id
-             JOIN permissions p ON p.id = rp.permission_id
-            WHERE r.tenant_id IS NULL AND p.key = $1
-            ORDER BY r.key`,
-          PERMISSION,
-        );
-        assert.deepEqual(rows.map((row) => row.role), [...ROLES].sort());
-        assert.equal(rows.length, 12, "a tela é concedida aos doze papéis exatos autorizados");
-      } finally {
-        await dropDisposableGlobalRoles(db, disposable);
-      }
-    });
+    // A migração histórica é ensaiada sem reintroduzir suas concessões na base compartilhada.
+    for (const table of ["roles", "permissions", "role_permissions"]) {
+      await client.query(`CREATE TEMP TABLE ${table} (LIKE public.${table} INCLUDING ALL)`);
+    }
+    await client.query("INSERT INTO roles (key,name,scope) SELECT key,key,'tenant' FROM unnest($1::text[]) keys(key)", [Object.keys(ROLE_PERMISSIONS)]);
+    const sql = await readFile(MIGRATION_URL, "utf8");
+    await client.query(sql);
+    const holders = async () => (await client.query<{ key: string }>(
+      "SELECT r.key FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE p.key=$1 ORDER BY r.key", [PERMISSION],
+    )).rows.map(row => row.key);
+    assert.deepEqual(await holders(), [...ROLES].sort(), "estado histórico: doze perfis");
+    const second = await client.query(sql);
+    const commands = Array.isArray(second) ? second : [second];
+    assert.deepEqual(commands.filter(result => result.command === "INSERT").map(result => result.rowCount), [0, 0]);
+    // D-DONO-0101-FROTA-TABELA-APROVADA: declaração do acréscimo e da retirada posteriores.
+    await client.query(await readFile(new URL("../prisma/migrations/20270120960100_d01_caixaop_profiles/migration.sql", import.meta.url), "utf8"));
+    const expected = Object.entries(ROLE_PERMISSIONS).filter(([, keys]) =>
+      (keys as readonly string[]).includes(PERMISSION)).map(([role]) => role).sort();
+    assert.deepEqual(await holders(), expected, "estado atual segue a tabela da Frota");
   } finally {
     await client.end();
-    await db.$disconnect();
   }
 });
 
