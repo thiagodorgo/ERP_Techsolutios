@@ -296,8 +296,7 @@ const publicState = z.enum(["ready", "blocked"]);
 export const financialCutoverPublicReportSchema = z.object({
   version: z.literal(FINANCIAL_CUTOVER_CONTRACT_VERSION),
   head: gitHead.or(unproven),
-  sourceSnapshotSha256: sha256.or(unproven),
-  manifestSha256: sha256.or(unproven),
+  // Hashes do retrato e do manifesto pertencem somente à evidência privada (E7).
   publicRunId: financialCutoverContextSchema.shape.publicRunId,
   utcAt: instant.or(unproven),
   mode: FINANCIAL_CUTOVER_EVIDENCE_SECTIONS.mode.or(unproven),
