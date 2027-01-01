@@ -311,13 +311,6 @@ const _conclusao = '/work-orders/$_wo/conclusion';
 const _execucao = '/work-orders/$_wo/execute';
 final _formulario = find.byKey(const ValueKey('tow-intake-single-layout'));
 
-FilledButton _botaoConcluir(WidgetTester t) => t.widget<FilledButton>(
-  find.ancestor(
-    of: find.text('Concluir OS').last,
-    matching: find.byWidgetPredicate((w) => w is FilledButton),
-  ),
-);
-
 /// Razão de contraste (WCAG) entre duas cores opacas.
 double _contraste(Color a, Color b) {
   final x = a.computeLuminance(), y = b.computeLuminance();

@@ -136,7 +136,7 @@ class AtendimentoConcluidoTela extends StatelessWidget {
                   valor,
                   style: t.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
                 ),
-                Text(sub, style: t.bodySmall),
+                if (sub.isNotEmpty) Text(sub, style: t.bodySmall),
               ],
             ),
           ),
@@ -189,7 +189,7 @@ class AtendimentoConcluidoTela extends StatelessWidget {
                     Icons.navigation_outlined,
                     'Distância',
                     distanciaKm!,
-                    'km · ver trechos',
+                    'km',
                     'Distância $distanciaKm km, ver trechos',
                     onVerTrechos,
                   ),
@@ -198,9 +198,7 @@ class AtendimentoConcluidoTela extends StatelessWidget {
                     Icons.schedule,
                     'Tempo',
                     tempo!,
-                    onVerTempo == null
-                        ? 'do atendimento'
-                        : 'porta a porta · detalhes',
+                    onVerTempo == null ? '' : 'porta a porta',
                     onVerTempo == null
                         ? 'Tempo $tempo do atendimento'
                         : 'Tempo $tempo porta a porta, ver detalhes',
@@ -213,17 +211,6 @@ class AtendimentoConcluidoTela extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text('Resumo do atendimento', style: t.labelLarge),
-                  ),
-                  Text(
-                    codigoOs,
-                    style: t.labelLarge?.copyWith(fontFamily: 'monospace'),
-                  ),
-                ],
-              ),
               CampoInfoLinha(
                 icone: Icons.build_outlined,
                 rotulo: 'Serviço',

@@ -44,9 +44,7 @@ const _kTowFalhaSalvar =
 const _kTowFalhaLer =
     'Não foi possível recuperar o rascunho salvo no aparelho.';
 const _kRetome = 'Retome o atendimento para concluir.';
-const _kSemConexao =
-    'Sem conexão. O que você fizer fica salvo no aparelho e é enviado quando '
-    'o sinal voltar.';
+const _kSemConexao = 'Sem conexão · fica guardado no aparelho';
 
 /// F5 (tela 10) — em que pé está o envio da pré-entrada desta OS, lido da fila
 /// do aparelho: `enviada` só quando o servidor aceitou a ação.
