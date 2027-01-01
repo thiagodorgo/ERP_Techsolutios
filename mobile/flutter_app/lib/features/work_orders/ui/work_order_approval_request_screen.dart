@@ -111,7 +111,7 @@ class _WorkOrderApprovalRequestScreenState
         title: 'Solicitar Aprovação',
         body: const PermissionBlockedState(
           title: 'Ação não permitida',
-          message: 'Peça acesso ao administrador da organização.',
+          message: 'Fale com o administrador da sua organização.',
         ),
       );
     }
@@ -148,13 +148,21 @@ class _WorkOrderApprovalRequestScreenState
             padding: const EdgeInsets.all(16),
             children: [
               Card(
-                child: ListTile(
-                  leading: const Icon(Icons.build_outlined),
-                  title: Text(wo.title),
-                  subtitle: Text(wo.customerName),
-                  trailing: OperationalStatusChip(
-                    label: wo.status.label,
-                    status: wo.status.statusTone,
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        wo.title,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      Text(wo.customerName),
+                      OperationalStatusChip(
+                        label: wo.status.label,
+                        status: wo.status.statusTone,
+                      ),
+                    ],
                   ),
                 ),
               ),

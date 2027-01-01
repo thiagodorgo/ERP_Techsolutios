@@ -209,6 +209,7 @@ class _Arnes {
       child: RepaintBoundary(
         key: capturaKey,
         child: MaterialApp.router(
+          debugShowCheckedModeBanner: false,
           theme: theme ?? ErpMobileTheme.light(),
           routerConfig: router,
         ),

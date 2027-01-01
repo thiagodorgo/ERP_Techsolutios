@@ -96,6 +96,14 @@ class _World {
         ),
       ],
     );
+    final baseTheme = theme ?? ErpMobileTheme.light();
+    final actualFonts = baseTheme.copyWith(
+      textTheme: baseTheme.textTheme.apply(fontFamily: 'Roboto'),
+      chipTheme: baseTheme.chipTheme.copyWith(
+        labelStyle: (baseTheme.chipTheme.labelStyle ?? const TextStyle())
+            .copyWith(fontFamily: 'Roboto'),
+      ),
+    );
     return ProviderScope(
       overrides: [
         towMobileScreenOverride,
@@ -106,7 +114,8 @@ class _World {
       child: RepaintBoundary(
         key: capturaKey,
         child: MaterialApp.router(
-          theme: theme ?? ErpMobileTheme.light(),
+          debugShowCheckedModeBanner: false,
+          theme: actualFonts,
           routerConfig: router,
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(

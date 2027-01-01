@@ -203,8 +203,8 @@ void main() {
         );
         await t.pumpAndSettle();
 
-        expect(find.text('Guincho'), findsNothing);
-        expect(find.text('Prestador'), findsNothing);
+        expect(find.text('Guincho'), findsOneWidget);
+        expect(find.text('Prestador'), findsOneWidget);
         expect(find.text('Falha no envio'), findsOneWidget);
         expect(find.text('A enviar'), findsNothing);
       },

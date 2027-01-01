@@ -162,7 +162,7 @@ class _WorkOrderDetailScreenState extends ConsumerState<WorkOrderDetailScreen> {
             const Expanded(
               child: PermissionBlockedState(
                 title: 'Acesso não permitido',
-                message: 'Peça acesso ao administrador da organização.',
+                message: 'Fale com o administrador da sua organização.',
               ),
             ),
           ],

@@ -118,7 +118,7 @@ class _NewWorkOrderScreenState extends ConsumerState<NewWorkOrderScreen> {
         title: 'Nova OS',
         body: const PermissionBlockedState(
           title: 'Ação não permitida',
-          message: 'Peça acesso ao administrador da organização.',
+          message: 'Fale com o administrador da sua organização.',
         ),
       );
     }
