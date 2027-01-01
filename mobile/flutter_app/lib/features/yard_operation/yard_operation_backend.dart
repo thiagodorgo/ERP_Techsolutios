@@ -61,6 +61,10 @@ abstract class YardOperationBackend {
   bool get onlineOnly;
   bool get canReceive => false;
   bool get canCompare => false;
+
+  /// Começar a vistoria de chegada; sem isso, só se vê a que já existe.
+  bool get canCreateInspection => false;
+  bool get canReadInspection => false;
   bool get supportsArrivalPhotos => false;
   Future<Uint8List> loadArrivalPhoto(String processId, String photoId) =>
       throw UnimplementedError();

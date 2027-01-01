@@ -35,6 +35,8 @@ class _Photos extends YardOperationBackend {
   int previews = 0;
   final ids = <String>[];
   @override
+  bool get canCreateInspection => true;
+  @override
   bool get onlineOnly => true;
   @override
   Future<YardArrivalPhotos> arrivalPhotos(

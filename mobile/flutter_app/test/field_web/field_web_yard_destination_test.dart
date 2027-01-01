@@ -89,7 +89,10 @@ void main() {
         tester.element(find.text('Operação do pátio')),
       ).read(yardOperationBackendProvider);
 
-      const open = FieldWebAccess(yard: true, permissions: {'impound:read'});
+      const open = FieldWebAccess(
+        yard: true,
+        permissions: {'impound:read', 'impound:yard_checklist_create'},
+      );
       await pump(open);
       expect(find.text('ABC1D23'), findsOneWidget);
       // O acesso vale só dentro da operação; fora dela segue fechado.
@@ -97,7 +100,10 @@ void main() {
 
       final first = backend();
       await pump(
-        const FieldWebAccess(yard: true, permissions: {'impound:read'}),
+        const FieldWebAccess(
+          yard: true,
+          permissions: {'impound:read', 'impound:yard_checklist_create'},
+        ),
       );
       expect(backend(), same(first));
 

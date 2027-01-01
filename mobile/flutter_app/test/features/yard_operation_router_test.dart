@@ -12,6 +12,8 @@ import '../support/location_gate_test_support.dart';
 
 class _Yard extends YardOperationBackend {
   @override
+  bool get canCreateInspection => true;
+  @override
   bool get onlineOnly => false;
   @override
   Future<YardOperationPage> list({

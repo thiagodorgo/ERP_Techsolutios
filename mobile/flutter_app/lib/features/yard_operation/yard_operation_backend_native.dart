@@ -65,6 +65,10 @@ class NativeYardOperationBackend extends YardOperationBackend {
   @override
   bool get canCompare => remote.canCompare;
   @override
+  bool get canCreateInspection => remote.canCreateInspection;
+  @override
+  bool get canReadInspection => remote.canReadInspection;
+  @override
   Future<YardArrivalPhotos> arrivalPhotos(
     String processId, {
     required bool online,
@@ -239,6 +243,8 @@ class NativeYardOperationBackend extends YardOperationBackend {
 
   @override
   Future<Widget> inspection(String processId) async {
+    // O motor local cria a vistoria; quem só consulta lê a do servidor.
+    if (!canCreateInspection) return remote.inspection(processId);
     // O motor existente guarda respostas, imagens e assinatura na fila local.
     final run = await repository.prepareYardEntryRun(processId);
     return ChecklistRunScreen(

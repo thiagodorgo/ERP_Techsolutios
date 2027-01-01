@@ -56,6 +56,13 @@ class DioYardOperationBackend extends YardOperationBackend {
   bool get canCompare =>
       permissions.contains('impound:read') &&
       permissions.contains('checklist_runs:read');
+  @override
+  bool get canCreateInspection =>
+      permissions.contains('impound:yard_checklist_create');
+  @override
+  bool get canReadInspection =>
+      permissions.contains('impound:read') &&
+      permissions.contains('checklist_runs:read');
 
   @override
   Future<YardArrivalPhotos> arrivalPhotos(
@@ -219,6 +226,8 @@ class DioYardOperationBackend extends YardOperationBackend {
       processId: processId,
       isOnline: isOnline,
       permissions: permissions,
+      canCreate: canCreateInspection,
+      canUpdate: permissions.contains('checklist_runs:update'),
     );
   }
 

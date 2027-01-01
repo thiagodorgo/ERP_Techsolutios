@@ -428,26 +428,35 @@ class _YardOperationHomeScreenState
                                                           'Fotos da chegada',
                                                         ),
                                                       ),
-                                                    FilledButton.icon(
-                                                      onPressed: _busy == null
-                                                          ? () => _inspect(item)
-                                                          : null,
-                                                      style:
-                                                          FilledButton.styleFrom(
-                                                            minimumSize:
-                                                                const Size(
-                                                                  48,
-                                                                  48,
-                                                                ),
-                                                          ),
-                                                      icon: const Icon(
-                                                        Icons
-                                                            .fact_check_outlined,
+                                                    if (backend
+                                                            .canCreateInspection ||
+                                                        (backend.canReadInspection &&
+                                                            item.situation !=
+                                                                YardEntrySituation
+                                                                    .aVistoriar))
+                                                      FilledButton.icon(
+                                                        onPressed: _busy == null
+                                                            ? () =>
+                                                                  _inspect(item)
+                                                            : null,
+                                                        style:
+                                                            FilledButton.styleFrom(
+                                                              minimumSize:
+                                                                  const Size(
+                                                                    48,
+                                                                    48,
+                                                                  ),
+                                                            ),
+                                                        icon: const Icon(
+                                                          Icons
+                                                              .fact_check_outlined,
+                                                        ),
+                                                        label: Text(
+                                                          backend.canCreateInspection
+                                                              ? 'Vistoria de chegada'
+                                                              : 'Ver vistoria',
+                                                        ),
                                                       ),
-                                                      label: const Text(
-                                                        'Vistoria de chegada',
-                                                      ),
-                                                    ),
                                                     if (backend.canCompare)
                                                       OutlinedButton(
                                                         onPressed: _busy == null
