@@ -393,10 +393,7 @@ void main() {
           200,
           scrollable: find.byType(Scrollable).first,
         );
-        expect(
-          find.text('Atualizado há 0 min · atualiza sozinho a cada 15 min'),
-          findsOneWidget,
-        );
+        expect(find.text('Atualizado há 0 min'), findsOneWidget);
       },
     );
   });
