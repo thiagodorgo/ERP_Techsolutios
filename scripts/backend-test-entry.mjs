@@ -3,7 +3,8 @@ import { run } from "node:test";
 import { pipeline } from "node:stream/promises";
 import backendTestReporter from "./backend-test-reporter.mjs";
 
-const events = run({ files: process.argv.slice(2) });
+// true mantém o paralelismo padrão da CLI (núcleos disponíveis menos um).
+const events = run({ files: process.argv.slice(2), concurrency: true });
 events.on("test:fail", () => { process.exitCode = 1; });
 try {
   await pipeline(backendTestReporter(events), process.stdout);
