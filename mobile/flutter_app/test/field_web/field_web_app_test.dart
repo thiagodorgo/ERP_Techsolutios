@@ -63,6 +63,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('field-enter')), findsOneWidget);
     expect(find.text('Operação do pátio de teste'), findsNothing);
+    // Calendário, copiar e colar saem em português também na página web.
+    expect(
+      MaterialLocalizations.of(
+        tester.element(find.byKey(const Key('field-enter'))),
+      ).cancelButtonLabel,
+      'Cancelar',
+    );
     expect(tester.takeException(), isNull);
   });
   testWidgets(

@@ -275,4 +275,29 @@ void main() {
       );
     },
   );
+
+  testWidgets('linha aberta é legível no alto contraste', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ErpMobileTheme.highContrast(),
+        home: const Scaffold(body: _Host()),
+      ),
+    );
+    await tester.tap(find.text(_titulo));
+    await tester.pumpAndSettle();
+    final fill = tester
+        .widget<Material>(
+          find
+              .ancestor(of: find.text(_titulo), matching: find.byType(Material))
+              .first,
+        )
+        .color!
+        .computeLuminance();
+    final text = tester
+        .widget<Text>(find.text(_titulo))
+        .style!
+        .color!
+        .computeLuminance();
+    expect((text + .05) / (fill + .05), greaterThan(7));
+  });
 }

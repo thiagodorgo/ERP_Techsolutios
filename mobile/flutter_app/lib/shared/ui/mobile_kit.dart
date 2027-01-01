@@ -371,6 +371,22 @@ class MobileStatTile extends StatelessWidget {
     ),
   );
 
+  /// Rótulo de uma palavra só encolhe em vez de partir ("Andament/o").
+  Widget _rotulo(PsCores c) {
+    final texto = Text(
+      label,
+      textAlign: TextAlign.center,
+      style: TextStyle(
+        fontSize: PsLetra.legenda,
+        fontWeight: FontWeight.w600,
+        color: c.textoMudo,
+      ),
+    );
+    return label.contains(' ')
+        ? texto
+        : FittedBox(fit: BoxFit.scaleDown, child: texto);
+  }
+
   Widget _iconTile(IconData icon, PsCores c) {
     return Container(
       constraints: const BoxConstraints(minHeight: 84),
@@ -402,15 +418,7 @@ class MobileStatTile extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 2),
-          Text(
-            label,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: PsLetra.legenda,
-              fontWeight: FontWeight.w600,
-              color: c.textoMudo,
-            ),
-          ),
+          _rotulo(c),
         ],
       ),
     );
@@ -431,15 +439,7 @@ class MobileStatTile extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 2),
-          Text(
-            label,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: PsLetra.legenda,
-              fontWeight: FontWeight.w600,
-              color: c.textoMudo,
-            ),
-          ),
+          _rotulo(c),
         ],
       ),
     );
@@ -891,7 +891,11 @@ class MobileExpandableRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final openFill = MobilePill.colorsFor(PillTone.info, context.psCores).$1;
+    final c = context.psCores;
+    // No alto contraste o azul da situação é claro: o texto forte sumiria nele.
+    final openFill = c.altoContraste
+        ? c.superficie2
+        : MobilePill.colorsFor(PillTone.info, c).$1;
     final scheme = Theme.of(context).colorScheme;
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -1170,14 +1174,20 @@ class MobileStatusBlock extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.center,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            label.toUpperCase(),
-            style: TextStyle(
-              fontSize: PsLetra.legenda,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 0.5,
-              height: 1.4,
-              color: context.psCores.textoMudo,
+          // O rótulo encolhe em vez de partir a palavra.
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              label.toUpperCase(),
+              softWrap: false,
+              style: TextStyle(
+                fontSize: PsLetra.legenda,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.5,
+                height: 1.4,
+                color: context.psCores.textoMudo,
+              ),
             ),
           ),
           const SizedBox(height: 2),

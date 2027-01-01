@@ -1,3 +1,5 @@
+import 'yard_l6_capture.dart';
+import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -34,6 +36,8 @@ class _Photos extends YardOperationBackend {
   bool stored = false;
   int previews = 0;
   final ids = <String>[];
+  @override
+  bool get canCreateInspection => true;
   @override
   bool get onlineOnly => true;
   @override
@@ -90,6 +94,43 @@ class _Photos extends YardOperationBackend {
 }
 
 void main() {
+  setUpAll(loadYardCaptureFonts);
+  for (final variant in [
+    ('claro', ErpMobileTheme.light()),
+    ('escuro', ErpMobileTheme.dark()),
+    ('contraste', ErpMobileTheme.highContrast()),
+  ]) {
+    testWidgets('L6 captura fotos ${variant.$1} 390x812 fonte 1.5', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(390, 812);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            yardOperationAccessProvider.overrideWithValue(
+              const YardOperationAccess(enabled: true),
+            ),
+          ],
+          child: MaterialApp(
+            theme: variant.$2,
+            builder: (context, child) => yardCaptureFrame(context, child!, 1.5),
+            home: YardArrivalPhotosScreen(
+              processId: 'process',
+              backend: _Photos(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Frente · obrigatória'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await captureYardScreen(tester, 'fotos-${variant.$1}');
+    });
+  }
+
   testWidgets('T-43 faixa carrega a imagem já enviada quando fica visível', (
     tester,
   ) async {
@@ -208,13 +249,26 @@ void main() {
       await tester.tap(find.text('Galeria'));
       await tester.pumpAndSettle();
       expect(find.byType(Image), findsOneWidget);
-      expect(find.text('Envio não confirmado'), findsOneWidget);
+      expect(find.text('Não enviada'), findsOneWidget);
+      expect(
+        find.text('Não enviada · continua nesta tela. Tente novamente.'),
+        findsOneWidget,
+      );
+      await Navigator.of(
+        tester.element(find.byType(YardArrivalPhotosScreen)),
+      ).maybePop();
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Há foto não enviada · envie antes de sair.'),
+        findsOneWidget,
+      );
+      expect(find.byType(Image), findsOneWidget);
       backend.fail = false;
       await tester.tap(find.text('Tentar enviar · Frente'));
       await tester.pumpAndSettle();
       expect(backend.ids.length, 2);
       expect(backend.ids.toSet().length, 1);
-      expect(find.text('Envio não confirmado'), findsNothing);
+      expect(find.text('Não enviada'), findsNothing);
     },
   );
   test(

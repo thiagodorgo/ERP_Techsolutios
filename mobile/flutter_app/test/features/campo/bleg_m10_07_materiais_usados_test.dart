@@ -52,8 +52,9 @@ void main() {
         expect(find.text('Materiais usados'), findsOneWidget);
         expect(find.text('OS-2891 · Indústria Alfa'), findsOneWidget);
         expect(find.text('Materiais'), findsOneWidget);
-        expect(find.text('−3'), findsOneWidget);
-        expect(find.text('Sincronizado'), findsOneWidget);
+        expect(find.text('Impacto est.'), findsNothing);
+        expect(find.text('Cinta de amarração'), findsOneWidget);
+        expect(find.text('Enviado'), findsOneWidget);
         expect(find.text('Pendente'), findsOneWidget);
         await tester.ensureVisible(
           find.widgetWithText(OutlinedButton, 'Remover').last,
@@ -93,7 +94,7 @@ void main() {
 
   testWidgets('vazio e folhas de editar e remover', (tester) async {
     await montarCampo(tester, tela(m: const []));
-    expect(find.text('Nenhum material lançado'), findsOneWidget);
+    expect(find.text('Nenhum material'), findsOneWidget);
     expect(find.text('Adicionar material'), findsOneWidget);
     await montarCampo(
       tester,

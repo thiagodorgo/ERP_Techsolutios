@@ -60,13 +60,13 @@ void main() {
           find.text('Descreva o diagnóstico em pelo menos 8 caracteres'),
           findsOneWidget,
         );
-        expect(botao(tester, 'Avançar').onPressed, isNull);
+        expect(botao(tester, 'Ir para a execução').onPressed, isNull);
         await tester.enterText(
           find.byKey(const Key('prestador-diagnostico')),
           'Contator K1 carbonizado.',
         );
         await tester.pump();
-        await tester.tap(find.text('Avançar'));
+        await tester.tap(find.text('Ir para a execução'));
         expect(enviado, 'Contator K1 carbonizado.');
         esperarAlvosDe44(tester);
         expect(tester.takeException(), isNull);
@@ -89,8 +89,22 @@ void main() {
       ),
     );
     expect(find.text('Fusível 20A · 4 un'), findsOneWidget);
-    expect(botao(tester, 'Avançar').onPressed, isNotNull);
-    await tester.tap(find.byTooltip('Tirar Fita isolante da lista'));
+    expect(botao(tester, 'Revisar e concluir').onPressed, isNotNull);
+    await tester.ensureVisible(
+      find.byWidgetPredicate(
+        (w) =>
+            w is Semantics &&
+            w.properties.label == 'Tirar Fita isolante da lista',
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byWidgetPredicate(
+        (w) =>
+            w is Semantics &&
+            w.properties.label == 'Tirar Fita isolante da lista',
+      ),
+    );
     expect(tirado, materiais[1]);
     await tester.tap(find.text('Adicionar').first);
     expect(adicionar, 1);

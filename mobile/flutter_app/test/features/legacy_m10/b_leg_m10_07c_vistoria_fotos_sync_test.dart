@@ -219,17 +219,20 @@ void main() {
         await tester.pumpAndSettle();
         expect(abrir.hitTestable(), findsOneWidget);
         expect(
-          find.text('Vistoria de ${modelo.tipo}\n0 de $total obrigatórios'),
-          findsOneWidget,
+          find.text(total == 1 ? 'falta 1' : 'faltam $total'),
+          findsWidgets,
         );
 
         await tester.tap(abrir);
         await tester.pumpAndSettle();
 
-        expect(find.text('Checklist de coleta'), findsOneWidget);
+        expect(find.text('Vistoria de coleta'), findsOneWidget);
         expect(find.text('1 de 2 · Veículo'), findsOneWidget);
         expect(find.text(modelo.campo), findsOneWidget);
-        expect(find.text('Obrigatórios: 0/$total'), findsOneWidget);
+        expect(
+          find.bySemanticsLabel(RegExp('0 de $total obrigatórios')),
+          findsOneWidget,
+        );
         // Km e combustível do veículo recolhido vêm antes e não são
         // obrigatórios (D-DONO-2812-KM-COMBUSTIVEL-NA-ENTRADA).
         expect(find.text('Km no hodômetro'), findsOneWidget);
@@ -243,12 +246,18 @@ void main() {
         await tester.ensureVisible(estado);
         await tester.enterText(estado, 'Conferido na coleta');
         await tester.pumpAndSettle();
-        expect(find.text('Obrigatórios: 1/$total'), findsOneWidget);
+        expect(
+          find.bySemanticsLabel(RegExp('1 de $total obrigatórios')),
+          findsOneWidget,
+        );
 
         await tester.tap(find.text('Tirar as fotos'));
         await tester.pumpAndSettle();
         expect(find.text('2 de 2 · Fotos'), findsOneWidget);
-        expect(find.text('Obrigatórios: 1/$total'), findsOneWidget);
+        expect(
+          find.bySemanticsLabel(RegExp('1 de $total obrigatórios')),
+          findsOneWidget,
+        );
         for (final foto in modelo.fotos) {
           final campo = find.text(foto);
           await tester.scrollUntilVisible(

@@ -17,12 +17,12 @@ void main() {
     await tester.pumpWidget(const _TestApp(initialLocation: '/expenses'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Gestão de Despesas'), findsOneWidget);
+    expect(find.widgetWithText(AppBar, 'Finanças'), findsOneWidget);
     expect(
       find.text('Prestação de Contas atendimento OS-1042'),
       findsOneWidget,
     );
-    expect(find.textContaining('Violação de política'), findsWidgets);
+    expect(find.textContaining('pendência'), findsWidgets);
   });
 
   testWidgets('expense detail renders totals and add item action', (

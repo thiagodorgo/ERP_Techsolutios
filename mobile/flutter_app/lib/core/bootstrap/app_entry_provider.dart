@@ -62,6 +62,13 @@ Stream<MobileAppEntry> _entryAnswers(
       return;
     }
     if (saved?.mobileAppAllowed == false) yield cachedAnswer();
+    // Uma falha anterior não vale como resposta: pergunta de novo.
+    if (saved == null && ref.exists(bootstrapSessionProvider)) {
+      final last = ref.read(bootstrapSessionProvider);
+      if (last.hasError && !last.isLoading) {
+        ref.invalidate(bootstrapSessionProvider);
+      }
+    }
     // Sem bootstrap guardado, o da sessão acabou de vir do servidor: a pergunta
     // é ele, sem um segundo pedido.
     final asked = saved == null

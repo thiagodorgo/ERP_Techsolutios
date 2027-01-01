@@ -11,7 +11,6 @@ import '../network/connectivity_repository.dart';
 import '../sync/sync_action_labels.dart';
 import '../sync/sync_action_presentation.dart';
 import '../sync/sync_conflict_resolver.dart';
-import '../sync/sync_interrupted_reclaim.dart';
 import '../sync/sync_models.dart';
 import '../sync/sync_providers.dart';
 import '../sync/sync_stalled_resolver.dart';
@@ -51,7 +50,6 @@ class DiagnosticsScreen extends ConsumerWidget {
     return DiagnosticoAppTela(
       organizacao: tenant?.displayName ?? 'Organização indisponível',
       contexto: session == null ? null : TenantContextBar(session: session),
-      organizacaoId: tenant?.tenantId,
       versao: kAppVersion,
       acoesPendentes: summary.pending,
       acoesComFalha: summary.errors,
@@ -82,7 +80,7 @@ class DiagnosticsScreen extends ConsumerWidget {
             DiagnosticoErro(
               selo: 'Envio',
               tom: CampoTom.erro,
-              titulo: _problemTitle(action),
+              titulo: syncActionLabel(action.type),
               detalhe: action.lastSafeError!,
             ),
       ],
@@ -125,17 +123,6 @@ const _notAProblem = {
   SyncPresentation.awaitingBackend,
   SyncPresentation.discarded,
 };
-
-const _codesWithActionLabel = {
-  syncInterruptedErrorCode,
-  syncDiscardedErrorCode,
-};
-
-String _problemTitle(SyncAction action) {
-  final code = action.lastErrorCode;
-  if (_codesWithActionLabel.contains(code)) return syncActionLabel(action.type);
-  return code ?? 'erro_seguro';
-}
 
 String _domainBreakdown(List<SyncAction> actions) {
   int checklist = 0, rdv = 0, os = 0, estoque = 0, outro = 0;

@@ -37,8 +37,7 @@ void main() {
     );
     expect(gateRoute(app), '/');
 
-    final atalho = find.byKey(const Key('home-diagnostico'));
-    await t.scrollUntilVisible(atalho, 160);
+    final atalho = find.byTooltip('Diagnóstico');
     expect(atalho, findsOneWidget);
     await t.tap(atalho);
     await settleGate(t);

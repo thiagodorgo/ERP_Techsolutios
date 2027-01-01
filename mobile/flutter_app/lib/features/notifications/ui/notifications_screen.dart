@@ -126,7 +126,7 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
       body: Column(
         children: [
           MobileScreenHeader(
-            title: 'Notificações',
+            title: 'Avisos',
             onBack: _back,
             trailing: state.unread > 0 && state.canMark
                 // Com a letra do aparelho aumentada, o botão quebra a linha
@@ -217,7 +217,7 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
           NoticesSource.forbidden => const PermissionBlockedState(
             title: 'Acesso não permitido',
             message:
-                'Seu perfil não recebe notificações neste app. Fale com o '
+                'Seu perfil não recebe avisos neste app. Fale com o '
                 'administrador da sua organização.',
           ),
           NoticesSource.offlineEmpty => PsEmptyState(
@@ -234,7 +234,7 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
           ),
           NoticesSource.failed => PsEmptyState(
             icon: Icons.cloud_off_outlined,
-            title: 'Não foi possível carregar as notificações',
+            title: 'Não foi possível carregar os avisos',
             message: 'Confira a internet e tente de novo.',
             action: PsPrimaryButton(
               label: 'Tentar de novo',
@@ -247,14 +247,7 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
       ];
     }
     if (state.notices.isEmpty) {
-      return const [
-        PsEmptyState(
-          icon: Icons.notifications_none,
-          title: 'Nenhuma notificação',
-          message:
-              'Avisos de OS nova, mudança de horário e envios aparecem aqui.',
-        ),
-      ];
+      return const [Center(child: Text('Nenhum aviso'))];
     }
     final shown = [
       for (final notice in state.notices)

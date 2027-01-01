@@ -64,15 +64,13 @@ class _ChecklistAvailableScreenState
         body: Column(
           children: [
             MobileScreenHeader(
-              title: 'Checklists da OS',
+              title: 'Vistorias da OS',
               onBack: () => context.go('/work-orders/${widget.workOrderId}'),
             ),
             const Expanded(
               child: PermissionBlockedState(
                 title: 'Acesso não permitido',
-                message:
-                    'Seu perfil não tem permissão para ver os checklists da OS. '
-                    'Fale com o administrador da sua organização.',
+                message: 'Fale com o administrador da sua organização.',
               ),
             ),
           ],
@@ -87,7 +85,7 @@ class _ChecklistAvailableScreenState
       body: Column(
         children: [
           MobileScreenHeader(
-            title: 'Checklists da OS',
+            title: 'Vistorias da OS',
             onBack: () => context.go('/work-orders/${widget.workOrderId}'),
           ),
           Expanded(
@@ -111,10 +109,14 @@ class _ChecklistAvailableScreenState
                         const SliverToBoxAdapter(
                           child: LinearProgressIndicator(),
                         ),
-                      if (repo.lastPullError != null && !repo.isPulling)
+                      if (repo.lastPullError != null &&
+                          !repo.isPulling &&
+                          repo.activeTemplates.isNotEmpty)
                         SliverToBoxAdapter(
                           child: _ChecklistErrorBanner(
-                            message: repo.lastPullError!,
+                            message: repo.hasCache
+                                ? 'Não foi possível atualizar. Mostrando as guardadas no aparelho.'
+                                : 'Não foi possível atualizar. Tente de novo.',
                             onRetry: () => repo.refresh(),
                           ),
                         ),
@@ -122,11 +124,6 @@ class _ChecklistAvailableScreenState
                         SliverToBoxAdapter(
                           child: _LastUpdatedBanner(at: repo.lastPulledAt!),
                         ),
-                      if (repo.lastPullError != null &&
-                          repo.hasCache &&
-                          !repo.isPulling)
-                        const SliverToBoxAdapter(child: _CacheBanner()),
-
                       // Content
                       if (repo.activeTemplates.isEmpty && !loading)
                         SliverFillRemaining(
@@ -331,7 +328,7 @@ class _ChecklistErrorBanner extends StatelessWidget {
             TextButton(
               style: TextButton.styleFrom(foregroundColor: letra),
               onPressed: onRetry,
-              child: const Text('Tentar novamente'),
+              child: const Text('Tentar de novo'),
             ),
           ],
         ),
@@ -365,34 +362,6 @@ class _LastUpdatedBanner extends StatelessWidget {
   }
 }
 
-class _CacheBanner extends StatelessWidget {
-  const _CacheBanner();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      color: context.psCores.superficie2,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-      child: Row(
-        children: [
-          Icon(
-            Icons.inventory_2_outlined,
-            size: 14,
-            color: Theme.of(context).colorScheme.outline,
-          ),
-          const SizedBox(width: 6),
-          Text(
-            'Mostrando modelos salvos neste aparelho.',
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: Theme.of(context).colorScheme.outline,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _EmptyState extends StatelessWidget {
   const _EmptyState({required this.hasError, required this.onRetry});
 
@@ -407,16 +376,10 @@ class _EmptyState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              hasError ? Icons.cloud_off_outlined : Icons.checklist_outlined,
-              size: 48,
-              color: Theme.of(context).colorScheme.outline,
-            ),
-            const SizedBox(height: 16),
             Text(
               hasError
-                  ? 'Não foi possível atualizar os modelos de checklist agora.'
-                  : 'Nenhum checklist disponível para esta ordem.',
+                  ? 'Não foi possível atualizar. Tente de novo.'
+                  : 'Nenhuma vistoria disponível',
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodyMedium,
             ),
@@ -425,7 +388,7 @@ class _EmptyState extends StatelessWidget {
               OutlinedButton.icon(
                 onPressed: onRetry,
                 icon: const Icon(Icons.refresh_outlined, size: 16),
-                label: const Text('Toque para tentar atualizar novamente'),
+                label: const Text('Tentar de novo'),
               ),
             ],
           ],

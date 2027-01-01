@@ -42,8 +42,7 @@ class AuthorityProfileScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 8),
               const Text(
-                'O que ainda não foi enviado fica guardado e vai quando você '
-                'entrar de novo neste aparelho.',
+                'Pedidos guardados · entre de novo neste aparelho para enviar.',
               ),
               const SizedBox(height: 16),
               PsPrimaryButton(
@@ -79,8 +78,7 @@ class AuthorityProfileScreen extends ConsumerWidget {
             Card(
               child: ListTile(
                 leading: const Icon(Icons.domain),
-                title: const Text('Autoridade'),
-                subtitle: Text(session.authorityName),
+                title: Text(session.authorityName),
               ),
             ),
             if (session.locationNoticeRequired) ...[
@@ -99,8 +97,7 @@ class AuthorityProfileScreen extends ConsumerWidget {
             const PsEmptyState(
               icon: Icons.lock_outline,
               title: 'Acesso não permitido',
-              message:
-                  'Sua credencial não pode ver o perfil. Fale com o pátio.',
+              message: 'Fale com o pátio para ver o perfil.',
             ),
           const SizedBox(height: 16),
           if (!queue) ...[

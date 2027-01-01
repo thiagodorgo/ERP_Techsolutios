@@ -195,9 +195,7 @@ void main() {
 
       expect(find.byKey(const Key('legacy-sync-notice')), findsOneWidget);
       expect(
-        find.text(
-          'Lançamentos da versão anterior do app. Toque Assumir para que sejam enviados com o seu usuário quando o envio estiver ativo.',
-        ),
+        find.text('2 registros sem dono. Assuma se foi você.'),
         findsOneWidget,
       );
       expect(find.textContaining('automaticamente'), findsNothing);
@@ -252,9 +250,7 @@ void main() {
       expect(find.byKey(const Key('legacy-discard-leg-item-u1')), findsNothing);
 
       expect(
-        find.textContaining(
-          'Lançamento de outro usuário: só ele pode assumir.',
-        ),
+        find.textContaining('De outro usuário: só ele pode assumir.'),
         findsNWidgets(2),
       );
       expect(

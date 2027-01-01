@@ -149,7 +149,11 @@ void main() {
     );
     backend = NativeYardOperationBackend(
       repository,
-      DioYardOperationBackend(Dio(), permissions: {}, isOnline: () => false),
+      DioYardOperationBackend(
+        Dio(),
+        permissions: {'impound:yard_checklist_create'},
+        isOnline: () => false,
+      ),
       cache,
     );
   });

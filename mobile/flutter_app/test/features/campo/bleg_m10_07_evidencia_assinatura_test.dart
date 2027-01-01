@@ -74,8 +74,10 @@ void main() {
           tema: tema.value(),
           largura: 360,
         );
-        final anexar = find.widgetWithText(FilledButton, 'Anexar evidência');
+        final anexar = find.widgetWithText(FilledButton, 'Anexar');
         expect(anexar, findsOneWidget);
+        expect(find.text('Fotos e documentos'), findsOneWidget);
+        expect(find.byType(CampoLinhaAtualizacao), findsNothing);
         expect(tester.getSize(anexar).height, greaterThanOrEqualTo(48));
         await tester.tap(anexar);
         expect(anexos, 1);
@@ -93,7 +95,7 @@ void main() {
         final salvar = find.widgetWithText(FilledButton, 'Salvar');
         await tester.tap(salvar);
         await tester.pumpAndSettle();
-        expect(find.text('Informe a descrição da evidência.'), findsOneWidget);
+        expect(find.text('Escreva a descrição'), findsOneWidget);
         expect(salvo, isNull);
         await tester.enterText(
           find.byType(TextFormField),
@@ -111,7 +113,7 @@ void main() {
     tester,
   ) async {
     for (final (situacao, texto) in [
-      (CampoSituacao.normal, 'Nenhuma evidência ainda'),
+      (CampoSituacao.normal, 'Nada anexado'),
       (CampoSituacao.carregando, 'Carregando as evidências'),
       (CampoSituacao.erro, 'Não foi possível carregar as evidências'),
       (CampoSituacao.semAcesso, 'Acesso não permitido'),

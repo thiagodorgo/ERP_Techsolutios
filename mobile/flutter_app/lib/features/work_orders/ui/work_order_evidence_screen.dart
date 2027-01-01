@@ -150,7 +150,9 @@ class _WorkOrderEvidenceScreenState
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Não foi possível reenviar a evidência.'),
+            content: Text(
+              'Não foi possível reenviar. O arquivo continua no aparelho.',
+            ),
           ),
         );
       }

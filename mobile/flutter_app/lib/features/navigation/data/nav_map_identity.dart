@@ -8,7 +8,7 @@ bool isAwsMapStyle(String style) => RegExp(awsMapAddress).hasMatch(style);
 
 typedef NavMapIdentity = Future<Map<String, String>> Function();
 
-const MethodChannel _channel = MethodChannel('erp_techsolutions/app_identity');
+const MethodChannel _channel = MethodChannel('patio_sul/app_identity');
 final RegExp _certificate = RegExp(r'^(?:[0-9A-F]{2}:){19}[0-9A-F]{2}$');
 
 /// Pacote e assinatura do app instalado, lidos do próprio aparelho. A AWS recusa

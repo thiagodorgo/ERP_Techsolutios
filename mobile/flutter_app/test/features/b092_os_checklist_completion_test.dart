@@ -323,19 +323,8 @@ void main() {
         await tester.pump();
         await tester.pumpAndSettle();
 
-        // Scroll down to reveal the blocking card (below transitions list)
-        await tester.scrollUntilVisible(
-          find.textContaining(
-            'Conclua o checklist obrigatório antes de finalizar a OS.',
-          ),
-          200.0,
-        );
-        expect(
-          find.textContaining(
-            'Conclua o checklist obrigatório antes de finalizar a OS.',
-          ),
-          findsOneWidget,
-        );
+        // O motivo do bloqueio fica fixo acima do botão Concluir OS.
+        expect(find.text('Checklist obrigatório pendente'), findsOneWidget);
       },
     );
 

@@ -38,8 +38,8 @@ void main() {
         );
         expect(find.text('Atendimento concluído'), findsOneWidget);
         expect(find.text('Guincho'), findsOneWidget);
-        expect(find.text('Sua comissão'), findsOneWidget);
-        expect(find.text('R\$ 48,00'), findsOneWidget);
+        expect(find.text('Sua comissão'), findsNothing);
+        expect(find.text('R\$ 48,00'), findsNothing);
         expect(find.text('18,4'), findsOneWidget);
         expect(find.text('1h12'), findsOneWidget);
         await tester.scrollUntilVisible(find.text('VW Nivus 2023'), 200);
@@ -66,7 +66,7 @@ void main() {
       ),
     );
     expect(find.text('Prestador'), findsOneWidget);
-    expect(find.text('≈ R\$ 35,00'), findsOneWidget);
+    expect(find.text('≈ R\$ 35,00'), findsNothing);
     expect(find.text('Impressora térmica · linha T'), findsOneWidget);
     await montarCampo(tester, guincho(c: ComissaoSituacao.semComissao));
     expect(find.text('Sua comissão'), findsNothing);
@@ -81,14 +81,11 @@ void main() {
     expect(find.text('Acesso não permitido'), findsOneWidget);
     await montarCampo(tester, guincho(s: CampoSituacao.offline));
     expect(find.text('Concluído no aparelho'), findsOneWidget);
-    expect(find.text('≈ R\$ 48,00'), findsOneWidget);
+    expect(find.text('≈ R\$ 48,00'), findsNothing);
     await montarCampo(tester, guincho(s: CampoSituacao.falha));
     expect(find.text('A central não aceitou a conclusão'), findsOneWidget);
     await montarCampo(tester, guincho(s: CampoSituacao.desatualizado));
-    expect(
-      find.textContaining('O valor da comissão pode ter mudado'),
-      findsOneWidget,
-    );
+    expect(find.textContaining('Resumo desatualizado'), findsOneWidget);
     await montarCampo(tester, guincho(), largura: 360);
     expect(tester.takeException(), isNull);
   });

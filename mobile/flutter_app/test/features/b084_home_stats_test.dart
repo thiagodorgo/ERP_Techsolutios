@@ -121,7 +121,7 @@ void main() {
       await tester.pumpWidget(_wrapHome(seed: []));
       await tester.pumpAndSettle();
 
-      expect(find.text('Nenhuma OS para você agora'), findsOneWidget);
+      expect(find.text('Nenhuma OS agora'), findsOneWidget);
       await tester.scrollUntilVisible(find.text('OS hoje'), 200);
       expect(find.text('OS hoje'), findsOneWidget);
     });
@@ -243,7 +243,7 @@ void main() {
   });
 
   group('WorkOrderDetailScreen — label B-084', () {
-    testWidgets('10. botao primario exibe "Iniciar atendimento"', (
+    testWidgets('10. botao primario exibe "Continuar atendimento"', (
       tester,
     ) async {
       final seed = [_wo(id: 'det1', status: WorkOrderStatus.arrived)];
@@ -274,8 +274,8 @@ void main() {
       await tester.pumpAndSettle();
 
       // Botao fica abaixo dos cards de info — rolar para trazer ao viewport
-      await tester.scrollUntilVisible(find.text('Iniciar atendimento'), 200);
-      expect(find.text('Iniciar atendimento'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('Continuar atendimento'), 200);
+      expect(find.text('Continuar atendimento'), findsOneWidget);
     });
   });
 }

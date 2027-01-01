@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../shared/ui/campo_kit.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
+import '../../../shared/ui/mobile_kit.dart';
 import '../data/checklist_repository.dart';
 import '../domain/checklist_comparison.dart';
 import '../domain/checklist_models.dart';
@@ -88,12 +89,62 @@ class _ChecklistComparisonScreenState
             delivery: delivery,
           )
         : <ChecklistDivergence>[];
+    final fields = {for (final f in schema.fields) f.id: f};
+    final readable = [
+      for (final d in divergences)
+        ChecklistDivergence(
+          fieldId: d.fieldId,
+          label: d.label,
+          collectionValue: await _readable(
+            repo,
+            fields[d.fieldId]!,
+            collection!,
+            d.collectionValue,
+          ),
+          deliveryValue: await _readable(
+            repo,
+            fields[d.fieldId]!,
+            delivery!,
+            d.deliveryValue,
+          ),
+        ),
+    ];
     return _ComparisonData(
       hasBothRuns: canCompare,
       refusalMessage: refusalMessage,
       deliveryRunId: canCompare ? delivery.localId : null,
-      divergences: divergences,
+      divergences: readable,
     );
+  }
+
+  /// O que a pessoa lê (e o que vai na observação enviada): a resposta de foto
+  /// guarda o código interno do anexo, e a de escolha, o código da opção.
+  Future<String> _readable(
+    ChecklistRepository repo,
+    MobileChecklistField field,
+    MobileChecklistRun run,
+    String value,
+  ) async {
+    final answer = run.answers[field.id];
+    if (!(answer?.hasValue ?? false)) return value;
+    String photos(int n) => n == 1 ? '1 foto' : '$n fotos';
+    switch (field.type) {
+      case MobileChecklistFieldType.photoUpload:
+        final count = await repo.attachmentCount(run.localId, field.id);
+        // Vistoria feita em outro aparelho: a resposta diz que há foto, e a
+        // quantidade não está aqui.
+        return count > 0 ? photos(count) : 'Com foto';
+      case MobileChecklistFieldType.beforeAfter:
+        return photos(answer!.multiChoiceValues?.length ?? 1);
+      default:
+        final labels = {
+          for (final o in field.options ?? const <MobileChecklistFieldOption>[])
+            o.value: o.label,
+        };
+        final many = answer!.multiChoiceValues;
+        if (many != null) return many.map((v) => labels[v] ?? v).join(', ');
+        return labels[value] ?? value;
+    }
   }
 
   Future<void> _record(_ComparisonData data) async {
@@ -118,7 +169,7 @@ class _ChecklistComparisonScreenState
       future: _ensure(repo),
       builder: (context, snapshot) {
         if (snapshot.hasError) {
-          return ErpScaffold(
+          return _scaffold(
             title: 'Comparação',
             body: ErrorState(
               message: 'Não foi possível abrir a comparação das vistorias.',
@@ -129,19 +180,30 @@ class _ChecklistComparisonScreenState
           );
         }
         if (!snapshot.hasData) {
-          return const ErpScaffold(
+          return _scaffold(
             title: 'Comparação',
             body: Center(child: CircularProgressIndicator.adaptive()),
           );
         }
         final data = snapshot.data!;
-        return ErpScaffold(
-          title: 'Coleta x Entrega',
-          body: _body(context, data),
-        );
+        return _scaffold(title: 'Coleta × entrega', body: _body(context, data));
       },
     );
   }
+
+  Widget _scaffold({required String title, required Widget body}) =>
+      ErpScaffold(
+        showAppBar: false,
+        body: Column(
+          children: [
+            MobileScreenHeader(
+              title: title,
+              onBack: () => Navigator.of(context).maybePop(),
+            ),
+            Expanded(child: body),
+          ],
+        ),
+      );
 
   Widget _body(BuildContext context, _ComparisonData data) {
     // Recusa honesta ANTES do estado "faltam vistorias": com ambiguidade,
@@ -172,9 +234,6 @@ class _ChecklistComparisonScreenState
             builder: (_) => const ListTile(
               leading: Icon(Icons.check_circle_outline),
               title: Text('Sem divergências'),
-              subtitle: Text(
-                'A entrega confere com a coleta em todos os itens.',
-              ),
             ),
           ),
         ],
@@ -185,7 +244,9 @@ class _ChecklistComparisonScreenState
       padding: const EdgeInsets.all(16),
       children: [
         Text(
-          '${data.divergences.length} divergência(s) encontrada(s)',
+          data.divergences.length == 1
+              ? '1 diferença'
+              : '${data.divergences.length} diferenças',
           style: Theme.of(context).textTheme.titleSmall,
         ),
         const SizedBox(height: 8),
@@ -229,7 +290,7 @@ class _ChecklistComparisonScreenState
             builder: (_) => const ListTile(
               leading: Icon(Icons.cloud_done_outlined),
               title: Text('Divergências registradas'),
-              subtitle: Text('Enviadas para sincronização.'),
+              subtitle: Text('A enviar'),
             ),
           )
         else

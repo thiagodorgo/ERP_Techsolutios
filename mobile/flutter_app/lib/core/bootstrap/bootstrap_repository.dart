@@ -9,6 +9,7 @@ import '../auth/session_renewal.dart';
 import '../config/app_config.dart';
 import '../network/api_contracts.dart';
 import '../network/api_error.dart';
+import '../network/connectivity_repository.dart';
 import '../network/http_client.dart';
 import '../permissions/permission_resolver.dart';
 import '../../features/navigation/domain/nav_settings.dart';
@@ -536,36 +537,26 @@ final mobileBootstrapRepositoryProvider = Provider<MobileBootstrapRepository>((
   return LocalDevBootstrapRepository(storage);
 });
 
-// ── Bootstrap session provider (FutureProvider — kept for backward compat) ────
-//
-// All screens and pre-B-098 tests continue to use this provider unchanged.
-// HomeScreen now watches bootstrapNotifierProvider for retry/switchTenant.
+// ── Falha do bootstrap ────────────────────────────────────────────────────────
 
-final bootstrapSessionProvider = FutureProvider<BootstrapSession>((ref) async {
-  // B-APP-SESSAO-RENOVA (D6): só a chave da sessão; renovar não recarrega.
-  final key = await ref.watch(authStateProvider.selectAsync(sessionKeyOfState));
-  final session = ref.read(authStateProvider).asData?.value.session;
-  final repo = ref.watch(mobileBootstrapRepositoryProvider);
+/// O Riverpod 3 tenta de novo sozinho até 10 vezes e, enquanto isso, o estado
+/// segue "carregando" e o `.future` não responde: sem internet ou com o
+/// servidor lento, a pessoa ficava minutos só com a rodinha. A falha aparece na
+/// hora, com o botão de tentar de novo.
+Duration? _semTentativaAutomatica(int _, Object _) => null;
 
-  if (key != null && session != null) {
-    final cached = await repo.restoreCached();
-    if (cached != null && bootstrapBelongsTo(cached, session)) {
-      return cached;
+/// Lê o bootstrap e, se a leitura falhou, lê de novo sozinho quando a internet
+/// voltar.
+Future<BootstrapSession> _lerBootstrap(Ref ref) async {
+  var falhou = false;
+  ref.listen(networkStatusProvider, (anterior, atual) {
+    if (falhou &&
+        atual == NetworkStatus.online &&
+        anterior != NetworkStatus.online) {
+      ref.invalidateSelf();
     }
-
-    final fetched = await repo.fetch(session);
-    await repo.cache(fetched);
-    return fetched;
-  }
-
-  return repo.fetch(null);
-});
-
-// ── Bootstrap notifier (B-098) — adds retry() (a troca é do orquestrador) ────
-
-class BootstrapNotifier extends AsyncNotifier<BootstrapSession> {
-  @override
-  Future<BootstrapSession> build() async {
+  });
+  try {
     // B-APP-SESSAO-RENOVA (D6): só a chave da sessão; renovar não recarrega.
     final key = await ref.watch(
       authStateProvider.selectAsync(sessionKeyOfState),
@@ -584,12 +575,42 @@ class BootstrapNotifier extends AsyncNotifier<BootstrapSession> {
       return fetched;
     }
 
-    return repo.fetch(null);
+    return await repo.fetch(null);
+  } catch (_) {
+    falhou = true;
+    rethrow;
   }
+}
+
+// ── Bootstrap session provider (FutureProvider — kept for backward compat) ────
+//
+// All screens and pre-B-098 tests continue to use this provider unchanged.
+// HomeScreen now watches bootstrapNotifierProvider for retry/switchTenant.
+
+final bootstrapSessionProvider = FutureProvider<BootstrapSession>(
+  _lerBootstrap,
+  retry: _semTentativaAutomatica,
+);
+
+// ── Bootstrap notifier (B-098) — adds retry() (a troca é do orquestrador) ────
+
+class BootstrapNotifier extends AsyncNotifier<BootstrapSession> {
+  @override
+  Future<BootstrapSession> build() => _lerBootstrap(ref);
 
   Future<void> retry() async {
     final repo = ref.read(mobileBootstrapRepositoryProvider);
-    await repo.clearCache();
+    try {
+      await repo.clearCache();
+    } catch (_) {
+      // A guarda do aparelho falhou: a nova tentativa não pode parar por isso.
+    }
+    if (!ref.mounted) return;
+    // As outras telas leem a mesma falha: a nova tentativa vale para todas.
+    if (ref.exists(bootstrapSessionProvider) &&
+        ref.read(bootstrapSessionProvider).hasError) {
+      ref.invalidate(bootstrapSessionProvider);
+    }
     ref.invalidateSelf();
   }
 }
@@ -597,4 +618,5 @@ class BootstrapNotifier extends AsyncNotifier<BootstrapSession> {
 final bootstrapNotifierProvider =
     AsyncNotifierProvider<BootstrapNotifier, BootstrapSession>(
       BootstrapNotifier.new,
+      retry: _semTentativaAutomatica,
     );

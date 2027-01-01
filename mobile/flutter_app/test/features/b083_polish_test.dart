@@ -393,6 +393,26 @@ void main() {
   // ── 4. NewWorkOrderScreen ────────────────────────────────────────────────
 
   group('NewWorkOrderScreen', () {
+    testWidgets(
+      'L1-27 voltar com texto conserva formulário ao cancelar descarte',
+      (tester) async {
+        await tester.pumpWidget(_wrapWo(const NewWorkOrderScreen()));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Título *'),
+          'Coleta pendente',
+        );
+        await tester.tap(find.byIcon(Icons.arrow_back).first);
+        await tester.pumpAndSettle();
+        expect(find.text('Descartar o que foi escrito?'), findsOneWidget);
+        await tester.tap(find.text('Continuar escrevendo'));
+        await tester.pumpAndSettle();
+        expect(find.text('Coleta pendente'), findsOneWidget);
+        expect(find.text('Descartar o que foi escrito?'), findsNothing);
+        expect(find.text('Cancelar'), findsNothing);
+      },
+    );
+
     testWidgets('10. sem work_orders:create mostra bloqueio', (tester) async {
       await tester.pumpWidget(
         _wrapWo(const NewWorkOrderScreen(), session: _sessionNoCreate),
@@ -435,7 +455,7 @@ void main() {
       await tester.pumpWidget(_wrapExp(const ExpenseListScreen()));
       await tester.pumpAndSettle();
 
-      expect(find.text('Total acumulado'), findsNothing);
+      expect(find.text('Total'), findsNothing);
     });
 
     testWidgets('14. com relatorio exibe summary header', (tester) async {
@@ -453,8 +473,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Total acumulado'), findsOneWidget);
-      expect(find.text('Adiantamento: R\$ 50,00'), findsOneWidget);
+      expect(find.text('Total'), findsOneWidget);
+      expect(find.text('Adiantamento'), findsOneWidget);
+      expect(find.text('R\$ 50,00'), findsWidgets);
       expect(find.text('A receber'), findsOneWidget);
     });
 
@@ -494,12 +515,22 @@ void main() {
   // ── 6. ExpenseReportDetailScreen — policy tags ──────────────────────────
 
   group('ExpenseReportDetailScreen — policy tags por item', () {
-    testWidgets('17. item sem recibo mostra tag Recibo pendente', (
+    testWidgets('17. categoria com recibo obrigatório mostra Falta recibo', (
       tester,
     ) async {
       await tester.pumpWidget(
         _wrapExp(
           const ExpenseReportDetailScreen(reportId: 'pcdet1'),
+          session: BootstrapSession(
+            activeTenant: _sessionFull.activeTenant,
+            enabledModules: const [],
+            permissions: _sessionFull.permissions,
+            expensePolicy: const ExpensePolicySnapshot(
+              version: 'v1',
+              categoryLimits: {},
+              receiptRequiredCategories: {'alimentacao'},
+            ),
+          ),
           seed: [
             _report(
               id: 'pcdet1',
@@ -510,10 +541,12 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Recibo pendente'), findsOneWidget);
+      expect(find.text('Falta recibo'), findsOneWidget);
     });
 
-    testWidgets('18. item com recibo mostra tag Recibo OK', (tester) async {
+    testWidgets('18. item com recibo mostra valor sem selo positivo', (
+      tester,
+    ) async {
       final receipt = Receipt(
         localId: 'r1',
         tenantId: _tenant,
@@ -536,7 +569,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Recibo OK'), findsOneWidget);
+      expect(find.text('Recibo OK'), findsNothing);
+      expect(find.text('Falta recibo'), findsNothing);
+      expect(find.text('R\$ 50,00'), findsWidgets);
     });
 
     testWidgets('19. header de totais exibe valores corretos', (tester) async {
@@ -566,7 +601,7 @@ void main() {
   // ── 7. ExpenseSubmitScreen — submission checklist ───────────────────────
 
   group('ExpenseSubmitScreen — checklist de submissao', () {
-    testWidgets('20. todos os itens do checklist visiveis', (tester) async {
+    testWidgets('20. revisar mostra só o que falta e o envio', (tester) async {
       await tester.pumpWidget(
         _wrapExp(
           const ExpenseSubmitScreen(reportId: 'sub1'),
@@ -580,11 +615,10 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Relatório preenchido'), findsOneWidget);
-      expect(find.text('Itens adicionados'), findsOneWidget);
-      expect(find.text('Recibos obrigatórios'), findsOneWidget);
-      expect(find.text('Dentro da política'), findsOneWidget);
-      expect(find.text('Status válido para envio'), findsOneWidget);
+      // Só o que falta aparece; a lista de conferência saiu da tela.
+      expect(find.text('Revisar e enviar'), findsOneWidget);
+      expect(find.text('Relatório preenchido'), findsNothing);
+      expect(find.text('Enviar para aprovação'), findsOneWidget);
     });
 
     testWidgets('21. relatorio sem itens bloqueia botao de submissao', (
@@ -604,9 +638,7 @@ void main() {
       expect(submitBtn.onPressed, isNull);
     });
 
-    testWidgets('22. checklist mostra item de 1 item adicionado', (
-      tester,
-    ) async {
+    testWidgets('22. revisar mostra o total do relatório', (tester) async {
       await tester.pumpWidget(
         _wrapExp(
           const ExpenseSubmitScreen(reportId: 'sub3'),
@@ -620,7 +652,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('1 item(ns)'), findsOneWidget);
+      expect(find.text('R\$ 30,00'), findsWidgets);
+      expect(find.text('1 item(ns)'), findsNothing);
     });
   });
 
@@ -634,8 +667,8 @@ void main() {
       await tester.pumpAndSettle();
 
       // Sem nome na sessão, não usar o prefixo do e-mail como nome.
-      expect(find.text('Técnico de Campo'), findsOneWidget);
-      expect(find.text(_sessionFull.user.email), findsOneWidget);
+      expect(find.textContaining('Técnico de Campo ·'), findsOneWidget);
+      expect(find.text(_sessionFull.user.email), findsNothing);
       expect(find.text('tecnico'), findsNothing);
     });
 
@@ -692,8 +725,8 @@ void main() {
       await tester.pumpAndSettle();
 
       // COMUM-APP-VISUAL-2412: o cartão-resumo de RDV saiu da home; a porta do RDV é o atalho Despesas.
-      await tester.scrollUntilVisible(find.text('Despesas'), 300);
-      expect(find.text('Despesas'), findsOneWidget);
+      expect(find.byKey(const Key('home-despesas')), findsNothing);
+      expect(find.text('Finanças'), findsOneWidget);
     });
 
     testWidgets('26. acoes rapidas visiveis com permissoes completas', (
@@ -706,10 +739,10 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.scrollUntilVisible(find.text('Despesas'), 300);
-      expect(find.text('Despesas'), findsOneWidget);
+      expect(find.byKey(const Key('home-despesas')), findsNothing);
+      expect(find.text('Finanças'), findsOneWidget);
       expect(find.text('Sincronizar'), findsNothing);
-      expect(find.text('Diagnóstico'), findsOneWidget);
+      expect(find.byTooltip('Diagnóstico'), findsOneWidget);
     });
 
     testWidgets('27. sem permissoes acoes rapidas nao aparecem', (

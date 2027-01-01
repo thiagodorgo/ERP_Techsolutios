@@ -55,7 +55,6 @@ Widget _fotos(
 Widget _textoObrigatorio({
   required Key key,
   required String rotulo,
-  required String dica,
   required TextEditingController controller,
 }) => Padding(
   padding: const EdgeInsets.only(bottom: 12),
@@ -66,8 +65,6 @@ Widget _textoObrigatorio({
     maxLines: 8,
     decoration: InputDecoration(
       labelText: '$rotulo *',
-      hintText: dica,
-      helperText: 'Obrigatório',
       border: const OutlineInputBorder(),
       alignLabelWithHint: true,
     ),
@@ -98,16 +95,13 @@ Widget _rodapeAvancar({
 CampoCabecalho _cabecalho(
   String titulo,
   String? subtitulo,
-  String selo,
   CampoSituacao s,
   VoidCallback? onVoltar, {
   String rotuloVoltar = 'Voltar para a OS',
 }) => CampoCabecalho(
   titulo: titulo,
   subtitulo: subtitulo,
-  selo: s.bloqueiaConteudo
-      ? null
-      : (seloEnvio(s) ?? CampoSelo(selo, CampoTom.informacao)),
+  selo: s.bloqueiaConteudo ? null : seloEnvio(s),
   rotuloVoltar: rotuloVoltar,
   onVoltar: onVoltar,
 );
@@ -115,7 +109,7 @@ CampoCabecalho _cabecalho(
 /// B-LEG-M10-07 — Prestador · diagnóstico (prestador-diagnostico.png
 /// aprovado, maquete 2affb3ba): passo a passo de 4 etapas, cliente e
 /// equipamento, defeito relatado, diagnóstico técnico obrigatório, fotos e o
-/// botão "Avançar", travado até o diagnóstico ser escrito.
+/// botão "Ir para a execução", travado até o diagnóstico ser escrito.
 class PrestadorDiagnosticoTela extends StatefulWidget {
   const PrestadorDiagnosticoTela({
     required this.codigoOs,
@@ -185,8 +179,7 @@ class _PrestadorDiagnosticoTelaState extends State<PrestadorDiagnosticoTela> {
       situacao: w.situacao,
       cabecalho: _cabecalho(
         'Atendimento',
-        '${w.codigoOs} · Diagnóstico · ${w.cliente}',
-        'Diagnóstico',
+        '${w.codigoOs} · ${w.cliente}',
         w.situacao,
         w.onVoltar,
       ),
@@ -196,7 +189,11 @@ class _PrestadorDiagnosticoTelaState extends State<PrestadorDiagnosticoTela> {
       onVerFila: w.onVerFila,
       corpo: [
         if (w.aviso != null) w.aviso!,
-        CampoTopoSituacao(situacao: w.situacao, onAtualizar: w.onAtualizar),
+        CampoTopoSituacao(
+          situacao: w.situacao,
+          onAtualizar: w.onAtualizar,
+          mostrarHorario: false,
+        ),
         CampoCartaoEnvio(situacao: w.situacao, oQue: 'Diagnóstico'),
         CampoCartao(
           child: Column(
@@ -211,10 +208,6 @@ class _PrestadorDiagnosticoTelaState extends State<PrestadorDiagnosticoTela> {
                 icone: Icons.handyman_outlined,
                 rotulo: w.equipamento.linha,
                 valor: w.equipamento.nome,
-                // Flexível para não estourar a linha com texto grande: o selo
-                // encolhe com reticências antes de empurrar o nome do
-                // equipamento para fora do cartão.
-                trailing: const Flexible(child: CampoChip('do cadastro')),
               ),
               if (w.equipamento.placa != null)
                 Text('Placa ${w.equipamento.placa}', style: t.bodySmall),
@@ -265,8 +258,6 @@ class _PrestadorDiagnosticoTelaState extends State<PrestadorDiagnosticoTela> {
         _textoObrigatorio(
           key: const Key('prestador-diagnostico'),
           rotulo: 'Diagnóstico técnico',
-          dica:
-              'Descreva a causa identificada, componentes afetados e a ação necessária…',
           controller: _texto,
         ),
         const CampoSecao('Fotos do diagnóstico'),
@@ -276,9 +267,8 @@ class _PrestadorDiagnosticoTelaState extends State<PrestadorDiagnosticoTela> {
         situacao: w.situacao,
         completo: completo,
         faltando: 'Descreva o diagnóstico em pelo menos 8 caracteres',
-        semRede:
-            'Sem conexão: o diagnóstico e as fotos ficam no aparelho até a central receber.',
-        rotulo: 'Avançar',
+        semRede: 'Sem conexão · fica guardado no aparelho',
+        rotulo: 'Ir para a execução',
         onPressed: () => w.onAvancar?.call(_texto.text.trim()),
       ),
     );
@@ -287,7 +277,7 @@ class _PrestadorDiagnosticoTelaState extends State<PrestadorDiagnosticoTela> {
 
 /// B-LEG-M10-07 — Prestador · execução (prestador-execucao.png aprovado):
 /// serviço executado obrigatório, fotos, o material usado com "Adicionar"
-/// (abre o estoque do técnico) e o botão "Avançar".
+/// (abre o estoque do técnico) e o botão "Revisar e concluir".
 class PrestadorExecucaoTela extends StatefulWidget {
   const PrestadorExecucaoTela({
     required this.codigoOs,
@@ -362,8 +352,7 @@ class _PrestadorExecucaoTelaState extends State<PrestadorExecucaoTela> {
       situacao: w.situacao,
       cabecalho: _cabecalho(
         'Atendimento',
-        '${w.codigoOs} · Execução · ${w.cliente}',
-        'Execução',
+        '${w.codigoOs} · ${w.cliente}',
         w.situacao,
         w.onVoltar,
         rotuloVoltar: 'Voltar para o diagnóstico',
@@ -374,13 +363,15 @@ class _PrestadorExecucaoTelaState extends State<PrestadorExecucaoTela> {
       filaNoRodape: false,
       corpo: [
         if (w.aviso != null) w.aviso!,
-        CampoTopoSituacao(situacao: w.situacao, onAtualizar: w.onAtualizar),
+        CampoTopoSituacao(
+          situacao: w.situacao,
+          onAtualizar: w.onAtualizar,
+          mostrarHorario: false,
+        ),
         CampoCartaoEnvio(situacao: w.situacao, oQue: 'Execução'),
         _textoObrigatorio(
           key: const Key('prestador-servico'),
           rotulo: 'Serviço executado',
-          dica:
-              'Descreva o que foi feito, peças substituídas e testes realizados…',
           controller: _texto,
         ),
         const CampoSecao('Fotos da execução'),
@@ -401,7 +392,6 @@ class _PrestadorExecucaoTelaState extends State<PrestadorExecucaoTela> {
           const CampoVazio(
             icone: Icons.inventory_2_outlined,
             titulo: 'Nenhum material lançado',
-            descricao: 'Se usou peças da sua viatura, toque em Adicionar.',
           )
         else
           CampoCartao(
@@ -412,15 +402,18 @@ class _PrestadorExecucaoTelaState extends State<PrestadorExecucaoTela> {
                     icone: Icons.inventory_2_outlined,
                     rotulo: m.codigo,
                     valor: '${m.nome} · ${m.quantidade}',
-                    trailing: IconButton(
-                      visualDensity: VisualDensity.standard,
-                      tooltip: 'Tirar ${m.nome} da lista',
-                      constraints: const BoxConstraints(
-                        minWidth: 48,
-                        minHeight: 48,
+                    trailing: Semantics(
+                      label: 'Tirar ${m.nome} da lista',
+                      container: true,
+                      child: IconButton(
+                        visualDensity: VisualDensity.standard,
+                        constraints: const BoxConstraints(
+                          minWidth: 48,
+                          minHeight: 48,
+                        ),
+                        onPressed: () => w.onTirarMaterial?.call(m),
+                        icon: const Icon(Icons.close, size: 18),
                       ),
-                      onPressed: () => w.onTirarMaterial?.call(m),
-                      icon: const Icon(Icons.close, size: 18),
                     ),
                   ),
               ],
@@ -443,7 +436,7 @@ class _PrestadorExecucaoTelaState extends State<PrestadorExecucaoTela> {
         faltando: 'Descreva o serviço executado para concluir',
         semRede:
             'Sem conexão: a execução e as fotos ficam no aparelho até a central receber.',
-        rotulo: 'Avançar',
+        rotulo: 'Revisar e concluir',
         extra: _faixaFilaMateriais(envioMateriais, w.onVerFila),
         onPressed: () => w.onAvancar?.call(_texto.text.trim()),
       ),
@@ -563,7 +556,12 @@ class PrestadorResumoTela extends StatelessWidget {
 
     return CampoTela(
       situacao: situacao,
-      cabecalho: _cabecalho('Conclusão', null, 'Revisão', situacao, onVoltar),
+      cabecalho: _cabecalho(
+        'Conclusão',
+        '$codigoOs · $cliente',
+        situacao,
+        onVoltar,
+      ),
       passos: CampoPassos(nomes: CampoPassos.prestador, atual: 3),
       rotuloCarregando: 'Carregando o resumo',
       onTentarDeNovo: onTentarDeNovo,
@@ -572,6 +570,7 @@ class PrestadorResumoTela extends StatelessWidget {
         CampoTopoSituacao(
           situacao: situacao,
           onAtualizar: onAtualizar,
+          mostrarHorario: false,
           textoSemRede:
               'Sem conexão. Você pode concluir: a conclusão e as fotos ficam no aparelho e vão quando a internet voltar.',
         ),
@@ -591,7 +590,6 @@ class PrestadorResumoTela extends StatelessWidget {
                       ),
                     ),
                   ),
-                  const CampoChip('Prestador', tom: CampoTom.informacao),
                 ],
               ),
               CampoInfoLinha(icone: Icons.person_outline, valor: cliente),
@@ -895,14 +893,12 @@ class _EstoqueTecnicoTelaState extends State<EstoqueTecnicoTela> {
           ? const CampoVazio(
               icone: Icons.person_off_outlined,
               titulo: 'Cadastro de profissional não encontrado',
-              descricao:
-                  'Peça ao administrador da sua organização para cadastrar você como profissional.',
+              descricao: 'Peça o cadastro à central.',
             )
           : CampoVazio(
               icone: Icons.inventory_2_outlined,
               titulo: 'Sua viatura está sem peças',
-              descricao:
-                  'O estoque da $viatura está zerado. Fale com a central para repor.',
+              descricao: 'Peça reposição à central.',
             );
     } else if (visiveis.isEmpty &&
         _filtro == _FiltroEstoque.selecionadas &&
@@ -910,15 +906,11 @@ class _EstoqueTecnicoTelaState extends State<EstoqueTecnicoTela> {
       lista = const CampoVazio(
         icone: Icons.inventory_2_outlined,
         titulo: 'Nenhuma peça selecionada',
-        descricao: 'Toque numa peça para escolher a quantidade.',
       );
     } else if (visiveis.isEmpty) {
       lista = CampoVazio(
         icone: Icons.search_off,
         titulo: 'Nenhuma peça encontrada',
-        descricao: q.isEmpty
-            ? 'Nenhuma peça neste filtro.'
-            : 'Não há "$busca" na $viatura. Confira o nome ou o código, ou peça a peça à central.',
       );
     } else {
       lista = CampoCartao(
@@ -938,7 +930,6 @@ class _EstoqueTecnicoTelaState extends State<EstoqueTecnicoTela> {
       situacao: situacao,
       cabecalho: CampoCabecalho(
         titulo: 'Estoque do técnico',
-        subtitulo: 'Peças usadas nesta OS',
         selo: situacao.bloqueiaConteudo
             ? null
             : CampoSelo(viatura, CampoTom.informacao),
@@ -1084,6 +1075,13 @@ class _DetalhePeca extends StatelessWidget {
           'Você pode usar de 1 a $max ${peca.unidade} nesta OS.'
           '${disponivel != max ? ' A seleção é em números inteiros.' : ''}';
     }
+    final campos = [
+      _CampoDetalhe(rotulo: 'Código', valor: peca.codigo ?? '—', mono: true),
+      _CampoDetalhe(rotulo: 'Saldo', valor: peca.saldo),
+      responsavel != null
+          ? _CampoDetalhe(rotulo: 'Responsável', valor: responsavel)
+          : _CampoDetalhe(rotulo: 'Atualizado', valor: atualizadoEm ?? '—'),
+    ];
     final adicionar = CampoBotaoPrincipal(
       key: Key('stock-add-${_EstoqueTecnicoTelaState._chave(peca)}'),
       rotulo: 'Adicionar',
@@ -1106,29 +1104,19 @@ class _DetalhePeca extends StatelessWidget {
             ),
             const SizedBox(height: 8),
           ],
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: _CampoDetalhe(
-                  rotulo: 'Código',
-                  valor: peca.codigo ?? '—',
-                  mono: true,
-                ),
-              ),
-              Expanded(
-                child: _CampoDetalhe(rotulo: 'Saldo', valor: peca.saldo),
-              ),
-              Expanded(
-                child: responsavel != null
-                    ? _CampoDetalhe(rotulo: 'Responsável', valor: responsavel)
-                    : _CampoDetalhe(
-                        rotulo: 'Atualizado',
-                        valor: atualizadoEm ?? '—',
-                      ),
-              ),
-            ],
-          ),
+          // Com letra grande, um campo por linha: três colunas partiriam as
+          // palavras.
+          if (MediaQuery.textScalerOf(context).scale(10) > 11)
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 8,
+              children: campos,
+            )
+          else
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [for (final campo in campos) Expanded(child: campo)],
+            ),
           if (nota != null) ...[
             const SizedBox(height: 8),
             Text(nota, style: t.bodySmall),

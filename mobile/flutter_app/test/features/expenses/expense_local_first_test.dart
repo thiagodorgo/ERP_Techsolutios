@@ -145,8 +145,8 @@ void main() {
     expect(find.text('Envio do relatório de despesas'), findsOneWidget);
     // Domain group for expenses is shown.
     expect(find.text('Despesas (RDV)'), findsOneWidget);
-    // lastSafeError is shown in the action row subtitle.
-    expect(find.text('Aguardando envio'), findsNWidgets(2));
+    // Duas linhas aguardam envio, além do rótulo do resumo.
+    expect(find.text('A enviar'), findsNWidgets(3));
     expect(find.textContaining('Falha segura'), findsNothing);
   });
 

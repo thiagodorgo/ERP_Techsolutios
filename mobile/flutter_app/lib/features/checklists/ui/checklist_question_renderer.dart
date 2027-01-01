@@ -416,7 +416,7 @@ class _DamageMapBuilder implements ChecklistQuestionWidgetBuilder {
     return OutlinedButton.icon(
       onPressed: null, // navigates to DamageMapScreen — wire-up pending
       icon: const Icon(Icons.car_crash_outlined),
-      label: Text(hasData ? 'Mapa de danos registrado' : 'Marcar avaria'),
+      label: Text(hasData ? 'Avarias marcadas' : 'Marcar avaria'),
     );
   }
 }
@@ -509,7 +509,7 @@ class _UnknownTypeBuilder implements ChecklistQuestionWidgetBuilder {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Este tipo de pergunta ainda não é suportado nesta versão do app.',
+                  'Este campo não abre nesta versão. Atualize o app.',
                   style: TextStyle(
                     fontSize: PsLetra.corpo,
                     color: c.textoSobreEstado(c.atencao),

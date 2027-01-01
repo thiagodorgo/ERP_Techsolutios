@@ -342,14 +342,19 @@ class CampoPassos extends StatelessWidget {
                                 ),
                         ),
                         const SizedBox(height: 4),
-                        Text(
-                          nomes[i].replaceAll(' ', '\n'),
-                          textAlign: TextAlign.center,
-                          style: t.labelSmall?.copyWith(
-                            color: i == atual ? c.texto : c.textoMudo,
-                            fontWeight: i == atual
-                                ? FontWeight.w700
-                                : FontWeight.w400,
+                        // Quebra só entre palavras; nunca no meio de uma.
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            nomes[i].replaceAll(' ', '\n'),
+                            textAlign: TextAlign.center,
+                            softWrap: false,
+                            style: t.labelSmall?.copyWith(
+                              color: i == atual ? c.texto : c.textoMudo,
+                              fontWeight: i == atual
+                                  ? FontWeight.w700
+                                  : FontWeight.w400,
+                            ),
                           ),
                         ),
                       ],
@@ -387,7 +392,7 @@ class CampoFaixaSemConexao extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Sem conexão${naFila > 0 ? ' · $naFila envios na fila' : ''}',
+                  'Sem conexão${naFila > 0 ? ' · $naFila ${naFila == 1 ? 'envio' : 'envios'} na fila' : ''}',
                   style: TextStyle(color: c.sobreCabecalho),
                 ),
               ),
@@ -469,19 +474,20 @@ class CampoFaixa extends StatelessWidget {
   }
 }
 
-/// "Atualizado há N min · atualiza sozinho a cada 15 min".
+/// Horário informado pela tela, sem estimativa quando não houver dado real.
 class CampoLinhaAtualizacao extends StatelessWidget {
   const CampoLinhaAtualizacao({
-    this.minutos = 0,
+    this.minutos,
     this.atualizando = false,
     super.key,
   });
 
-  final int minutos;
+  final int? minutos;
   final bool atualizando;
 
   @override
   Widget build(BuildContext context) {
+    if (!atualizando && minutos == null) return const SizedBox.shrink();
     final c = context.psCores;
     final estilo = Theme.of(
       context,
@@ -503,9 +509,7 @@ class CampoLinhaAtualizacao extends StatelessWidget {
             const SizedBox(width: 6),
             Expanded(
               child: Text(
-                atualizando
-                    ? 'Atualizando…'
-                    : 'Atualizado há $minutos min · atualiza sozinho a cada 15 min',
+                atualizando ? 'Atualizando…' : 'Atualizado há $minutos min',
                 style: estilo,
               ),
             ),
@@ -521,11 +525,10 @@ class CampoLinhaAtualizacao extends StatelessWidget {
 class CampoTopoSituacao extends StatelessWidget {
   const CampoTopoSituacao({
     required this.situacao,
-    this.textoSemRede =
-        'Sem conexão. Você pode seguir: o que fizer fica guardado no aparelho, com as fotos, e vai quando a internet voltar.',
+    this.textoSemRede = 'Sem conexão · fica guardado no aparelho',
     this.textoDesatualizado = 'A OS pode ter mudado na central.',
-    this.minutos = 2,
-    this.minutosDesatualizado = 42,
+    this.minutos,
+    this.minutosDesatualizado,
     this.onAtualizar,
     this.mostrarHorario = true,
     super.key,
@@ -534,8 +537,8 @@ class CampoTopoSituacao extends StatelessWidget {
   final CampoSituacao situacao;
   final String textoSemRede;
   final String textoDesatualizado;
-  final int minutos;
-  final int minutosDesatualizado;
+  final int? minutos;
+  final int? minutosDesatualizado;
   final VoidCallback? onAtualizar;
   final bool mostrarHorario;
 
@@ -552,8 +555,8 @@ class CampoTopoSituacao extends StatelessWidget {
         return CampoFaixa(
           tom: CampoTom.atencao,
           icone: Icons.warning_amber_outlined,
-          destaque: mostrarHorario
-              ? 'Atualizado há $minutosDesatualizado min.'
+          destaque: mostrarHorario && minutosDesatualizado != null
+              ? 'Atualizado há $minutosDesatualizado min'
               : null,
           texto: textoDesatualizado,
           acao: 'Atualizar',
@@ -562,7 +565,7 @@ class CampoTopoSituacao extends StatelessWidget {
       case CampoSituacao.atualizando:
         return const CampoLinhaAtualizacao(atualizando: true);
       default:
-        return mostrarHorario
+        return mostrarHorario && minutos != null
             ? CampoLinhaAtualizacao(minutos: minutos)
             : const SizedBox.shrink();
     }
@@ -674,10 +677,8 @@ class CampoCartaoEnvio extends StatelessWidget {
   const CampoCartaoEnvio({
     required this.situacao,
     required this.oQue,
-    this.textoFila =
-        'As fotos ficam no aparelho até a central confirmar que recebeu; nada se perde.',
-    this.textoFalha =
-        'Nada foi perdido: o envio e as fotos seguem na fila, no aparelho.',
+    this.textoFila = 'Guardado. Vai quando a internet voltar.',
+    this.textoFalha = 'Não enviado. Nada foi perdido.',
     super.key,
   });
 
@@ -1274,8 +1275,7 @@ class CampoTela extends StatelessWidget {
     this.textoErro =
         'Confira a internet e tente de novo. O que você já fez nesta OS continua guardado no aparelho.',
     this.tituloErro = 'Não foi possível carregar',
-    this.textoSemAcesso =
-        'Esta OS não está com você ou seu perfil não pode abrir esta tela. Fale com a central.',
+    this.textoSemAcesso = 'Esta OS não está com você. Fale com a central.',
     this.rotuloVoltarSemAcesso = 'Voltar para as OS',
     this.onTentarDeNovo,
     this.onVoltarSemAcesso,

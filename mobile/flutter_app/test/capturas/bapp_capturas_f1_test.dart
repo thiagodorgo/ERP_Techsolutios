@@ -110,7 +110,9 @@ void main() {
           aparApp(world, initial: '/profile', theme: temaDe(tema)),
         );
         await t.pumpAndSettle();
-        await t.ensureVisible(find.byKey(const Key('theme-note')));
+        await t.ensureVisible(
+          find.byKey(const Key('theme-option-highContrast')),
+        );
         await t.pumpAndSettle();
         await capturar(t, 'perfil-${tema.name}-tema-$w');
       });

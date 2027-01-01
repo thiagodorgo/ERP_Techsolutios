@@ -515,7 +515,7 @@ void main() {
             'ABC1DZQ',
           );
           // De volta ao detalhe, o próximo passo está à vista.
-          expect(find.byKey(const Key('detalhe-os-iniciar')), findsOneWidget);
+          expect(find.byKey(const Key('checkin-continue')), findsOneWidget);
         },
       );
     }

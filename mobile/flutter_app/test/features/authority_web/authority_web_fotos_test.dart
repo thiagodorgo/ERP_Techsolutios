@@ -17,6 +17,7 @@ import 'package:erp_techsolutions_mobile/features/authority_web/authority_web_ph
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/ps_componentes.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/ps_fotos.dart';
+import 'package:erp_techsolutions_mobile/shared/ui/pending_work.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -127,7 +128,7 @@ void main() {
     await ui.go('/authority');
     await ui.go('/authority/request-removal');
     expect(find.byType(PsPhotoThumb), findsNothing);
-    expect(find.text('Nenhuma foto. Até 4 fotos.'), findsOneWidget);
+    expect(find.text('0 de 4 fotos'), findsOneWidget);
 
     await ui.addPhoto();
     await ui.send();
@@ -164,7 +165,9 @@ void main() {
     for (var i = 0; i < 3; i++) {
       await ui.addPhoto();
     }
+    expect(tab.container.read(pendingWorkProvider).hasPending, isTrue);
     await ui.send();
+    expect(tab.container.read(pendingWorkProvider).hasPending, isTrue);
     expect(_uploads(tab), hasLength(3));
     expect(tab.posts, hasLength(1));
     expect(find.byType(PsPhotoThumb), findsOneWidget);
@@ -177,6 +180,7 @@ void main() {
     expect(tab.posts, hasLength(1));
     expect(retry, findsNothing);
     expect(find.text('3 fotos enviadas.'), findsOneWidget);
+    expect(tab.container.read(pendingWorkProvider).hasPending, isFalse);
     await ui.close();
   });
   test(
@@ -404,7 +408,7 @@ void main() {
             }
           : await base(request);
       await ui.go('/authority/my-requests');
-      await ui.tap(find.byTooltip('Atualizar'));
+      await ui.tap(find.widgetWithText(TextButton, 'Atualizar'));
       await ui.settle();
       await ui.tap(find.text('ABC1D23'));
       expect(find.byType(PsPhotoGallery), findsOneWidget);

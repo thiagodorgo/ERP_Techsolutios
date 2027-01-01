@@ -6,8 +6,14 @@
 // T-08:  a matriz de estados da referência aprovada.
 // T-09:  a referência aprovada (`app-aceite-despacho.reference.html`, 390x812) é a fonte dos textos.
 import 'dart:io';
+import '../../capturas/captura_helper.dart';
+import '../../support/mobile_access_test_support.dart';
+import 'package:erp_techsolutions_mobile/core/navigation/navigation_launcher.dart'
+    as nav;
+import 'package:flutter/services.dart';
 
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
+import 'package:erp_techsolutions_mobile/core/bootstrap/app_entry_provider.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_error.dart';
@@ -26,9 +32,19 @@ import 'package:erp_techsolutions_mobile/features/work_orders/ui/field_dispatch_
 import 'package:erp_techsolutions_mobile/features/work_orders/ui/field_dispatch_inbox.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+
+class _Maps implements nav.NavigationLauncher {
+  nav.NavigationDestination? destination;
+  @override
+  Future<nav.NavigationLaunchResult> open(nav.NavigationDestination d) async {
+    destination = d;
+    return nav.NavigationLaunchResult.opened;
+  }
+}
 
 const _tenant = 'tenant-aceite';
 const _eu = '7a000000-0000-4000-8000-000000000001';
@@ -73,7 +89,7 @@ FieldDispatchSummary _summary({
   updatedAt: DateTime.now().toUtc(),
 );
 
-WorkOrder _order() => WorkOrder(
+WorkOrder _order({String? color = 'Prata'}) => WorkOrder(
   localId: 'wo-local-aceite',
   serverId: _os,
   tenantId: _tenant,
@@ -87,7 +103,8 @@ WorkOrder _order() => WorkOrder(
   createdAt: DateTime.utc(2026, 12, 18),
   attendedVehiclePlateMasked: 'ABC-***4',
   attendedVehicleModel: 'Sedan',
-  attendedVehicleColor: 'Prata',
+  attendedVehicleColor: color,
+  slaDueAt: DateTime.utc(2027, 1, 1, 16),
 );
 
 class _Remote implements FieldDispatchRemoteApi {
@@ -124,14 +141,17 @@ class _Arnes {
     _Remote? remote,
     this.permissions = _permissoesTecnico,
     this.offline = false,
+    this.allowExecution = true,
     bool withOrder = true,
+    WorkOrder? order,
   }) : remote = remote ?? _Remote(one: _summary()) {
-    if (withOrder) store.saveWorkOrder(_order());
+    if (withOrder) store.saveWorkOrder(order ?? _order());
   }
 
   final _Remote remote;
   final Set<String> permissions;
   final bool offline;
+  final bool allowExecution;
   final queue = InMemorySyncQueueRepository();
   final store = InMemoryWorkOrderLocalStore();
   int kicks = 0;
@@ -153,6 +173,14 @@ class _Arnes {
         GoRoute(path: '/work-orders', builder: (_, _) => const Text('lista')),
         GoRoute(path: '/sync', builder: (_, _) => const Text('fila')),
         GoRoute(
+          path: '/work-orders/:id',
+          builder: (_, _) => const Text('detalhe'),
+        ),
+        GoRoute(
+          path: '/work-orders/:id/execute',
+          builder: (_, _) => const Text('atendimento'),
+        ),
+        GoRoute(
           path: '/received-work-orders/:id',
           builder: (_, s) =>
               FieldDispatchDecisionScreen(dispatchId: s.pathParameters['id']!),
@@ -161,6 +189,16 @@ class _Arnes {
     );
     return ProviderScope(
       overrides: [
+        if (allowExecution)
+          towMobileScreenOverride
+        else
+          mobileScreenAccessProvider.overrideWithValue(
+            MobileScreenAccess.fromFields(
+              towAllowed: true,
+              home: 'mobile.workOrders',
+              screens: ['mobile.workOrders'],
+            ),
+          ),
         bootstrapSessionProvider.overrideWith(
           (_) async => _session(permissions),
         ),
@@ -169,9 +207,13 @@ class _Arnes {
         fieldDispatchSyncKickProvider.overrideWithValue(() => kicks++),
         if (offline) networkStatusProvider.overrideWith(_Offline.new),
       ],
-      child: MaterialApp.router(
-        theme: theme ?? ErpMobileTheme.light(),
-        routerConfig: router,
+      child: RepaintBoundary(
+        key: capturaKey,
+        child: MaterialApp.router(
+          debugShowCheckedModeBanner: false,
+          theme: theme ?? ErpMobileTheme.light(),
+          routerConfig: router,
+        ),
       ),
     );
   }
@@ -209,6 +251,12 @@ Future<void> _markQueued(_Arnes a, SyncStatus status, {String? code}) async {
 }
 
 void main() {
+  setUpAll(() async {
+    await loadRoboto();
+    if (capturasDir != null) {
+      await loadMaterialIcons();
+    }
+  });
   testWidgets('T-J5-08 · a chegada encerra a atualização do rastreamento', (
     tester,
   ) async {
@@ -225,12 +273,12 @@ void main() {
     final remote = _Remote(one: tracking('active'));
     final harness = _Arnes(remote: remote);
     await harness.open(tester);
-    expect(find.text('Rastreamento ativo'), findsOneWidget);
+    expect(find.text('Rastreamento ativo'), findsNothing);
 
     remote.one = tracking('finished');
     await tester.pump(fieldDispatchAutoRefresh);
     await tester.pumpAndSettle();
-    expect(find.text('Rastreamento encerrado'), findsOneWidget);
+    expect(find.text('Rastreamento encerrado'), findsNothing);
 
     final reads = remote.detailReads;
     await tester.pump(fieldDispatchAutoRefresh);
@@ -240,17 +288,133 @@ void main() {
 
   setUp(FieldDispatchRepository.clearCacheForTest);
 
+  testWidgets('L1-06 GPS abre mapas sem copiar endereço', (t) async {
+    final maps = _Maps();
+    final calls = <MethodCall>[];
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        calls.add(call);
+        return null;
+      },
+    );
+    addTearDown(
+      () => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    final a = _Arnes();
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [nav.navigationLauncherProvider.overrideWithValue(maps)],
+        child: a.app(const FieldDispatchDecisionScreen(dispatchId: _despacho)),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.scrollUntilVisible(
+      find.byKey(const Key('dispatch-open-gps')),
+      200,
+      scrollable: find
+          .descendant(
+            of: find.byKey(const Key('dispatch-body')),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await t.tap(find.byKey(const Key('dispatch-open-gps')));
+    await t.pumpAndSettle();
+    expect(
+      {
+        'endereco': maps.destination?.endereco,
+        'copiou': calls.any((call) => call.method == 'Clipboard.setData'),
+      },
+      {'endereco': _order().serviceAddress, 'copiou': false},
+    );
+  });
+
+  for (final execute in [false, true]) {
+    testWidgets('L1-08 abrir atendimento com execução $execute', (t) async {
+      final a = _Arnes(
+        remote: _Remote(one: _summary(status: 'accepted')),
+        permissions: {..._permissoesTecnico, if (execute) 'work_orders:status'},
+      );
+      await _markQueued(a, SyncStatus.synced);
+      await a.open(t);
+      await t.tap(find.byKey(const Key('dispatch-open-os')));
+      await t.pumpAndSettle();
+      expect(find.text(execute ? 'atendimento' : 'detalhe'), findsOneWidget);
+    });
+  }
+  testWidgets('L1-08 tela sem execução mantém o detalhe', (t) async {
+    final a = _Arnes(
+      remote: _Remote(one: _summary(status: 'accepted')),
+      permissions: {..._permissoesTecnico, 'work_orders:status'},
+      allowExecution: false,
+    );
+    await _markQueued(a, SyncStatus.synced);
+    await a.open(t);
+    await t.tap(find.byKey(const Key('dispatch-open-os')));
+    await t.pumpAndSettle();
+    expect(find.text('detalhe'), findsOneWidget);
+  });
+  for (final width in [360.0, 390.0]) {
+    for (final entry in {
+      'claro': ErpMobileTheme.light(),
+      'escuro': ErpMobileTheme.dark(),
+      'contraste': ErpMobileTheme.highContrast(),
+    }.entries) {
+      testWidgets('L1-07 recusa em uma linha $width ${entry.key} letra 1.5', (
+        t,
+      ) async {
+        final a = _Arnes();
+        await a.open(t, theme: entry.value);
+        t.view.physicalSize = Size(width, 812);
+        t.platformDispatcher.textScaleFactorTestValue = 1.5;
+        addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+        await t.pumpAndSettle();
+        final decline = find.byKey(const Key('dispatch-decline'));
+        final text = t.widget<Text>(
+          find.descendant(of: decline, matching: find.text('Recusar')),
+        );
+        expect(text.maxLines, 1);
+        expect(t.getSize(decline).height, greaterThanOrEqualTo(48));
+        expect(
+          t.getSize(decline).width /
+              t.getSize(find.byKey(const Key('dispatch-accept'))).width,
+          closeTo(2 / 3, .01),
+        );
+        expect(t.takeException(), isNull);
+        if (capturasDir != null) {
+          await capturar(
+            t,
+            'aceite-${entry.key}-${width.toInt()}-150',
+            pixelRatio: 1,
+          );
+        }
+      });
+    }
+  }
+  testWidgets('L1-11 veículo sem cor não desenha o campo nem tipo de serviço', (
+    t,
+  ) async {
+    final a = _Arnes(order: _order(color: null));
+    await a.open(t);
+    expect(find.text('Cor'), findsNothing);
+    expect(find.text('Tipo'), findsNothing);
+    expect(find.text('Modelo'), findsOneWidget);
+    expect(find.text('Sedan'), findsOneWidget);
+  });
   group('T-08 matriz de estados', () {
     testWidgets(
       'aguardando: Aceitar OS e Recusar, observação, veículo sem ícone',
       (t) async {
         final a = _Arnes();
         await a.open(t);
-        expect(
-          find.byKey(const Key('dispatch-state-awaiting')),
-          findsOneWidget,
-        );
-        expect(find.text('Aguardando sua resposta'), findsOneWidget);
+        expect(find.byKey(const Key('dispatch-state-awaiting')), findsNothing);
+        expect(find.text('Aguardando sua resposta'), findsNothing);
+        expect(find.textContaining('Recebida às'), findsOneWidget);
+        expect(find.textContaining('Sem prazo'), findsNothing);
         expect(find.text('Aceite da OS'), findsOneWidget);
         expect(
           find.byKey(const Key('dispatch-pill-Aguardando')),
@@ -317,9 +481,9 @@ void main() {
       await a.open(t);
       expect(find.byKey(const Key('dispatch-state-accepted')), findsOneWidget);
       expect(find.textContaining('OS aceita às'), findsOneWidget);
-      expect(find.text('A central já recebeu a sua resposta.'), findsOneWidget);
-      expect(find.byKey(const Key('dispatch-accepted-note')), findsOneWidget);
-      expect(find.text('Abrir a OS'), findsOneWidget);
+      expect(find.text('A central já recebeu a sua resposta.'), findsNothing);
+      expect(find.byKey(const Key('dispatch-accepted-note')), findsNothing);
+      expect(find.text('Abrir atendimento'), findsOneWidget);
     });
 
     testWidgets('conflito: troca de técnico, guardado, sem reenvio sozinho', (
@@ -382,10 +546,7 @@ void main() {
         await a.repo.loadView(_despacho);
         remote.fail = true;
         await a.open(t);
-        expect(
-          find.byKey(const Key('dispatch-state-awaiting')),
-          findsOneWidget,
-        );
+        expect(find.byKey(const Key('dispatch-state-awaiting')), findsNothing);
         expect(find.text('A OS pode ter mudado na central.'), findsOneWidget);
         expect(find.byKey(const Key('dispatch-offline')), findsOneWidget);
         await t.scrollUntilVisible(
@@ -393,10 +554,7 @@ void main() {
           200,
           scrollable: find.byType(Scrollable).first,
         );
-        expect(
-          find.text('Atualizado há 0 min · atualiza sozinho a cada 15 min'),
-          findsOneWidget,
-        );
+        expect(find.text('Atualizado há 0 min'), findsOneWidget);
       },
     );
   });
@@ -444,7 +602,8 @@ void main() {
       await t.tap(find.byKey(const Key('dispatch-decline-cancel')));
       await t.pumpAndSettle();
       expect(await a.queue.actionsForTenant(_tenant), isEmpty);
-      expect(find.byKey(const Key('dispatch-state-awaiting')), findsOneWidget);
+      expect(find.byKey(const Key('dispatch-state-awaiting')), findsNothing);
+      expect(find.byKey(const Key('dispatch-accept')), findsOneWidget);
     });
   });
 
@@ -477,7 +636,9 @@ void main() {
         addTearDown(t.view.resetDevicePixelRatio);
         await t.pumpWidget(a.app(const FieldDispatchInbox()));
         await t.pumpAndSettle();
-        expect(find.textContaining('toque para responder'), findsOneWidget);
+        expect(find.textContaining('toque para responder'), findsNothing);
+        expect(find.textContaining(_order().customerName), findsWidgets);
+        expect(find.textContaining(_order().serviceAddress), findsWidgets);
         expect(find.textContaining('OS-2412'), findsOneWidget);
         await t.tap(find.byKey(const Key('dispatch-inbox-$_despacho')));
         await t.pumpAndSettle();
@@ -500,6 +661,52 @@ void main() {
     });
   });
 
+  group('k01-appvis — Recusar e Aceitar cabem em uma linha', () {
+    for (final largura in const [360.0, 390.0]) {
+      for (final letra in const [1.0, 1.3]) {
+        testWidgets('$largura px, letra $letra', (t) async {
+          t.platformDispatcher.textScaleFactorTestValue = letra;
+          addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+          await _Arnes().open(t);
+          t.view.physicalSize = Size(largura, 812);
+          await t.pumpAndSettle();
+          expect(t.takeException(), isNull);
+          for (final key in ['dispatch-decline', 'dispatch-accept']) {
+            final texto = t.renderObject<RenderParagraph>(
+              find.descendant(
+                of: find.byKey(Key(key)),
+                matching: find.byWidgetPredicate(
+                  (w) =>
+                      w is RichText &&
+                      w.text.toPlainText().contains(RegExp('[A-Za-z]{3}')),
+                ),
+              ),
+            );
+            // O botão não fixa família: no aparelho é a Roboto, e aqui a fonte
+            // de teste tem letras largas demais. Mede a palavra com a Roboto
+            // no espaço que o botão dá ao texto.
+            final pintor = TextPainter(
+              text: TextSpan(
+                text: texto.text.toPlainText(),
+                style: (texto.text as TextSpan).style!.copyWith(
+                  fontFamily: 'Roboto',
+                ),
+              ),
+              textDirection: TextDirection.ltr,
+              textScaler: texto.textScaler,
+            )..layout();
+            expect(
+              pintor.width,
+              lessThanOrEqualTo(texto.constraints.maxWidth),
+              reason: key,
+            );
+            pintor.dispose();
+          }
+        });
+      }
+    }
+  });
+
   group('T-07 390x812 nos três temas', () {
     final temas = {
       'claro': ErpMobileTheme.light(),
@@ -510,6 +717,9 @@ void main() {
       testWidgets('${entry.key}: sem estouro e toque ≥ 48', (t) async {
         final a = _Arnes();
         await a.open(t, theme: entry.value);
+        if (capturasDir != null) {
+          await capturar(t, 'aceite-${entry.key}-390', pixelRatio: 1);
+        }
         expect(t.takeException(), isNull);
         for (final key in [
           'dispatch-accept',
@@ -539,7 +749,7 @@ void main() {
         final card = t.widget<Container>(
           find
               .descendant(
-                of: find.byKey(const Key('dispatch-state-awaiting')),
+                of: find.byKey(const Key('dispatch-place')),
                 matching: find.byType(Container),
               )
               .first,

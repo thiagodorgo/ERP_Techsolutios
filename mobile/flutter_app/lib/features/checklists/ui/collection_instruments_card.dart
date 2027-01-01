@@ -143,10 +143,7 @@ class CollectionInstrumentsCard extends StatelessWidget {
                 return km == null || km > 2147483647 ? oldValue : newValue;
               }),
             ],
-            decoration: const InputDecoration(
-              labelText: 'Km no hodômetro',
-              hintText: 'Não informado',
-            ),
+            decoration: const InputDecoration(labelText: 'Km no hodômetro'),
             onChanged: (value) => onAnswer(
               MobileChecklistAnswer(
                 fieldId: odometerId,
@@ -190,7 +187,13 @@ class CollectionInstrumentsCard extends StatelessWidget {
                 ),
             ],
           ),
-          if (!_fuelOptions.any(isSelected))
+          if (selected?.trim().toLowerCase() == 'não informado' ||
+              (fuel?.options?.any(
+                    (o) =>
+                        o.value == selected &&
+                        o.label.trim().toLowerCase() == 'não informado',
+                  ) ??
+                  false))
             Padding(
               padding: const EdgeInsets.only(top: PsMedidas.espaco8),
               child: Text(
