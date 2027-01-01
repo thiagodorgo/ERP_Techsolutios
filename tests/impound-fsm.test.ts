@@ -197,6 +197,7 @@ test("arestas de leilão: PR-12 HABILITOU a elegibilidade + PR-13a a RECICLAGEM 
     ["LOTTED", "AUCTIONED"],
     ["AUCTIONED", "AUCTION_CLOSED"],
     ["AUCTIONED", "LOTTED"],
+    ["AUCTIONED", "ACTIVE_CUSTODY"], // P01: volta sem pagamento exige o gate do leilão.
     ["LOTTED", "ACTIVE_CUSTODY"],
   ] as const) {
     forceStatus(process.id, from);
@@ -260,6 +261,7 @@ test("varredura: TODA aresta deferida da tabela → 409 transition_not_enabled_y
     "LOTTED->AUCTIONED",
     "AUCTIONED->AUCTION_CLOSED",
     "AUCTIONED->LOTTED",
+    "AUCTIONED->ACTIVE_CUSTODY", // P01: aresta habilitada, protegida no teste de gates acima.
     "LOTTED->ACTIVE_CUSTODY",
     // B-LEG-M06-05a — retirada pelo arrematante: ENABLED (guarda real, insumo só interno do leilão).
     "AUCTION_CLOSED->TRANSFERRED_OUT",

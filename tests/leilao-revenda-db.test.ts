@@ -513,6 +513,12 @@ if (!connectionString) {
     await withTenantRls(client, ctx.tenantId, async tx => {
       await tx.impoundProcess.update({ where: { id: ctx.processId }, data: { status: "LOTTED" } });
       await tx.auctionEdict.updateMany({ where: { tenant_id: ctx.tenantId, process_id: ctx.processId, round_number: sale.round_number }, data: { status: "LOTTED" } });
+      const pause = await tx.impoundDailySuspension.findFirstOrThrow({ where: { tenant_id: ctx.tenantId, process_id: ctx.processId, reason: "LEGACY_FREEZE" }, orderBy: [{ created_at: "desc" }, { id: "desc" }] });
+      // A volta atual cancela também a extensão futura do AUCTION. O legado
+      // importado deste arranjo tinha ambas as bordas no corte original da venda.
+      if (pause.ended_at && pause.started_at.getTime() === pause.ended_at.getTime() && pause.started_at < cutoff) {
+        await tx.impoundDailySuspension.updateMany({ where: { tenant_id: ctx.tenantId, process_id: ctx.processId, reason: "AUCTION", ended_at: pause.ended_at }, data: { ended_at: cutoff } });
+      }
       await tx.$executeRaw`UPDATE impound_daily_suspensions SET started_at=${cutoff}, ended_at=NULL
         WHERE id=(SELECT id FROM impound_daily_suspensions WHERE tenant_id=${ctx.tenantId}::uuid AND process_id=${ctx.processId}::uuid AND reason='LEGACY_FREEZE' ORDER BY created_at DESC, id DESC LIMIT 1)`;
     });

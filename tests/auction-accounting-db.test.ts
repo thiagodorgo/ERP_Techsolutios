@@ -193,6 +193,7 @@ if (!process.env.DATABASE_URL) {
         const held = new Promise<void>(resolve => { entered = resolve; });
         const gate = new Promise<void>(resolve => { release = resolve; });
         let holderPid = 0;
+        let holderCustodySeq = 0;
         const originalInsert = PrismaAuctionAccountingStore.prototype.insert;
         const originalDefault = PrismaAuctionRepository.prototype.defaultAuctionAtomic;
         if (first === "receipt") PrismaAuctionAccountingStore.prototype.insert = async function(receipt) {
@@ -200,6 +201,7 @@ if (!process.env.DATABASE_URL) {
           if (receipt.processId === other.id) {
             const tx = (this as unknown as { tx: import("@prisma/client").Prisma.TransactionClient }).tx;
             [{ pid: holderPid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+            holderCustodySeq = (await tx.impoundProcess.findUniqueOrThrow({ where: { id: other.id }, select: { custody_seq_head: true } })).custody_seq_head;
             entered(); await gate;
           }
         };
@@ -214,7 +216,7 @@ if (!process.env.DATABASE_URL) {
         };
         // Na API, os estados aceitos já se excluem (AUCTIONED / AUCTION_CLOSED).
         // Na costura atômica, usa o mesmo estado para provar a trava, além dessa exclusão.
-        const returnFor = () => withTenantRls(db, tenant.id, tx => new PrismaAuctionRepository(tx).defaultAuctionAtomic({ tenantId: tenant.id, processId: other.id, expectedFrom: "AUCTION_CLOSED", expectedCustodySeq: 0, roundNumber: 2, actorId: user.id, occurredAt: now }), { timeout: 15000 });
+        const returnFor = () => withTenantRls(db, tenant.id, tx => new PrismaAuctionRepository(tx).defaultAuctionAtomic({ tenantId: tenant.id, processId: other.id, expectedFrom: "AUCTION_CLOSED", expectedCustodySeq: first === "receipt" ? holderCustodySeq : 0, roundNumber: 2, actorId: user.id, occurredAt: now }), { timeout: 15000 });
         const entriesBefore = await db.financialEntry.count({ where: { tenant_id: tenant.id } });
         const leading = (first === "receipt" ? receiveFor(other.id) : returnFor()).then(value => ({ value }), error => ({ error }));
         let trailing: Promise<unknown> | undefined;

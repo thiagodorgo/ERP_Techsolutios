@@ -235,7 +235,11 @@ if (!connectionString) {
     const sold = await call(org, "legacy_yard_operator", "POST", `${base}/sale`, { round_number: 1, auction_on: localDateStr(new Date(), "America/Sao_Paulo"), sold_amount: "87612.34", winner_ref: WINNER, sale_note_reference: "NF-SINTETICA-1" });
     assert.equal(sold.status, 201, sold.text);
     blind(sold, "venda");
-    const unpaid = await call(org, "legacy_yard_operator", "POST", `${base}/default`, { round_number: 2 });
+    const reading = await call(org, "legacy_yard_operator", "GET", base);
+    assert.equal(reading.status, 200, reading.text);
+    blind(reading, "leitura para a volta");
+    const custodySeq = (reading.body.data as Body).custodySeq;
+    const unpaid = await call(org, "legacy_yard_operator", "POST", `${base}/default`, { round_number: 2, custody_seq: custodySeq });
     assert.equal(unpaid.status, 201, unpaid.text);
     blind(unpaid, "falta de pagamento");
     assert.match((await call(org, "manager", "GET", base)).text, /"soldAmount":"87612\.34"/);

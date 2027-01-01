@@ -73,7 +73,7 @@ export function SaleForm({
 
       <form onSubmit={handleSubmit} noValidate>
         <div className="ondas-saleform-1" >
-          {defaultRound > 0 ? <Input label="Rodada" value={round} readOnly /> : <span>Rodada definida pelo servidor</span>}
+          {defaultRound > 0 ? <Input label="Rodada" value={round} readOnly /> : <span>Rodada atual</span>}
           <Input
             label="Arrematante *"
             value={winnerRef}

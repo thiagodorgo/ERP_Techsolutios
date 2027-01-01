@@ -116,9 +116,11 @@ test("T-F04a-DB/eligibility: a rota protege o processo antes da transição", as
     } as const;
     const { createDefaultAuctionService } = await import("../src/modules/auction/auction.service.js");
     const service = (await createDefaultAuctionService()) as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+    // Avaliar sem rodada agora usa a rodada livre; o corpo inválido continua provando o portão antes da validação.
+    const invalidActionBody = (route: string) => route === "appraisal" ? { round_number: 0 } : {};
     const direct = async (id: string, route: (typeof routes)[number]) => {
       try {
-        await service[methods[route]]!.call(service, { tenantId: tenant, userId: user }, id, {});
+        await service[methods[route]]!.call(service, { tenantId: tenant, userId: user }, id, invalidActionBody(route));
         return { status: 200, error: {} as Record<string, unknown> };
       } catch (caught) {
         const error = caught as { statusCode?: number; code?: string; reason?: string; message?: string };
@@ -126,7 +128,7 @@ test("T-F04a-DB/eligibility: a rota protege o processo antes da transição", as
       }
     };
     const post = async (id: string, route: string, accessToken: string) => {
-      const response = await fetch(`${base}/api/v1/impound-processes/${id}/auction/${route}`, { method: "POST", headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json" }, body: "{}" });
+      const response = await fetch(`${base}/api/v1/impound-processes/${id}/auction/${route}`, { method: "POST", headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json" }, body: JSON.stringify(invalidActionBody(route)) });
       return { status: response.status, body: (await response.json()) as { error?: { reason?: string } } };
     };
     const actionSnapshot = async () => ({
