@@ -393,6 +393,26 @@ void main() {
   // ── 4. NewWorkOrderScreen ────────────────────────────────────────────────
 
   group('NewWorkOrderScreen', () {
+    testWidgets(
+      'L1-27 voltar com texto conserva formulário ao cancelar descarte',
+      (tester) async {
+        await tester.pumpWidget(_wrapWo(const NewWorkOrderScreen()));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Título *'),
+          'Coleta pendente',
+        );
+        await tester.tap(find.byIcon(Icons.arrow_back).first);
+        await tester.pumpAndSettle();
+        expect(find.text('Descartar o que foi escrito?'), findsOneWidget);
+        await tester.tap(find.text('Continuar escrevendo'));
+        await tester.pumpAndSettle();
+        expect(find.text('Coleta pendente'), findsOneWidget);
+        expect(find.text('Descartar o que foi escrito?'), findsNothing);
+        expect(find.text('Cancelar'), findsNothing);
+      },
+    );
+
     testWidgets('10. sem work_orders:create mostra bloqueio', (tester) async {
       await tester.pumpWidget(
         _wrapWo(const NewWorkOrderScreen(), session: _sessionNoCreate),
@@ -647,8 +667,8 @@ void main() {
       await tester.pumpAndSettle();
 
       // Sem nome na sessão, não usar o prefixo do e-mail como nome.
-      expect(find.text('Técnico de Campo'), findsOneWidget);
-      expect(find.text(_sessionFull.user.email), findsOneWidget);
+      expect(find.textContaining('Técnico de Campo ·'), findsOneWidget);
+      expect(find.text(_sessionFull.user.email), findsNothing);
       expect(find.text('tecnico'), findsNothing);
     });
 
@@ -705,8 +725,8 @@ void main() {
       await tester.pumpAndSettle();
 
       // COMUM-APP-VISUAL-2412: o cartão-resumo de RDV saiu da home; a porta do RDV é o atalho Despesas.
-      await tester.scrollUntilVisible(find.text('Despesas'), 300);
-      expect(find.text('Despesas'), findsOneWidget);
+      expect(find.byKey(const Key('home-despesas')), findsNothing);
+      expect(find.text('Finanças'), findsOneWidget);
     });
 
     testWidgets('26. acoes rapidas visiveis com permissoes completas', (
@@ -719,10 +739,10 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.scrollUntilVisible(find.text('Despesas'), 300);
-      expect(find.text('Despesas'), findsOneWidget);
+      expect(find.byKey(const Key('home-despesas')), findsNothing);
+      expect(find.text('Finanças'), findsOneWidget);
       expect(find.text('Sincronizar'), findsNothing);
-      expect(find.text('Diagnóstico'), findsOneWidget);
+      expect(find.byTooltip('Diagnóstico'), findsOneWidget);
     });
 
     testWidgets('27. sem permissoes acoes rapidas nao aparecem', (

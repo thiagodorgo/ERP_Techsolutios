@@ -162,8 +162,7 @@ class _WorkOrderDetailScreenState extends ConsumerState<WorkOrderDetailScreen> {
             const Expanded(
               child: PermissionBlockedState(
                 title: 'Acesso não permitido',
-                message:
-                    'Seu perfil não tem permissão para ver esta OS. Fale com o administrador da sua organização.',
+                message: 'Fale com o administrador da sua organização.',
               ),
             ),
           ],
@@ -289,8 +288,7 @@ class _WorkOrderDetailScreenState extends ConsumerState<WorkOrderDetailScreen> {
         ? DetalheOsAcao.nenhuma
         // No local, o atendimento ainda não começou: "Iniciar atendimento" também (abre a execução no passo "Coleta").
         : (status == WorkOrderStatus.scheduled ||
-              status == WorkOrderStatus.dispatched ||
-              status == WorkOrderStatus.arrived)
+              status == WorkOrderStatus.dispatched)
         ? DetalheOsAcao.iniciar
         : DetalheOsAcao.continuar;
     final execute = '/work-orders/${wo.localId}/execute';
@@ -365,7 +363,6 @@ class _WorkOrderDetailScreenState extends ConsumerState<WorkOrderDetailScreen> {
             )
           : null,
       onBack: _back,
-      onMap: () => context.push('/field-map?workOrderId=${wo.localId}'),
       acao: acao,
       onAcao: switch (acao) {
         DetalheOsAcao.iniciar ||
@@ -466,11 +463,7 @@ class _Esqueleto extends StatelessWidget {
       showAppBar: false,
       body: Column(
         children: [
-          MobileScreenHeader(
-            title: 'Detalhe da OS',
-            subtitle: 'Somente leitura',
-            onBack: onBack,
-          ),
+          MobileScreenHeader(title: 'Detalhe da OS', onBack: onBack),
           Expanded(
             child: Semantics(
               key: const Key('detalhe-os-carregando'),
@@ -565,7 +558,7 @@ class _WorkOrderConflictResolutionPanelState
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'Resolução manual de conflito',
+                        'Esta OS mudou na central',
                         style: Theme.of(context).textTheme.titleSmall,
                       ),
                     ),
@@ -579,7 +572,7 @@ class _WorkOrderConflictResolutionPanelState
                 Text(
                   'Situação no aparelho: ${detalheOsSituacao(widget.workOrder.status)}',
                 ),
-                Text(safeMessage ?? 'O servidor retornou um conflito seguro.'),
+                if (safeMessage != null) Text(safeMessage),
                 const SizedBox(height: 12),
                 FilledButton.icon(
                   key: const Key('work-order-conflict-keep-local'),
@@ -590,7 +583,7 @@ class _WorkOrderConflictResolutionPanelState
                           WorkOrderConflictResolution.keepLocalAndRetry,
                         ),
                   icon: const Icon(Icons.refresh),
-                  label: const Text('Manter local e tentar novamente'),
+                  label: const Text('Ficar com a minha'),
                 ),
                 const SizedBox(height: 8),
                 OutlinedButton.icon(
@@ -602,7 +595,7 @@ class _WorkOrderConflictResolutionPanelState
                           WorkOrderConflictResolution.acceptServer,
                         ),
                   icon: const Icon(Icons.cloud_download_outlined),
-                  label: const Text('Aceitar estado do servidor'),
+                  label: const Text('Ficar com a da central'),
                 ),
                 const SizedBox(height: 8),
                 TextButton.icon(
@@ -614,7 +607,7 @@ class _WorkOrderConflictResolutionPanelState
                           WorkOrderConflictResolution.manualReview,
                         ),
                   icon: const Icon(Icons.fact_check_outlined),
-                  label: const Text('Marcar para revisão manual'),
+                  label: const Text('Pedir à central'),
                 ),
               ],
             ),

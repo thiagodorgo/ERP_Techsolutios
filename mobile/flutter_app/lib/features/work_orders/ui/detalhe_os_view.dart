@@ -72,7 +72,6 @@ class DetalheOsViewProps {
     required this.wo,
     required this.now,
     required this.onBack,
-    required this.onMap,
     required this.acao,
     required this.historico,
     required this.localizacao,
@@ -115,7 +114,6 @@ class DetalheOsViewProps {
   final Widget? towIntakeRevision;
 
   final VoidCallback onBack;
-  final VoidCallback onMap;
   final DetalheOsAcao acao;
   final VoidCallback? onAcao;
 
@@ -273,7 +271,8 @@ DetalheOsPrazo? detalheOsPrazo(
 }) {
   final prazo = slaDueAt;
   if (prazo == null) return null;
-  final ate = 'Janela até ${detalheOsHora(prazo)}';
+  final ate =
+      'Prazo ${wo.scheduledAt == null ? 'até ${detalheOsHora(prazo)}' : '${detalheOsHora(wo.scheduledAt!)}–${detalheOsHora(prazo)}'}';
   final fim = wo.completedAt;
   if (wo.status.isFinal && fim != null) {
     final noPrazo = !fim.isAfter(prazo);
@@ -299,7 +298,7 @@ DetalheOsPrazo? detalheOsPrazo(
   if (resta.isNegative) {
     final ha = detalheOsDuracao(resta);
     return DetalheOsPrazo(
-      texto: '$ate · vencida há $ha',
+      texto: 'Prazo vencido há $ha',
       curto: 'Vencido',
       sub: 'há $ha',
       tone: PillTone.danger,
@@ -310,7 +309,7 @@ DetalheOsPrazo? detalheOsPrazo(
   final dur = detalheOsDuracao(resta);
   final palavra = resta.inMinutes < 60 ? 'restantes' : 'restante';
   return DetalheOsPrazo(
-    texto: '$ate · $dur $palavra',
+    texto: '$ate · falta $dur',
     curto: dur,
     sub: palavra,
     tone: PillTone.warning,
@@ -360,20 +359,15 @@ String detalheOsIniciais(String nome) {
   return '$a$b'.toUpperCase();
 }
 
-const kDetalheOsSemConexao =
-    'Sem conexão. O que você fizer fica salvo no aparelho e é enviado quando '
-    'o sinal voltar.';
-const kDetalheOsPendente =
-    'Esta OS tem alterações salvas no aparelho, aguardando envio.';
-const kDetalheOsDesatualizada =
-    'Não foi possível atualizar esta OS agora. Os dados podem estar '
-    'desatualizados.';
+const kDetalheOsSemConexao = 'Sem conexão · fica guardado no aparelho';
+const kDetalheOsPendente = 'A enviar';
+const kDetalheOsDesatualizada = 'Não foi possível atualizar · tente de novo';
 
 // ---------------------------------------------------------------------------
 // As peças do detalhe
 // ---------------------------------------------------------------------------
 
-/// O cabeçalho: "Detalhe da OS", "Somente leitura" e o selo da situação.
+/// O cabeçalho: o código, o cliente e o selo da situação.
 class DetalheOsHeader extends StatelessWidget {
   const DetalheOsHeader({required this.props, super.key});
 
@@ -385,8 +379,8 @@ class DetalheOsHeader extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) => MobileScreenHeader(
         key: const Key('detalhe-os-cabecalho'),
-        title: 'Detalhe da OS',
-        subtitle: 'Somente leitura',
+        title: props.wo.code,
+        subtitle: props.wo.customerName,
         onBack: props.onBack,
         trailing: ConstrainedBox(
           // O selo pode quebrar linha sem ocupar o espaço inteiro do título.
@@ -549,27 +543,14 @@ class DetalheOsHero extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  wo.code,
-                  style: TextStyle(
-                    fontSize: PsLetra.legenda,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0.4,
-                    color: context.psCores.link,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-              MobilePill(
-                label: detalheOsPrioridade(wo.priority),
-                tone: detalheOsPrioridadeTom(wo.priority),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
+          if (wo.priority == WorkOrderPriority.high ||
+              wo.priority == WorkOrderPriority.critical) ...[
+            MobilePill(
+              label: detalheOsPrioridade(wo.priority),
+              tone: detalheOsPrioridadeTom(wo.priority),
+            ),
+            const SizedBox(height: 10),
+          ],
           Container(
             key: const Key('detalhe-os-servico'),
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
@@ -611,14 +592,17 @@ class DetalheOsHero extends StatelessWidget {
               color: context.psCores.texto,
             ),
           ),
-          const SizedBox(height: 2),
-          Text(
-            'Solicitante do atendimento',
-            style: TextStyle(
-              fontSize: PsLetra.rotulo,
-              color: context.psCores.textoMudo,
+          if (props.phone != null) ...[
+            const SizedBox(height: 2),
+            Text(
+              props.phone!,
+              key: const Key('detalhe-os-telefone'),
+              style: TextStyle(
+                fontSize: PsLetra.rotulo,
+                color: context.psCores.textoMudo,
+              ),
             ),
-          ),
+          ],
           // O documento do cliente, quando a OS o tem (B-125).
           if (documento != null) ...[
             const SizedBox(height: 6),
@@ -742,6 +726,7 @@ class _Kv extends StatelessWidget {
       Text(
         v,
         key: valueKey,
+
         style: TextStyle(
           fontSize: PsLetra.corpo,
           fontWeight: FontWeight.w700,
@@ -822,7 +807,6 @@ class _LinhaIcone extends StatelessWidget {
     required this.fg,
     required this.label,
     required this.value,
-    this.valueKey,
   });
 
   final IconData icon;
@@ -830,7 +814,6 @@ class _LinhaIcone extends StatelessWidget {
   final Color fg;
   final String label;
   final String value;
-  final Key? valueKey;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -861,7 +844,7 @@ class _LinhaIcone extends StatelessWidget {
               const SizedBox(height: 2),
               Text(
                 value,
-                key: valueKey,
+
                 style: TextStyle(
                   fontSize: PsLetra.corpo,
                   fontWeight: FontWeight.w600,
@@ -885,7 +868,6 @@ class DetalheOsLocalCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final janela = detalheOsJanela(props.wo.scheduledAt, props.slaDueAt);
     return Container(
       key: const Key('detalhe-os-local'),
       decoration: _cardDecoration(context.psCores),
@@ -929,24 +911,13 @@ class DetalheOsLocalCard extends StatelessWidget {
                 ),
               ),
           ],
-          if (janela != null) ...[
-            Divider(height: 1, color: context.psCores.borda),
-            _LinhaIcone(
-              icon: Icons.schedule_outlined,
-              bg: MobilePill.colorsFor(PillTone.warning, context.psCores).$1,
-              fg: context.psCores.textoSobreEstado(context.psCores.atencao),
-              label: 'Janela de atendimento',
-              value: janela,
-              valueKey: const Key('detalhe-os-janela'),
-            ),
-          ],
         ],
       ),
     );
   }
 }
 
-/// O cartão do prazo ("SLA · Janela até 12:00 · 1h48 restante"), com texto
+/// O cartão do prazo ("Prazo 10:00–12:00 · falta 1h48"), com texto
 /// escuro sobre o fundo claro do tom (AA).
 class DetalheOsPrazoCard extends StatelessWidget {
   const DetalheOsPrazoCard({required this.prazo, super.key});
@@ -973,14 +944,6 @@ class DetalheOsPrazoCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  'SLA',
-                  style: TextStyle(
-                    fontSize: PsLetra.legenda,
-                    fontWeight: FontWeight.w800,
-                    color: ink,
-                  ),
-                ),
                 Text(
                   prazo.texto,
                   style: TextStyle(
@@ -1153,8 +1116,10 @@ class DetalheOsLinkRow extends StatelessWidget {
     button: true,
     child: InkWell(
       onTap: onTap,
-      child: SizedBox(
-        height: MobileExpandableRow.rowHeight,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(
+          minHeight: MobileExpandableRow.rowHeight,
+        ),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 0, 6, 0),
           child: Row(
@@ -1163,9 +1128,7 @@ class DetalheOsLinkRow extends StatelessWidget {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  meta == null ? title : '$title · $meta',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                  meta == null ? title : '$title\n$meta',
                   style: TextStyle(
                     fontSize: PsLetra.corpo,
                     color: context.psCores.texto,
@@ -1209,26 +1172,25 @@ class DetalheOsMais extends StatelessWidget {
         DetalheOsLinkRow(
           key: const Key('detalhe-os-vistoria'),
           icon: Icons.checklist_outlined,
-          title: 'Vistoria',
-          meta: v.statusLabel == null
-              ? v.title
-              : '${v.title} · ${v.statusLabel!.toLowerCase()}',
+          title: 'Vistoria de coleta',
+          meta: v.statusLabel?.toLowerCase(),
           onTap: v.onOpen,
         ),
-      MobileExpandableRow(
-        key: const Key('detalhe-os-linha-historico'),
-        leading: Icon(
-          Icons.history,
-          size: 20,
-          color: context.psCores.textoMudo,
+      if (p.historico?.isNotEmpty == true)
+        MobileExpandableRow(
+          key: const Key('detalhe-os-linha-historico'),
+          leading: Icon(
+            Icons.history,
+            size: 20,
+            color: context.psCores.textoMudo,
+          ),
+          title: 'Histórico',
+          // O meta começa com " · ", como nas outras linhas do kit.
+          meta: ' · ${detalheOsHistoricoResumo(p.historico)}',
+          expanded: aberta == 'historico',
+          onToggle: () => onToggle('historico'),
+          detail: DetalheOsHistoricoLista(eventos: p.historico),
         ),
-        title: 'Histórico',
-        // O meta começa com " · ", como nas outras linhas do kit.
-        meta: ' · ${detalheOsHistoricoResumo(p.historico)}',
-        expanded: aberta == 'historico',
-        onToggle: () => onToggle('historico'),
-        detail: DetalheOsHistoricoLista(eventos: p.historico),
-      ),
       MobileExpandableRow(
         key: const Key('detalhe-os-linha-localizacao'),
         leading: Icon(
@@ -1236,7 +1198,7 @@ class DetalheOsMais extends StatelessWidget {
           size: 20,
           color: context.psCores.textoMudo,
         ),
-        title: 'Localização operacional',
+        title: 'Localização',
         expanded: aberta == 'localizacao',
         onToggle: () => onToggle('localizacao'),
         detail: Padding(padding: const EdgeInsets.all(8), child: p.localizacao),
@@ -1349,14 +1311,16 @@ class DetalheOsBarra extends StatelessWidget {
         icon: const Icon(Icons.play_arrow_outlined),
         label: const Text('Continuar atendimento'),
       ),
-      DetalheOsAcao.verHistorico => OutlinedButton.icon(
-        key: const Key('detalhe-os-ver-historico'),
-        onPressed: p.onAcao,
-        icon: const Icon(Icons.history),
-        label: const Text('Ver histórico'),
-      ),
-      DetalheOsAcao.nenhuma => null,
+      DetalheOsAcao.verHistorico when p.historico?.isNotEmpty == true =>
+        OutlinedButton.icon(
+          key: const Key('detalhe-os-ver-historico'),
+          onPressed: p.onAcao,
+          icon: const Icon(Icons.history),
+          label: const Text('Ver histórico'),
+        ),
+      DetalheOsAcao.nenhuma || DetalheOsAcao.verHistorico => null,
     };
+    if (acao == null && p.onServiceDoor == null) return const SizedBox.shrink();
     return MobileStickyBar(
       key: const Key('detalhe-os-barra'),
       supportingText: supportingText,
@@ -1443,10 +1407,6 @@ class _DetalheOsViewState extends State<DetalheOsView> {
                       const DetalheOsSecao('Onde e quando'),
                       DetalheOsLocalCard(props: p),
                       if (prazo != null) DetalheOsPrazoCard(prazo: prazo),
-                      if (p.phone != null) ...[
-                        const DetalheOsSecao('Contato'),
-                        DetalheOsContatoCard(props: p),
-                      ],
                       if (vehicle != null) ...[
                         const DetalheOsSecao('Veículo'),
                         DetalheOsVeiculoCard(vehicle: vehicle),
@@ -1457,8 +1417,6 @@ class _DetalheOsViewState extends State<DetalheOsView> {
                         aberta: _aberta,
                         onToggle: _toggle,
                       ),
-                      if (p.onUnableToStart != null)
-                        DetalheOsNaoFoiPossivel(onTap: p.onUnableToStart!),
                     ],
                   ),
                 ),
@@ -1486,7 +1444,6 @@ DetalheOsViewProps detalheOsComAcao(
   wo: p.wo,
   now: p.now,
   onBack: p.onBack,
-  onMap: p.onMap,
   acao: p.acao,
   historico: p.historico,
   localizacao: p.localizacao,

@@ -191,10 +191,6 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
       if (woRepository != null) woRepository.load(),
     ]);
 
-    final podeLerDespesas = resolver.hasAny(session.permissions, const [
-      'expense_report:read',
-      'expense_report:read_own',
-    ]);
     final podeAtender =
         screenAccess.allows(MobileScreen.towExecution) &&
         resolver.has(session.permissions, 'work_orders:status');
@@ -297,15 +293,10 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                     ),
                     children: [
                       _UserCard(
-                        nome: session.user.name,
-                        email: session.user.email,
-                        funcao: roleLabel(session.user.tenantRole),
-                        online: online,
                         pendentesEnvio: aEnviar,
                         conferido: unsent != null,
                         lastPulledAt: woRepository?.lastPulledAt,
                       ),
-                      const SizedBox(height: 12),
                       if (!online) ...[
                         const PsOfflineBanner(),
                         const SizedBox(height: 10),
@@ -344,9 +335,8 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                             allTenantOrders.isEmpty)
                           PsEmptyState(
                             icon: Icons.check_circle_outline,
-                            title: 'Nenhuma OS para você agora',
-                            message:
-                                'Quando a central mandar uma, ela aparece aqui e o aparelho avisa.',
+                            title: 'Nenhuma OS agora',
+                            message: null,
                             action: PsSecondaryButton(
                               label: 'Atualizar',
                               icon: Icons.sync,
@@ -399,52 +389,16 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                           ),
                         ],
                       ),
-                      if (podeLerDespesas || podeLerQr || modoDev) ...[
-                        const PsSectionTitle(
-                          'Atalhos',
-                          padding: EdgeInsets.only(
-                            top: 12,
-                            bottom: 8,
-                            left: 4,
-                            right: 4,
-                          ),
-                        ),
-                        if (podeLerQr) ...[
-                          _HomeShortcut(
-                            key: const Key('home-ler-qr'),
-                            icon: Icons.qr_code_scanner,
-                            label: 'Ler QR da etiqueta',
-                            onTap: () => context.push(fieldVehicleQrRoutePath),
-                          ),
-                          if (podeLerDespesas || modoDev)
-                            const SizedBox(height: 10),
-                        ],
-                        Row(
-                          children: [
-                            if (podeLerDespesas) ...[
-                              Expanded(
-                                child: _HomeShortcut(
-                                  key: const Key('home-despesas'),
-                                  icon: Icons.receipt_long_outlined,
-                                  label: 'Despesas',
-                                  onTap: () => context.go('/expenses'),
-                                ),
-                              ),
-                              if (modoDev) const SizedBox(width: 10),
-                            ],
-                            if (modoDev)
-                              Expanded(
-                                child: _HomeShortcut(
-                                  key: const Key('home-diagnostico'),
-                                  icon: Icons.shield_outlined,
-                                  label: 'Diagnóstico',
-                                  onTap: () => context.go('/diagnostics'),
-                                ),
-                              ),
-                          ],
+                      if (podeLerQr) ...[
+                        const PsSectionTitle('Atalhos'),
+                        _HomeShortcut(
+                          key: const Key('home-ler-qr'),
+                          icon: Icons.qr_code_scanner,
+                          label: 'Ler QR da etiqueta',
+                          onTap: () => context.push(fieldVehicleQrRoutePath),
                         ),
                       ],
-                      if (podeLerOs) ...[
+                      if (podeLerOs && depoisDesta.isNotEmpty) ...[
                         PsSectionTitle(
                           'Depois desta',
                           padding: const EdgeInsets.only(
@@ -471,20 +425,12 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                             ),
                           ),
                         ),
-                        if (depoisDesta.isEmpty)
-                          PsEmptyState(
-                            icon: Icons.inbox_outlined,
-                            title: 'Nada além da próxima',
-                            message:
-                                'As outras OS aparecem aqui quando chegarem.',
-                          )
-                        else
-                          for (final order in depoisDesta)
-                            _DepoisCard(
-                              order: order,
-                              onTap: () =>
-                                  context.go('/work-orders/${order.localId}'),
-                            ),
+                        for (final order in depoisDesta)
+                          _DepoisCard(
+                            order: order,
+                            onTap: () =>
+                                context.go('/work-orders/${order.localId}'),
+                          ),
                       ],
                     ],
                   ),
@@ -546,144 +492,36 @@ class _HomeShortcut extends StatelessWidget {
 
 class _UserCard extends StatelessWidget {
   const _UserCard({
-    required this.nome,
-    required this.email,
-    required this.funcao,
-    required this.online,
     required this.pendentesEnvio,
     required this.conferido,
     required this.lastPulledAt,
   });
-
-  final String? nome;
-  final String email;
-  final String funcao;
-  final bool online;
   final int pendentesEnvio;
   final bool conferido;
   final DateTime? lastPulledAt;
 
-  String get _linhaSync => pendentesEnvio == 0
-      ? (conferido ? 'Tudo enviado' : 'Conferindo envios')
-      : pendentesEnvio == 1
-      ? '1 a enviar'
-      : '$pendentesEnvio a enviar';
-
   @override
   Widget build(BuildContext context) {
-    final c = context.psCores;
-    final nomeExibido = nome?.trim() ?? '';
-    final partes = nomeExibido.split(RegExp(r'\s+'));
-    final iniciais = nomeExibido.isEmpty
-        ? null
-        : (partes.first.characters.first +
-                  (partes.length > 1 ? partes.last.characters.first : ''))
-              .toUpperCase();
-    return PsCard(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14),
-            child: Row(
-              children: [
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: c.superficie2,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  alignment: Alignment.center,
-                  child: iniciais == null
-                      ? Icon(Icons.person_outline, color: c.texto)
-                      : Text(
-                          iniciais,
-                          style: TextStyle(
-                            color: c.texto,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (nomeExibido.isNotEmpty)
-                        Text(
-                          nomeExibido,
-                          style: TextStyle(
-                            fontSize: PsLetra.tituloCartao,
-                            fontWeight: FontWeight.w700,
-                            color: c.texto,
-                          ),
-                        ),
-                      Text(
-                        funcao,
-                        style: TextStyle(
-                          fontSize: PsLetra.rotulo,
-                          fontWeight: FontWeight.w700,
-                          color: c.texto,
-                        ),
-                      ),
-                      Text(
-                        email,
-                        style: TextStyle(
-                          fontSize: PsLetra.legenda,
-                          color: c.texto,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      PsSituationLabel(
-                        online ? 'Online' : 'Sem internet',
-                        tone: online ? PillTone.done : PillTone.warning,
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
+    final parts = <String>[
+      if (!conferido)
+        'Conferindo envios'
+      else if (pendentesEnvio == 0)
+        'Tudo enviado',
+      if (lastPulledAt != null) 'Atualizado às ${_hhmm(lastPulledAt!)}',
+    ];
+    if (parts.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: PsCard(
+        onTap: () => context.go('/sync'),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        child: Text(
+          parts.join(' · '),
+          style: TextStyle(
+            fontSize: PsLetra.legenda,
+            color: context.psCores.texto,
           ),
-          const SizedBox(height: 4),
-          Container(
-            margin: const EdgeInsets.symmetric(horizontal: 14),
-            padding: const EdgeInsets.only(top: 8),
-            decoration: BoxDecoration(
-              border: Border(top: BorderSide(color: c.borda)),
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  pendentesEnvio == 0 ? Icons.check_circle_outline : Icons.sync,
-                  size: 16,
-                  color: pendentesEnvio == 0 ? c.sucesso : c.atencao,
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    _linhaSync,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: PsLetra.corpo,
-                      fontWeight: FontWeight.w700,
-                      color: c.texto,
-                    ),
-                  ),
-                ),
-                if (lastPulledAt != null)
-                  Text(
-                    'Atualizado às ${_hhmm(lastPulledAt!)}',
-                    style: TextStyle(
-                      fontSize: PsLetra.legenda,
-                      color: c.textoMudo,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -709,9 +547,7 @@ class _NextOsCard extends StatelessWidget {
   ({String rotulo, IconData icone}) get _acao => !podeAtender
       ? (rotulo: 'Abrir OS', icone: Icons.article_outlined)
       : switch (order.status) {
-          WorkOrderStatus.scheduled ||
-          WorkOrderStatus.dispatched ||
-          WorkOrderStatus.arrived => (
+          WorkOrderStatus.scheduled || WorkOrderStatus.dispatched => (
             rotulo: 'Iniciar',
             icone: Icons.navigation_outlined,
           ),
@@ -747,20 +583,21 @@ class _NextOsCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              Expanded(
-                child: Text(
-                  emAndamento
-                      ? 'Em andamento'
-                      : (order.scheduledAt != null
-                            ? 'Próxima, às ${_hhmm(order.scheduledAt!)}'
-                            : 'Próxima'),
-                  style: TextStyle(
-                    fontSize: PsLetra.rotulo,
-                    fontWeight: FontWeight.w700,
-                    color: c.textoMudo,
+              if (!emAndamento)
+                Expanded(
+                  child: Text(
+                    emAndamento
+                        ? 'Em andamento'
+                        : (order.scheduledAt != null
+                              ? 'Próxima, às ${_hhmm(order.scheduledAt!)}'
+                              : 'Próxima'),
+                    style: TextStyle(
+                      fontSize: PsLetra.rotulo,
+                      fontWeight: FontWeight.w700,
+                      color: c.textoMudo,
+                    ),
                   ),
                 ),
-              ),
               PsSituationLabel(
                 order.status.label,
                 tone: pillToneFromStatus(order.status.statusTone),

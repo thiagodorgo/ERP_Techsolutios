@@ -333,6 +333,8 @@ final _semAcento = RegExp(
 
 /// O detalhe pela vista, com o dado que o B-GUI-D1 traz (veículo e prazo).
 Widget _vista({
+  ThemeData? theme,
+  double scale = 1,
   DetalheOsVeiculo? vehicle,
   DateTime? sla,
   String? phone = '(31) 90000-0000',
@@ -348,7 +350,7 @@ Widget _vista({
     ),
     now: now,
     onBack: () {},
-    onMap: () {},
+
     acao: DetalheOsAcao.iniciar,
     onAcao: () {},
     historico: const [],
@@ -356,11 +358,20 @@ Widget _vista({
     vehicle: vehicle,
     slaDueAt: sla,
   );
-  // O "Navegar" do botão do GPS lê a sessão (D-DONO-0101); aqui não há nenhuma.
   return ProviderScope(
+    overrides: [
+      towMobileScreenOverride,
+      bootstrapSessionProvider.overrideWith((_) async => _session(_todas)),
+    ],
     child: MaterialApp.router(
       debugShowCheckedModeBanner: false,
-      theme: ErpMobileTheme.light(),
+      theme: theme ?? ErpMobileTheme.light(),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(
+          context,
+        ).copyWith(textScaler: TextScaler.linear(scale)),
+        child: child!,
+      ),
       routerConfig: GoRouter(
         initialLocation: '/work-orders/$_wo',
         routes: [
@@ -388,6 +399,34 @@ void main() {
   // F1 — a ordem da A e a placa sem o fim
   // -------------------------------------------------------------------------
   group('F1 a ordem da A', () {
+    testWidgets('L1-18/21 código único e histórico vazio oculto', (t) async {
+      _telaAlta(t);
+      await t.pumpWidget(_vista());
+      await t.pumpAndSettle();
+      expect(
+        find.text(_order(WorkOrderStatus.dispatched).code),
+        findsOneWidget,
+      );
+      expect(find.text('Somente leitura'), findsNothing);
+      expect(find.text('Normal'), findsNothing);
+      expect(find.byKey(const Key('detalhe-os-linha-historico')), findsNothing);
+      expect(find.text('Localização'), findsOneWidget);
+    });
+    testWidgets('L1-25 arrived continua sem mudar situação ao abrir', (
+      t,
+    ) async {
+      _telaAlta(t);
+      final m = _Mundo(
+        _order(WorkOrderStatus.arrived, arrivedAt: DateTime(2026, 11, 17, 10)),
+      );
+      await t.pumpWidget(m.app());
+      await t.pumpAndSettle();
+      expect(find.text('Continuar atendimento'), findsOneWidget);
+      await _tocar(t, find.byKey(const Key('checkin-continue')));
+      expect(m.visited.last, '/work-orders/$_wo/execute');
+      expect(await m.acoes(), isEmpty);
+    });
+
     testWidgets(
       'topo com o selo do serviço → etapas → Local (onde e quando) → prazo → Contato → Veículo → barra',
       (t) async {
@@ -401,7 +440,6 @@ void main() {
           'detalhe-os-etapas',
           'detalhe-os-local',
           'detalhe-os-prazo',
-          'detalhe-os-contato',
           'detalhe-os-veiculo',
           'detalhe-os-barra',
         ].map((k) => _topo(t, k)).toList();
@@ -417,8 +455,9 @@ void main() {
           ),
           findsNothing,
         );
-        expect(find.text('Janela até 12:00 · 1h48 restante'), findsOneWidget);
-        expect(find.text('17/11 · 10:00–12:00'), findsOneWidget);
+        expect(find.text('Prazo 10:00–12:00 · falta 1h48'), findsOneWidget);
+        expect(find.text('17/11 · 10:00–12:00'), findsNothing);
+        expect(find.text('SLA'), findsNothing);
       },
     );
 
@@ -472,7 +511,8 @@ void main() {
       expect(find.byKey(const Key('detalhe-os')), findsOneWidget);
       expect(find.byKey(const Key('detalhe-os-veiculo')), findsNothing);
       expect(find.byKey(const Key('detalhe-os-prazo')), findsNothing);
-      expect(find.byKey(const Key('detalhe-os-contato')), findsOneWidget);
+      expect(find.byKey(const Key('detalhe-os-contato')), findsNothing);
+      expect(find.byKey(const Key('detalhe-os-telefone')), findsOneWidget);
       _semInvencao(t);
     });
 
@@ -910,11 +950,15 @@ void main() {
       await naoFoiPossivel(t, m);
     });
 
-    testWidgets('"Não foi possível iniciar" no detalhe', (t) async {
+    testWidgets('L1-24 ação fica no atendimento aberto pelo detalhe', (
+      t,
+    ) async {
       _telaAlta(t);
       final m = _Mundo(_order(WorkOrderStatus.enRoute));
       await t.pumpWidget(m.app());
       await t.pumpAndSettle();
+      expect(find.byKey(const Key('checkin-block')), findsNothing);
+      await _tocar(t, find.byKey(const Key('checkin-continue')));
       await naoFoiPossivel(t, m);
     });
 
@@ -1177,16 +1221,18 @@ void main() {
       expect(find.byKey(const Key('detalhe-os-local')), findsOneWidget);
     });
 
-    testWidgets('a OS que não muda mais: só "Ver histórico"', (t) async {
+    testWidgets('L1-21 OS terminal sem histórico não mostra ação vazia', (
+      t,
+    ) async {
       _telaAlta(t);
       final m = _Mundo(_order(WorkOrderStatus.completed));
       await t.pumpWidget(m.app());
       await t.pumpAndSettle();
-      expect(find.byKey(const Key('detalhe-os-ver-historico')), findsOneWidget);
+      expect(find.byKey(const Key('detalhe-os-ver-historico')), findsNothing);
       expect(find.byKey(const Key('detalhe-os-iniciar')), findsNothing);
       expect(find.byKey(const Key('checkin-continue')), findsNothing);
-      await _tocar(t, find.byKey(const Key('detalhe-os-ver-historico')));
-      expect(find.text('Nenhum registro ainda.'), findsOneWidget);
+      expect(find.text('Nenhum registro ainda.'), findsNothing);
+      expect(await m.acoes(), isEmpty);
     });
 
     testWidgets('em atendimento: "Continuar atendimento" abre a execução', (
@@ -1215,14 +1261,14 @@ void main() {
         slaDueAt: sla,
         now: DateTime(2026, 11, 17, 11, 8),
       )!;
-      expect(a.texto, 'Janela até 12:00 · 52 min restantes');
+      expect(a.texto, 'Prazo 10:00–12:00 · falta 52 min');
       expect(a.tone, PillTone.warning);
       final b = detalheOsPrazo(
         wo,
         slaDueAt: sla,
         now: DateTime(2026, 11, 17, 12, 25),
       )!;
-      expect(b.texto, 'Janela até 12:00 · vencida há 25 min');
+      expect(b.texto, 'Prazo vencido há 25 min');
       expect(b.vencido, isTrue);
       expect(detalheOsPrazo(wo, slaDueAt: null, now: DateTime(2026)), isNull);
     });
@@ -1241,6 +1287,38 @@ void main() {
       await loadRoboto();
       await loadMaterialIcons();
     });
+
+    for (final entry in {
+      'claro': ErpMobileTheme.light(),
+      'escuro': ErpMobileTheme.dark(),
+      'contraste': ErpMobileTheme.highContrast(),
+    }.entries) {
+      for (final scale in [1.0, 1.5]) {
+        testWidgets('L1 captura detalhe ${entry.key} $scale', skip: skip, (
+          t,
+        ) async {
+          fixarTela(t, const Size(390, 812));
+          await t.pumpWidget(
+            RepaintBoundary(
+              key: capturaKey,
+              child: _vista(
+                vehicle: _nivus,
+                sla: DateTime(2026, 11, 17, 12),
+                theme: entry.value,
+                scale: scale,
+              ),
+            ),
+          );
+          await t.pumpAndSettle();
+          expect(t.takeException(), isNull);
+          await capturar(
+            t,
+            'detalhe-${entry.key}-390-${(scale * 100).round()}',
+            pixelRatio: 1,
+          );
+        });
+      }
+    }
 
     testWidgets('detalhe-os (o app de hoje)', skip: skip, (t) async {
       fixarTela(t, aparelho);

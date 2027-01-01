@@ -403,7 +403,7 @@ void main() {
   semAcesso.forEach((caso, sessao) {
     testWidgets('$caso: sem a entrada no Início e sem câmera', (t) async {
       await m().montar(t, sessao: sessao, lendo: false);
-      await _rolarAte(t, const Key('home-despesas'));
+      await t.pumpAndSettle();
       expect(find.byKey(_entrada), findsNothing);
       await m().abrirPeloEndereco(t);
       expect(find.text('Acesso não permitido'), findsOneWidget);
