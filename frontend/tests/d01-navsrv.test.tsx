@@ -54,3 +54,41 @@ test("T-NAV-W02: servidor ausente desabilita opção com motivo e alteração ex
     assert.deepEqual(puts, [{ mode: "aws", version: 0, reason: "Ativação aprovada pelo grupo" }]);
   } finally { await React.act(async () => root.unmount()); globalThis.fetch = oldFetch; }
 });
+test("T-NAV-W03: falha na primeira carga mostra erro; falha na recarga mantém os grupos e avisa", async () => {
+  const oldFetch = globalThis.fetch;
+  const group = { id: "g1", name: "Grupo de teste", mode: "off", effective_mode: "off", version: 0, updated_at: null, updated_by: null, reason: null };
+  const options = [{ mode: "off", label: "Desligado", enabled: true, reason: null, effect: "", usage: "" }, { mode: "aws", label: "Tudo AWS", enabled: true, reason: null, effect: "", usage: "" }];
+  let falha = true;
+  globalThis.fetch = (async (_url: unknown, init?: RequestInit) => falha || init?.method === "PUT"
+    ? Response.json({ error: { message: "falhou" } }, { status: init?.method === "PUT" ? 409 : 500 })
+    : Response.json({ data: { groups: [group], options } })) as typeof fetch;
+  const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+  const root = createRoot(container as unknown as Element);
+  const state = (name: string) => elements(container, el => el.getAttribute("data-state") === name);
+  const click = async (label: string) => {
+    const button = elements(container, el => el.localName === "button" && text(el).includes(label)).at(-1)!;
+    await React.act(async () => { (propsOf(button).onClick as () => void)(); });
+  };
+  const change = async (tag: string, value: string) => {
+    await React.act(async () => { (propsOf(elements(container, el => el.localName === tag)[0]!).onChange as (event: object) => void)({ target: { value } }); });
+  };
+  try {
+    await React.act(async () => { root.render(React.createElement(PlatformAppMapCard)); });
+    assert.equal(state("error").length, 1);
+    assert.equal(state("stale").length, 0);
+    falha = false;
+    await click("Tentar de novo");
+    assert.match(text(container), /Grupo de teste/);
+    const row = elements(container, el => el.localName === "tr" && text(el).includes("Grupo de teste"))[0]!;
+    await React.act(async () => { (propsOf(row).onClick as () => void)(); });
+    await change("select", "aws");
+    await change("input", "Motivo de teste");
+    await click("Revisar alteração");
+    await click("Confirmar alteração");
+    assert.match(text(container), /A configuração mudou/);
+    falha = true;
+    await click("Recarregar");
+    assert.equal(state("stale").length, 1);
+    assert.match(text(container), /Grupo de teste/);
+  } finally { await React.act(async () => root.unmount()); globalThis.fetch = oldFetch; }
+});

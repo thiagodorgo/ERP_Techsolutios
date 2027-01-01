@@ -31,7 +31,9 @@ export async function getOpenVehicleCalls(context: OperationsMapApiContext, sign
 
 export async function listAllocationVehicles(context: OperationsMapApiContext, signal?: AbortSignal): Promise<AllocationVehicle[]> {
   if (isMockMode()) return [];
-  const result = await apiRequest<{ items: AllocationVehicle[] }>("/operations/vehicle-assignments", { ...context, signal });
+  const result = await apiRequest<{ items?: AllocationVehicle[] } | null>("/operations/vehicle-assignments", { ...context, signal });
+  // Resposta sem lista é falha, nunca "nenhuma viatura": a tela mostra o erro e deixa tentar de novo.
+  if (!Array.isArray(result?.items)) throw new Error("vehicle_assignments_contract");
   return result.items;
 }
 export async function fixVehicle(context: OperationsMapApiContext, vehicleId: string, operatorUserId: string, replace: boolean): Promise<void> {

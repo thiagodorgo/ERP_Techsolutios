@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import React from "react";
 import { renderToString } from "react-dom/server";
 
+import { renderWithoutAccess } from "./helpers/render-with-access";
 import { PlatformApisPage } from "../src/modules/platform/pages/PlatformApisPage";
 import { PlatformAuditPage } from "../src/modules/platform/pages/PlatformAuditPage";
 import { PlatformPlansModulesPage } from "../src/modules/platform/pages/PlatformPlansModulesPage";
@@ -17,10 +18,9 @@ const PARADAS = [
   ["PlatformPlansModulesPage", PlatformPlansModulesPage, "/platform/plans-modules"],
   ["PlatformAuditPage", PlatformAuditPage, "/platform/audit"],
   ["PlatformApisPage", PlatformApisPage, "/platform/apis"],
-  ["PlatformSettingsPage", PlatformSettingsPage, "/platform/settings"],
 ] as const;
 
-test("a catraca isenta exatamente as quatro paradas", async () => {
+test("a catraca isenta exatamente as três paradas", async () => {
   const census = await import("../../scripts/padrao-telas-census.mjs");
   assert.deepEqual([...census.PARADAS_HONESTAS].sort(), PARADAS.map(([, , rota]) => rota).sort());
 });
@@ -36,3 +36,13 @@ for (const [nome, Page] of PARADAS) {
     assert.doesNotMatch(fonte, /useEffect|useState|apiRequest|fetch\(/);
   });
 }
+
+// Configurações ganhou dado (o mapa do app por grupo econômico): saiu da isenção e passa pela catraca inteira.
+// O aviso das opções globais continua, e quem não administra a plataforma não recebe o cartão nem o pedido dele.
+test("PlatformSettingsPage: fora da isenção; sem acesso, só o aviso", async () => {
+  const census = await import("../../scripts/padrao-telas-census.mjs");
+  assert.equal(census.PARADAS_HONESTAS.includes("/platform/settings"), false);
+  const html = renderWithoutAccess(<PlatformSettingsPage />);
+  assert.match(html, /data-state="empty"/);
+  assert.doesNotMatch(html, /<button|<input|<table|pat-kpi|Mapa do app/);
+});

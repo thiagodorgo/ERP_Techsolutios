@@ -6,6 +6,8 @@ export function useAppMapSettings() {
   const [data, setData] = useState<AppMapSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [loadedAt, setLoadedAt] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [forbidden, setForbidden] = useState(false);
   const [saving, setSaving] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -15,9 +17,9 @@ export function useAppMapSettings() {
   useEffect(() => {
     let current = true;
     const controller = new AbortController();
-    setLoading(true); setError(null);
-    getAppMapSettings(controller.signal).then(value => { if (current) { setData(value); setForbidden(false); } })
-      .catch((cause: unknown) => { if (current) { setError("Não foi possível carregar o mapa do app."); setForbidden(cause instanceof ApiError && [401, 403].includes(cause.status)); } })
+    setLoading(true); setError(null); setLoadFailed(false);
+    getAppMapSettings(controller.signal).then(value => { if (current) { setData(value); setLoadedAt(new Date().toISOString()); setForbidden(false); } })
+      .catch((cause: unknown) => { if (current) { setLoadFailed(true); setForbidden(cause instanceof ApiError && [401, 403].includes(cause.status)); } })
       .finally(() => { if (current) setLoading(false); });
     return () => { current = false; controller.abort(); };
   }, [attempt]);
@@ -36,5 +38,6 @@ export function useAppMapSettings() {
       return false;
     } finally { inFlight.current = false; if (mounted.current) setSaving(false); }
   }
-  return { data, loading, error, forbidden, saving, save, reload: () => setAttempt(value => value + 1) };
+  // A recarga que falha não apaga o que já estava na tela: avisa que pode estar desatualizado.
+  return { data, loading, error, loadedAt, stale: loadFailed && data !== null, forbidden, saving, save, reload: () => setAttempt(value => value + 1) };
 }

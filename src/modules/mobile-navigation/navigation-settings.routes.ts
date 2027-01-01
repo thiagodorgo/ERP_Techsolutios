@@ -8,14 +8,14 @@ import { NavigationError } from "./navigation.types.js";
 
 export function createNavigationSettingsRouter(resolveSettings: () => Promise<NavigationSettingsService> = createDefaultNavigationSettings): Router {
   const router = Router();
-  const middleware = [tenantContextMiddleware, resolvePlatformWriteContext, requirePlatformPermission("platform:modules:manage")];
-  router.get("/mobile-navigation", ...middleware, handleAsyncRoute(async (request, response) => {
+  const middleware = [tenantContextMiddleware, resolvePlatformWriteContext];
+  router.get("/mobile-navigation", ...middleware, requirePlatformPermission("platform:modules:manage"), handleAsyncRoute(async (request, response) => {
     const actor = request.tenantContext ?? resolveRequestActor(request);
     if (!actor) throw new NavigationError(403, "platform_admin_required");
     response.setHeader("Cache-Control", "no-store");
     response.json({ data: await (await resolveSettings()).list(actor) });
   }));
-  router.put("/mobile-navigation/:groupId", ...middleware, handleAsyncRoute(async (request, response) => {
+  router.put("/mobile-navigation/:groupId", ...middleware, requirePlatformPermission("platform:modules:manage"), handleAsyncRoute(async (request, response) => {
     const actor = request.tenantContext ?? resolveRequestActor(request);
     if (!actor) throw new NavigationError(403, "platform_admin_required");
     assertNavigationPlatformAdmin(actor);
