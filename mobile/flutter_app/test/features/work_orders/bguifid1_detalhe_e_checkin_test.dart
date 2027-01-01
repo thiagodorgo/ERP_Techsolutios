@@ -755,6 +755,61 @@ void main() {
     expect(m.visited.last, '/work-orders/$_wo/execute');
   });
 
+  for (final state in [
+    (false, SyncStatus.synced),
+    (false, SyncStatus.pending),
+    (true, SyncStatus.pending),
+  ]) {
+    testWidgets('L2-12 faixa única rede ${state.$1} envio ${state.$2.name}', (
+      t,
+    ) async {
+      _telaAlta(t);
+      final m = _Mundo(
+        _order(WorkOrderStatus.inService, sync: state.$2),
+        offline: state.$1,
+      );
+      await t.pumpWidget(m.app(initial: '/work-orders/$_wo/execute'));
+      await t.pumpAndSettle();
+      expect(
+        find.text('Sem conexão · fica guardado no aparelho'),
+        state.$1 ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.text('Enviando o que falta'),
+        !state.$1 && state.$2 == SyncStatus.pending
+            ? findsOneWidget
+            : findsNothing,
+      );
+      expect(
+        find.text('Alterações locais aguardando sincronização com o servidor.'),
+        findsNothing,
+      );
+    });
+  }
+
+  for (final locked in [true, false]) {
+    testWidgets('L2-19 conclusão fixa sem rolar bloqueada $locked', (t) async {
+      fixarTela(t, const Size(390, 812));
+      final m = _Mundo(
+        _order(WorkOrderStatus.inService, checklistId: locked ? _modelo : null),
+      );
+      await t.pumpWidget(m.app(initial: '/work-orders/$_wo/execute'));
+      await t.pumpAndSettle();
+      final button = find.widgetWithText(FilledButton, 'Concluir OS');
+      expect(button, findsOneWidget);
+      final rect = t.getRect(button);
+      expect(rect.top, greaterThanOrEqualTo(0));
+      expect(rect.bottom, lessThanOrEqualTo(812));
+      expect(
+        t.widget<FilledButton>(button).onPressed,
+        locked ? isNull : isNotNull,
+      );
+      if (locked)
+        expect(find.text('Vistoria de coleta pendente'), findsOneWidget);
+      expect(await m.acoes(), isEmpty);
+    });
+  }
+
   testWidgets('L2-16 pausar e retomar mantém a execução e a ação na fila', (
     t,
   ) async {
