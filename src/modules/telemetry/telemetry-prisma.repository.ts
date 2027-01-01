@@ -1,7 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
-import type { TelemetryRepository } from "./telemetry.repository.js";
+import type { TelemetryReadWork, TelemetryRepository } from "./telemetry.repository.js";
 import type {
   IngestResult,
   IngestTelemetryEventInput,
@@ -16,6 +16,13 @@ type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
 export class PrismaTelemetryRepository implements TelemetryRepository {
   constructor(private readonly client: PrismaExecutor) {}
+
+  inReadTransaction<T>(tenantId: string, work: TelemetryReadWork<T>): Promise<T> {
+    if ("$transaction" in this.client) {
+      return withTenantRls(this.client as PrismaClient, tenantId, (tx) => work(new PrismaTelemetryRepository(tx), tx));
+    }
+    return work(this, this.client);
+  }
 
   async insert(input: IngestTelemetryEventInput): Promise<IngestResult> {
     // Idempotência: o lote reenviado repete a chave (tenant, profissional, client_action_id). `skipDuplicates` é
@@ -106,6 +113,10 @@ export class PrismaTelemetryRepository implements TelemetryRepository {
 
 export class RlsPrismaTelemetryRepository implements TelemetryRepository {
   constructor(private readonly prismaClient: PrismaClient) {}
+
+  inReadTransaction<T>(tenantId: string, work: TelemetryReadWork<T>): Promise<T> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => work(new PrismaTelemetryRepository(tx), tx));
+  }
 
   insert(input: IngestTelemetryEventInput): Promise<IngestResult> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaTelemetryRepository(tx).insert(input));

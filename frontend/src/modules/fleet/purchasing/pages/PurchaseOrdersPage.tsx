@@ -143,7 +143,7 @@ function PurchaseOrdersScreen() {
   const [draft, setDraft] = useState<{ current: PurchaseOrderRow | null } | null>(null);
   const [receiptNotice, setReceiptNotice] = useState<string | null>(null);
   const [tab, setTab] = useState<"orders" | "quotes">("orders");
-  const canReadQuotes = permissions.includes("purchase_quotes:read");
+  const canReadQuotes = permissions.includes("purchase_quotes:read") && permissions.includes("screen:fleet.purchase-quotes");
   const canReceive = permissions.includes(PURCHASE_ORDER_PERMISSIONS.receive);
   const canApprove = permissions.includes(PURCHASE_ORDER_PERMISSIONS.approve);
   const canUpdate = permissions.includes(PURCHASE_ORDER_PERMISSIONS.update);

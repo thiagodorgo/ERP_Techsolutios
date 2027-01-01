@@ -139,7 +139,7 @@ export const tenantNavigation: NavigationItem[] = [
   },
   {
     id: "tenant-registry-vehicles",
-    label: "Viaturas",
+    label: "Veículos",
     path: "/cadastros/viaturas",
     scope: "registry",
     mode: "operation",

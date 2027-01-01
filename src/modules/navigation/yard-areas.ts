@@ -62,6 +62,24 @@ function attachmentArea(
 }
 
 export const YARD_AREAS: readonly YardArea[] = [
+  ...area({
+    area: "seguros-por-patio", class: "SEPARA", owner: null,
+    reach: ["insurance_policies:read", "insurance_policies:create", "insurance_policies:update", "screen:fleet.insurance"],
+    evidence: "tests/d01-frotacert-db.test.ts",
+  }, [
+    "GET /insurance-policies/:id/payable",
+    "POST /insurance-policies/:id/payable",
+    "DELETE /insurance-policies/:id/payable",
+    "GET /insurance-policies/:id/payable/installments",
+    "GET /insurance-policies/payable-review",
+    "GET /insurance-policies/:id/payable/installments/preview",
+    "POST /insurance-policies/:id/payable/installments",
+    "GET /insurance-policies",
+    "POST /insurance-policies",
+    "GET /insurance-policies/:insurancePolicyId",
+    "PATCH /insurance-policies/:insurancePolicyId",
+  ]),
+
   // O console da plataforma é o único prefixo inteiro: a guarda dele recusa quem é de organização.
   { method: "*", pattern: "/platform/**", area: "plataforma", class: "FORA_DA_TRAVA", owner: null, reach: [], evidence: null },
 
@@ -1391,17 +1409,6 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /fines/:id/payable",
     "POST /fines/:id/payable",
     "DELETE /fines/:id/payable",
-    "GET /insurance-policies/:id/payable",
-    "POST /insurance-policies/:id/payable",
-    "DELETE /insurance-policies/:id/payable",
-  ]),
-  ...area({
-    area: "valores-da-os-e-da-frota", class: "FECHADA", owner: "B-SEG-FINANCEIRO-PATIO",
-    // B-FROTA-INTERLIGADA F4-SEGURO — leitura da agenda de parcelas: as MESMAS três permissões da rota
-    // (medida na rota: insurance_policies:read + tela da Frota + leitura financeira).
-    reach: ["financial_titles:read", "insurance_policies:read", "screen:fleet.insurance"], evidence: null,
-  }, [
-    "GET /insurance-policies/:id/payable/installments",
   ]),
   ...area({
     area: "valores-da-os-e-da-frota", class: "FECHADA", owner: "B-SEG-FINANCEIRO-PATIO",
@@ -1416,16 +1423,6 @@ export const YARD_AREAS: readonly YardArea[] = [
   }, [
     "GET /maintenance-orders/payable-review",
     "POST /maintenance-orders/payable-review",
-  ]),
-  ...area({
-    area: "valores-da-os-e-da-frota", class: "FECHADA", owner: "B-SEG-FINANCEIRO-PATIO",
-    reach: ["financial_titles:create", "insurance_policies:read", "screen:fleet.insurance"], evidence: null,
-  }, [
-    "GET /insurance-policies/payable-review",
-    // B-FROTA-INTERLIGADA F4-SEGURO — prévia e lançamento da agenda: as MESMAS três permissões da rota
-    // (medida na rota), e o lançamento roda na transação da conferência (alcance da organização inteira).
-    "GET /insurance-policies/:id/payable/installments/preview",
-    "POST /insurance-policies/:id/payable/installments",
   ]),
   ...area({
     area: "valores-da-os-e-da-frota", class: "FECHADA", owner: "B-SEG-FINANCEIRO-PATIO",
@@ -2024,10 +2021,6 @@ export const YARD_AREAS: readonly YardArea[] = [
     evidence: null,
   }, [
     "POST /fuel-logs",
-    "GET /insurance-policies",
-    "POST /insurance-policies",
-    "GET /insurance-policies/:insurancePolicyId",
-    "PATCH /insurance-policies/:insurancePolicyId",
     "POST /notifications/fleet-alerts/run",
   ]),
   ...area({
@@ -2037,13 +2030,25 @@ export const YARD_AREAS: readonly YardArea[] = [
   }, [
     "GET /telemetry/access",
     "GET /telemetry/devices",
-    "GET /telemetry/km",
     "GET /telemetry/refusals",
+    "POST /mobile/telemetry",
+    "POST /mobile/field-locations",
+  ]),
+  ...area({
+    area: "rastreamento-por-alcance", class: "SEPARA", owner: null,
+    reach: ["telemetry:read", "screen:telemetry.rastreamento"],
+    evidence: "tests/d01-frotarast-db.test.ts",
+  }, [
     "GET /telemetry/track",
     "GET /telemetry/vehicle-track",
     "GET /telemetry/vehicle-options",
-    "POST /mobile/telemetry",
-    "POST /mobile/field-locations",
+  ]),
+  ...area({
+    area: "quilometragem-por-alcance", class: "SEPARA", owner: null,
+    reach: ["telemetry:read", "screen:telemetry.quilometragem"],
+    evidence: "tests/d01-frotarast-db.test.ts",
+  }, [
+    "GET /telemetry/km",
   ]),
 
   // ---- SEPARA (B-SEG-OS-PATIO): ler e mexer na OS e no despacho, e os números delas ----

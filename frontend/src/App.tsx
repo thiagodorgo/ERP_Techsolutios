@@ -129,6 +129,7 @@ const PainelPatiosPage = lazy(() => import("./modules/patios/dashboard/pages/Pai
 const AbastecimentoPage = lazy(() => import("./modules/fleet/fuel/pages/AbastecimentoPage").then((m) => ({ default: m.AbastecimentoPage })));
 const ManutencaoPage = lazy(() => import("./modules/fleet/maintenance/pages/ManutencaoPage").then((m) => ({ default: m.ManutencaoPage })));
 const PurchaseOrdersPage = lazy(() => import("./modules/fleet/purchasing/pages/PurchaseOrdersPage").then((m) => ({ default: m.PurchaseOrdersPage })));
+const PurchaseQuotesPage = lazy(() => import("./modules/fleet/purchasing/pages/PurchaseQuotesPage").then((m) => ({ default: m.PurchaseQuotesPage })));
 const MultasPage = lazy(() => import("./modules/fleet/fines/pages/MultasPage").then((m) => ({ default: m.MultasPage })));
 const SegurosPage = lazy(() => import("./modules/fleet/insurance/pages/SegurosPage").then((m) => ({ default: m.SegurosPage })));
 const DanosPage = lazy(() => import("./modules/fleet/damages/pages/DanosPage").then((m) => ({ default: m.DanosPage })));
@@ -942,6 +943,11 @@ export function App() {
                 </PermissionGuard>
               }
             />
+            <Route path="/fleet/purchase-quotes" element={
+              <PermissionGuard permissions={["purchase_quotes:read"]}>
+                <PermissionGuard permissions={["screen:fleet.purchase-quotes"]}><PurchaseQuotesPage /></PermissionGuard>
+              </PermissionGuard>
+            } />
             <Route
               path="/fleet/fines"
               element={

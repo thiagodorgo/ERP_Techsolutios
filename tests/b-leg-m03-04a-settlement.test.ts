@@ -182,6 +182,50 @@ test("T-M02-14-03: quitação total sem vistoria de recepção", async () => {
   assert.equal((await getMemoryImpoundRepositoryForTests().getIntakeState(tenantId, processId))?.inspection, undefined);
 });
 
+for (const role of ["operator", "finance", "legacy_finance", "legacy_yard_operator"] as const) {
+  test(`D01-T-14 ${role}: receber pela rota real com JWT e autoria`, async () => {
+    resetAll();
+    const tenantId = randomUUID();
+    const userId = randomUUID();
+    const processId = await openProcess(tenantId);
+    await seedRemoval(actor(tenantId), processId, "12.34");
+    const accountId = await seedAccount(tenantId);
+    const process = await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, processId);
+    assert.ok(process?.yardId);
+    const [{ getMemoryUserAccessScopeStoreForTests }, { signAccessToken }, { attachAuthenticatedActor }] = await Promise.all([
+      import("../src/modules/core-saas/services/user-access-scope.service.js"),
+      import("../src/modules/auth/services/jwt.service.js"),
+      import("../src/modules/auth/middleware/authenticated-actor.middleware.js"),
+    ]);
+    await getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId, actorUserId: userId, scopes: [{ scopeType: "YARD", resourceId: process.yardId }] } as never);
+    const app = express();
+    app.use(express.json(), attachAuthenticatedActor());
+    app.use("/api/v1", createChargeRouter());
+    const server = app.listen(0, "127.0.0.1");
+    await new Promise<void>((resolve) => server.once("listening", resolve));
+    try {
+      const token = await signAccessToken({ tenant_id: tenantId, user_id: userId, email: "recebimento@example.invalid", roles: [role] });
+      const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/impound-processes/${processId}/charges/settle`, {
+        method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "x-screen-path": "/patios/caixa" },
+        body: JSON.stringify(settleBody(accountId, "12.34", { payment_method: "pix" })),
+      });
+      const payload = await response.json();
+      assert.equal(response.status, role === "legacy_yard_operator" ? 403 : 200, JSON.stringify(payload));
+      const entries = await listEntries(tenantId);
+      if (role === "legacy_yard_operator") assert.equal(entries.length, 0);
+      else {
+        assert.equal(entries.length, 1);
+        assert.equal(entries[0]!.amount, 12.34);
+        assert.equal(entries[0]!.createdBy, userId);
+        assert.equal(entries[0]!.paymentMethod, "pix");
+      }
+    } finally {
+      server.closeAllConnections();
+      await close(server);
+    }
+  });
+}
+
 test("T-BALCAO-SEM-MARGEM registra 100 reais no recibo e no financeiro como recebido no balcao", async () => {
   resetAll();
   const tenantId = randomUUID();

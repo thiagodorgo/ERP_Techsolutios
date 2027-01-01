@@ -64,8 +64,8 @@ if (!connectionString) {
 
   async function pessoa(nome: string, alcance: { tipo: "ORGANIZATION" } | { tipo: "YARD"; patio: string }) {
     const admin = h!.admin;
-    const novo = await novoUsuario(h!, org, nome, "manager");
-    const role = (await admin.role.findFirst({ where: { tenant_id: org, key: "manager" } }))!;
+    const novo = await novoUsuario(h!, org, nome, "tenant_admin");
+    const role = (await admin.role.findFirst({ where: { tenant_id: org, key: "tenant_admin" } }))!;
     for (const chave of PERMISSOES) {
       const permission = await ensurePermission(admin, chave);
       await admin.rolePermission.upsert({

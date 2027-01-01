@@ -2,6 +2,7 @@ import { ArrowDownLeft, ArrowLeftRight, Banknote, CreditCard, FileText, QrCode, 
 import type { CSSProperties } from "react";
 
 import { KpiStatCard } from "../../../../components/patterns";
+import { Card } from "../../../../components/ui";
 import { formatMoney } from "../../charges/charges.adapter";
 import { cashDay, cashMoment, isOtherDay } from "../../release/cash/yard-cash-session.adapter";
 import type { YardCashLine, YardCashProblem } from "../../release/cash/yard-cash-session.types";
@@ -11,8 +12,8 @@ import { CASH_METHODS, type CashDayTotals, type CashMethod, type CashToReview } 
 // B-PAGINA-DO-CAIXA F2 — os quatro blocos e a faixa por forma de pagamento. Nenhum número nasce aqui: o que o servidor não
 // manda aparece como "—".
 
-export const CASH_METHOD_LABELS: Readonly<Record<CashMethod, string>> = { cash: "Dinheiro", pix: "Pix", card: "Cartão", transfer: "Transferência", boleto: "Boleto" };
-export const CASH_METHOD_ICONS: Readonly<Record<CashMethod, LucideIcon>> = { cash: Banknote, pix: QrCode, card: CreditCard, transfer: ArrowLeftRight, boleto: FileText };
+export const CASH_METHOD_LABELS: Readonly<Record<CashMethod, string>> = { cash: "Dinheiro", pix: "Pix", card: "Cartão", transfer: "Transferência", boleto: "Boleto", counter_received: "Recebido no balcão" };
+export const CASH_METHOD_ICONS: Readonly<Record<CashMethod, LucideIcon>> = { cash: Banknote, pix: QrCode, card: CreditCard, transfer: ArrowLeftRight, boleto: FileText, counter_received: CreditCard };
 export const OUTSIDE_DRAWER = "Não passa pela gaveta";
 
 const PROBLEM_TITLES: Readonly<Record<YardCashProblem, string>> = {
@@ -140,11 +141,12 @@ function reviewHint({ count, short, over }: CashToReview): string {
 
 /** Clicar filtra a lista; clicar de novo tira o filtro. A barra compara as formas entre si, sem criar número. */
 export function FaixaPorForma({ totals, method, now, onMethod }: { readonly totals: CashDayTotals; readonly now: Date; readonly method: CashMethod | undefined; readonly onMethod: (method: CashMethod | undefined) => void }) {
-  const amounts = CASH_METHODS.map((key) => Math.max(0, Number(totals.byMethod[key])));
+  const methods = CASH_METHODS.filter((key) => key !== "counter_received" || totals.byMethod[key] !== "0.00");
+  const amounts = methods.map((key) => Math.max(0, Number(totals.byMethod[key])));
   const largest = Math.max(...amounts);
   return (
     <div className="cx-formas" role="group" aria-label={`${receivedLabel(totals, now)} por forma de pagamento`}>
-      {CASH_METHODS.map((key, index) => {
+      {methods.map((key, index) => {
         const Icon = CASH_METHOD_ICONS[key];
         const selected = method === key;
         const value = formatMoney(totals.byMethod[key]);
@@ -160,4 +162,18 @@ export function FaixaPorForma({ totals, method, now, onMethod }: { readonly tota
       })}
     </div>
   );
+}
+
+export function ResumoPorPessoa({ people }: { readonly people: NonNullable<CashDayTotals["byPerson"]> }) {
+  const methods = CASH_METHODS.filter((key) => key !== "counter_received" || people.some((person) => person.byMethod[key] !== "0.00"));
+  return <Card title="Recebimentos por pessoa">
+    {people.length === 0 ? <p>Nenhum recebimento registrado neste dia.</p> : <div style={{ overflowX: "auto" }}>
+      <table className="pat-ab-table" aria-label="Recebimentos por pessoa e forma">
+        <thead><tr><th scope="col">Pessoa</th>{methods.map((key) => <th scope="col" key={key}>{CASH_METHOD_LABELS[key]}</th>)}<th scope="col">Total</th></tr></thead>
+        <tbody>{people.map((person) => <tr key={person.userId || "sem-usuario"}>
+          <th scope="row">{person.name}</th>{methods.map((key) => <td key={key}>{formatMoney(person.byMethod[key])}</td>)}<td><strong>{formatMoney(person.received)}</strong></td>
+        </tr>)}</tbody>
+      </table>
+    </div>}
+  </Card>;
 }

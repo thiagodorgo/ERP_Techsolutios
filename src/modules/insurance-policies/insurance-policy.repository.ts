@@ -12,7 +12,7 @@ import { InsurancePolicyError } from "./insurance-policy.types.js";
 export interface InsurancePolicyRepository {
   create(input: CreateInsurancePolicyInput): Promise<InsurancePolicy>;
   list(input: ListInsurancePoliciesInput): Promise<ListInsurancePoliciesResult>;
-  findById(tenantId: string, insurancePolicyId: string): Promise<InsurancePolicy | undefined>;
+  findById(tenantId: string, insurancePolicyId: string, visibleTo?: string): Promise<InsurancePolicy | undefined>;
   update(input: UpdateInsurancePolicyInput): Promise<InsurancePolicy | undefined>;
   /**
    * R4.2 — stored-`vigente`, active policies whose `vigencia_fim` is in `(now, until]`
@@ -65,7 +65,7 @@ export class InMemoryInsurancePolicyRepository implements InsurancePolicyReposit
     };
   }
 
-  async findById(tenantId: string, insurancePolicyId: string): Promise<InsurancePolicy | undefined> {
+  async findById(tenantId: string, insurancePolicyId: string, visibleTo?: string): Promise<InsurancePolicy | undefined> {
     const policy = this.policies.get(insurancePolicyId);
     return policy?.tenantId === tenantId ? policy : undefined;
   }

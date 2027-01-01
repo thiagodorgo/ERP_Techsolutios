@@ -259,7 +259,7 @@ test("T-B-04: pop-up paisagem mostra valor somente leitura, conta, meio, data e 
     assert.match(said(view.container), /Total a receberR\$ 300,00/);
     assert.match(said(view.container), /Conta do pátioConta do pátio/);
     assert.deepEqual(field(view.container, "meio").map(el => propsOf(el).value), [
-      "counter_received", "transfer", "boleto", "cash",
+      "pix", "card", "counter_received", "transfer", "boleto", "cash",
     ]);
     assert.match(said(view.container), /Recebido no balc\u00e3o/);
     const fields = elements(window_, (el) => ["input", "textarea", "select"].includes(el.localName));
@@ -348,7 +348,7 @@ test("T-B-05: contas loading, empty, error, stale e sem acesso não permitem con
     assert.equal(sent.length, 0, "o botão que sobrou só relê");
     assert.equal(reads, 2, "dois cliques, uma leitura");
     assert.match(said(root), /Valor atualizado.*continua em R\$ 300,00/);
-    assert.equal(propsOf(field(root, "meio")[0]!).checked, true, "o que já estava preenchido fica");
+    assert.equal(propsOf(field(root, "meio").find((element) => propsOf(element).value === "counter_received")!).checked, true, "o que já estava preenchido fica");
     await submit(root);
     assert.equal(sent.length, 1);
     assert.match(said(root), /Quitação registrada/);

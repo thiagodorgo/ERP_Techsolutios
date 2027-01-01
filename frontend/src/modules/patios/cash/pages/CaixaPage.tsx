@@ -22,7 +22,7 @@ import { fetchCashDay, cashFiltersFromSearch, searchFromCashFilters } from "../c
 import type { CashDayReport, CashDayTotals, CashFilters, CashHistory, CashHistoryFilters, CashMovement, CashSource, CashToReview, DrawerKind, PendingCashOuts } from "../cash-page.types";
 import { CaixaAcoes } from "../components/CaixaAcoes";
 import { CaixasAnteriores, DEFAULT_CASH_HISTORY } from "../components/CaixasAnteriores";
-import { CaixaBlocos, FaixaPorForma } from "../components/CaixaBlocos";
+import { CaixaBlocos, FaixaPorForma, ResumoPorPessoa } from "../components/CaixaBlocos";
 import { EstornoSaidaModal } from "../components/EstornoSaidaModal";
 import { LimiteSaidaCaixa } from "../components/LimiteSaidaCaixa";
 import { MovimentoDoDia, type MovimentoDoDiaProps } from "../components/MovimentoDoDia";
@@ -334,6 +334,7 @@ export function CaixaContent(props: CaixaContentProps) {
             )
           ) : null}
           {activeTab === "hoje" && totals ? <FaixaPorForma totals={totals} now={now} method={filters.method} onMethod={props.onMethod} /> : null}
+          {activeTab === "hoje" && totals?.byPerson ? <ResumoPorPessoa people={totals.byPerson} /> : null}
           {props.pending ? <PendenciasAutorizacao source={props.pending} lines={lines ?? []} yardNames={yardNames} showYard={line === null && (lines?.length ?? 0) > 1} context={props.context} userName={props.userName} now={now} onDecided={(answer) => props.onDecided(answer.entryId)} onRetry={onRetry} /> : null}
           <div className="ui-card" style={{ minWidth: 0 }}>
             <div className="cx-movimento__barra">

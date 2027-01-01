@@ -5,6 +5,7 @@ import { withTenantRls } from "../../database/rls.js";
 import { UUID_PATTERN } from "../auth/services/session-liveness.service.js";
 import { PLATFORM_ONLY_SCREEN_KEYS } from "../core-saas/permissions/fleet-grant-authority.js";
 import { PersistentAuthorizationService } from "../core-saas/services/persistent-authorization.service.js";
+import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
 import { CoreSaasError } from "../core-saas/types/core-saas.types.js";
 import { SCREEN_ACCESS_CATALOG } from "../navigation/screen-access.registry.js";
 import type { parsePlatformFleetAccessDto } from "./platform-fleet-access.validator.js";
@@ -70,6 +71,8 @@ export class PlatformFleetAccessService {
       });
 
       const now = new Date();
+      const reaches = await new RlsUserAccessScopeRepository(this.client)
+        .readEffectiveReachForTenantUsers(people.map(person => person.id), tenantId, tx);
       return Promise.all(people.map(async (person) => {
         const rolePermissions = new Map(person.role_assignments.map(({ role }) => [role.id, role.role_permissions]));
         const authorization = await new PersistentAuthorizationService(
@@ -78,6 +81,8 @@ export class PlatformFleetAccessService {
           { findStatusForTenant: async () => ({ status: "active" }) },
           { listByUserForTenant: async () => person.permission_grants },
           () => now,
+          undefined,
+          async actor => reaches.get(actor.userId) ?? { organizationWide: false },
         ).resolveForActor({ tenantId, userId: person.id });
         const permissions = new Set<string>(authorization.permissions);
         const denials = new Set<string>(authorization.deniedPermissions);

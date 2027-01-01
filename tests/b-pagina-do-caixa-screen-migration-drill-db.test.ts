@@ -25,6 +25,7 @@ const connectionString = process.env.DATABASE_URL?.trim();
 const KEY = "screen:patios.cash";
 // Escrita à mão, nunca derivada do catálogo: perfil novo com a chave tem de passar por aqui.
 const HOLDERS = ["legacy_release_operator", "legacy_unit_manager", "legacy_yard_supervisor", "manager", "tenant_admin"];
+const CURRENT_HOLDERS = [...HOLDERS, "operator", "finance", "legacy_finance"].sort();
 const SQL = readFileSync(path.join(root, "prisma", "migrations", "20270106133000_grant_yard_cash_screen", "migration.sql"), "utf8").replaceAll("\r\n", "\n");
 
 test("página do caixa: migração transacional, só concede, só aos cinco perfis de sistema", () => {
@@ -38,9 +39,9 @@ test("página do caixa: migração transacional, só concede, só aos cinco perf
   assert.deepEqual(named, HOLDERS);
   // Só quem já quita: a mesma lista de charging:settle, menos os dois papéis de plataforma.
   const settles = Object.entries(ROLE_PERMISSIONS).filter(([, keys]) => (keys as readonly string[]).includes("charging:settle")).map(([role]) => role);
-  assert.deepEqual(settles.filter((role) => role !== "super_admin" && role !== "platform_admin").sort(), HOLDERS);
+  assert.deepEqual(settles.filter((role) => role !== "super_admin" && role !== "platform_admin").sort(), CURRENT_HOLDERS);
   const inCode = Object.entries(ROLE_PERMISSIONS).filter(([, keys]) => (keys as readonly string[]).includes(KEY)).map(([role]) => role).sort();
-  assert.deepEqual(inCode, HOLDERS, "a migração e o catálogo em código concordam");
+  assert.deepEqual(inCode, CURRENT_HOLDERS, "catálogo incorpora as concessões posteriores de 01/01");
 });
 
 if (!connectionString) {
@@ -72,15 +73,16 @@ if (!connectionString) {
       const keyRows = async () => Number((await client.query<{ total: string }>("SELECT count(*) AS total FROM permissions WHERE key = $1", [KEY])).rows[0]!.total);
       const withKey = (list: readonly string[]) => list.filter((pair) => pair.endsWith(`|${KEY}`));
       const expected = HOLDERS.map((role) => `sistema|${role}|${KEY}`);
+      const currentExpected = CURRENT_HOLDERS.map((role) => `sistema|${role}|${KEY}`);
 
       // 1) Banco só migrado: a chave existe, e só perfil dos cinco pode tê-la (os do sistema antigo já existem aqui).
       assert.equal(await keyRows(), 1, "migrate deploy sozinho cria a chave");
-      assert.deepEqual(withKey(await pairs()).filter((pair) => !expected.includes(pair)), [], "nenhum outro perfil recebe a chave");
+      assert.deepEqual(withKey(await pairs()).filter((pair) => !currentExpected.includes(pair)), [], "nenhum perfil fora das decisões atuais recebe a chave");
 
       // 2) Os papéis de sistema nascem do provisionamento do deploy, que tem de concordar com a migração.
       execFileSync(process.execPath, ["--import", "tsx", "scripts/provision-rbac.ts"], { cwd: root, env, stdio: "pipe", timeout: 900_000 });
       const provisioned = await pairs();
-      assert.deepEqual(withKey(provisioned), expected, "banco provisionado e catálogo concordam");
+      assert.deepEqual(withKey(provisioned), currentExpected, "banco provisionado e catálogo concordam");
       const before = provisioned.filter((pair) => !pair.endsWith(`|${KEY}`));
 
       // Volta ao estado de produção antes da migração (a retirada escrita nela) e um papel PRÓPRIO de organização homônimo.

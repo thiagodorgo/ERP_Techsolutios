@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { env } from "../../config/env.js";
 import {
   canAccessScopedResource,
-  resolveActorAccessScope,
+  resolveEffectiveActorAccessScope,
   type EffectiveUserAccessScope,
   type UserAccessScopeReader,
 } from "../core-saas/access-scope/user-access-scope.js";
@@ -137,6 +137,7 @@ export class PurchaseQuoteService {
 
   async mayDecide(actor: PurchaseQuoteActorContext, quote: PurchaseQuote): Promise<boolean | undefined> {
     if (!actor.permissions.includes(PURCHASE_QUOTE_PERMISSIONS.approve)) return undefined;
+    if (!actor.roles.includes("tenant_admin")) return false;
     if (quote.status !== "submitted" || !quote.approval_id || actor.userId === quote.requested_by) return false;
     try {
       const approval = await (await this.deps.resolveApprovals()).get(actor, quote.approval_id);
@@ -293,7 +294,7 @@ export class PurchaseQuoteService {
   }
 
   private scopeOf(actor: PurchaseQuoteActorContext): Promise<EffectiveUserAccessScope> {
-    return resolveActorAccessScope(this.deps.accessScopes, actor);
+    return resolveEffectiveActorAccessScope(this.deps.accessScopes, actor);
   }
 }
 

@@ -1,5 +1,5 @@
 import { env } from "../../config/env.js";
-import { canAccessScopedResource, resolveActorAccessScope, type EffectiveUserAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
+import { canAccessScopedResource, resolveEffectiveActorAccessScope, type EffectiveUserAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import { getMemoryUserAccessScopeStoreForTests } from "../core-saas/services/user-access-scope.service.js";
 import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import { resolveCostsVisibleForActor } from "../inventory/inventory.service.js";
@@ -120,7 +120,7 @@ export class PurchaseOrderService {
     if (supplierId) { const supplier = await this.deps.resolveSupplier(actor, supplierId); if (!supplier) throw purchaseOrderReferenceNotFound("supplier_id"); patch.supplierId = supplier.id; patch.supplierName = supplier.name; }
     return withReferenceErrors(() => this.repository.withTenant(actor.tenantId, async (store) => { const current = await findScoped(store, actor, scope, id); const next = await store.updateDraft({ tenantId: actor.tenantId, id, ...patch }, new Date()); if (!next) throw notDraft(current.status); return next; }));
   }
-  private scopeOf(actor: PurchaseOrderActorContext): Promise<EffectiveUserAccessScope> { return resolveActorAccessScope(this.deps.accessScopes, actor); }
+  private scopeOf(actor: PurchaseOrderActorContext): Promise<EffectiveUserAccessScope> { return resolveEffectiveActorAccessScope(this.deps.accessScopes, actor); }
 }
 
 async function findScoped(store: PurchaseOrderStore, actor: PurchaseOrderActorContext, scope: EffectiveUserAccessScope, id: string) { const order = await store.findById(actor.tenantId, id); if (!order || !canAccessScopedResource(scope, { yardId: order.yard_id })) throw purchaseOrderNotFound(); return order; }

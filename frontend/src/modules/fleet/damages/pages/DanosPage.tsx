@@ -88,7 +88,7 @@ export function DanosPage() {
   const { items, pagination, loading, error, forbidden, stale, lastUpdatedAt, refresh } = useDamages(STABLE_FILTERS);
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
-  const { items: vehicles } = useVehicles(STABLE_VEHICLE_FILTERS);
+  const { items: vehicles } = useVehicles(STABLE_VEHICLE_FILTERS, true, "fleet");
   const { items: workOrders } = useWorkOrders(STABLE_WORK_ORDER_FILTERS);
 
   const [searchParams, setSearchParams] = useSearchParams();

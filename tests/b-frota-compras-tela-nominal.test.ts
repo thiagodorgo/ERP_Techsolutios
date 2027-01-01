@@ -76,6 +76,7 @@ async function effectiveOf(
     { listByUserForTenant: async () => grants },
     () => NOW,
     modules ? async () => modules : undefined,
+    async () => ({ organizationWide: true }),
   );
   return (await service.resolveForActor({ tenantId: randomUUID(), userId: randomUUID() })).permissions;
 }
@@ -97,37 +98,37 @@ test("[R6] derivação de tela nunca entrega chave de FLEET_SCREEN_PERMISSION_KE
     "screen:finance.reconciliation",
     "screen:finance.statement",
     "screen:registry.authorityCredentials",
+    "screen:registry.guincheiros",
     "screen:registry.providerVehicles",
     "screen:telemetry.quilometragem",
     "screen:telemetry.rastreamento",
   ], "finanças, credenciais, reboques e localização ficam fora da derivação além da Frota");
 });
 
-test("[R6] resolvedor persistente: nenhum papel recebe tela de Frota sem concessão nominal", async () => {
+test("[R6 / decisão 01/01] resolvedor persistente aplica os padrões sem concessão nominal", async () => {
   const actors: ReadonlyArray<readonly string[]> = [
     ...Object.keys(ROLE_PERMISSIONS).map((role) => [role]),
     ["super_admin", "tenant_admin"],
     ["tenant_admin", "manager"],
   ];
-  const leaks: Record<string, string[]> = {};
   for (const roles of actors) {
-    const leaked = fleetOf(await effectiveOf(roles, [], ALL_MODULES));
-    if (leaked.length > 0) leaks[roles.join("+")] = leaked;
+    const expected = fleetOf([...new Set(roles.flatMap((role) => ROLE_PERMISSIONS[role as Role] ?? []))]);
+    assert.deepEqual(fleetOf(await effectiveOf(roles, [], ALL_MODULES)), expected, roles.join("+"));
   }
-  assert.deepEqual(leaks, {});
 });
 
 test("[R6] concessão nominal libera só a tela concedida e o deny vence", async () => {
   for (const role of ["manager", "finance", "tenant_admin", "super_admin"]) {
+    const baseline = fleetOf(await effectiveOf([role]));
     for (const key of FLEET) {
       const allow = grantRow("allow", key);
       const label = `${role} ${key}`;
-      assert.deepEqual(fleetOf(await effectiveOf([role], [allow])), [key], `${label}: allow vigente`);
-      assert.deepEqual(fleetOf(await effectiveOf([role], [allow, grantRow("deny", key)])), [], `${label}: deny vence`);
+      assert.deepEqual(fleetOf(await effectiveOf([role], [allow])), [...new Set([...baseline, key])].sort(), `${label}: allow vigente`);
+      assert.deepEqual(fleetOf(await effectiveOf([role], [allow, grantRow("deny", key)])), baseline.filter((permission) => permission !== key), `${label}: deny vence`);
       const expired = grantRow("allow", key, { expires_at: new Date(NOW.getTime() - DAY) });
-      assert.deepEqual(fleetOf(await effectiveOf([role], [expired])), [], `${label}: allow expirado`);
+      assert.deepEqual(fleetOf(await effectiveOf([role], [expired])), baseline, `${label}: allow expirado`);
       const revoked = grantRow("allow", key, { revoked_at: new Date(NOW.getTime() - DAY) });
-      assert.deepEqual(fleetOf(await effectiveOf([role], [revoked])), [], `${label}: allow revogado`);
+      assert.deepEqual(fleetOf(await effectiveOf([role], [revoked])), baseline, `${label}: allow revogado`);
     }
   }
 });
@@ -137,22 +138,29 @@ const menuPaths = (items: readonly MenuNode[]): string[] =>
   items.flatMap((item) => [item.path, ...menuPaths(item.children ?? [])]);
 const fleetPaths = (paths: readonly string[]): string[] =>
   paths.filter((path) => path.startsWith("/fleet/") || path === "/cadastros/viaturas").sort();
+const defaultFleetPaths = {
+  tenant_admin: ["/fleet/purchase-quotes", "/cadastros/viaturas", "/fleet/fuel", "/fleet/maintenance", "/fleet/purchase-orders", "/fleet/fines", "/fleet/insurance", "/fleet/damages", "/fleet/statement"].sort(),
+  manager: ["/fleet/purchase-orders", "/fleet/purchase-quotes", "/cadastros/viaturas", "/fleet/fuel", "/fleet/maintenance", "/fleet/damages"].sort(),
+  operator: ["/cadastros/viaturas", "/fleet/purchase-orders"],
+  finance: ["/fleet/purchase-orders", "/fleet/purchase-quotes", "/fleet/fuel", "/fleet/maintenance", "/fleet/fines", "/fleet/insurance", "/fleet/statement"].sort(),
+};
 
-test("[R6] GET /api/v1/navigation/menu: Frota só aparece com a concessão nominal", async () => {
+test("[R6 / decisão 01/01] menu oferece o padrão e preserva a concessão nominal", async () => {
   await withApi(async (api) => {
     for (const role of ["tenant_admin", "manager", "operator", "finance"] as const) {
       const reply = await api.call(api.user(role), role, "GET", "/api/v1/navigation/menu");
       assert.equal(reply.status, 200);
       const paths = menuPaths(reply.body.data);
       assert.ok(paths.length > 0, `${role}: o menu não pode vir vazio`);
-      assert.deepEqual(fleetPaths(paths), [], `${role}: menu oferece Frota sem concessão nominal`);
+      assert.deepEqual(fleetPaths(paths), defaultFleetPaths[role], `${role}: padrão aprovado`);
     }
 
     const manager = api.user("manager");
+    await api.grantScreen(manager, "purchase_orders:read");
     await api.grantScreen(manager, SCREEN);
     const reply = await api.call(manager, "manager", "GET", "/api/v1/navigation/menu");
     assert.equal(reply.status, 200);
-    assert.deepEqual(fleetPaths(menuPaths(reply.body.data)), ["/fleet/purchase-orders"]);
+    assert.deepEqual(fleetPaths(menuPaths(reply.body.data)), defaultFleetPaths.manager);
   });
 });
 
@@ -175,6 +183,12 @@ test("[R6] API de pedidos exige a chave de tela nas 7 rotas", async () => {
       { role: "manager", method: "POST", path: `${order}/receive`, body: receive },
     ] as const;
     const actors = { manager: api.user("manager"), finance: api.user("finance") };
+    // Este caso mede o portão de TELA; as ações já concedidas são dados da fixture, não o padrão do perfil.
+    for (const actor of Object.values(actors)) {
+      await api.grantScreen(actor, SCREEN, "deny");
+      for (const permission of ["purchase_orders:read", "purchase_orders:create", "purchase_orders:update", "purchase_orders:approve", "purchase_orders:receive"])
+        await api.grantScreen(actor, permission);
+    }
 
     for (const call of calls) {
       const reply = await api.call(actors[call.role], call.role, call.method, call.path, "body" in call ? call.body : undefined);
@@ -236,7 +250,7 @@ test("[R6] menu e guarda React de pedidos exigem domínio E tela", async () => {
 type Reply = { readonly status: number; readonly body: any };
 type Api = {
   user(role: Role): User;
-  grantScreen(user: User, permission: string): Promise<void>;
+  grantScreen(user: User, permission: string, effect?: "allow" | "deny"): Promise<void>;
   call(user: User, role: Role, method: string, path: string, body?: unknown): Promise<Reply>;
 };
 
@@ -267,6 +281,7 @@ async function withApi(run: (api: Api) => Promise<void>): Promise<void> {
     },
     () => new Date(),
     async (tenantId) => (await adapter.getTenantForActor(tenantId, tenantId)).modules,
+    async () => ({ organizationWide: true }),
   );
   const resolveAuthorization = (input: { readonly tenantId: string; readonly userId: string }) =>
     authorization.resolveForActor(input);
@@ -282,7 +297,7 @@ async function withApi(run: (api: Api) => Promise<void>): Promise<void> {
     const base = await baseUrlOf(server);
     await run({
       user,
-      async grantScreen(target, permission) {
+      async grantScreen(target, permission, effect = "allow") {
         // F2a: a organização não libera a Frota. A liberação da plataforma entra direto no armazenamento em memória.
         (core as unknown as { permissionGrants: Map<string, UserPermissionGrant> }).permissionGrants.set(
           `${tenant.id}:${target.id}:${permission}:allow`,
@@ -290,7 +305,7 @@ async function withApi(run: (api: Api) => Promise<void>): Promise<void> {
             id: randomUUID(),
             userId: target.id,
             permission,
-            effect: "allow",
+            effect,
             startsAt: new Date(Date.now() - DAY),
             expiresAt: new Date(Date.now() + 30 * DAY),
             revokedAt: null,

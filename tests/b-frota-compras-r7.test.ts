@@ -26,7 +26,7 @@ import {
 
 const purchasePermissions: Permission[] = [
   "purchase_orders:read", "purchase_orders:create", "purchase_orders:update", "purchase_orders:approve",
-  "screen:fleet.purchase-orders", "purchase_quotes:read", "purchase_quotes:create", "purchase_quotes:approve", "work_orders:approve",
+  "screen:fleet.purchase-orders", "screen:fleet.purchase-quotes", "purchase_quotes:read", "purchase_quotes:create", "purchase_quotes:approve", "work_orders:approve",
 ];
 
 async function world(t: TestContext) {

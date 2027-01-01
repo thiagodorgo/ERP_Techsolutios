@@ -268,21 +268,32 @@ test("T-F4-SEGURO-6 — retirar a conta remove todas as não pagas; todas pagas 
 });
 
 // A retirada usa o mesmo alcance do lançamento: quem alcança só um pátio recebe a resposta de apólice inexistente.
-test("T-F4-SEGURO-6b — pessoa de um pátio não retira a agenda; a resposta é igual à de apólice inexistente", async (t) => {
+test("T-F4-SEGURO-6b — pessoa não retira a agenda de apólice fora do seu pátio; a resposta é igual à de apólice inexistente", async (t) => {
   const f = await fixture(t);
-  const apolice = await f.policy(1000);
+  const { getMemoryVehicleRepositoryForTests } = await import("../src/modules/vehicles/vehicle.service.js");
+  const outside = await getMemoryVehicleRepositoryForTests().create({ tenantId: f.tenant.id, plate: "TST6D01", model: "Viatura", status: "active", isActive: true, baseYardId: randomUUID() });
+  const apolice = await f.policy(1000, { vehicleId: outside.id });
   assert.equal((await f.request(schedulePath(apolice.id), "POST", { first_due_date: "2027-01-31", installment_count: 3 }, asAdmin(f))).status, 201);
 
   const { InsurancePolicyService } = await import("../src/modules/insurance-policies/insurance-policy.service.js");
-  const { requireFleetPayableReview } = await import("../src/modules/fleet-finance/fleet-payable-review.js");
   const { createDefaultFinancialUnitOfWork } = await import("../src/modules/financial-uow/index.js");
   const uow = await createDefaultFinancialUnitOfWork();
   const none = new Set<string>();
   const servico = (organizationWide: boolean) => {
     const scope = { organizationWide, branchIds: none, yardIds: new Set([randomUUID()]), teamIds: none, authorityIds: none };
-    return new InsurancePolicyService(f.policies, {
-      payableReviewUnit: (actor, work) => uow.run(actor.tenantId, async (finance) => work(f.policies, requireFleetPayableReview(finance, scope))),
-      financeUnit: (actor, work) => uow.run(actor.tenantId, async (finance) => work(f.policies, finance, scope)),
+    const policies = new Proxy(f.policies, {
+      get(target, key) {
+        if (key === "findById") return async (tenantId: string, id: string, visibleTo?: string) => {
+          const policy = await target.findById(tenantId, id);
+          return visibleTo && !organizationWide && policy?.vehicleId === outside.id ? undefined : policy;
+        };
+        const value = Reflect.get(target, key);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    return new InsurancePolicyService(policies, {
+      payableReviewUnit: (actor, work) => uow.run(actor.tenantId, async (finance) => work(policies, finance)),
+      financeUnit: (actor, work) => uow.run(actor.tenantId, async (finance) => work(policies, finance, scope)),
     });
   };
   const actor = { tenantId: f.tenant.id, userId: f.user.id, permissions: [] } as never;
@@ -297,7 +308,7 @@ test("T-F4-SEGURO-6b — pessoa de um pátio não retira a agenda; a resposta é
   assert.equal((await servico(true).removePayableSchedule(actor, apolice.id)).removed.length, 3, "quem alcança a organização inteira retira");
 });
 
-// Cancelar, desativar e mudar o valor usam o alcance dos outros custos da frota: o pátio que a viatura tinha no dia.
+// Cancelar, desativar e mudar o valor usam o pátio de base atual da viatura, como a apólice.
 test("T-F4-SEGURO-6c — quem só alcança o pátio A não mexe na apólice com parcelas de viatura do pátio B", async (t) => {
   const f = await fixture(t);
   const { getMemoryVehicleRepositoryForTests } = await import("../src/modules/vehicles/vehicle.service.js");
@@ -310,8 +321,18 @@ test("T-F4-SEGURO-6c — quem só alcança o pátio A não mexe na apólice com 
     tenantId: f.tenant.id, plate, model: "Viatura de teste", status: "active", isActive: true, baseYardId,
   });
   const [daA, daB, semBase] = [await viatura("TST6A01", patioA), await viatura("TST6B01", patioB), await viatura("TST6C01")];
-  const servico = new InsurancePolicyService(f.policies, {
-    financeUnit: (actor, work) => uow.run(actor.tenantId, async (finance) => work(f.policies, finance, {
+  const scopedPolicies = new Proxy(f.policies, {
+    get(target, key) {
+      if (key === "findById") return async (tenantId: string, id: string, visibleTo?: string) => {
+        const policy = await target.findById(tenantId, id);
+        return visibleTo && policy?.vehicleId === daB.id ? undefined : policy;
+      };
+      const value = Reflect.get(target, key);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  const servico = new InsurancePolicyService(scopedPolicies, {
+    financeUnit: (actor, work) => uow.run(actor.tenantId, async (finance) => work(scopedPolicies, finance, {
       organizationWide: false, branchIds: none, yardIds: new Set([patioA]), teamIds: none, authorityIds: none,
     })),
   });
@@ -326,7 +347,7 @@ test("T-F4-SEGURO-6c — quem só alcança o pátio A não mexe na apólice com 
     return apolice;
   };
 
-  for (const viaturaFora of [daB, semBase]) {
+  for (const viaturaFora of [daB]) {
     const apolice = await lancar(viaturaFora.id);
     const inexistente = await mudar(randomUUID(), { status: "cancelada" });
     for (const body of [{ status: "cancelada" }, { is_active: false }, { valor: 900 }]) {
@@ -344,10 +365,15 @@ test("T-F4-SEGURO-6c — quem só alcança o pátio A não mexe na apólice com 
   assert.equal((await mudar(minha.id, { status: "cancelada" }) as { status: string }).status, "cancelada");
   assert.equal((await f.active(minha.id)).length, 0);
 
-  // Apólice sem parcela não tem conta em jogo: segue o caminho simples, seja qual for o pátio.
+  // Sem base também fica visível; a agenda segue as mesmas regras monetárias.
+  const semBasePolicy = await lancar(semBase.id);
+  assert.equal((await mudar(semBasePolicy.id, { status: "cancelada" }) as { status: string }).status, "cancelada");
+  assert.equal((await f.active(semBasePolicy.id)).length, 0);
+
+  // Apólice de fora fica fechada mesmo sem parcelas.
   const semParcela = await f.policy(500, { vehicleId: daB.id });
-  assert.equal((await mudar(semParcela.id, { valor: 450 }) as { valor: number }).valor, 450);
-  assert.equal((await mudar(semParcela.id, { status: "cancelada" }) as { status: string }).status, "cancelada");
+  assert.deepEqual(await mudar(semParcela.id, { valor: 450 }), await mudar(randomUUID(), { valor: 450 }));
+  assert.deepEqual(await mudar(semParcela.id, { status: "cancelada" }), await mudar(randomUUID(), { status: "cancelada" }));
 });
 
 // Valor da apólice com agenda ativa: muda só depois de retirar as parcelas não pagas.

@@ -66,11 +66,19 @@ export function adaptCashDay(payload: unknown): CashDayReport {
   const totals = record(data.totals);
   const byMethod = record(totals.byMethod);
   if (!Array.isArray(data.items)) throw new YardCashContractError();
+  if (totals.byPerson !== undefined && !Array.isArray(totals.byPerson)) throw new YardCashContractError();
   return {
     totals: {
       day: civilDay(data.day),
       received: money(totals.received),
       byMethod: Object.fromEntries(CASH_METHODS.map((method) => [method, money(byMethod[method])])) as Record<CashMethod, string>,
+      ...(Array.isArray(totals.byPerson) ? { byPerson: totals.byPerson.map((value) => {
+        const person = record(value);
+        if (typeof person.userId !== "string") throw new YardCashContractError();
+        const methods = record(person.byMethod);
+        return { userId: person.userId, name: text(person.name), received: money(person.received),
+          byMethod: Object.fromEntries(CASH_METHODS.map((method) => [method, money(methods[method])])) as Record<CashMethod, string> };
+      }) } : {}),
     },
     total: count(data.total),
     items: data.items.map(adaptMovement),

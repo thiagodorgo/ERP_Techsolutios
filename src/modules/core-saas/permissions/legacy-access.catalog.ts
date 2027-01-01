@@ -79,6 +79,7 @@ const TENANT_SCREEN_PERMISSION_KEYS: readonly `screen:${string}`[] = [
   "screen:fleet.fuel",
   "screen:fleet.maintenance",
   "screen:fleet.purchase-orders",
+  "screen:fleet.purchase-quotes",
   "screen:fleet.fines",
   "screen:fleet.insurance",
   "screen:fleet.damages",
@@ -117,6 +118,7 @@ export const FLEET_SCREEN_PERMISSION_KEYS = [
   "screen:fleet.fuel",
   "screen:fleet.maintenance",
   "screen:fleet.purchase-orders",
+  "screen:fleet.purchase-quotes",
   "screen:fleet.fines",
   "screen:fleet.insurance",
   "screen:fleet.damages",
@@ -488,10 +490,19 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
     name: "Financeiro",
     kind: "principal",
     permissions: [
-      // D-DONO-0101-FINANCEIRO-CONSULTA-FICHA — só consulta; os atos mantêm seus gates próprios.
+      // D-DONO-0101-FINANCEIRO-CONSULTA-FICHA: a ficha vale só para leitura (`finance-dossier-reader.ts`).
       "impound:read",
+      "screen:patios.processes",
+      // D-DONO-0101: responsável pelo caixa nos pátios do seu alcance; não estorna quitação.
       "charging:read",
       "screen:impound_charges",
+      "charging:settle",
+      "screen:impound_settlement",
+      "screen:patios.cash",
+      "cheques:read",
+      "reports:read",
+      "reports:money:read",
+      "screen:reports.financialTitles",
       "dashboard:read",
       "faq:read",
       "help_articles:read",

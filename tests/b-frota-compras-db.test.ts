@@ -235,9 +235,9 @@ if (!connectionString) {
 
   async function quoteWorld() {
     const w = await world();
-    const quoteActor = async (grants: Grant[]) => {
+    const quoteActor = async (grants: Grant[], roleKey: "manager" | "tenant_admin" = "manager") => {
       const base = await w.user(grants);
-      return { tenantId: base.tenantId, userId: base.userId, roles: ["manager"], permissions: [...QUOTE_KEYS] } as unknown as PurchaseQuoteActorContext;
+      return { tenantId: base.tenantId, userId: base.userId, roles: [roleKey], permissions: [...QUOTE_KEYS] } as unknown as PurchaseQuoteActorContext;
     };
     const quotes = new PurchaseQuoteService(new RlsPrismaPurchaseQuoteRepository(role!.client), {
       // Os MESMOS adaptadores de produção, todos no papel sem bypass.
@@ -646,7 +646,7 @@ if (!connectionString) {
     const y1 = await a.yard("1");
     const y2 = await a.yard("2");
     const requester = await a.quoteActor([{ type: "ORGANIZATION", resourceId: null }]);
-    const inYard = await a.quoteActor([{ type: "YARD", resourceId: y1 }]);
+    const inYard = await a.quoteActor([{ type: "YARD", resourceId: y1 }], "tenant_admin");
     const outYard = await a.quoteActor([{ type: "YARD", resourceId: y2 }]);
     const otherOrg = await b.quoteActor([{ type: "ORGANIZATION", resourceId: null }]);
     const thirdOrg = await c.quoteActor([{ type: "ORGANIZATION", resourceId: null }]);
@@ -855,7 +855,7 @@ if (!connectionString) {
     app.use(attachAuthenticatedActor());
     app.use("/api/v1", createPurchaseQuoteRouter({
       resolveService: async () => w.quotes,
-      resolveAuthorization: async ({ userId }) => ({ source: "persistent_rbac", roles: ["manager"], permissions: userId === noPermission.userId ? [] : ["purchase_quotes:share"] }),
+      resolveAuthorization: async ({ userId }) => ({ source: "persistent_rbac", roles: ["manager"], permissions: userId === noPermission.userId ? [] : ["purchase_quotes:share", "screen:fleet.purchase-quotes"] }),
     }));
     const server = app.listen(0, "127.0.0.1");
     await new Promise<void>((resolve) => server.once("listening", resolve));

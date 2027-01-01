@@ -2,9 +2,9 @@ import { env } from "../../config/env.js";
 import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import type { ICoreSaasService } from "../core-saas/services/core-saas-service.interface.js";
-import { assertFleetSourceTitleAccess, launchFleetCostScheduleInUnit, removeFleetCostScheduleInUnit } from "../fleet-finance/fleet-cost-link.js";
+import { launchFleetCostScheduleInUnit, removeFleetCostScheduleInUnit } from "../fleet-finance/fleet-cost-link.js";
 import type { FleetCost } from "../fleet-finance/fleet-cost.types.js";
-import { isFleetPayableReviewPending, requireFleetPayableReview } from "../fleet-finance/fleet-payable-review.js";
+import { isFleetPayableReviewPending } from "../fleet-finance/fleet-payable-review.js";
 import { buildInstallmentPreview, centavosToAmount, installmentLabel } from "../financial-titles/financial-title.installments.js";
 import { FinancialTitleError, type FinancialTitle } from "../financial-titles/financial-title.types.js";
 import type { FinancialUowContext } from "../financial-uow/financial-uow.js";
@@ -66,6 +66,11 @@ function isModuleNotEnabled(error: unknown): boolean {
     error.statusCode === 403 &&
     error.reason === "module_not_enabled"
   );
+}
+
+function requireInsuranceFinance(finance: FinancialUowContext | undefined): FinancialUowContext {
+  if (!finance) throw new FinancialTitleError(403, "FINANCIAL_TITLE_FORBIDDEN", "module_not_enabled", "Financeiro não habilitado.");
+  return finance;
 }
 
 function policyNotFound(): InsurancePolicyError {
@@ -148,7 +153,7 @@ export class InsurancePolicyService {
     if (!run) throw new InsurancePolicyError(403, "INSURANCE_FORBIDDEN", "module_not_enabled", "Financeiro não habilitado.");
     return run(actor, async (policies, finance) => {
       const page = await policies.list({
-        tenantId: actor.tenantId, storedStatus: "vigente", isActive: true,
+        tenantId: actor.tenantId, visibleTo: actor.userId, storedStatus: "vigente", isActive: true,
         limit: parseLimit(query.limit), offset: parseOffset(query.offset),
       });
       const needsInstallmentSchedule = [];
@@ -185,13 +190,13 @@ export class InsurancePolicyService {
     return buildInstallmentPreview(premiumCents, grades);
   }
 
-  /** Lança a agenda: um título por parcela, uma vez só, tudo na mesma transação (conferência: organização inteira). */
+  /** Lança a agenda: um título por parcela, uma vez só, tudo na mesma transação (conferência: veículo da apólice). */
   async launchPayableSchedule(actor: InsuranceActorContext, insurancePolicyId: string, body: RawRecord) {
     const run = this.references.payableReviewUnit;
     if (!run) throw new InsurancePolicyError(403, "INSURANCE_FORBIDDEN", "module_not_enabled", "Financeiro não habilitado.");
     const policyId = parseRequiredUuid(insurancePolicyId, "insurancePolicyId");
     return run(actor, async (policies, finance) => {
-      const policy = await policies.findById(actor.tenantId, policyId);
+      const policy = await policies.findById(actor.tenantId, policyId, actor.userId);
       if (!policy) throw policyNotFound();
       if (policy.status !== "vigente" || !policy.isActive) {
         throw new InsurancePolicyError(422, "INSURANCE_INVALID", "policy_not_scheduleable", "Só apólice vigente e ativa lança parcelas a pagar.");
@@ -214,7 +219,7 @@ export class InsurancePolicyService {
     if (!run) throw new InsurancePolicyError(403, "INSURANCE_FORBIDDEN", "module_not_enabled", "Financeiro não habilitado.");
     const policyId = parseRequiredUuid(insurancePolicyId, "insurancePolicyId");
     return run(actor, async (policies, finance) => {
-      const policy = await policies.findById(actor.tenantId, policyId);
+      const policy = await policies.findById(actor.tenantId, policyId, actor.userId);
       if (!policy) throw policyNotFound();
       const page = await finance.titles.list({
         tenantId: actor.tenantId, sourceTypes: ["insurance_policy"], sourceId: policyId,
@@ -245,7 +250,7 @@ export class InsurancePolicyService {
     if (!run) throw new InsurancePolicyError(403, "INSURANCE_FORBIDDEN", "module_not_enabled", "Financeiro não habilitado.");
     const policyId = parseRequiredUuid(insurancePolicyId, "insurancePolicyId");
     return run(actor, async (policies, finance) => {
-      const policy = await policies.findById(actor.tenantId, policyId);
+      const policy = await policies.findById(actor.tenantId, policyId, actor.userId);
       if (!policy) throw policyNotFound();
       return removeFleetCostScheduleInUnit(
         finance,
@@ -290,6 +295,7 @@ export class InsurancePolicyService {
     }
 
     const input: ListInsurancePoliciesInput = {
+      visibleTo: actor.userId,
       tenantId: actor.tenantId,
       vehicleId: parseOptionalUuid(query.vehicle_id ?? query.vehicleId, "vehicleId"),
       storedStatus,
@@ -389,6 +395,7 @@ export class InsurancePolicyService {
         : parseOptionalCobertura(current.cobertura);
 
     const input: UpdateInsurancePolicyInput = {
+      visibleTo: actor.userId,
       tenantId: actor.tenantId,
       insurancePolicyId: parseRequiredUuid(insurancePolicyId, "insurancePolicyId"),
       seguradora: parseOptionalSeguradora(body.seguradora),
@@ -411,25 +418,17 @@ export class InsurancePolicyService {
     const unit = cancelsSchedule || changesValor ? this.references.financeUnit : undefined;
     if (unit) {
       try {
-        updated = await unit(actor, async (policies, finance, scope) => {
+        updated = await unit(actor, async (policies, finance) => {
           const page = await finance.titles.list({
             tenantId: actor.tenantId, sourceTypes: ["insurance_policy"], sourceId: current.id,
             direction: "payable", includeDeleted: false, limit: 100, offset: 0,
           });
-          // A parcela nasce sem pátio: vale o que a viatura tinha no início da vigência, como nos outros gastos da
-          // frota. Conferido antes de gravar; fora do alcance, a resposta é a de apólice inexistente.
-          let baseYard: Promise<string | undefined> | undefined;
-          const assertReach = async (title: FinancialTitle) => {
-            if (!scope || scope.organizationWide) return;
-            baseYard ??= Promise.resolve(finance.vehicleBaseYardOn?.(current.vehicleId, current.vigenciaInicio));
-            const yardId = title.yardId ?? (await baseYard);
-            try {
-              assertFleetSourceTitleAccess({ ...title, yardId }, scope, actor.userId, current.createdBy);
-            } catch {
-              throw policyNotFound();
-            }
+          // O mesmo recorte da apólice vale para cadastro e parcelas, na transação financeira.
+          const visiblePolicy = policies.findById(actor.tenantId, current.id, actor.userId);
+          const assertReach = async (_title?: FinancialTitle) => {
+            if (!await visiblePolicy) throw policyNotFound();
           };
-          for (const title of page.items) await assertReach(title);
+          await assertReach();
           if (changesValor) {
             if (page.items.some((title) => title.paidAmount <= 0 && title.abatementAmount <= 0)) {
               throw new InsurancePolicyError(409, "INSURANCE_CONFLICT", "fleet_cost_linked", "Retire as parcelas a pagar antes de mudar o valor da apólice.");
@@ -496,6 +495,7 @@ export class InsurancePolicyService {
     const policy = await this.repository.findById(
       actor.tenantId,
       parseRequiredUuid(insurancePolicyId, "insurancePolicyId"),
+      actor.userId,
     );
 
     if (!policy) {
@@ -535,7 +535,7 @@ export function createMemoryInsurancePolicyService(coreService: ICoreSaasService
       const { createDefaultFinancialUnitOfWork } = await import("../financial-uow/index.js");
       const unit = await createDefaultFinancialUnitOfWork();
       return unit.run(actor.tenantId, async (finance) => work(
-        memoryRepository, requireFleetPayableReview(finance, await finance.lockActorYardScope(actor.userId)),
+        memoryRepository, requireInsuranceFinance(finance),
       ));
     },
     // F4-SEGURO — unidade sem a trava de alcance da conferência: a agenda é ato da apólice.
@@ -599,8 +599,8 @@ async function createPrismaInsurancePolicyService(): Promise<InsurancePolicyServ
   return new InsurancePolicyService(repository, {
     ...createDefaultReferenceResolvers(),
     payableReviewUnit: (actor, work) => withTenantRls(prisma, actor.tenantId, async (tx) => {
-      const { finance, scope } = await readFleetCostFinanceInTx(tx, prisma, actor);
-      return work(new PrismaInsurancePolicyRepository(tx), requireFleetPayableReview(finance, scope));
+      const { finance } = await readFleetCostFinanceInTx(tx, prisma, actor);
+      return work(new PrismaInsurancePolicyRepository(tx), requireInsuranceFinance(finance));
     }),
     // F4-SEGURO — unidade sem a trava de alcance da conferência: apólice e contas na MESMA transação.
     financeUnit: (actor, work) => withTenantRls(prisma, actor.tenantId, async (tx) => {

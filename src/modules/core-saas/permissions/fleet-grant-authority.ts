@@ -1,15 +1,15 @@
 import { CoreSaasError, type UserPermissionGrantEffect } from "../types/core-saas.types.js";
 import { FLEET_SCREEN_PERMISSION_KEYS, LOCATION_SCREEN_KEYS } from "./legacy-access.catalog.js";
 
-// B-DEPLOY-ACESSOS-INICIAIS F2a — Frota e localização só abrem com a liberação do Admin da Plataforma. O administrador
-// da organização pode fechar (negar ou revogar), nunca abrir nem reabrir. A trava é chamada onde se grava, nos dois
-// serviços, para valer também para quem não passa pela rota de usuários.
+// B-DEPLOY-ACESSOS-INICIAIS F2a — esta trava governa a concessão NOMINAL, não o padrão de perfil.
+// D-DONO-0101-FROTA-TABELA-APROVADA: o padrão aprovado é aplicado por fleet-profile-policy, sem regravar ou revogar
+// as concessões existentes. A autoridade sobre a escrita nominal continua a mesma nos dois serviços.
 
 export { LOCATION_SCREEN_KEYS };
 
 const PLATFORM_ONLY = [...FLEET_SCREEN_PERMISSION_KEYS, ...LOCATION_SCREEN_KEYS];
 
-/** As telas que só o Admin da Plataforma libera: as da Frota e as de localização. */
+/** Telas cuja concessão nominal especial pertence à plataforma; não impede o padrão aprovado de perfil. */
 export const PLATFORM_ONLY_SCREEN_KEYS: readonly string[] = PLATFORM_ONLY;
 
 const fleetScreens: ReadonlySet<string> = new Set<string>(PLATFORM_ONLY);

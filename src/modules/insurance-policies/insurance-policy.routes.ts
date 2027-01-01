@@ -124,6 +124,7 @@ export function createInsurancePolicyRouter(
       resolveOwnership: async (actor, sourceId) => {
         await (await resolveService()).get(actor, sourceId);
       },
+      readPayable: (service, actor, sourceId) => service.findActiveBySource(actor, "insurance_policy", sourceId),
       removePayable: async (actor, sourceId) => (await resolveService()).removePayableSchedule(actor, sourceId),
     }),
   );

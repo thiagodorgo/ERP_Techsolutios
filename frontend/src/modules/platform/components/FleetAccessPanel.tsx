@@ -264,8 +264,7 @@ function FleetAccessDetail({ person, canManage, onChange }: { readonly person: F
           </fieldset>
           {needsVehicles ? (
             <p className="platform-fleet-hint">
-              Essa tela escolhe a viatura: sem a tela de Viaturas o seletor abre vazio.{" "}
-              <button type="button" className="pat-link" onClick={() => setChosen((current) => [...current, VEHICLES_SCREEN])}>Marcar Viaturas também</button>
+              Essa tela usa a seleção resumida de veículos. Não é necessário liberar o cadastro completo para escolher um veículo.
             </p>
           ) : null}
           {outOfReach.length > 0 ? <p className="platform-fleet-hint">O perfil desta pessoa não alcança: {screensText(outOfReach)}. A liberação não vai abrir a tela.</p> : null}

@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
+import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
 import { withTenantRls } from "../../database/rls.js";
 import type {
   CreateInsurancePolicyInput,
@@ -46,7 +47,7 @@ export class PrismaInsurancePolicyRepository implements InsurancePolicyRepositor
   }
 
   async list(input: ListInsurancePoliciesInput): Promise<ListInsurancePoliciesResult> {
-    const where = buildWhere(input);
+    const where = await this.visibleWhere(input.tenantId, input.visibleTo, buildWhere(input));
     const [items, total] = await Promise.all([
       this.client.insurancePolicy.findMany({
         where,
@@ -65,12 +66,9 @@ export class PrismaInsurancePolicyRepository implements InsurancePolicyRepositor
     };
   }
 
-  async findById(tenantId: string, insurancePolicyId: string): Promise<InsurancePolicy | undefined> {
+  async findById(tenantId: string, insurancePolicyId: string, visibleTo?: string): Promise<InsurancePolicy | undefined> {
     const policy = await this.client.insurancePolicy.findFirst({
-      where: {
-        tenant_id: tenantId,
-        id: insurancePolicyId,
-      },
+      where: await this.visibleWhere(tenantId, visibleTo, { tenant_id: tenantId, id: insurancePolicyId }),
     });
 
     return policy ? mapInsurancePolicyRecord(policy) : undefined;
@@ -79,10 +77,7 @@ export class PrismaInsurancePolicyRepository implements InsurancePolicyRepositor
   async update(input: UpdateInsurancePolicyInput): Promise<InsurancePolicy | undefined> {
     try {
       const updated = await this.client.insurancePolicy.updateManyAndReturn({
-        where: {
-          tenant_id: input.tenantId,
-          id: input.insurancePolicyId,
-        },
+        where: await this.visibleWhere(input.tenantId, input.visibleTo, { tenant_id: input.tenantId, id: input.insurancePolicyId }),
         data: compactRecord({
           vehicle_id: input.vehicleId,
           seguradora: input.seguradora,
@@ -105,6 +100,16 @@ export class PrismaInsurancePolicyRepository implements InsurancePolicyRepositor
 
       throw error;
     }
+  }
+
+  private async visibleWhere(tenantId: string, visibleTo: string | undefined, where: Prisma.InsurancePolicyWhereInput): Promise<Prisma.InsurancePolicyWhereInput> {
+    // Rotinas internas de notificação não representam uma leitura de usuário.
+    if (visibleTo === undefined) return where;
+    const reach = await readEffectiveReachInTx(this.client as Prisma.TransactionClient, { tenantId, userId: visibleTo });
+    if (reach.organizationWide) return where;
+    return { AND: [where, { vehicle: { is: { tenant_id: tenantId, OR: [
+      { base_yard_id: null }, { base_yard_id: { in: [...reach.yardIds] } },
+    ] } } }] };
   }
 
   async listExpiringVigente(tenantId: string, now: Date, until: Date): Promise<InsurancePolicy[]> {
@@ -133,9 +138,9 @@ export class RlsPrismaInsurancePolicyRepository implements InsurancePolicyReposi
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaInsurancePolicyRepository(tx).list(input));
   }
 
-  findById(tenantId: string, insurancePolicyId: string): Promise<InsurancePolicy | undefined> {
+  findById(tenantId: string, insurancePolicyId: string, visibleTo?: string): Promise<InsurancePolicy | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) =>
-      new PrismaInsurancePolicyRepository(tx).findById(tenantId, insurancePolicyId),
+      new PrismaInsurancePolicyRepository(tx).findById(tenantId, insurancePolicyId, visibleTo),
     );
   }
 

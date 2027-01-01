@@ -273,7 +273,7 @@ const isQuoteErr = (status: number, reason?: string) => (error: unknown) =>
 test("[CA-03] cotação e pedido recusam dinheiro em number e congelam Decimal(12,2) em string", async () => {
   const w = await quoteWorld();
   const buyer = await w.actor(["manager"], [...QUOTE_KEYS]);
-  const approver = await w.actor(["manager"], [...QUOTE_KEYS]);
+  const approver = await w.actor(["tenant_admin"], [...QUOTE_KEYS]);
 
   // number → 422 money_must_be_string, nada gravado (a borda só aceita string).
   await assert.rejects(
@@ -318,10 +318,10 @@ test("[CA-03] cotação e pedido recusam dinheiro em number e congelam Decimal(1
   assert.equal(/"(unitValue|frozenTotal|total|frozenUnitPrice)":\d/.test(json), false, "nenhum dinheiro sai como number");
 });
 
-test("[CA-04a] cotação: quem pediu não decide; outro aprovador sem finance aprova", async () => {
+test("[CA-04a] cotação: quem pediu não decide; outro administrador aprova", async () => {
   const w = await quoteWorld();
   const requester = await w.actor(["manager"], [...QUOTE_KEYS]);
-  const other = await w.actor(["manager"], [...QUOTE_KEYS]);
+  const other = await w.actor(["tenant_admin"], [...QUOTE_KEYS]);
   const quote = await w.quotes.create(requester as never, { supplier_id: w.supplierA.id, title: "Óleo", items: [{ description: "Óleo 15W40", quantity: "4", unit_value: "42.00" }] });
   const submitted = await w.quotes.update(requester as never, quote.id, { status: "submitted" });
   assert.equal(submitted.status, "submitted");
@@ -335,7 +335,7 @@ test("[CA-04a] cotação: quem pediu não decide; outro aprovador sem finance ap
   assert.equal(denied.at(-1)?.entityType, "purchase_quote");
   assert.equal((await w.quotes.get(other as never, quote.id)).status, "submitted", "a recusa não deixou efeito");
 
-  // Controle positivo: outro manager, sem o papel finance, aprova a cotação (o portão finance NÃO alcança a cotação).
+  // D-DONO-0101: outro administrador decide; Financeiro aguarda o limite de gasto.
   const approved = await w.quotes.approve(other as never, quote.id, { note: "ok" });
   assert.equal(approved.status, "approved");
   assert.equal(w.dto.toPurchaseQuoteDto(approved, true).frozenTotal, "168.00");
@@ -426,12 +426,17 @@ test("[CA-04b] pedido que gera contas a pagar só se decide por finance ou tenan
   await assert.rejects(() => approvals.approve(who(["manager"]), p5.id, {}), isFinanceDenied);
 });
 
-test("[CA-08] chaves novas de cotação e pedido nascem bloqueadas e dão 403", async () => {
+test("[CA-08] cotação segue a distribuição nominal de 01/01 e recusa quem não tem a ação", async () => {
+  const holders: Record<string, readonly string[]> = {
+    "purchase_quotes:read": ["tenant_admin", "manager", "inventory", "finance"],
+    "purchase_quotes:create": ["tenant_admin", "manager", "inventory"],
+    "purchase_quotes:approve": ["tenant_admin"],
+  };
   for (const key of QUOTE_KEYS) {
     assert.ok((PERMISSION_CATALOG as readonly string[]).includes(key), `${key} no catálogo`);
     assert.equal((DEFAULT_ADMIN_PERMISSIONS as readonly string[]).includes(key), false, `${key} fora dos administradores`);
     for (const [role, permissions] of Object.entries(ROLE_PERMISSIONS)) {
-      assert.equal((permissions as readonly string[]).includes(key), false, `${key} não nasce no papel ${role}`);
+      assert.equal((permissions as readonly string[]).includes(key), holders[key]!.includes(role), `${key} no papel ${role}`);
     }
   }
 
@@ -447,7 +452,7 @@ test("[CA-08] chaves novas de cotação e pedido nascem bloqueadas e dão 403", 
   const { service } = await quoteModules();
   service.resetPurchaseQuoteRuntimeForTests();
   const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
-  const tenant = core.createTenant({ name: "Compras bloqueadas", modules: ["work_orders"] });
+  const tenant = core.createTenant({ name: "Compras bloqueadas", modules: ["work_orders", "vehicles"] });
   const app = createApp(new MemoryCoreSaasAdapter(core));
   const server = app.listen(0);
   await new Promise<void>((resolve) => server.once("listening", resolve));
@@ -460,19 +465,20 @@ test("[CA-08] chaves novas de cotação e pedido nascem bloqueadas e dão 403", 
         ? `usr-${role}-${randomUUID()}`
         : core.createUser({ tenantId: tenant.id, name: role, email: `compras-${randomUUID()}@example.com`, roles: [role as never] }).id;
       const headers = { "content-type": "application/json", "x-tenant-id": tenant.id, "x-user-id": userId, "x-role": role };
-      const calls: Array<[string, string, unknown?]> = [
-        ["GET", "/api/v1/purchase-quotes"],
-        ["POST", "/api/v1/purchase-quotes", { supplier_id: randomUUID(), title: "X", items: [] }],
-        ["GET", `/api/v1/purchase-quotes/${randomUUID()}`],
-        ["PATCH", `/api/v1/purchase-quotes/${randomUUID()}`, { title: "Y" }],
-        ["POST", `/api/v1/purchase-quotes/${randomUUID()}/approve`, {}],
-        ["POST", `/api/v1/purchase-quotes/${randomUUID()}/reject`, { reason: "x" }],
+      const calls: Array<[string, string, string, number, unknown?]> = [
+        ["GET", "/api/v1/purchase-quotes", "purchase_quotes:read", 200],
+        ["POST", "/api/v1/purchase-quotes", "purchase_quotes:create", 400, { supplier_id: randomUUID(), title: "X", items: [] }],
+        ["GET", `/api/v1/purchase-quotes/${randomUUID()}`, "purchase_quotes:read", 404],
+        ["PATCH", `/api/v1/purchase-quotes/${randomUUID()}`, "purchase_quotes:create", 404, { title: "Y" }],
+        ["POST", `/api/v1/purchase-quotes/${randomUUID()}/approve`, "purchase_quotes:approve", 404, {}],
+        ["POST", `/api/v1/purchase-quotes/${randomUUID()}/reject`, "purchase_quotes:approve", 404, { reason: "x" }],
       ];
-      for (const [method, path, body] of calls) {
+      for (const [method, path, key, allowedStatus, body] of calls) {
         const response = await fetch(`http://127.0.0.1:${port}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
-        assert.equal(response.status, 403, `${role} ${method} ${path} sem a chave → 403`);
+        const expected = holders[key]!.includes(role) ? allowedStatus : 403;
+        assert.equal(response.status, expected, `${role} ${method} ${path}`);
         const payload = (await response.json()) as { error?: { reason?: string } };
-        assert.equal(payload.error?.reason, "permission_required", `${role} ${method} ${path}: o 403 é da chave, não do contexto`);
+        if (expected === 403) assert.equal(payload.error?.reason, "permission_required", `${role} ${method} ${path}: o 403 é da chave, não do contexto`);
       }
     }
 

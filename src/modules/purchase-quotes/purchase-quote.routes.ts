@@ -9,7 +9,7 @@ import {
   createPersistentRbacContextMiddleware,
   type PersistentAuthorizationResolver,
 } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
-import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
+import { requirePermission, requireGrantedScreen } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute, readRouteParam } from "../core-saas/routes/http.js";
 import { CutoverInProgress } from "../legacy-import/cutover-work.js";
@@ -35,10 +35,13 @@ export function createPurchaseQuoteRouter(options: PurchaseQuoteRouterOptions = 
 
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware(options.resolveAuthorization ? { resolveAuthorization: options.resolveAuthorization } : {}));
+  // Cotações tem tela própria; a negação individual fecha suas operações.
+  router.use("/purchase-quotes", requireGrantedScreen("screen:fleet.purchase-quotes"));
 
   router.get(
     "/purchase-quotes",
     requirePermission(PURCHASE_QUOTE_PERMISSIONS.read),
+    requirePermission("screen:fleet.purchase-quotes"),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.list(request));
     }),
@@ -47,6 +50,7 @@ export function createPurchaseQuoteRouter(options: PurchaseQuoteRouterOptions = 
   router.post(
     "/purchase-quotes",
     requirePermission(PURCHASE_QUOTE_PERMISSIONS.create),
+    requirePermission("screen:fleet.purchase-quotes"),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.create(request));
     }),
@@ -55,6 +59,7 @@ export function createPurchaseQuoteRouter(options: PurchaseQuoteRouterOptions = 
   router.get(
     "/purchase-quotes/:quoteId",
     requirePermission(PURCHASE_QUOTE_PERMISSIONS.read),
+    requirePermission("screen:fleet.purchase-quotes"),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.get(request));
     }),
@@ -63,6 +68,7 @@ export function createPurchaseQuoteRouter(options: PurchaseQuoteRouterOptions = 
   router.patch(
     "/purchase-quotes/:quoteId",
     requirePermission(PURCHASE_QUOTE_PERMISSIONS.create),
+    requirePermission("screen:fleet.purchase-quotes"),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.update(request));
     }),
@@ -71,6 +77,7 @@ export function createPurchaseQuoteRouter(options: PurchaseQuoteRouterOptions = 
   router.post(
     "/purchase-quotes/:quoteId/approve",
     requirePermission(PURCHASE_QUOTE_PERMISSIONS.approve),
+    requirePermission("screen:fleet.purchase-quotes"),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.approve(request));
     }),
@@ -79,6 +86,7 @@ export function createPurchaseQuoteRouter(options: PurchaseQuoteRouterOptions = 
   router.post(
     "/purchase-quotes/:quoteId/reject",
     requirePermission(PURCHASE_QUOTE_PERMISSIONS.approve),
+    requirePermission("screen:fleet.purchase-quotes"),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.reject(request));
     }),
@@ -87,6 +95,7 @@ export function createPurchaseQuoteRouter(options: PurchaseQuoteRouterOptions = 
   router.post(
     "/purchase-quotes/:quoteId/share",
     requirePermission(PURCHASE_QUOTE_PERMISSIONS.share),
+    requirePermission("screen:fleet.purchase-quotes"),
     handleAsyncRoute(async (request, response) => {
       response.set("Cache-Control", "no-store");
       sendResult(response, await controller.share(request));
@@ -96,6 +105,7 @@ export function createPurchaseQuoteRouter(options: PurchaseQuoteRouterOptions = 
   router.post(
     "/purchase-quotes/:quoteId/share/revoke",
     requirePermission(PURCHASE_QUOTE_PERMISSIONS.share),
+    requirePermission("screen:fleet.purchase-quotes"),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.revokeShare(request));
     }),
