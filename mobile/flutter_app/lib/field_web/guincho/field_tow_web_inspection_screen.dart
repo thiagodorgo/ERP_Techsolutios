@@ -895,48 +895,51 @@ class _SignatureDialogState extends State<_SignatureDialog>
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    constraints: const BoxConstraints(maxWidth: 720),
-    title: const Text('Identificação de quem assina'),
-    content: SizedBox(
-      width: 640,
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: _name,
-              decoration: const InputDecoration(labelText: 'Nome completo'),
-            ),
-            const SizedBox(height: 12),
-            SignaturePad(controller: _pad),
-            TextButton(
-              onPressed: _pad.clear,
-              child: const Text('Limpar assinatura'),
-            ),
-          ],
+  Widget build(BuildContext context) => protectPendingWork(
+    AlertDialog(
+      constraints: const BoxConstraints(maxWidth: 720),
+      title: const Text('Identificação de quem assina'),
+      content: SizedBox(
+        width: 640,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: _name,
+                decoration: const InputDecoration(labelText: 'Nome completo'),
+              ),
+              const SizedBox(height: 12),
+              SignaturePad(controller: _pad),
+              TextButton(
+                onPressed: _pad.clear,
+                child: const Text('Limpar assinatura'),
+              ),
+            ],
+          ),
         ),
       ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.maybePop(context),
+          child: const Text('Voltar'),
+        ),
+        if (!widget.acknowledgement)
+          OutlinedButton(
+            onPressed: () => _finish(true),
+            child: const Text('Recusou assinar'),
+          ),
+        FilledButton(
+          onPressed: () => _finish(false),
+          child: Text(
+            widget.acknowledgement
+                ? 'Confirmar ciência e enviar assinatura'
+                : 'Enviar assinatura',
+          ),
+        ),
+      ],
     ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Voltar'),
-      ),
-      if (!widget.acknowledgement)
-        OutlinedButton(
-          onPressed: () => _finish(true),
-          child: const Text('Recusou assinar'),
-        ),
-      FilledButton(
-        onPressed: () => _finish(false),
-        child: Text(
-          widget.acknowledgement
-              ? 'Confirmar ciência e enviar assinatura'
-              : 'Enviar assinatura',
-        ),
-      ),
-    ],
+    checkOnPop: true,
   );
 }
 
@@ -960,59 +963,62 @@ class _DamageDialogState extends State<_DamageDialog>
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    constraints: const BoxConstraints(maxWidth: 720),
-    title: const Text('Marcar avarias'),
-    content: SizedBox(
-      width: 640,
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Wrap(
-              spacing: 8,
-              children: [
-                for (final view in VehicleAssetHelper.views)
-                  ChoiceChip(
-                    label: Text(VehicleAssetHelper.viewLabels[view]!),
-                    selected: _view == view,
-                    onSelected: (_) => setState(() => _view = view),
-                  ),
-              ],
-            ),
-            SizedBox(
-              height: 140,
-              child: Image.asset(
-                VehicleAssetHelper.assetPath('sedan', _view),
-                fit: BoxFit.contain,
+  Widget build(BuildContext context) => protectPendingWork(
+    AlertDialog(
+      constraints: const BoxConstraints(maxWidth: 720),
+      title: const Text('Marcar avarias'),
+      content: SizedBox(
+        width: 640,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final view in VehicleAssetHelper.views)
+                    ChoiceChip(
+                      label: Text(VehicleAssetHelper.viewLabels[view]!),
+                      selected: _view == view,
+                      onSelected: (_) => setState(() => _view = view),
+                    ),
+                ],
               ),
-            ),
-            TextField(
-              controller: _text,
-              decoration: const InputDecoration(
-                labelText: 'Descrição e posição da avaria',
+              SizedBox(
+                height: 140,
+                child: Image.asset(
+                  VehicleAssetHelper.assetPath('sedan', _view),
+                  fit: BoxFit.contain,
+                ),
               ),
-            ),
-          ],
+              TextField(
+                controller: _text,
+                decoration: const InputDecoration(
+                  labelText: 'Descrição e posição da avaria',
+                ),
+              ),
+            ],
+          ),
         ),
       ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.maybePop(context),
+          child: const Text('Voltar'),
+        ),
+        FilledButton(
+          onPressed: () {
+            if (_text.text.trim().isNotEmpty) {
+              Navigator.pop(
+                context,
+                '${VehicleAssetHelper.viewLabels[_view]}: ${_text.text.trim()}',
+              );
+            }
+          },
+          child: const Text('Registrar avaria'),
+        ),
+      ],
     ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Voltar'),
-      ),
-      FilledButton(
-        onPressed: () {
-          if (_text.text.trim().isNotEmpty) {
-            Navigator.pop(
-              context,
-              '${VehicleAssetHelper.viewLabels[_view]}: ${_text.text.trim()}',
-            );
-          }
-        },
-        child: const Text('Registrar avaria'),
-      ),
-    ],
+    checkOnPop: true,
   );
 }
