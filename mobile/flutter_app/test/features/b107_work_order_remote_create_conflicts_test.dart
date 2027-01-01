@@ -131,6 +131,92 @@ WorkOrderSyncReplayService _replay(
 }
 
 void main() {
+  testWidgets('p01 d botão Da central atualiza situação sem puxar lista', (
+    t,
+  ) async {
+    final queue = InMemorySyncQueueRepository();
+    final store = InMemoryWorkOrderLocalStore([
+      _order(
+        serverId: 'server-ui',
+        syncStatus: SyncStatus.conflict,
+      ).copyWith(status: WorkOrderStatus.arrived),
+    ]);
+    final repo = WorkOrderRepository(
+      session: _session,
+      syncQueue: queue,
+      actionFactory: SyncActionFactory(),
+      localStore: store,
+    );
+    await repo.load();
+    await queue.enqueue(
+      _statusAction(
+        status: SyncStatus.conflict,
+        serverId: 'server-ui',
+        userId: 'u-b107',
+      ),
+    );
+    final router = GoRouter(
+      routes: [GoRoute(path: '/', builder: (_, _) => const SyncScreen())],
+    );
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [
+          bootstrapSessionProvider.overrideWith((_) async => _session),
+          syncQueueRepositoryProvider.overrideWithValue(queue),
+          currentSyncUserIdProvider.overrideWithValue('u-b107'),
+          workOrderRepositoryProvider.overrideWithValue(repo),
+          workOrderConflictResolutionServiceProvider.overrideWithValue(
+            WorkOrderConflictResolutionService(
+              queue: queue,
+              store: store,
+              fetchServerOrder: (_) async => _order(
+                serverId: 'server-ui',
+                syncStatus: SyncStatus.synced,
+              ).copyWith(status: WorkOrderStatus.dispatched),
+            ),
+          ),
+        ],
+        child: MaterialApp.router(routerConfig: router),
+      ),
+    );
+    await t.pumpAndSettle();
+    final button = find.byKey(const Key('conflict-use-server-status-b107'));
+    await t.ensureVisible(button);
+    await t.tap(button);
+    await t.pumpAndSettle();
+    expect(repo.findById(_localId)!.status, WorkOrderStatus.dispatched);
+    expect(
+      (await store.loadWorkOrders()).single.status,
+      WorkOrderStatus.dispatched,
+    );
+    expect(
+      (await queue.actionsForTenant(_tenantId)).single.status,
+      SyncStatus.synced,
+    );
+  });
+
+  test('p01 c conflito de situação orienta abrir OS e escolher', () async {
+    final queue = InMemorySyncQueueRepository();
+    await queue.enqueue(_statusAction(serverId: 'server-c'));
+    final api = _RecordingApi(
+      (actions) => [
+        SyncActionResult(
+          clientActionId: actions.single.clientActionId,
+          status: 'conflict',
+        ),
+      ],
+    );
+    await _replay(
+      queue,
+      api,
+      InMemoryWorkOrderLocalStore(),
+    ).replayTenant(_tenantId);
+    expect(
+      (await queue.actionsForTenant(_tenantId)).single.lastSafeError,
+      'Abra Envio e escolha: Minha versão ou Da central.',
+    );
+  });
+
   test(
     'p01 Da central restaura situação antes de concluir a decisão',
     () async {

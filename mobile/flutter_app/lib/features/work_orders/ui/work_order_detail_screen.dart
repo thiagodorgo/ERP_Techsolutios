@@ -1,3 +1,4 @@
+import 'field_dispatch_execution_gate.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -54,12 +55,23 @@ export 'checkin_confirm_dialog.dart'
 /// A tela decide (permissão, ação, o que aparece); a vista (`detalhe_os_view.dart`) só desenha. O check-in ("Iniciar rota",
 /// "Cheguei ao local" com a placa) mora agora na execução: "Iniciar atendimento" abre a execução no passo "Início",
 /// sem mudar a situação da OS.
-class WorkOrderDetailScreen extends ConsumerStatefulWidget {
+class WorkOrderDetailScreen extends StatelessWidget {
   const WorkOrderDetailScreen({
     required this.workOrderId,
     this.clock,
     super.key,
   });
+  final String workOrderId;
+  final DateTime Function()? clock;
+  @override
+  Widget build(BuildContext context) => FieldDispatchExecutionGate(
+    workOrderId: workOrderId,
+    child: _WorkOrderDetailContent(workOrderId: workOrderId, clock: clock),
+  );
+}
+
+class _WorkOrderDetailContent extends ConsumerStatefulWidget {
+  const _WorkOrderDetailContent({required this.workOrderId, this.clock});
 
   final String workOrderId;
 
@@ -67,11 +79,12 @@ class WorkOrderDetailScreen extends ConsumerStatefulWidget {
   final DateTime Function()? clock;
 
   @override
-  ConsumerState<WorkOrderDetailScreen> createState() =>
+  ConsumerState<_WorkOrderDetailContent> createState() =>
       _WorkOrderDetailScreenState();
 }
 
-class _WorkOrderDetailScreenState extends ConsumerState<WorkOrderDetailScreen> {
+class _WorkOrderDetailScreenState
+    extends ConsumerState<_WorkOrderDetailContent> {
   Future<void>? _load;
   int? _repoKey;
   Future<List<WorkOrderTimelineEvent>>? _historico;
@@ -818,6 +831,9 @@ class _WorkOrderConflictResolutionPanelState
   String? _firstSafeMessage(List<SyncAction> conflicts) {
     for (final action in conflicts) {
       final message = action.lastSafeError;
+      if (message == 'Conflito remoto exige decisão manual.') {
+        return 'Escolha Ficar com a minha para reenviar ou Ficar com a da central para atualizar a OS.';
+      }
       if (message != null && message.trim().isNotEmpty) return message;
     }
     return null;

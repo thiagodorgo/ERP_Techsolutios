@@ -42,6 +42,33 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
     SyncAction action,
     ConflictChoice choice,
   ) async {
+    if (action.type.startsWith('work_order.') &&
+        action.payload['local_id'] is String) {
+      try {
+        await ref
+            .read(workOrderConflictResolutionServiceProvider)
+            .resolve(
+              tenantId: action.tenantId,
+              localId: action.payload['local_id'] as String,
+              resolution: choice == ConflictChoice.useServer
+                  ? WorkOrderConflictResolution.acceptServer
+                  : WorkOrderConflictResolution.keepLocalAndRetry,
+            );
+        await ref.read(workOrderRepositoryProvider).refreshLocalState();
+      } catch (_) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Não foi possível atualizar a OS. Tente novamente.',
+              ),
+            ),
+          );
+        }
+      }
+      if (mounted) setState(() => _reloadKey++);
+      return;
+    }
     final queue = ref.read(syncQueueRepositoryProvider);
     final resolved = resolveConflictAction(
       action,
@@ -442,7 +469,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                               rightKeyName: 'use-server',
                               title: 'Conflito · ${_domainLabel(c.type)}',
                               body:
-                                  '${_actionLabel(c.type)} — ${c.lastSafeError ?? 'Alterado na central.'} Sua versão está no aparelho.',
+                                  '${_actionLabel(c.type)} — ${c.type.startsWith('work_order.') && c.lastSafeError == 'Conflito remoto exige decisão manual.' ? 'Escolha Minha versão para reenviar ou Da central para atualizar a OS.' : c.lastSafeError ?? 'Alterado na central.'} Sua versão está no aparelho.',
                               leftLabel: 'Minha versão',
                               rightLabel: 'Da central',
                               onLeft: () =>

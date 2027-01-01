@@ -6,6 +6,21 @@
 // T-08:  a matriz de estados da referência aprovada.
 // T-09:  a referência aprovada (`app-aceite-despacho.reference.html`, 390x812) é a fonte dos textos.
 import 'dart:io';
+import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_remote_api.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/ui/field_dispatch_execution_gate.dart';
+
+import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_remote_api.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_repository.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_local_store.dart';
+
+import 'package:erp_techsolutions_mobile/shared/ui/home_screen.dart';
+import 'package:erp_techsolutions_mobile/shared/ui/session_list_refresh.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_detail_screen.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_execute_screen.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_repository.dart';
+import 'package:erp_techsolutions_mobile/features/expenses/data/expense_repository.dart';
+import 'package:erp_techsolutions_mobile/features/expenses/data/expense_local_store.dart';
+
 import '../../capturas/captura_helper.dart';
 import '../../support/mobile_access_test_support.dart';
 import 'package:erp_techsolutions_mobile/core/navigation/navigation_launcher.dart'
@@ -107,6 +122,16 @@ WorkOrder _order({String? color = 'Prata'}) => WorkOrder(
   slaDueAt: DateTime.utc(2027, 1, 1, 16),
 );
 
+class _OrderRemote extends PendingBackendWorkOrderRemoteApi {
+  List<WorkOrder> items = [];
+  int reads = 0;
+  @override
+  Future<List<WorkOrder>> fetchWorkOrders({String? tenantId}) async {
+    reads++;
+    return items;
+  }
+}
+
 class _Remote implements FieldDispatchRemoteApi {
   _Remote({this.one, List<FieldDispatchSummary>? mine, this.fail = false})
     : mine = mine ?? [?one];
@@ -142,6 +167,7 @@ class _Arnes {
     this.permissions = _permissoesTecnico,
     this.offline = false,
     this.allowExecution = true,
+    this.ordersRemote,
     bool withOrder = true,
     WorkOrder? order,
   }) : remote = remote ?? _Remote(one: _summary()) {
@@ -149,6 +175,7 @@ class _Arnes {
   }
 
   final _Remote remote;
+  final WorkOrderRemoteApi? ordersRemote;
   final Set<String> permissions;
   final bool offline;
   final bool allowExecution;
@@ -202,6 +229,29 @@ class _Arnes {
         bootstrapSessionProvider.overrideWith(
           (_) async => _session(permissions),
         ),
+        checklistRepositoryProvider.overrideWithValue(
+          ChecklistRepository(
+            session: _session(permissions),
+            syncQueue: queue,
+            actionFactory: SyncActionFactory(),
+            localStore: InMemoryChecklistLocalStore(),
+            remoteApi: const PendingBackendChecklistRemoteApi(),
+          ),
+        ),
+        workOrderLocalStoreProvider.overrideWithValue(store),
+        expenseLocalStoreProvider.overrideWithValue(
+          InMemoryExpenseLocalStore(),
+        ),
+        workOrderRepositoryProvider.overrideWithValue(
+          WorkOrderRepository(
+            session: _session(permissions),
+            syncQueue: queue,
+            actionFactory: SyncActionFactory(),
+            localStore: store,
+            allowSeedOrders: false,
+            remoteApi: ordersRemote,
+          ),
+        ),
         fieldDispatchRepositoryProvider.overrideWithValue(repo),
         syncQueueRepositoryProvider.overrideWithValue(queue),
         fieldDispatchSyncKickProvider.overrideWithValue(() => kicks++),
@@ -251,6 +301,113 @@ Future<void> _markQueued(_Arnes a, SyncStatus status, {String? code}) async {
 }
 
 void main() {
+  testWidgets('p01 b aceite na fila bloqueia e recibo libera a execução', (
+    t,
+  ) async {
+    final a = _Arnes();
+    await _markQueued(a, SyncStatus.pending);
+    await t.pumpWidget(
+      a.app(
+        const FieldDispatchExecutionGate(
+          workOrderId: 'wo-local-aceite',
+          child: Text('execução liberada'),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(find.text('Aceite guardado neste aparelho'), findsOneWidget);
+    expect(find.text('execução liberada'), findsNothing);
+    await a.queue.update(
+      (await a.queued()).copyWith(status: SyncStatus.synced),
+    );
+    await t.pumpAndSettle();
+    expect(find.text('execução liberada'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+  testWidgets(
+    'p01 b falha ao conferir aceite mantém execução fechada e permite atualizar',
+    (t) async {
+      final a = _Arnes(remote: _Remote(one: _summary(), fail: true));
+      await t.pumpWidget(
+        a.app(
+          const FieldDispatchExecutionGate(
+            workOrderId: 'wo-local-aceite',
+            child: Text('execução liberada'),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(find.text('Não foi possível conferir o aceite'), findsOneWidget);
+      expect(find.text('execução liberada'), findsNothing);
+      a.remote.fail = false;
+      await t.tap(find.text('Atualizar'));
+      await t.pumpAndSettle();
+      expect(find.text('Aceite da OS'), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets('p01 a Home Atualizar consulta OS recebida', (t) async {
+    final orders = _OrderRemote();
+    final a = _Arnes(
+      remote: _Remote(mine: []),
+      withOrder: false,
+      ordersRemote: orders,
+    );
+    await t.pumpWidget(
+      a.app(HomeScreen(session: _session(_permissoesTecnico))),
+    );
+    await t.pumpAndSettle();
+    expect(find.text('Nenhuma OS agora'), findsOneWidget);
+    final before = orders.reads;
+    orders.items = [_order()];
+    a.remote.mine = [_summary()];
+    await t.tap(find.text('Atualizar'));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('dispatch-inbox-$_despacho')), findsOneWidget);
+    expect(orders.reads, before + 1);
+    await t.pumpWidget(const SizedBox());
+  });
+  testWidgets('p01 a Home recebe OS pelo relógio existente', (t) async {
+    final orders = _OrderRemote();
+    final a = _Arnes(
+      remote: _Remote(mine: []),
+      withOrder: false,
+      ordersRemote: orders,
+    );
+    await t.pumpWidget(
+      a.app(HomeScreen(session: _session(_permissoesTecnico))),
+    );
+    await t.pumpAndSettle();
+    final before = orders.reads;
+    orders.items = [_order()];
+    a.remote.mine = [_summary()];
+    await t.pump(workOrderListAutoRefresh);
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('dispatch-inbox-$_despacho')), findsOneWidget);
+    expect(orders.reads, before + 1);
+    await t.pumpWidget(const SizedBox());
+  });
+  for (final execute in [false, true]) {
+    testWidgets(
+      'p01 b ${execute ? "execute" : "detalhe"} exige aceite confirmado',
+      (t) async {
+        final a = _Arnes();
+        await t.pumpWidget(
+          a.app(
+            execute
+                ? const WorkOrderExecuteScreen(workOrderId: 'wo-local-aceite')
+                : const WorkOrderDetailScreen(workOrderId: 'wo-local-aceite'),
+          ),
+        );
+        await t.pumpAndSettle();
+        expect(find.text('Aceite da OS'), findsOneWidget);
+        expect(find.text('Iniciar atendimento'), findsNothing);
+        await t.pumpWidget(const SizedBox());
+      },
+    );
+  }
+
   setUpAll(() async {
     await loadRoboto();
     if (capturasDir != null) {

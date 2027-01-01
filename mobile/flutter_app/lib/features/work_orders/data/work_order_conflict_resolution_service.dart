@@ -155,10 +155,11 @@ class WorkOrderConflictResolutionService {
           final current = orders.firstWhere(
             (o) => o.localId == localId && o.tenantId == tenantId,
           );
-          if (remote.tenantId != tenantId)
+          if (remote.tenantId != tenantId) {
             throw StateError(
               'Não foi possível atualizar a OS. Tente novamente.',
             );
+          }
           await _store.saveWorkOrder(
             current.copyWith(
               status: remote.status,

@@ -29,6 +29,8 @@ import '../theme/ps_medidas.dart';
 import 'erp_scaffold.dart';
 import 'mobile_kit.dart';
 import 'ps_componentes.dart';
+import 'session_list_refresh.dart';
+import '../../features/work_orders/ui/field_dispatch_inbox.dart';
 
 /// COMUM-APP-VISUAL-2412 — a nova tela Início (tInicio).
 ///
@@ -124,9 +126,18 @@ class _HomeContent extends ConsumerStatefulWidget {
 class _HomeContentState extends ConsumerState<_HomeContent> {
   WorkOrderRepository? _woRepo;
   Future<List<void>>? _loadFuture;
+  SessionListRefresh? _refreshTimer;
+  int _dispatchInboxToken = 0;
+
+  Future<void> _refresh() async {
+    if (!mounted) return;
+    setState(() => _dispatchInboxToken++);
+    await _woRepo?.refresh();
+  }
 
   @override
   void dispose() {
+    _refreshTimer?.dispose();
     _woRepo?.removeListener(_onRepoChanged);
     super.dispose();
   }
@@ -168,6 +179,9 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
   @override
   Widget build(BuildContext context) {
     final networkStatus = ref.watch(networkStatusProvider);
+    ref.listen(networkStatusProvider, (_, next) {
+      _refreshTimer?.setOnline(next != NetworkStatus.offline);
+    });
     final expenseRepository = ref.watch(expenseRepositoryProvider);
     final session = widget.session;
     final resolver = const PermissionResolver();
@@ -184,6 +198,13 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
       _woRepo = woRepository;
       _woRepo?.addListener(_onRepoChanged);
       _loadFuture = null;
+      _refreshTimer?.dispose();
+      _refreshTimer = woRepository == null
+          ? null
+          : SessionListRefresh(() async {
+              await _woRepo?.refresh();
+            });
+      _refreshTimer?.setOnline(networkStatus != NetworkStatus.offline);
     }
 
     _loadFuture ??= Future.wait([
@@ -302,6 +323,7 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                         const SizedBox(height: 10),
                       ],
                       if (woRepository != null) ...[
+                        FieldDispatchInbox(refreshToken: _dispatchInboxToken),
                         if (woRepository.isPulling && allTenantOrders.isEmpty)
                           const PsSkeleton(rows: 3),
                         if ((woRepository.lastPullError != null ||
@@ -311,7 +333,7 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                             message:
                                 woRepository.lastPullError ??
                                 'Não foi possível baixar todas as suas OS agora.',
-                            onRetry: () => woRepository.refresh(),
+                            onRetry: _refresh,
                           ),
                           const SizedBox(height: 10),
                         ],
@@ -340,7 +362,7 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                             action: PsSecondaryButton(
                               label: 'Atualizar',
                               icon: Icons.sync,
-                              onPressed: () => woRepository.refresh(),
+                              onPressed: _refresh,
                             ),
                           ),
                       ],

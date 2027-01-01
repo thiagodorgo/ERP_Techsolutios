@@ -1,3 +1,4 @@
+import 'field_dispatch_execution_gate.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -195,18 +196,29 @@ bool _hasAnswers(MobileChecklistRun r) => r.answers.isNotEmpty;
 // Screen
 // ---------------------------------------------------------------------------
 
-class WorkOrderExecuteScreen extends ConsumerStatefulWidget {
+class WorkOrderExecuteScreen extends StatelessWidget {
   const WorkOrderExecuteScreen({required this.workOrderId, super.key});
+  final String workOrderId;
+
+  @override
+  Widget build(BuildContext context) => FieldDispatchExecutionGate(
+    workOrderId: workOrderId,
+    child: _WorkOrderExecuteContent(workOrderId: workOrderId),
+  );
+}
+
+class _WorkOrderExecuteContent extends ConsumerStatefulWidget {
+  const _WorkOrderExecuteContent({required this.workOrderId});
 
   final String workOrderId;
 
   @override
-  ConsumerState<WorkOrderExecuteScreen> createState() =>
+  ConsumerState<_WorkOrderExecuteContent> createState() =>
       _WorkOrderExecuteScreenState();
 }
 
 class _WorkOrderExecuteScreenState
-    extends ConsumerState<WorkOrderExecuteScreen> {
+    extends ConsumerState<_WorkOrderExecuteContent> {
   bool _isLoading = false;
   String? _safeError;
   Future<_ExecData>? _dataFuture;

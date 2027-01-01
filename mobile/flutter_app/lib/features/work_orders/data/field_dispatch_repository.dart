@@ -253,6 +253,27 @@ class FieldDispatchRepository {
     return items;
   }
 
+  /// A execução só abre depois do recibo de aceite da central.
+  Future<String?> blockingDispatchForOrder(String serverId) async {
+    await loadInbox();
+    final dispatches =
+        _lastKnown.entries
+            .where((e) => e.key.startsWith(_key('')))
+            .map((e) => e.value)
+            .where((d) => d.workOrderId.toLowerCase() == serverId.toLowerCase())
+            .toList()
+          ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    if (dispatches.isEmpty) return null;
+    final dispatch = dispatches.first;
+    final actions = await _myActions(requireOwner: true);
+    final state = resolveFieldDispatchState(
+      dispatch: dispatch,
+      action: actions[dispatch.id.toLowerCase()],
+      userId: userId,
+    );
+    return state == FieldDispatchViewState.accepted ? null : dispatch.id;
+  }
+
   /// A tela de uma OS recebida.
   Future<FieldDispatchView> loadView(String dispatchId) async {
     final action = (await _myActions())[dispatchId.toLowerCase()];
