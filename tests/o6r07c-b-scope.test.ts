@@ -317,7 +317,7 @@ test("CA5 — quem nunca foi técnico recebe rejected (não conflito) nas 4 fam�
   });
 });
 
-test("CA8 — o alvo de um despacho ativo segue mudando o PRÓPRIO despacho mesmo quando a OS passou a outro (Traccar)", async () => {
+test("CA8 — ex-técnico não aceita despacho antigo depois de a OS passar a outro", async () => {
   await withApi(async (ctx) => {
     const { seed } = ctx;
     const s = await ctx.semente(seed.tecnicoA);
@@ -328,8 +328,13 @@ test("CA8 — o alvo de um despacho ativo segue mudando o PRÓPRIO despacho mesm
 
     const hA = ctx.h(seed.tecnicoA, "field_technician");
     const aceitar = await ctx.req(`/api/v1/operations/dispatches/${s.dispatchId}/status`, { method: "PATCH", headers: hA, body: { status: "accepted" } });
-    assert.equal(aceitar.status, 200, `o alvo não aceitou o próprio despacho: ${JSON.stringify(aceitar.body)}`);
-    assert.ok(aceitar.body.data.acceptedAt, "accepted_at não gravado (é o que o Traccar lê)");
+    assert.equal(aceitar.status, 409, JSON.stringify(aceitar.body));
+    assert.equal(aceitar.body.error.reason, "assignment_changed_pending_review");
+    const antigo = await ctx.req(`/api/v1/operations/dispatches/${s.dispatchId}`, { headers: ctx.h(seed.gestorA, "manager") });
+    assert.equal(antigo.status, 200, JSON.stringify(antigo.body));
+    assert.equal(antigo.body.data.status, "assigned");
+    assert.ok(!antigo.body.data.acceptedAt);
+    assert.equal((await ctx.os(s.workOrderId)).assignedUserId, seed.tecnicoC.id);
 
     // Mas na OS ele já não escreve: é ex-técnico.
     const vistoria = await ctx.lote(LOTE_VISTORIA, hA, "checklist.item_answer", ctx.payloadVistoria("checklist.item_answer", s));

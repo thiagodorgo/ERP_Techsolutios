@@ -18,7 +18,7 @@ if (!connectionString) {
   process.env.LOG_LEVEL = "silent";
   process.env.JWT_SECRET = process.env.JWT_SECRET || "dev-only-change-me";
 
-  test("P01-DB5 · sessão real aceita só a OS própria no pátio permitido, sem permissão nova", async () => {
+  test("P01-DB5 · sessão real só aceita despacho próprio, inclusive fora do pátio do técnico", async () => {
     const m = await mundo();
     const gestor = await novaPessoa(m, ["manager"], "empresa");
     const tecnico = await novaPessoa(m, ["field_technician"], { patios: [m.p1] });
@@ -41,12 +41,12 @@ if (!connectionString) {
     assert.equal(wrong.body.data.results[0].status, "rejected", JSON.stringify(wrong.body));
     await gravarAlcance(m, tecnico.userId, { patios: [m.p2] });
     const outside = await chamar(m, tecnico, "/mobile/sync/dispatch-actions", "POST", body);
-    assert.equal(outside.body.data.results[0].status, "conflict", JSON.stringify(outside.body));
-    assert.equal((await m.h.admin.workOrder.findUniqueOrThrow({ where: { id: os } })).status, "assigned");
-    assert.equal((await m.h.admin.fieldDispatch.findUniqueOrThrow({ where: { id } })).status, "assigned");
+    assert.equal(outside.body.data.results[0].status, "applied", JSON.stringify(outside.body));
+    assert.equal((await m.h.admin.workOrder.findUniqueOrThrow({ where: { id: os } })).status, "accepted");
+    assert.equal((await m.h.admin.fieldDispatch.findUniqueOrThrow({ where: { id } })).status, "accepted");
     await gravarAlcance(m, tecnico.userId, { patios: [m.p1] });
     const accepted = await chamar(m, tecnico, "/mobile/sync/dispatch-actions", "POST", body);
-    assert.equal(accepted.body.data.results[0].status, "applied", JSON.stringify(accepted.body));
+    assert.equal(accepted.body.data.results[0].status, "already_applied", JSON.stringify(accepted.body));
     assert.equal((await m.h.admin.workOrder.findUniqueOrThrow({ where: { id: os } })).status, "accepted");
   });
 

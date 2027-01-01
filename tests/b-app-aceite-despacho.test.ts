@@ -18,6 +18,31 @@ const LOTE = "/api/v1/mobile/sync/dispatch-actions";
 const DESPACHOS = "/api/v1/operations/dispatches";
 const INTERNOS = ["sync_client_action_id", "sync_actor_user_id", "sync_payload_fingerprint"] as const;
 
+test("P01-T12 · perda da atribuição dentro do aceite é conflito, falha de infraestrutura continua retryable", async () => {
+  const { syncMobileDispatchActions } = await import("../src/modules/mobile/mobile-dispatch-sync.js");
+  const { WorkOrderError } = await import("../src/modules/work-orders/work-order.types.js");
+  for (const error of [new WorkOrderError(409, "WORK_ORDER_STATUS_INVALID", "assignment_changed_pending_review", "Changed"), new Error("offline")]) {
+    const result = await syncMobileDispatchActions({ tenantId: randomUUID(), userId: randomUUID(), roles: ["field_technician"], permissions: ["field_dispatch:update"] } as never, {
+      actions: [{ client_action_id: randomUUID(), type: "field_dispatch_decision", payload: { dispatch_id: randomUUID(), expected_status: "assigned", decision: "accept" } }],
+    }, { findTechnicianDecisionReceipt: async () => undefined, decideAsTechnician: async () => { throw error; } } as never);
+    assert.equal(result.results[0].status, error instanceof WorkOrderError ? "conflict" : "retryable");
+    assert.equal(result.results[0].error?.reason, error instanceof WorkOrderError ? "assignment_changed_pending_review" : "temporarily_unavailable");
+  }
+});
+
+test("P01-T11 · aceite offline de despacho antigo retorna conflito definitivo quando a OS mudou de técnico", async () => {
+  await comApi(async (ctx) => {
+    const os = await ctx.novaOs();
+    const antigo = await ctx.despachar(os, ctx.seed.tecnicoA);
+    await ctx.despachar(os, ctx.seed.tecnicoA2);
+    const before = await ctx.detalhe(antigo);
+    const result = await ctx.decidir(ctx.seed.tecnicoA, { dispatchId: antigo, decision: "accept" });
+    assert.equal(result.item.status, "conflict", JSON.stringify(result));
+    assert.equal(result.item.error.reason, "assignment_changed_pending_review");
+    assert.deepEqual(await ctx.detalhe(antigo), before);
+  });
+});
+
 test("P01-T10 · ponte de status e pré-entrada preservam KEY SHARE da FK do evento de despacho", async () => {
   const { PrismaWorkOrderRepository } = await import("../src/modules/work-orders/work-order-prisma.repository.js");
   const queries: string[] = [];
