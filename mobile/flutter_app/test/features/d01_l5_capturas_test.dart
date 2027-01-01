@@ -5,9 +5,13 @@ import 'package:erp_techsolutions_mobile/features/auth/change_password_screen.da
 import 'package:erp_techsolutions_mobile/features/auth/splash_screen.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/sync_screen.dart';
+import 'package:erp_techsolutions_mobile/shared/ui/profile_screen.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_queue_repository.dart';
+import 'package:erp_techsolutions_mobile/core/evidence/evidence_blob_store.dart';
 import 'package:erp_techsolutions_mobile/core/theme/theme_mode_store.dart';
 import 'package:erp_techsolutions_mobile/features/repair_photos/data/repair_photos_repository.dart';
+import 'package:erp_techsolutions_mobile/features/repair_photos/data/repair_photos_api.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -41,26 +45,21 @@ void main() {
               themeStorageKey(aparUser): tema.storageKey,
             }),
           );
-          if (tela == 'perfil' || tela == 'localizacao') {
+          if (tela == 'localizacao') {
             await t.pumpWidget(
-              ProviderScope(
-                overrides: [
-                  repairPhotoStoreProvider.overrideWithValue(
-                    InMemoryRepairPhotoStore(),
-                  ),
-                ],
-                child: aparApp(
-                  world,
-                  initial: tela == 'perfil' ? '/profile' : '/location',
-                  theme: temaDe(tema),
-                ),
-              ),
+              aparApp(world, initial: '/location', theme: temaDe(tema)),
             );
             await t.pumpAndSettle();
-          } else if (tela == 'envios') {
+          } else if (tela == 'envios' || tela == 'perfil') {
             final router = GoRouter(
+              initialLocation: tela == 'perfil' ? '/profile' : '/sync',
               routes: [
-                GoRoute(path: '/', builder: (_, _) => const SyncScreen()),
+                GoRoute(path: '/', builder: (_, _) => const Scaffold()),
+                GoRoute(path: '/sync', builder: (_, _) => const SyncScreen()),
+                GoRoute(
+                  path: '/profile',
+                  builder: (_, _) => const ProfileScreen(),
+                ),
               ],
             );
             addTearDown(router.dispose);
@@ -69,6 +68,18 @@ void main() {
                 overrides: [
                   ...world.overrides(),
                   currentSyncUserIdProvider.overrideWithValue(aparUser),
+                  syncQueueRepositoryProvider.overrideWithValue(
+                    InMemorySyncQueueRepository(),
+                  ),
+                  repairPhotoStoreProvider.overrideWithValue(
+                    InMemoryRepairPhotoStore(),
+                  ),
+                  repairPhotosApiProvider.overrideWithValue(
+                    const PendingRepairPhotosApi(),
+                  ),
+                  evidenceBlobStoreProvider.overrideWithValue(
+                    InMemoryEvidenceBlobStore(),
+                  ),
                 ],
                 child: RepaintBoundary(
                   key: capturaKey,
@@ -103,6 +114,9 @@ void main() {
             await t.pump(const Duration(milliseconds: 200));
           }
           final fase = Platform.environment['L5_FASE'] ?? 'depois';
+          if (tela == 'perfil' && fase != 'antes') {
+            expect(find.text('Tudo enviado'), findsOneWidget);
+          }
           final erro = t.takeException();
           await capturar(
             t,

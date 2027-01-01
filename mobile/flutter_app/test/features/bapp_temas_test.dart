@@ -250,24 +250,27 @@ void main() {
       t,
     ) async {
       final semantics = t.ensureSemantics();
-      addTearDown(semantics.dispose);
-      await _perfil(t);
-      final cartoes = find.byWidgetPredicate(
-        (w) =>
-            w.key is ValueKey<String> &&
-            (w.key! as ValueKey<String>).value.startsWith('theme-option-'),
-      );
-      expect(cartoes, findsNWidgets(3));
-      for (final mode in AppThemeMode.values) {
-        expect(_opcao(mode), findsOneWidget, reason: mode.name);
+      try {
+        await _perfil(t);
+        final cartoes = find.byWidgetPredicate(
+          (w) =>
+              w.key is ValueKey<String> &&
+              (w.key! as ValueKey<String>).value.startsWith('theme-option-'),
+        );
+        expect(cartoes, findsNWidgets(3));
+        for (final mode in AppThemeMode.values) {
+          expect(_opcao(mode), findsOneWidget, reason: mode.name);
+        }
+        expect(find.text('Claro'), findsOneWidget);
+        expect(find.text('Escuro'), findsOneWidget);
+        expect(find.text('Alto contraste'), findsOneWidget);
+        expect(find.text('Sistema'), findsNothing);
+        expect(find.text('Em uso'), findsNothing);
+        expect(find.bySemanticsLabel(RegExp('Claro.*em uso')), findsOneWidget);
+        expect(find.byKey(const Key('theme-note')), findsNothing);
+      } finally {
+        semantics.dispose();
       }
-      expect(find.text('Claro'), findsOneWidget);
-      expect(find.text('Escuro'), findsOneWidget);
-      expect(find.text('Alto contraste'), findsOneWidget);
-      expect(find.text('Sistema'), findsNothing);
-      expect(find.bySemanticsLabel(RegExp('Claro.*em uso')), findsOneWidget);
-      expect(find.bySemanticsLabel(RegExp('Claro.*em uso')), findsOneWidget);
-      expect(find.byKey(const Key('theme-note')), findsNothing);
     });
   });
 
@@ -367,31 +370,34 @@ void main() {
     testWidgets('no Perfil: escolher guarda e diz; recusado diz que vale até '
         'fechar o app', (t) async {
       final semantics = t.ensureSemantics();
-      addTearDown(semantics.dispose);
-      final store = InMemoryThemeModeStore();
-      await _perfil(t, store: store);
-      await t.tap(_opcao(AppThemeMode.dark));
-      await t.pumpAndSettle();
-      expect(store.values[themeStorageKey(aparUser)], 'dark');
-      expect(find.byKey(const Key('theme-status-saved')), findsOneWidget);
-      expect(find.text('Guardado neste aparelho.'), findsNothing);
-      expect(find.bySemanticsLabel(RegExp('Escuro.*em uso')), findsOneWidget);
+      try {
+        final store = InMemoryThemeModeStore();
+        await _perfil(t, store: store);
+        await t.tap(_opcao(AppThemeMode.dark));
+        await t.pumpAndSettle();
+        expect(store.values[themeStorageKey(aparUser)], 'dark');
+        expect(find.byKey(const Key('theme-status-saved')), findsOneWidget);
+        expect(find.text('Guardado neste aparelho.'), findsNothing);
+        expect(find.bySemanticsLabel(RegExp('Escuro.*em uso')), findsOneWidget);
 
-      store.failWrites = true;
-      await t.tap(_opcao(AppThemeMode.highContrast));
-      await t.pumpAndSettle();
-      expect(store.values[themeStorageKey(aparUser)], 'dark');
-      expect(
-        find.byKey(const Key('theme-status-session-only')),
-        findsOneWidget,
-      );
-      expect(
-        find.text(
-          'Não foi possível guardar a escolha neste aparelho. Ela vale até '
-          'fechar o app.',
-        ),
-        findsOneWidget,
-      );
+        store.failWrites = true;
+        await t.tap(_opcao(AppThemeMode.highContrast));
+        await t.pumpAndSettle();
+        expect(store.values[themeStorageKey(aparUser)], 'dark');
+        expect(
+          find.byKey(const Key('theme-status-session-only')),
+          findsOneWidget,
+        );
+        expect(
+          find.text(
+            'Não foi possível guardar a escolha neste aparelho. Ela vale até '
+            'fechar o app.',
+          ),
+          findsOneWidget,
+        );
+      } finally {
+        semantics.dispose();
+      }
     });
 
     testWidgets('no Perfil: a leitura que falhou é dita', (t) async {
