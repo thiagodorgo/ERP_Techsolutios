@@ -68,6 +68,7 @@ import '../shared/ui/profile_screen.dart';
 import '../shared/ui/home_screen.dart';
 import '../shared/ui/sync_screen.dart';
 import '../shared/ui/pending_work.dart';
+import '../shared/ui/appearance_button.dart';
 
 const kRotasForaDoPortao = <String>{
   '/splash',
@@ -282,12 +283,15 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/yard-operation',
         builder: (context, state) => Consumer(
-          builder: (context, ref, _) => YardOperationHomeScreen(
-            onChooseOperation: ref.watch(mobileScreenAccessProvider).towAllowed
-                ? () => context.go('/field-operations')
-                : null,
-            onLogout: () => ref.read(authStateProvider.notifier).logout(),
-            onOpenSync: () => context.push('/sync'),
+          builder: (context, ref, _) => OperationAppearance(
+            child: YardOperationHomeScreen(
+              onChooseOperation:
+                  ref.watch(mobileScreenAccessProvider).towAllowed
+                  ? () => context.go('/field-operations')
+                  : null,
+              onLogout: () => ref.read(authStateProvider.notifier).logout(),
+              onOpenSync: () => context.push('/sync'),
+            ),
           ),
         ),
       ),
