@@ -32,7 +32,7 @@ O arquivo de entrada não fornece ator, relógio, conclusão do `generate` nem a
 ## Saída pública (allowlist)
 
 `FinancialCutoverPublicReport` contém exclusivamente as chaves de
-`FINANCIAL_CUTOVER_PUBLIC_REPORT_KEYS`: versão, head aprovado, hashes SHA-256, ID público de
+`FINANCIAL_CUTOVER_PUBLIC_REPORT_KEYS`: versão, head aprovado, ID público de
 execução, horário UTC, estados por dimensão, bloqueadores e avisos de código fixo, contagens de
 itens de checklist (nunca volume financeiro), tempos de ensaio/rollback, atestado de zero chamada ao
 importador e credencial removida.
@@ -40,6 +40,14 @@ importador e credencial removida.
 Nenhum total de origem/destino, montante, nome, documento, placa, `tenant_id`, caminho, bucket,
 storage key, base64, segredo ou hash privado aparece na saída. Qualquer chave fora da allowlist
 bloqueia e não produz arquivo parcial.
+
+`sourceSnapshotSha256` e `manifestSha256` continuam obrigatórios na entrada privada, mas são
+recusados no esquema público, inclusive em relatório bloqueado. Para verificar a integridade
+do DTO público, usar `financialCutoverPublicReportHash`: ele calcula somente o hash do DTO
+canônico. Não publicar hashes do retrato ou do manifesto nem seus prefixos.
+
+Os JSONs `ensaio-1-publico.json` e `ensaio-2-publico.json` são saídas reproduzíveis de fixtures
+sintéticas. Tempos, capacidade, heads e aceites dessas fixtures não atestam ensaio operacional.
 
 ## Regras de aprovação (resumo)
 

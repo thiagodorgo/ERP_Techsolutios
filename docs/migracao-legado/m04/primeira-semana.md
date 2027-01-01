@@ -1,8 +1,9 @@
 # Primeira semana pós-abertura — M04-09
 
-Janela de cinco dias úteis e critérios de encerramento. Acompanhamento diário; o Financeiro do
-piloto exporta e importa diariamente enquanto houver resto e durante a janela de compensação do
-provedor.
+Janela de cinco dias úteis, iniciada no primeiro dia útil após a abertura. O administrador do
+grupo e os líderes de Operação e Financeiro conferem os critérios e registram o encerramento.
+O Financeiro do piloto exporta e importa diariamente enquanto houver resto e durante a janela
+de compensação do provedor, mesmo que ultrapasse os cinco dias de acompanhamento inicial.
 
 ## Critérios de encerramento
 

@@ -1,8 +1,6 @@
 {
   "version": "m04-financial-cutover@1",
   "head": "6938f372eabe912d9230fc775e4ef9f81ee6984c",
-  "sourceSnapshotSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  "manifestSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
   "publicRunId": "run-pub-reh1",
   "utcAt": "2026-12-20T12:00:00.000Z",
   "mode": "rehearsal1",

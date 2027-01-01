@@ -226,7 +226,7 @@ test("T-12: DTO público é allowlist e determinístico", () => {
     assert.equal(isValidFinancialCutoverPublicReport({ ...result, [key]: value }), false, key);
   }
   const hash = financialCutoverPublicReportHash(result);
-  assert.notEqual(financialCutoverPublicReportHash({ ...result, manifestSha256: "0".repeat(64) }), hash);
+  assert.notEqual(financialCutoverPublicReportHash({ ...result, publicRunId: "run-public-other" }), hash);
   assert.notEqual(financialCutoverPublicReportHash({ ...result, rehearsalSeconds: [{ restore: 6, postOpen: 5 }] }), hash);
 });
 
