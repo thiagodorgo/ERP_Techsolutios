@@ -1,5 +1,6 @@
 import type { FieldDispatchStatus } from "../field-dispatch/field-dispatch.types.js";
-import type { CreateWorkOrderEventInput, WorkOrderStatus } from "./work-order.types.js";
+import type { WorkOrderStatus } from "./work-order.types.js";
+import type { CreateWorkOrderEventInput } from "./work-order.repository.js";
 
 const stages: Partial<Record<WorkOrderStatus, FieldDispatchStatus>> = {
   on_route: "on_route", on_site: "arrived", in_progress: "in_service", completed: "completed",
