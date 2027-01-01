@@ -97,7 +97,7 @@ test("T-F01: autorização é vista dos mesmos equipamentos, sem duplicar nem gr
   try {
     assert.equal(bodyRows(page.container).length, 4);
     await click(button(page.container, /Autorização de transporte/));
-    await click(button(page.container, /Vencidas/));
+    await click(button(page.container, /Vencidas?/));
     assert.deepEqual(bodyRows(page.container).map(text), [assertRow(page.container, "EXP1A11")]);
     assert.doesNotMatch(text(page.container), /mostrando os primeiros/, "total é o da consulta filtrada");
     await openRow(page.container, "EXP1A11");
@@ -208,7 +208,7 @@ test("T-F07: edição recusada mantém formulário, mensagem e validade anterior
   const page = await mount();
   try {
     await openRow(page.container, "EXP1A11");
-    await click(button(page.container, /^Editar$/));
+    await click(button(page.container, /\bEditar\b/));
     const input = elements(dom.doc.body, (el) => el.getAttribute("id") === "reboque-plate")[0];
     assert.ok(input, "formulário de edição aberto");
     await act(async () => { (propsOf(input).onChange as (event: unknown) => void)({ target: { value: "NOV6F66" } }); });

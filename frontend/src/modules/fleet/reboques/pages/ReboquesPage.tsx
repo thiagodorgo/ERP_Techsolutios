@@ -102,6 +102,7 @@ export function ReboquesPage() {
   const [editing, setEditing] = useState<ReboqueItem | null>(null);
   const [summaryFilter, setSummaryFilter] = useState<SummaryFilter>("all");
   const [details, setDetails] = useState<Record<string, ReboqueItem>>({});
+  const [detailLoad, setDetailLoad] = useState<Record<string, "loading" | "ready" | "error">>({});
   const [dayFilter, setDayFilter] = useState<string | null>(null);
   // A renovação em voo e o erro dela pertencem a UM reboque (id) e a uma organização: o detalhe de outra linha não os herda.
   const [renewState, setRenewState] = useState<{ readonly id: string; readonly pending: boolean; readonly error: string | null } | null>(null);
@@ -122,6 +123,7 @@ export function ReboquesPage() {
     setModalOpen(false);
     setEditing(null);
     setDetails({});
+    setDetailLoad({});
     setDayFilter(null);
     setSummaryFilter("all");
     setRenewState(null);
@@ -160,15 +162,19 @@ export function ReboquesPage() {
     return { key: day, label, ariaLabel: `${formatAuthorizationDay(day)}: ${value} reboque(s) vencem neste dia`, value, bars: [{ tone: index <= 2 ? "agenda-soon" as const : "agenda-later" as const, value }] };
   }), [items, today]);
 
+  function setAuthorizationParam(next: ReboqueAuthorizationFilter | null) {
+    const params = new URLSearchParams(searchParams);
+    if (next) params.set("autorizacao", authorizationUrlValue(next));
+    else params.delete("autorizacao");
+    setSearchParams(params, { replace: true });
+  }
+
   function selectAuthorization(next: ReboqueAuthorizationFilter | null) {
     setFoundId(null);
     setSummaryFilter("all");
     setDayFilter(null);
     setExpandedId(null);
-    const params = new URLSearchParams(searchParams);
-    if (next) params.set("autorizacao", authorizationUrlValue(next));
-    else params.delete("autorizacao");
-    setSearchParams(params, { replace: true });
+    setAuthorizationParam(next);
   }
 
   function selectSummary(next: SummaryFilter) {
@@ -176,7 +182,7 @@ export function ReboquesPage() {
     setDayFilter(null);
     setExpandedId(null);
     setSummaryFilter(next);
-    if (authorizationFilter) selectAuthorization(null);
+    if (authorizationFilter) setAuthorizationParam(null);
   }
 
   function selectDay(day: string) {
@@ -185,7 +191,7 @@ export function ReboquesPage() {
     setExpandedId(null);
     setSummaryFilter("all");
     setDayFilter(next);
-    if (authorizationFilter) selectAuthorization(null);
+    if (authorizationFilter) setAuthorizationParam(null);
   }
 
   const activeFilterLabel = authorizationFilter
@@ -232,7 +238,7 @@ export function ReboquesPage() {
 
   const dense = useDenseList({
     items: foundItem ? [foundItem] : summarizedItems,
-    sourceTotal: foundItem ? null : pagination.total,
+    sourceTotal: foundItem || dayFilter || summaryFilter !== "all" ? null : authorizationFilter ? filtered.pagination.total : pagination.total,
     columns,
     filter: (source, values) => {
       const query = values.search.toLocaleLowerCase("pt-BR").trim();
@@ -259,11 +265,20 @@ export function ReboquesPage() {
     if (cached && !force) return cached;
     const startedIn = tenantRef.current;
     const version = savedVersion.current;
-    const detail = await getReboque(context, item.id);
-    if (force && !detail) return item;
-    const resolved = detail ?? item;
-    if (tenantRef.current === startedIn && savedVersion.current === version) setDetails((current) => ({ ...current, [item.id]: resolved }));
-    return resolved;
+    const isCurrent = () => tenantRef.current === startedIn && savedVersion.current === version;
+    setDetailLoad((current) => ({ ...current, [item.id]: "loading" }));
+    try {
+      const detail = await getReboque(context, item.id);
+      if (!detail) throw new Error("Detalhe indisponível.");
+      if (isCurrent()) {
+        setDetails((current) => ({ ...current, [item.id]: detail }));
+        setDetailLoad((current) => ({ ...current, [item.id]: "ready" }));
+      }
+      return detail;
+    } catch (cause) {
+      if (isCurrent()) setDetailLoad((current) => ({ ...current, [item.id]: "error" }));
+      throw cause;
+    }
   }, [context, details]);
 
   function refreshAll() {
@@ -311,7 +326,7 @@ export function ReboquesPage() {
     try {
       await loadDetail(item);
     } catch {
-      // A linha continua utilizável; a validade sinaliza que o detalhe não foi carregado.
+      // O detalhe mostra a recusa e permite reler sem alterar a autorização.
     }
   }, [expandedId, loadDetail]);
 
@@ -379,8 +394,8 @@ export function ReboquesPage() {
           </button>
         ) : null}
       />
-      {stale ? (
-        <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh()} />
+      {stale || listStale ? (
+        <StaleDataBanner lastUpdatedAt={authorizationFilter ? filtered.lastUpdatedAt : lastUpdatedAt} onRetry={refreshAll} />
       ) : null}
       <div className="pat-kpi-row pat-kpi-row--4" role="group" aria-label="Cadastro" aria-busy={loading || undefined}>
         <KpiStatCard icon={List} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={error && !items.length ? "—" : counts.all} label="Todos" hint="reboques cadastrados" pressed={!anyFilter} onClick={() => selectSummary("all")} />
@@ -393,7 +408,7 @@ export function ReboquesPage() {
           <ColumnBars ariaLabel="Vencimentos nos próximos 7 dias" items={expiryColumns} pressedKey={dayFilter} onSelect={selectDay} />
         </Card>
       ) : null}
-      <Card title="Reboques cadastrados" action={<span className="fleet-list-note">{dense.truncated ? `mostrando os primeiros ${items.length} de ${dense.sourceTotal} — refine a busca` : `${dense.total} registro(s)`}</span>}>
+      <Card title="Reboques cadastrados" action={<span className="fleet-list-note">{dense.truncated ? `mostrando os primeiros ${summarizedItems.length} de ${dense.sourceTotal} — refine a busca` : `${dense.total} registro(s)`}</span>}>
         <Button size="sm" variant="secondary" aria-expanded={authorizationOpen} onClick={() => setAuthorizationOpen((open) => !open)}>Autorização de transporte</Button>
         {authorizationOpen && (
           <div className="pat-kpi-row pat-kpi-row--4" role="group" aria-label="Autorização de transporte (só reboques ativos)">
@@ -443,7 +458,11 @@ export function ReboquesPage() {
               onRowClick={(item) => void toggleDetail(item)}
               expandedKey={expandedId}
               detailColumnWidth={27}
-              renderDetail={(item) => <ReboqueDetail item={details[item.id] ?? item} supplierName={supplierLabel(item)} yardName={yardById.get(item.yardId ?? "") ?? (yards.error && item.yardId ? "Não foi possível ler agora" : "—")} owner={<ReboqueOwner partyId={(details[item.id] ?? item).transporterPartyId ?? null} canRead={can("parties:read")} context={context} />} canUpdate={canUpdate} renewing={renewState?.id === item.id && renewState.pending} renewError={renewState?.id === item.id ? renewState.error : null} onRenew={() => void renew(details[item.id] ?? item)} onEdit={() => void openEdit(item)} />}
+              renderDetail={(item) => detailLoad[item.id] === "error" ? (
+                <StatePanel embedded tone="error" title="Não foi possível carregar o detalhe" detail="Tente novamente para consultar os dados completos do reboque." actions={<StatePanelAction label="Tentar novamente" onClick={() => void loadDetail(item, true).catch(() => undefined)} />} />
+              ) : detailLoad[item.id] === "loading" ? (
+                <div role="status" aria-label="Carregando detalhe"><Skeleton lines={4} /></div>
+              ) : <ReboqueDetail item={details[item.id] ?? item} supplierName={supplierLabel(item)} yardName={yardById.get(item.yardId ?? "") ?? (yards.error && item.yardId ? "Não foi possível ler agora" : "—")} owner={<ReboqueOwner partyId={(details[item.id] ?? item).transporterPartyId ?? null} canRead={can("parties:read")} context={context} />} canUpdate={canUpdate} renewing={renewState?.id === item.id && renewState.pending} renewError={renewState?.id === item.id ? renewState.error : null} onRenew={() => void renew(details[item.id] ?? item)} onEdit={() => void openEdit(item)} />}
             />
             </div>
             <DenseListPagination page={dense.page} pageSize={dense.pageSize} pageSizeOptions={dense.pageSizeOptions} total={dense.total} totalPages={dense.totalPages} pageStart={dense.pageStart} pageEnd={dense.pageEnd} onPageChange={dense.setPage} onPageSizeChange={dense.setPageSize} />
@@ -463,6 +482,7 @@ export function ReboquesPage() {
             savedVersion.current += 1;
             editRequest.invalidate();
             setDetails({});
+            setDetailLoad({});
             setRenewState(null);
             const row = saved ?? editing;
             if (row) void loadDetail(row, true).catch(() => undefined);

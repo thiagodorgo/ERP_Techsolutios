@@ -53,7 +53,9 @@ export function useReboques(filters: ReboquesFilters, options: { readonly enable
       if (!gate.isLatest(ticket)) return;
       setResult((previous) => ({
         identity,
-        data: nextData,
+        data: nextData.source === "fallback" && previous?.identity === identity
+          ? { ...previous.data, source: nextData.source, fallbackReason: nextData.fallbackReason }
+          : nextData,
         error: nextData.source === "fallback" ? (nextData.fallbackReason ?? "Fallback local ativo.") : null,
         lastUpdatedAt: nextData.source === "fallback" ? (previous !== null && previous.identity === identity ? previous.lastUpdatedAt : null) : new Date().toISOString(),
       }));
