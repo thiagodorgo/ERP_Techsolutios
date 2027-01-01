@@ -119,7 +119,8 @@ export class PrismaImpoundChecklistLinkRepository implements ImpoundChecklistLin
 
     // Sem filtro de situação: a página e o total saem do banco como antes; a situação e os nomes enriquecem
     // SÓ a página. Com filtro: o banco resolve as runs correntes e devolve os ids que satisfazem a situação
-    // dentro do MESMO recorte. O findMany e o count recebem o mesmo where filtrado; só o findMany pagina.
+    // dentro do MESMO recorte. O tamanho desse conjunto é o total; a paginação SQL limita os IDs
+    // antes da projeção Prisma.
     if (!entryInspectionStatuses) {
       const [rows, total] = await Promise.all([
         this.client.impoundProcess.findMany({
