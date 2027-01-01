@@ -14,9 +14,10 @@ import type {
 import type { InventoryPagination, InventorySource } from "./inventory.types";
 
 // ── Situação: token técnico -> rótulo PT-BR + tom do Chip ────────────────────
-// aberta=aviso, concluída=sucesso, cancelada=neutro (muted).
+// aberta/fechando=aviso, concluída=sucesso, cancelada=neutro (muted).
 const CYCLE_COUNT_STATUS_META: Record<CycleCountStatus, { label: string; tone: "warning" | "success" | "default" }> = {
   aberta: { label: "Aberta", tone: "warning" },
+  fechando: { label: "Fechando", tone: "warning" },
   concluida: { label: "Concluída", tone: "success" },
   cancelada: { label: "Cancelada", tone: "default" },
 };
@@ -40,9 +41,9 @@ export function getCycleCountClassLabel(abcClass: CycleCount["abcClass"]): strin
   return abcClass ?? "Todas";
 }
 
-// Sessão aberta é a única editável (registra contagem / fecha / cancela).
+// O servidor também permite retomar a sessão que está fechando; cada ação é validada lá.
 export function isCycleCountEditable(status: CycleCountStatus): boolean {
-  return status === "aberta";
+  return status === "aberta" || status === "fechando";
 }
 
 // ── Variância = contado − sistema (null enquanto não houver contagem) ────────

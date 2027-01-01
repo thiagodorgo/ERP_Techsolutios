@@ -122,12 +122,20 @@ export class InMemoryCycleCountRepository implements CycleCountRepository {
   async listSessions(input: ListCycleCountsInput): Promise<ListCycleCountsResult> {
     const filtered = [...this.sessions.values()]
       .filter((session) => session.tenantId === input.tenantId)
+      .filter((session) => input.abcClass === undefined || session.abcClass === input.abcClass)
       .filter((session) => input.status === undefined || session.status === input.status)
       .filter((session) => input.isActive === undefined || session.isActive === input.isActive)
       .sort((left, right) => (this.order.get(right.id) ?? 0) - (this.order.get(left.id) ?? 0));
 
     return {
-      items: filtered.slice(input.offset, input.offset + input.limit),
+      items: filtered.slice(input.offset, input.offset + input.limit).map((session) => {
+        const entries = this.entriesOf(input.tenantId, session.id);
+        return {
+          ...session,
+          totalCount: entries.length,
+          countedCount: entries.filter((entry) => entry.countedQuantity !== undefined).length,
+        };
+      }),
       total: filtered.length,
       limit: input.limit,
       offset: input.offset,
