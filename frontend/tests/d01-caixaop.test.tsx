@@ -7,7 +7,9 @@ import * as blocks from "../src/modules/patios/cash/components/CaixaBlocos";
 
 test("D01-T-UI-01 Caixa e Cotações aparecem para Financeiro; Compras para Estoque", () => {
   const keys = ["charging:settle", "screen:impound_settlement", "screen:patios.cash", "purchase_quotes:read", "screen:fleet.purchase-quotes", "purchase_orders:read", "screen:fleet.purchase-orders"];
-  const session = { permissions: keys, backendRoles: ["finance"] };
+  const paths = ["/fleet/purchase-quotes", "/fleet/purchase-orders"];
+  const session = { permissions: keys, backendRoles: ["finance"], menu: {
+    items: paths.map(path => ({ path, status: "implemented" })), governedPaths: paths, enabledModules: ["vehicles"] } };
   const finance = buildSidebarNav(["finance"], new Set(), null, [], session as never).flatMap((group) => group.items.map((item) => item.path));
   assert.ok(finance.includes("/patios/caixa"));
   assert.ok(finance.includes("/fleet/purchase-quotes"));
