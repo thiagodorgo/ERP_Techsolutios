@@ -160,7 +160,7 @@ test("T-USR-81 os produtores reais não publicam chave fora da lista", async () 
     const carro = await getMemoryVehicleRepositoryForTests().create({ tenantId: org.id, plate: "DIF1A11", model: "Guincho", baseYardId: randomUUID(), isActive: true });
     assert.equal((await servico.changeVehicle(ator, despacho.id, { towVehicleId: carro.id })).changed, true);
     await servico.reassign(ator, despacho.id, { operatorUserId: tecnicoB, towVehicleId: carro.id });
-    await servico.changeStatus(ator, despacho.id, { status: "accepted" });
+    await servico.changeStatus({ tenantId: org.id, userId: tecnicoB, roles: ["field_technician"], permissions: ["field_dispatch:update"] }, despacho.id, { status: "accepted" });
     await servico.changeStatus(ator, despacho.id, { status: "cancelled", reason: "Teste." });
     const segunda = await os.create(ator, { title: "OS cancelada", serviceDetails: { is_vehicle: false } });
     await os.cancel(ator, segunda.id, { reason: "Teste.", financial_decision: "keep" });
