@@ -461,7 +461,7 @@ test("[B16] gate de módulo: organização sem field_operations → aceite 403 m
 
 // ------------------------------------------------------------------------------------------- P7 (a): leitores ao vivo
 
-test("[B17] latest: consente → posição → revoga → o técnico some; o ponto traccar dele continua; o legado `web` some", async () => {
+test("[B17] latest: revogar oculta o técnico, inclusive quando há rastreador; o legado web some", async () => {
   await withHarness(async (h) => {
     const tech = randomUUID();
     await createProfile(h, tech, false);
@@ -479,8 +479,7 @@ test("[B17] latest: consente → posição → revoga → o técnico some; o pon
 
     await h.repo.record({ tenantId: h.tenantA, operatorUserId: tech, source: "traccar", latitude: -22.9, longitude: -43.2, recordedAt: new Date("2026-11-14T03:10:00Z") });
     const withVehicle = await latestOf(h, tech);
-    assert.equal(withVehicle.length, 1, "6.1 (a): a viatura (traccar) continua");
-    assert.equal(withVehicle[0].source, "traccar");
+    assert.deepEqual(withVehicle, [], "CA-01: o rastreador não é a posição do técnico");
   });
 });
 
@@ -522,7 +521,7 @@ test("[B19] CR17R2-04: aceite de 1 h atrás logo depois de o gestor criar o perf
   });
 });
 
-test("[B20] N3: o detalhe da OS (map-start-points) traz o técnico enquanto ele consente e nulo depois de revogar; o traccar dele continua; o legado `web` some", async () => {
+test("[B20] N3: o detalhe da OS traz o celular consentido e nulo depois de revogar, mesmo com rastreador", async () => {
   await withHarness(async (h) => {
     const tech = randomUUID();
     await createProfile(h, tech, false);
@@ -539,7 +538,7 @@ test("[B20] N3: o detalhe da OS (map-start-points) traz o técnico enquanto ele 
     assert.equal(await technicianOnMap(), null, "depois de revogar, o detalhe da OS não traz posição enviada pelo app");
 
     await h.repo.record({ tenantId: h.tenantA, operatorUserId: tech, source: "traccar", latitude: -22.9, longitude: -43.2, recordedAt: new Date("2026-11-14T02:00:00Z") });
-    assert.equal((await technicianOnMap())?.latitude, -22.9, "6.1 (a): a viatura continua no detalhe, mesmo mais velha");
+    assert.equal(await technicianOnMap(), null, "CA-01: a viatura não substitui o técnico no detalhe");
   });
 });
 
@@ -569,8 +568,8 @@ test("[B21] 2.1: a rota móvel não aceita origem do cliente — web/system/trac
   });
 });
 
-test("[B22] 2.2: a viatura continua no mapa do despacho — (a) traccar mais velho, (b) atrás de 21 pontos do app, (c) a ordem da lista", async (t) => {
-  await t.test("(a) traccar às 03:00 e app às 03:05: depois de o consentimento ser desligado, latest e detalhe trazem o traccar; com since 03:01, nada", async () => {
+test("[B22] CA-01: rastreador não substitui o técnico — ponto velho, 21 pontos do app e ordem da lista", async (t) => {
+  await t.test("(a) revogação oculta o técnico no latest e no detalhe, com rastreador antigo", async () => {
     await withHarness(async (h) => {
       const tech = randomUUID();
       const profileId = await createProfile(h, tech, true);
@@ -585,15 +584,13 @@ test("[B22] 2.2: a viatura continua no mapa do despacho — (a) traccar mais vel
       assert.equal((await h.req(`/api/v1/operator-profiles/${profileId}`, h.manager, "PATCH", { tracking_consent: false })).status, 200);
 
       const after = await latestOf(h, tech);
-      assert.equal(after.length, 1, JSON.stringify(after));
-      assert.equal(after[0].source, "traccar");
-      assert.equal(after[0].latitude, -22.9);
-      assert.equal((await technicianOnMap())?.latitude, -22.9, "o detalhe da OS também traz a viatura");
+      assert.deepEqual(after, [], JSON.stringify(after));
+      assert.equal(await technicianOnMap(), null, "o detalhe não usa a viatura como técnico");
       assert.deepEqual(await latestOf(h, tech, "?since=2026-11-14T03:01:00.000Z"), [], "o since vale para o ponto reposto");
     });
   });
 
-  await t.test("(b) traccar e depois 21 pontos do app: os dois leitores trazem o traccar (sem lookback)", async () => {
+  await t.test("(b) com 21 pontos do app revogados, nenhum leitor repõe o rastreador", async () => {
     await withHarness(async (h) => {
       const tech = randomUUID();
       const profileId = await createProfile(h, tech, true);
@@ -606,9 +603,9 @@ test("[B22] 2.2: a viatura continua no mapa do despacho — (a) traccar mais vel
 
       assert.equal((await h.req(`/api/v1/operator-profiles/${profileId}`, h.manager, "PATCH", { tracking_consent: false })).status, 200);
 
-      assert.equal((await technicianOnMap())?.latitude, -22.9);
+      assert.equal(await technicianOnMap(), null);
       const after = await latestOf(h, tech);
-      assert.equal(after[0]?.source, "traccar", JSON.stringify(after));
+      assert.deepEqual(after, [], JSON.stringify(after));
     });
   });
 
@@ -627,7 +624,7 @@ test("[B22] 2.2: a viatura continua no mapa do despacho — (a) traccar mais vel
       const all = (await h.req("/api/v1/field-locations/latest", h.adminA)).body.data as any[];
       assert.deepEqual(
         all.map((row) => `${row.operatorUserId === tech ? "tech" : "other"}:${row.source}`),
-        ["other:mobile", "tech:traccar"],
+        ["other:mobile"],
       );
     });
   });

@@ -933,6 +933,15 @@
   "GET /api/v1/operations/technician-performance": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/operations/vehicle-assignments": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/operations/vehicle-assignments/:vehicleId/history": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/operations/vehicle-positions": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/operations/work-orders-timeseries": {
     "classe": "SEM-DADO-DE-OS",
     "pendencia": "P-RBAC-TECNICO-LEITURAS-FORA-DE-OS"
@@ -1391,6 +1400,12 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/telemetry/track": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/telemetry/vehicle-options": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/telemetry/vehicle-track": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/tenant-settings": {

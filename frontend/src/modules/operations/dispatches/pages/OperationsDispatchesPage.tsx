@@ -450,6 +450,7 @@ function DispatchesScreen() {
                           context={context}
                           canReadUsers={canPickOperator}
                           currentOperatorUserId={item.operatorUserId}
+                          currentVehicleId={item.towVehicleId ?? undefined}
                           currentOperatorName={(detail?.id === item.id ? detail.value?.operatorName : undefined) ?? item.operatorName}
                           close={() => closePanel(item.id)}
                           issue={errorFor(`${item.id}:reassign`)}

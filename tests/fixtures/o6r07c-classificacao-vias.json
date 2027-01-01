@@ -275,6 +275,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA DELETE /api/v1/operations/vehicle-assignments/:vehicleId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA DELETE /api/v1/platform/billing/economic-groups/:groupId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -1487,8 +1491,24 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/operations/vehicle-assignments": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/operations/vehicle-assignments/:vehicleId/history": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/operations/vehicle-positions": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/platform/mobile-navigation": {
   "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA PUT /api/v1/operations/vehicle-assignments/:vehicleId": {
+  "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
  "ROTA PUT /api/v1/platform/mobile-navigation/:groupId": {
@@ -2155,6 +2175,14 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/telemetry/vehicle-options": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/telemetry/vehicle-track": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/tenant-settings": {
   "classe": "LEITURA",
   "n": 1
@@ -2537,6 +2565,10 @@
  },
  "ROTA PATCH /api/v1/operations/dispatches/:dispatchId/status": {
   "classe": "DESPACHO·ALVO",
+  "n": 1
+ },
+ "ROTA PATCH /api/v1/operations/dispatches/:dispatchId/vehicle": {
+  "classe": "OS·SEM-ALCANCE",
   "n": 1
  },
  "ROTA PATCH /api/v1/operator-profiles/:profileId": {

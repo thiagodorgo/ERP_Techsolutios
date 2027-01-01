@@ -4,6 +4,7 @@ export const FIELD_OPS_REALTIME_EVENT_NAMES = [
   "field_location.updated",
   "field_dispatch.created",
   "field_dispatch.status_changed",
+  "field_dispatch.vehicle_changed",
   "field_dispatch.cancelled",
   "field_dispatch.reassigned",
   "work_order.status_changed",
@@ -24,6 +25,7 @@ export const FIELD_OPS_REALTIME_ALLOWLIST = {
   "field_location.updated": { publicas: ["entity_type", "entity_id", "source"], identidades: ["operator_user_id"] },
   "field_dispatch.created": { publicas: ["entity_type", "entity_id", "work_order_id", "status"], identidades: ["operator_user_id"] },
   "field_dispatch.status_changed": DISPATCH_STATUS_KEYS,
+  "field_dispatch.vehicle_changed": { publicas: ["entity_type", "entity_id", "work_order_id"], identidades: ["operator_user_id"] },
   "field_dispatch.cancelled": DISPATCH_STATUS_KEYS,
   "field_dispatch.reassigned": {
     publicas: ["entity_type", "entity_id", "work_order_id"],

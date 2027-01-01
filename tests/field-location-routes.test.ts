@@ -5,6 +5,31 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
+import { ROLE_PERMISSIONS, type Permission } from "../src/modules/core-saas/permissions/catalog.js";
+
+test("CA-03 o mapa sem Frota e rastreamento responde com a camada de carros desligada", async () => {
+  await withFieldLocationApi(async ({ baseUrl, seed }) => {
+    const result = await requestJson(baseUrl, "/api/v1/operations/vehicle-positions", {
+      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+    });
+    assert.equal(result.status, 200);
+    assert.deepEqual(result.body, { enabled: false, items: [] });
+    const denied = await requestJson(baseUrl, "/api/v1/operations/vehicle-positions", {
+      headers: authHeaders(seed.tenantA, seed.operatorA, "field_technician"),
+    });
+    assert.equal(denied.status, 403);
+  });
+});
+
+test("T-06 o histórico de posição pede a liberação do Rastreamento", async () => {
+  await withFieldLocationApi(async ({ baseUrl, seed }) => {
+    const result = await requestJson(baseUrl, `/api/v1/field-locations/history?operatorUserId=${seed.operatorA.id}`, {
+      headers: { ...authHeaders(seed.tenantA, seed.managerA, "manager"), "x-permissions": ROLE_PERMISSIONS.manager.filter(key => key !== "screen:telemetry.rastreamento").join(",") },
+    });
+    assert.equal(result.status, 403);
+    assert.equal(result.body.error.reason, "permission_required");
+  });
+});
 
 test("field location routes record mobile points and expose tenant-scoped latest/history", async () => {
   await withFieldLocationApi(async ({ baseUrl, seed, grantOperatorConsent }) => {
@@ -128,6 +153,10 @@ async function withFieldLocationApi(callback: (context: FieldLocationApiContext)
 
   resetFieldLocationRuntimeForTests();
   resetOperatorProfileRuntimeForTests();
+  // Preparação da pessoa nominalmente liberada; x-permissions no T-06 retira esta chave.
+  const managerPermissions = ROLE_PERMISSIONS.manager as Permission[];
+  const originalPermissions = [...managerPermissions];
+  if (!managerPermissions.includes("screen:telemetry.rastreamento")) managerPermissions.push("screen:telemetry.rastreamento");
 
   const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
   const seed = seedCoreSaas(core);
@@ -151,6 +180,7 @@ async function withFieldLocationApi(callback: (context: FieldLocationApiContext)
     });
   } finally {
     await closeServer(server);
+    managerPermissions.splice(0, managerPermissions.length, ...originalPermissions);
     resetFieldLocationRuntimeForTests();
   }
 }

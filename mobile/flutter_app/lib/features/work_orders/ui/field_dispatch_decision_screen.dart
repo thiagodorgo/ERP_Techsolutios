@@ -468,6 +468,7 @@ class _DecisionBody extends StatelessWidget {
     final (title, subtitle) = stateTexts(view, now: now);
     final order = view.workOrder;
     final dispatch = view.dispatch;
+    final towVehicleLabel = dispatch?.towVehicleLabel;
     final tracking = switch (dispatch?.trackingStatus) {
       FieldDispatchTrackingStatus.active when offline || view.stale => (
         'Rastreamento desatualizado',
@@ -585,6 +586,14 @@ class _DecisionBody extends StatelessWidget {
           ),
         const SizedBox(height: 10),
         _OsCard(order: order),
+        const SizedBox(height: 12),
+        _Card(
+          child: Text(
+            towVehicleLabel ?? 'Viatura não informada',
+            key: const Key('dispatch-tow-vehicle'),
+            style: TextStyle(color: cs.onSurface, fontWeight: FontWeight.w600),
+          ),
+        ),
         if (order != null) ...[
           const SizedBox(height: 10),
           _VehicleCard(order: order),

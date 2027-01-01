@@ -2,7 +2,7 @@ import { Check, TriangleAlert } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useRef, useState } from "react";
 
-import { Button, Input, Select } from "../../../components/ui";
+import { Button, Checkbox, Input, Select } from "../../../components/ui";
 import { ApiError } from "../../../services/api/client";
 import { deriveSettingLabel, formatSettingUpdatedAt } from "../tenant-settings.adapter";
 import { resolveTenantSettingEditor } from "../tenant-settings.presentation";
@@ -81,7 +81,9 @@ export function TenantSettingRow({
   return (
     <div className="tenant-setting-row ondas-tenantsettingrow-1" >
       <div>
-        {editor.kind === "select" ? (
+        {item.key === "field_operations.work_hours" ? (
+          <WorkHoursEditor value={draft} disabled={!canUpdate || saving} onChange={changeDraft} />
+        ) : editor.kind === "select" ? (
           <>
             <Select
               id={fieldId}
@@ -132,6 +134,32 @@ export function TenantSettingRow({
       ) : null}
     </div>
   );
+}
+
+type WorkHoursDraft = { days: number[]; start: string; end: string };
+function WorkHoursEditor({ value, disabled, onChange }: { value: string; disabled: boolean; onChange: (value: string) => void }) {
+  let hours: WorkHoursDraft | null = null;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (parsed && typeof parsed === "object" && "days" in parsed && Array.isArray(parsed.days)
+      && "start" in parsed && typeof parsed.start === "string" && "end" in parsed && typeof parsed.end === "string") {
+      hours = { days: parsed.days.filter((day): day is number => typeof day === "number"), start: parsed.start, end: parsed.end };
+    }
+  } catch { /* Sem configuração válida, nenhum nome fixo é autorizado. */ }
+  const current = hours;
+  const emit = (patch: Partial<WorkHoursDraft>) => onChange(JSON.stringify({ ...current, ...patch }));
+  return <fieldset disabled={disabled}>
+    <legend>Expediente da operação · horário de São Paulo</legend>
+    <Checkbox label="Nomear o técnico fixo durante o expediente" checked={Boolean(hours)} onChange={event => onChange(event.target.checked ? JSON.stringify({ days: [1, 2, 3, 4, 5], start: "08:00", end: "18:00" }) : "null")} />
+    {hours ? <>
+      <Select label="Dias da semana" multiple value={hours.days.map(String)} onChange={event => emit({ days: Array.from(event.target.selectedOptions, option => Number(option.value)) })}>
+        {["Domingo", "Segunda-feira", "Terça-feira", "Quarta-feira", "Quinta-feira", "Sexta-feira", "Sábado"].map((day, index) => <option key={day} value={index}>{day}</option>)}
+      </Select>
+      <Input type="time" label="Início do expediente" value={hours.start} onChange={event => emit({ start: event.target.value })} />
+      <Input type="time" label="Fim do expediente" value={hours.end} onChange={event => emit({ end: event.target.value })} />
+      <small>O fim pode ser no dia seguinte. Fora do expediente, o carro sem chamado aceito aparece sem nome.</small>
+    </> : <small>Sem expediente cadastrado, o carro sem chamado aceito aparece sem nome.</small>}
+  </fieldset>;
 }
 
 export default TenantSettingRow;

@@ -37,6 +37,7 @@ import { useAllocateDispatch } from "../hooks/useAllocateDispatch";
 import { getWorkOrderPriorityLabel } from "../../../work-orders/work-orders.adapter";
 import { OperationsMapCanvas } from "../components/OperationsMapCanvas";
 import { OperationsMapPanelsStack } from "../components/OperationsMapPanelsStack";
+import { OperationsVehiclesPanel } from "../components/OperationsVehiclesPanel";
 import { OperationsIncomingCallsList } from "../components/OperationsIncomingCallsList";
 import { OperationsInServiceList } from "../components/OperationsInServiceList";
 import { OperationsOperatorList } from "../components/OperationsOperatorList";
@@ -45,6 +46,8 @@ import { OperationsTechnicianDetailPopover } from "../components/OperationsTechn
 import { OperationsOsMarkerPopup } from "../components/OperationsOsMarkerPopup";
 import { OperationsAllocationToast } from "../components/OperationsAllocationToast";
 import { geocodeWorkOrder } from "../../../work-orders/work-orders.service";
+import { DispatchVehiclePicker, vehicleChoicePayload } from "../../dispatches/components/DispatchVehiclePicker";
+import { DispatchVehicleChangeForm } from "../../dispatches/components/DispatchVehicleChangeForm";
 
 /**
  * J-MAPAS-10 (PLANO-MAPA-PIXEL, PR-1) — Mapa Operacional recriado "pixel a pixel" sobre o
@@ -78,15 +81,18 @@ export function OperationsMapPage() {
     refreshedAt,
     maintenanceVehicleIds,
     insuredVehicleIds,
+    vehiclePositions,
   } = useOperationsMap();
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  const { can } = usePermissions();
+  const { can, permissions } = usePermissions();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
   // Seleção de OS ("os-selected") + detalhe de técnico + pan imperativo + popup/toast.
   const [selectedWorkOrderId, setSelectedWorkOrderId] = useState<string | undefined>(undefined);
+  const [vehicleChoice, setVehicleChoice] = useState<{ workOrderId: string; value: string }>();
+  const [vehicleConfirmationPending, setVehicleConfirmationPending] = useState(false);
   const [detailId, setDetailId] = useState<string | undefined>(undefined);
   const [panTarget, setPanTarget] = useState<OperationsMapFocusTarget | null>(null);
   const [closePopupSignal, setClosePopupSignal] = useState(0);
@@ -108,9 +114,9 @@ export function OperationsMapPage() {
       tenantId: activeContext?.tenantId,
       branchId: activeContext?.branchId,
       role: activeContext?.role,
-      permissions: activeContext?.permissions,
+      permissions,
     }),
-    [activeContext, session?.accessToken],
+    [activeContext, session?.accessToken, permissions],
   );
 
   // Deep-link ?workOrderId — preservado (divergência 8: os DEMAIS params de filtro saíram).
@@ -259,6 +265,7 @@ export function OperationsMapPage() {
   const performAllocation = useCallback(
     async (workOrder: { readonly id: string; readonly code: string }, location: FieldLocationItem) => {
       if (!canCreateDispatches) return;
+      if (vehicleConfirmationPending) return;
       if (!isAllocatableFieldLocationStatus(location.status)) return; // pausado/offline/bloqueado não recebe; sem status, o backend decide
       const coordinate = callCoordinateById.get(workOrder.id) ?? null;
       const km = coordinate ? computeDistanceKm(location, coordinate) : null;
@@ -276,18 +283,20 @@ export function OperationsMapPage() {
           ? `✓ ${workOrder.code} alocada para ${location.displayName} — ${formatAllocationRoute(km, candidateRoute)}`
           : `✓ ${workOrder.code} alocada para ${location.displayName}`;
       await allocation.allocate(
-        { workOrderId: workOrder.id, operatorUserId: operatorUserIdOf(location) },
+        { workOrderId: workOrder.id, operatorUserId: operatorUserIdOf(location), ...vehicleChoicePayload(vehicleChoice?.workOrderId === workOrder.id ? vehicleChoice.value : "") },
         location.displayName,
       );
     },
-    [allocation, callCoordinateById, canCreateDispatches, candidateRoutesByUser, dispatchContext.tenantId, selectedCall?.id],
+    [allocation, callCoordinateById, canCreateDispatches, candidateRoutesByUser, dispatchContext.tenantId, selectedCall?.id, vehicleChoice, vehicleConfirmationPending],
   );
 
   // Resultado REAL da alocação → toast (sucesso com a copy honesta; erro traduzido do backend).
   useEffect(() => {
     if (!allocation.feedback) return;
     if (allocation.feedback.kind === "success") {
-      showAllocationToast(pendingSuccessToastRef.current ?? allocation.feedback.message, "success");
+      showAllocationToast(pendingSuccessToastRef.current
+        ? `${pendingSuccessToastRef.current} · ${allocation.feedback.vehicleLabel ?? "Viatura não informada"}`
+        : allocation.feedback.message, "success");
       setChosen(pendingPairRef.current);
       pendingPairRef.current = undefined;
       pendingSuccessToastRef.current = null;
@@ -410,7 +419,7 @@ export function OperationsMapPage() {
           technicianName={phase === "atd" ? resolveAssignedTechnicianName(pin, workOrderContextLocations) : undefined}
           candidates={popupCandidates}
           routesByUser={selectedCall?.id === pin.id ? candidateRoutesByUser : undefined}
-          canAllocate={canCreateDispatches}
+          canAllocate={canCreateDispatches && !vehicleConfirmationPending}
           pendingOperatorUserId={allocation.pendingOperatorUserId}
           onAllocate={(candidate) => void performAllocation({ id: pin.id, code: pin.code }, candidate.location)}
           onOpenWorkOrder={(id) => navigate(`/work-orders/${id}`)}
@@ -427,11 +436,12 @@ export function OperationsMapPage() {
       technicianPerformance.byOperator,
       visibleWorkOrderPins,
       workOrderContextLocations,
+      vehicleConfirmationPending,
     ],
   );
 
   const hasMapContent =
-    workOrderContextLocations.length > 0 || visibleWorkOrderPins.length > 0 || visibleWorkOrdersWithoutLocation.length > 0;
+    workOrderContextLocations.length > 0 || visibleWorkOrderPins.length > 0 || visibleWorkOrdersWithoutLocation.length > 0 || (vehiclePositions.enabled && vehiclePositions.items.length > 0);
   const showEmptyState = !loading && locations.length === 0 && !hasMapContent && source !== "fallback";
   const showContextEmptyState =
     !loading && locations.length > 0 && workOrderContextLocations.length === 0 && Boolean(workOrderContextId);
@@ -481,6 +491,7 @@ export function OperationsMapPage() {
       <main className="opmap-stage" aria-label="Mapa operacional em tempo real">
         <div className="opmap-stage__map">
           <OperationsMapCanvas
+            vehiclePositions={vehiclePositions.enabled ? vehiclePositions.items : []}
             locations={legend.visibleLocations}
             selectedId={detailId}
             onSelect={openTechnicianDetail}
@@ -570,6 +581,13 @@ export function OperationsMapPage() {
 
         {/* Stack 348px à direita (verbatim): Recebidas / Em Atendimento / Técnicos (+ pills). */}
         <OperationsMapPanelsStack
+          vehicleCount={vehiclePositions.items.length}
+          vehicles={["work_orders:create", "work_orders:assign", "field_dispatch:create"].some(key => can(key)) ? <OperationsVehiclesPanel
+            key={`${activeContext?.tenantId}:${activeContext?.branchId}:${session?.accessToken}`}
+            context={dispatchContext} positions={vehiclePositions}
+            onChanged={() => void refresh()}
+            onPan={(lat, lng) => setPanTarget({ lat, lng, minimumZoom: DRIVER_FOCUS_MINIMUM_ZOOM })}
+          /> : undefined}
           recCount={incomingCalls.length}
           atdCount={inServiceCalls.length}
           tecCount={workOrderContextLocations.length}
@@ -580,6 +598,11 @@ export function OperationsMapPage() {
             panelSkeleton ? (
               <Skeleton lines={3} />
             ) : (
+              <>
+              {canCreateDispatches && selectedCall ? <DispatchVehiclePicker key={selectedCall.id} context={dispatchContext}
+                value={vehicleChoice?.workOrderId === selectedCall.id ? vehicleChoice.value : ""}
+                onConfirmationChange={setVehicleConfirmationPending}
+                onChange={value => setVehicleChoice({ workOrderId: selectedCall.id, value })} /> : null}
               <OperationsIncomingCallsList
                 calls={incomingCalls}
                 selectedId={selectedWorkOrderId}
@@ -588,6 +611,7 @@ export function OperationsMapPage() {
                 draggableEnabled={canCreateDispatches}
                 onGeocode={handleGeocodeWorkOrder}
               />
+              </>
             )
           }
           inService={
@@ -602,7 +626,7 @@ export function OperationsMapPage() {
                 selectedCallId={selectedCall?.id}
                 selectedCallCoordinate={selectedCallCoordinate}
                 routesByUser={candidateRoutesByUser}
-                canAllocate={canCreateDispatches}
+                canAllocate={canCreateDispatches && !vehicleConfirmationPending}
                 completionByOperator={technicianPerformance.byOperator}
                 onAllocate={(location) =>
                   selectedCall ? void performAllocation({ id: selectedCall.id, code: selectedCall.code }, location) : undefined
@@ -621,11 +645,15 @@ export function OperationsMapPage() {
             location={detailLocation}
             currentWorkOrder={detailCurrentWorkOrder}
             onClose={closeTechnicianDetail}
-          />
+          >
+            <p>{detailLocation.currentDispatch?.towVehicle ? `Viatura: ${detailLocation.currentDispatch.towVehicle.plate} · ${detailLocation.currentDispatch.towVehicle.model}` : "Viatura do chamado não informada"}</p>
+            {canCreateDispatches && detailLocation.currentDispatch && !["completed", "cancelled", "failed"].includes(detailLocation.currentDispatch.status) ?
+              <DispatchVehicleChangeForm key={`${activeContext?.tenantId}:${detailLocation.currentDispatch.id}`} context={dispatchContext} dispatchId={detailLocation.currentDispatch.id} onChanged={() => void refresh()} /> : null}
+          </OperationsTechnicianDetailPopover>
         ) : null}
 
         {/* D6 — legenda-FILTRO no rodapé (8 itens verbatim + hint + disclaimer honesto). */}
-        <OperationsMapLegendFooter entries={legend.entries} onToggle={legend.toggle} />
+        <OperationsMapLegendFooter entries={legend.entries} onToggle={legend.toggle} showsVehicles={vehiclePositions.enabled} />
 
         {/* Toast de alocação bottom-center (copy honesta; erro real do backend em vermelho). */}
         <OperationsAllocationToast toll={chosenRoute?.toll} message={allocToast?.message ?? null} tone={allocToast?.tone ?? "success"} />

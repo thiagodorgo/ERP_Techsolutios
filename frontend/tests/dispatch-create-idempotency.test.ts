@@ -22,6 +22,20 @@ g.window.dispatchEvent ??= () => true;
 const DISPATCHES_DIR = new URL("../src/modules/operations/", import.meta.url);
 const readSrc = (rel: string) => readFileSync(fileURLToPath(new URL(rel, DISPATCHES_DIR)), "utf8");
 
+test("T-16 trocar viatura, inclusive para nenhuma, muda a intenção; omitir é diferente de null", async () => {
+  const { createDispatchIntentKeySource } = await import("../src/modules/operations/dispatches/useDispatchIntentKey");
+  let sequence = 0;
+  const source = createDispatchIntentKeySource(() => `vehicle-intent-${++sequence}`);
+  const request = { workOrderId: "wo", operatorUserId: "tech" };
+  const omitted = source.keyFor(request);
+  const none = source.keyFor({ ...request, towVehicleId: null });
+  assert.notEqual(none, omitted);
+  assert.equal(source.keyFor({ ...request, towVehicleId: null }), none);
+  const chosen = source.keyFor({ ...request, towVehicleId: "vehicle-a" });
+  assert.notEqual(chosen, none);
+  assert.notEqual(source.keyFor({ ...request, towVehicleId: "vehicle-b" }), chosen);
+});
+
 test("POST /operations/dispatches leva idempotencyKey no corpo", async () => {
   const { createDispatch } = await import("../src/modules/operations/dispatches/dispatches.service");
   const original = globalThis.fetch;

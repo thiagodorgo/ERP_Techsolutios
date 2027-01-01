@@ -135,3 +135,30 @@ export async function getTelemetryTrack(context: TelemetryApiContext, query: Tel
     return mapTelemetryError(error);
   }
 }
+
+export type TelemetryVehicle = { readonly id: string; readonly plate: string; readonly model: string; readonly type: string | null };
+export async function listTelemetryVehicles(context: TelemetryApiContext, signal: AbortSignal): Promise<TelemetryData<TelemetryVehicle>> {
+  if (isMockMode()) return emptyTelemetry("mock");
+  try {
+    const payload = await apiRequest<{ data: unknown }>("/telemetry/vehicle-options", { ...context, signal });
+    const items: TelemetryVehicle[] = [];
+    for (const raw of Array.isArray(payload.data) ? payload.data as unknown[] : []) {
+      if (!raw || typeof raw !== "object") continue;
+      const row = raw as Record<string, unknown>;
+      if (typeof row.id === "string" && typeof row.plate === "string" && typeof row.model === "string") items.push({ id: row.id, plate: row.plate, model: row.model, type: typeof row.type === "string" ? row.type : null });
+    }
+    return { items, source: "api" };
+  } catch (error) { return mapTelemetryError(error); }
+}
+
+export async function getTelemetryVehicleTrack(context: TelemetryApiContext, query: { vehicleId: string; period: TelemetryPeriod }): Promise<TelemetryData<TrackView>> {
+  if (isMockMode()) return emptyTelemetry("mock");
+  if (!query.vehicleId.trim()) return emptyTelemetry("needs_professional");
+  const params = new URLSearchParams({ vehicleId: query.vehicleId });
+  if (query.period.from.trim()) params.set("from", query.period.from.trim());
+  if (query.period.to.trim()) params.set("to", query.period.to.trim());
+  try {
+    const payload = await apiRequest<{ data: unknown }>(`/telemetry/vehicle-track?${params}`, context);
+    return { items: adaptTrack(payload.data), source: "api" };
+  } catch (error) { return mapTelemetryError(error); }
+}

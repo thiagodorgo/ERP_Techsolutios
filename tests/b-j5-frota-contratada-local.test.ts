@@ -11,11 +11,9 @@ import {
 } from "../src/modules/field-location/field-location.service.js";
 import type { FieldLocationActorContext } from "../src/modules/field-location/field-location.types.js";
 
-// B-J5 (D-DONO-2212-CARRO-NO-MAPA-SO-COM-RASTREAMENTO) — sem o módulo Frota ligado E rastreamento
-// contratado, o ponto do rastreador (viara `traccar`) NÃO aparece no Mapa Operacional e NÃO esconde o
-// ponto do aplicativo. O gate é o mesmo `canShowTracking` do portal da autoridade, injetado aqui em
-// memória para provar as duas direções (com e sem contrato). Resposta não revela por que o carro falta:
-// o filtro é silencioso, a lista apenas omite as viaturas.
+// B-J5 + B-MAPA-SEM-FROTA: o leitor do técnico não pode receber um ponto de carro,
+// mesmo quando a antiga injeção de contrato responde sim. Contrato e consentimento
+// são tratados separadamente pela camada de carros e pela camada de técnicos.
 process.env.LOG_LEVEL = "silent";
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 
@@ -98,16 +96,15 @@ test("sem rastreamento: a viatura de quem não consente não aparece", async () 
   );
 });
 
-test("com rastreamento (controle): a viatura continua isenta de consentimento (listLatest)", async () => {
+test("com rastreamento: a viatura não ocupa a camada do técnico (listLatest)", async () => {
   const gestor = randomUUID();
   const opB = randomUUID(); // NÃO consente; só viatura
   const { service, repository } = montar([gestor], () => Promise.resolve(true));
-  const viatura = await ponto(repository, opB, "2026-12-01T12:00:00Z", "traccar");
+  await ponto(repository, opB, "2026-12-01T12:00:00Z", "traccar");
 
   const ultimas = await service.listLatest(ator(gestor), {});
   const dele = ultimas.filter((item) => item.operatorUserId === opB);
-  assert.equal(dele.length, 1, "com Frota + rastreamento a viatura aparece");
-  assert.deepEqual([dele[0]!.id, dele[0]!.source], [viatura.id, "traccar"]);
+  assert.deepEqual(dele, [], "CA-01: o técnico só aparece pelo celular consentido");
 });
 
 test("sem rastreamento: posição ao vivo devolve o app (consentido), não o rastreador mais novo", async () => {

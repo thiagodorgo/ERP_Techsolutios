@@ -158,6 +158,10 @@ import {
 
 type RawRecord = Record<string, unknown>;
 
+function vehicleManagedByDispatch() {
+  return new WorkOrderError(409, "WORK_ORDER_VEHICLE_MANAGED", "vehicle_managed_by_dispatch", "Troque o carro no chamado.");
+}
+
 function parseRequestContact(body: RawRecord) {
   const raw = body.requestSource;
   if (raw === undefined || raw === null || raw === "") return {};
@@ -194,6 +198,7 @@ export type WorkOrderCustomerSnapshot = {
  * resolves to "not found" and is rejected as an invalid reference.
  */
 export type WorkOrderReferenceResolvers = {
+  readonly vehicleOfWorkOrders?: (tenantId: string, ids: readonly string[]) => Promise<ReadonlyMap<string, { vehicleId: string | null; managed: boolean }>>;
   readonly resolveCustomer?: (actor: WorkOrderActorContext, id: string) => Promise<WorkOrderCustomerSnapshot | null>;
   readonly resolveVehicle?: (actor: WorkOrderActorContext, id: string) => Promise<boolean>;
   readonly resolveTeam?: (actor: WorkOrderActorContext, id: string) => Promise<boolean>;
@@ -613,7 +618,7 @@ export class WorkOrderService {
     const billingNotInvoicedOnly = parseBillingStatusFilter(query.billing_status ?? query.billingStatus);
     if (billingNotInvoicedOnly && !actorMayReadWorkOrderBilling(actor)) throw billingFilterForbiddenError();
 
-    return this.repository.list({
+    const result = await this.repository.list({
       ...input,
       ...(yardPendingOnly ? { yardPendingOnly } : {}),
       ...(billingNotInvoicedOnly ? { billingNotInvoicedOnly } : {}),
@@ -623,6 +628,7 @@ export class WorkOrderService {
       ...(paginate ? { paginate } : {}),
       ...(cursorId ? { cursorId } : {}),
     });
+    return { ...result, items: await this.withOperationalVehicles(actor, result.items) };
   }
 
   /**
@@ -1151,7 +1157,8 @@ export class WorkOrderService {
    * get() callers (update/status/assign/timeline) stay cheap and unchanged.
    */
   async getWithLinks(actor: WorkOrderActorContext, workOrderId: string) {
-    const workOrder = await this.getForRead(actor, workOrderId); // B-WO-LEITURA:wo-detail
+    const read = await this.getForRead(actor, workOrderId); // B-WO-LEITURA:wo-detail
+    const workOrder = (await this.withOperationalVehicles(actor, [read]))[0]!;
     const links = await this.resolveLinks(actor, workOrder);
     // CHECKLIST P1 PR-04c-A — o detalhe passa a carregar o CONJUNTO. A web dizia "Vinculado" para uma ordem com
     // duas vistorias; meia-verdade sobre prova é o mesmo que mentira.
@@ -1169,6 +1176,29 @@ export class WorkOrderService {
     ]);
 
     return { customer, vehicle, team, serviceCatalog };
+  }
+
+  private async withOperationalVehicles(actor: WorkOrderActorContext, items: readonly WorkOrder[]): Promise<WorkOrder[]> {
+    if (!this.references.vehicleOfWorkOrders || !items.length) return [...items];
+    const selections = await this.references.vehicleOfWorkOrders(actor.tenantId, items.map(item => item.id));
+    const summaries = new Map<string, Promise<WorkOrderVehicleLink | null>>();
+    return Promise.all(items.map(async workOrder => {
+      // has() preserva a escolha explícita "nenhum"; ?? faria reaparecer a previsão antiga.
+      const shownVehicleId = selections.has(workOrder.id) ? selections.get(workOrder.id)!.vehicleId ?? undefined : workOrder.vehicleId;
+      if (shownVehicleId && !summaries.has(shownVehicleId)) summaries.set(shownVehicleId, resolveSummary(this.references.resolveVehicleSummary, actor, shownVehicleId));
+      return { ...workOrder, vehicleId: shownVehicleId, operationalVehicle: shownVehicleId ? await summaries.get(shownVehicleId)! : null };
+    }));
+  }
+
+  private async assertVehicleNotManagedByDispatch(actor: WorkOrderActorContext, workOrderId: string, body: RawRecord): Promise<void> {
+    if (body.vehicleId === undefined && body.vehicle_id === undefined) return;
+    if (!this.references.vehicleOfWorkOrders) {
+      if (env.CORE_SAAS_PERSISTENCE === "prisma") throw new WorkOrderError(503, "WORK_ORDER_UNAVAILABLE", "dispatch_vehicle_unavailable", "Não foi possível conferir a viatura agora.");
+      return;
+    }
+    const vehicleId = body.vehicleId !== undefined ? body.vehicleId : body.vehicle_id;
+    const openDispatchVehicle = (await this.references.vehicleOfWorkOrders(actor.tenantId, [workOrderId])).get(workOrderId) ?? { managed: false };
+    if (openDispatchVehicle.managed && vehicleId !== undefined) throw vehicleManagedByDispatch();
   }
 
   /**
@@ -1531,6 +1561,7 @@ export class WorkOrderService {
     // Ω3F-2a — reusa o current (tipo IMUTÁVEL pós-create): a regra de destino no update lê o
     // service_catalog_id PERSISTIDO, nunca um do corpo (update não aceita troca de tipo).
     const current = await this.getForMutation(actor, workOrderId);
+    await this.assertVehicleNotManagedByDispatch(actor, current.id, body);
 
     // B-O6R-07a (§3.3) — a porta acima já cobrou o escopo por objeto, antes de QUALQUER parse ou escrita.
 
@@ -2733,6 +2764,7 @@ export class WorkOrderService {
 
   async assign(actor: WorkOrderActorContext, workOrderId: string, body: RawRecord): Promise<WorkOrder> {
     const current = await this.getForMutation(actor, workOrderId);
+    await this.assertVehicleNotManagedByDispatch(actor, current.id, body);
     // D1 — the assign action gains optional viatura/equipe selection, carried by the
     // mobile `work_order.assign` sync action and accepted on the REST body. Each
     // provided reference is validated tenant-scoped via the same B1 resolvers used on
@@ -3182,6 +3214,7 @@ export function createMemoryWorkOrderService(reachUsers = resolveUsersReach): Wo
  */
 function createDefaultReferenceResolvers(): WorkOrderReferenceResolvers {
   return {
+    vehicleOfWorkOrders: async (tenantId, ids) => (await import("../field-dispatch/field-dispatch.service.js")).vehicleOfWorkOrders(tenantId, ids),
     resolveCustomer: async (actor, id) => {
       try {
         const service = await createDefaultCustomerService();

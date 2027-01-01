@@ -95,6 +95,8 @@ export function DispatchCard({
             <CalendarClock size={14} aria-hidden="true" />
             criado {formatDispatchDate(item.createdAt)}
           </span>
+          <span>{item.towVehicle ? `Viatura: ${item.towVehicle.plate} · ${item.towVehicle.model}` : "Viatura não informada"}</span>
+          {item.fixedVehicleSkipped ? <span role="status">O carro fixo não está disponível. Escolha outro no chamado.</span> : null}
           <span style={{ marginLeft: "auto", flexShrink: 0, display: "inline-flex", alignItems: "center", gap: 7, fontWeight: 700, color: "var(--text-strong)" }}>
             {reached === null ? (
               "Encerrado sem conclusão"
