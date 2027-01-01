@@ -90,7 +90,10 @@ class _AbrirNoGpsBotaoState extends ConsumerState<AbrirNoGpsBotao> {
     if (widget.mostrarNavegar && ref.watch(navAndroidProvider)) {
       final session = ref.watch(bootstrapSessionProvider).asData?.value;
       final settings = ref.watch(navSettingsProvider);
-      if ((widget.entrega ? abrirGpsDaEntrega(widget.wo, coletaConcluida: true) : abrirGpsNoDetalhe(widget.wo.status)) && session != null &&
+      if ((widget.entrega
+              ? abrirGpsDaEntrega(widget.wo, coletaConcluida: true)
+              : abrirGpsNoDetalhe(widget.wo.status)) &&
+          session != null &&
           canNavigate(widget.wo, session, android: true, settings: settings)) {
         return Row(
           mainAxisSize: MainAxisSize.min,
