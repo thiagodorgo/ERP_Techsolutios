@@ -27,7 +27,7 @@ export async function listVehiclesFromApi(context: VehiclesApiContext, params: P
       items: [],
       pagination: { ...EMPTY_PAGINATION },
       source: "fallback",
-      fallbackReason: "Não foi possível consultar a API de Veículos.",
+      fallbackReason: "Não foi possível consultar os veículos.",
     };
   }
 }
