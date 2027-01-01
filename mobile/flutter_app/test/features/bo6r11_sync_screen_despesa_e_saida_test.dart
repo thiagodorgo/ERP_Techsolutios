@@ -122,8 +122,8 @@ void main() {
       ]);
       await _pump(t, store);
 
-      expect(find.text('Aguardando envio'), findsNWidgets(3));
-      expect(find.text('Erro'), findsNothing);
+      expect(find.text('A enviar'), findsNWidgets(4));
+      expect(find.text('Não enviado'), findsNothing);
       expect(find.text('Pendente'), findsNothing);
       expect(find.text('Enviando'), findsNothing);
       expect(_keyStartsWith('stalled-card-'), findsNothing);
@@ -147,7 +147,7 @@ void main() {
 
       expect(_kpi(t, 'A enviar'), 3);
       expect(find.text('Erros'), findsNothing);
-      expect(find.text('3 pendente(s)'), findsOneWidget);
+      expect(find.text('3 a enviar'), findsOneWidget);
       expect(find.textContaining('erro(s)'), findsNothing);
     });
 
@@ -364,7 +364,7 @@ void main() {
       await _pump(t, store);
 
       expect(_keyStartsWith('stalled-card-'), findsNothing);
-      expect(find.text('Erro'), findsOneWidget);
+      expect(find.text('Não enviado'), findsOneWidget);
       expect(find.text('Falha de conexão. Tente novamente.'), findsOneWidget);
     });
 

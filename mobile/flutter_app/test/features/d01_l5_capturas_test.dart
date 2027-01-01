@@ -68,6 +68,7 @@ void main() {
                 child: RepaintBoundary(
                   key: capturaKey,
                   child: MaterialApp.router(
+                    debugShowCheckedModeBanner: false,
                     theme: temaDe(tema),
                     routerConfig: router,
                   ),
@@ -82,6 +83,7 @@ void main() {
                 child: RepaintBoundary(
                   key: capturaKey,
                   child: MaterialApp(
+                    debugShowCheckedModeBanner: false,
                     theme: temaDe(tema),
                     home: switch (tela) {
                       'entrada' => const LoginScreen(),
