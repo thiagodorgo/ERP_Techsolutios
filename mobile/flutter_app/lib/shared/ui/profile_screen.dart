@@ -243,7 +243,12 @@ class ProfileScreen extends ConsumerWidget {
                                     '$resumo${autoSync.lastSyncAt == null ? '' : ' · às ${_fmtSyncAt(autoSync.lastSyncAt!)}'}',
                                   ),
                                   trailing: const Icon(Icons.chevron_right),
-                                  onTap: () => context.push('/sync'),
+                                  onTap: () async {
+                                    await context.push('/sync');
+                                    if (context.mounted) {
+                                      ref.invalidate(_profilePendingProvider);
+                                    }
+                                  },
                                 ),
                               );
                             },

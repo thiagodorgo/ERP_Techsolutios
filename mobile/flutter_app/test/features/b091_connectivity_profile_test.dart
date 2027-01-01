@@ -426,7 +426,10 @@ void main() {
     });
 
     testWidgets('t10 — Envios sem pendências com rede', (tester) async {
-      await tester.pumpWidget(_profileApp(networkStatus: NetworkStatus.online));
+      final fila = <SyncAction>[];
+      await tester.pumpWidget(
+        _profileApp(networkStatus: NetworkStatus.online, queued: fila),
+      );
       await tester.pumpAndSettle();
       await tester.pump();
       await tester.pumpAndSettle();
@@ -441,6 +444,20 @@ void main() {
       await tester.tap(find.text('Envios'));
       await tester.pumpAndSettle();
       expect(find.text('Envios de teste'), findsOneWidget);
+      fila.add(
+        SyncAction(
+          clientActionId: 'nova',
+          tenantId: 'tenant-demo',
+          userId: 'u-test',
+          type: 'work_order.status_update',
+          payload: const {},
+          status: SyncStatus.pending,
+          createdAt: DateTime.utc(2026),
+        ),
+      );
+      GoRouter.of(tester.element(find.text('Envios de teste'))).pop();
+      await tester.pumpAndSettle();
+      expect(find.text('1 a enviar'), findsOneWidget);
     });
 
     testWidgets('t11 — Envios conta trabalho guardado sem rede', (

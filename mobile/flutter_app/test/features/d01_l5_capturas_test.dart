@@ -6,6 +6,7 @@ import 'package:erp_techsolutions_mobile/features/auth/splash_screen.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/sync_screen.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
+import 'package:erp_techsolutions_mobile/core/theme/theme_mode_store.dart';
 import 'package:erp_techsolutions_mobile/features/repair_photos/data/repair_photos_repository.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter/material.dart';
@@ -35,7 +36,11 @@ void main() {
           fixarTela(t, const Size(390, 812));
           t.platformDispatcher.textScaleFactorTestValue = escala;
           addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
-          final world = AparWorld();
+          final world = AparWorld(
+            themeStore: InMemoryThemeModeStore({
+              themeStorageKey(aparUser): tema.storageKey,
+            }),
+          );
           if (tela == 'perfil' || tela == 'localizacao') {
             await t.pumpWidget(
               ProviderScope(
