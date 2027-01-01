@@ -32,6 +32,19 @@ O serviço valida primeiro a autorização (papel de plataforma + `platform:lega
 
 O digest `evidenceSha256` é o critério de repetição. Mesmo digest devolve o recibo anterior (`idempotentReplay=true`); digest divergente responde `409 closeout_idempotency_conflict`. Falha na gravação não deixa recibo e a repetição segura fecha uma única vez.
 
+## Registro público depois do encerramento real
+
+O mecanismo pronto não encerra o acervo por si só. O operador autorizado acompanha os cinco dias úteis, reúne as confirmações e provas acima e chama o serviço autenticado. Enquanto não existir o recibo auditado `closed`, o resultado público do encerramento permanece pendente.
+
+Depois desse evento:
+
+1. Conserve em local privado a fonte auditada com os campos `receipt` (recibo devolvido pelo serviço) e `evidence` (checklist usado no fechamento). Essa fonte não entra no repositório.
+2. Gere a projeção sanitizada com `node --import tsx scripts/legacy-import/closeout-public.ts --generate <fonte-auditada.json>`. O comando escreve o JSON público na saída padrão, sem executar o fechamento nem alterar o banco.
+3. Salve somente essa projeção em `docs/migracao-legado/closeout-result.public.json` e confira-a com `node --import tsx scripts/legacy-import/closeout-public.ts --verify <fonte-auditada.json> docs/migracao-legado/closeout-result.public.json`. O resultado esperado é `closeout_public_verified`, com código de saída zero. Divergência impede a publicação.
+4. Leve o registro público para revisão e CI, mantendo a fonte integral privada. A publicação depende do evento real; não substitui a autorização operacional.
+
+A fixture `tests/fixtures/legacy-closeout-public-receipt.json` serve apenas aos testes. Não a use como fonte de encerramento real nem publique suas datas, recibo ou aprovações como se tivessem ocorrido.
+
 ## Retenção
 
 `retentionMode` é sempre `retain_indefinitely`. Não há comando de exclusão e nenhum ato irreversível; o que existir de eliminação futura exige ordem expressa do dono, prova de restauração e junta unânime anterior, em bloco próprio.
