@@ -1,21 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PrismaFieldDispatchRepository } from "../src/modules/field-dispatch/field-dispatch-prisma.repository.js";
+import { RlsPrismaFieldDispatchRepository, PrismaFieldDispatchRepository } from "../src/modules/field-dispatch/field-dispatch-prisma.repository.js";
 
 test("etapa não avança quando o chamado vinculado está cancelado", async () => {
-  let escritas = 0;
-  const tx = {
-    $queryRaw: async () => [],
-    authorityRemovalRequest: { findFirst: async () => ({ id: "chamado" }) },
-    fieldDispatch: { findFirst: async () => ({ id: "despacho", work_order_id: "os" }), updateManyAndReturn: async () => { escritas++; return []; } },
-  };
-  const repo = new PrismaFieldDispatchRepository(tx as never);
-  await assert.rejects(repo.transitionWithEvent({
-    tenantId: "org", dispatchId: "despacho", expected: { status: "accepted", operatorUserId: "ator" },
-    patch: { kind: "status", status: "arrived", actorUserId: "ator" },
-    event: { eventType: "field_dispatch_status_changed", message: "chegada" },
-  } as never), (error: unknown) => (error as { reason?: string }).reason === "call_cancelled");
-  assert.equal(escritas, 0);
+  await assertCancelledCallRollsBack("accepted", "arrived");
 });
 
 test("etapas não são recusadas quando não existe chamado cancelado", async () => {
@@ -55,41 +43,11 @@ test("etapas sem despacho correspondente não procuram chamado", async () => {
 });
 
 test("cancelamento do chamado impede também conclusão do despacho", async () => {
-  let escreveu = false;
-  const tx = {
-    $queryRaw: async () => [],
-    authorityRemovalRequest: { findFirst: async () => ({ id: "chamado" }) },
-    fieldDispatch: {
-      findFirst: async () => ({ id: "despacho", work_order_id: "os" }),
-      updateManyAndReturn: async () => { escreveu = true; return []; },
-    },
-  };
-  const repo = new PrismaFieldDispatchRepository(tx as never);
-  await assert.rejects(repo.transitionWithEvent({
-    tenantId: "org", dispatchId: "despacho", expected: { status: "in_service", operatorUserId: "ator" },
-    patch: { kind: "status", status: "completed", actorUserId: "ator" },
-    event: { eventType: "field_dispatch_status_changed", message: "entrega" },
-  } as never), (error: unknown) => (error as { reason?: string }).reason === "call_cancelled");
-  assert.equal(escreveu, false);
+  await assertCancelledCallRollsBack("in_service", "completed");
 });
 
 test("início de atendimento é recusado para chamado cancelado", async () => {
-  let escreveu = false;
-  const tx = {
-    $queryRaw: async () => [],
-    authorityRemovalRequest: { findFirst: async () => ({ id: "chamado" }) },
-    fieldDispatch: {
-      findFirst: async () => ({ id: "despacho", work_order_id: "os" }),
-      updateManyAndReturn: async () => { escreveu = true; return []; },
-    },
-  };
-  const repo = new PrismaFieldDispatchRepository(tx as never);
-  await assert.rejects(repo.transitionWithEvent({
-    tenantId: "org", dispatchId: "despacho", expected: { status: "arrived", operatorUserId: "ator" },
-    patch: { kind: "status", status: "in_service", actorUserId: "ator" },
-    event: { eventType: "field_dispatch_status_changed", message: "atendimento" },
-  } as never), (error: unknown) => (error as { reason?: string }).reason === "call_cancelled");
-  assert.equal(escreveu, false);
+  await assertCancelledCallRollsBack("arrived", "in_service");
 });
 
 test("validação de etapa sem alteração não grava despacho nem evento", async () => {
@@ -139,3 +97,42 @@ test("decisão do técnico trata resultado noop como estado alterado", async () 
   const outcome = await service.decideAsTechnician({ tenantId: "org", userId: "ator" } as never, { dispatchId: "despacho", expectedStatus: "assigned", nextStatus: "accepted", message: "aceito", eventMetadata: {} });
   assert.deepEqual(outcome, { kind: "changed" });
 });
+
+// Exercise the transaction owner: a successful CAS/event is provisional until the
+// work-order lock validates the linked call. An empty CAS result never reaches it.
+async function assertCancelledCallRollsBack(from: string, to: string): Promise<void> {
+  let escritas = 0;
+  let eventos = 0;
+  let cancelled = true;
+  const steps: string[] = [];
+  const row = { id: "despacho", tenant_id: "org", work_order_id: "os", operator_user_id: "ator",
+    status: to, created_at: new Date(), updated_at: new Date(), metadata: {} };
+  const tx = {
+    $executeRaw: async () => 0,
+    $queryRaw: async () => { steps.push("lock"); return []; },
+    authorityRemovalRequest: { findFirst: async () => { steps.push("call"); return cancelled ? { id: "chamado" } : null; } },
+    fieldDispatch: { updateManyAndReturn: async () => { steps.push("dispatch"); escritas++; return [row]; } },
+    fieldDispatchEvent: { create: async ({ data }: any) => { steps.push("event"); eventos++; return { ...data, id: "evento", created_at: new Date() }; } },
+  };
+  const client = { $transaction: async (run: (unit: typeof tx) => Promise<unknown>) => {
+    const before = { escritas, eventos };
+    try { return await run(tx); }
+    catch (error) { escritas = before.escritas; eventos = before.eventos; throw error; }
+  } };
+  const repo = new RlsPrismaFieldDispatchRepository(client as never);
+  const run = () => repo.transitionWithEvent({ tenantId: "org", dispatchId: "despacho",
+    expected: { status: from, operatorUserId: "ator" },
+    patch: { kind: "status", status: to, actorUserId: "ator" },
+    event: { eventType: "field_dispatch_status_changed", message: "etapa" },
+  } as never);
+  await assert.rejects(run, (error: any) => error.reason === "call_cancelled");
+  assert.equal(escritas, 0, "nenhuma escrita confirmada na recusa");
+  assert.equal(eventos, 0, "evento também desfeito");
+  assert.deepEqual(steps, ["dispatch", "event", "lock", "call"]);
+  cancelled = false;
+  steps.length = 0;
+  assert.equal((await run()).kind, "ok", "controle positivo usa a mesma porta");
+  assert.equal(escritas, 1);
+  assert.equal(eventos, 1);
+  assert.deepEqual(steps, ["dispatch", "event", "lock", "call"]);
+}
