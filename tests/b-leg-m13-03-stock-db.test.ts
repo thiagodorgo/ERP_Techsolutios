@@ -4,6 +4,7 @@
 // elapsed < 10 s, conjunto+totais em ≤ 2 consultas, independente de limit/offset). Só dado fictício.
 import "dotenv/config";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test, { after, before } from "node:test";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
@@ -152,6 +153,52 @@ if (!url) {
     assert.ok(!bruto.includes("CASE-SENTINEL-A-DO-NOT-LEAK"), "case_number nunca aparece");
     assert.ok(!bruto.includes("case_number") && !bruto.includes("caseNumber"));
     assert.ok(!bruto.includes(TENANT_A), "tenant_id nunca aparece");
+  });
+
+  test("T-TETO-DB: estoque usa o teto do processo e os dias recebidos no legado", async () => {
+    const processId = randomUUID();
+    const batchId = randomUUID();
+    await seedProcess(TENANT_A, processId, "TETO123", "ACTIVE_CUSTODY");
+    const charges = Array.from({ length: 181 }, (_, index) => ({
+      id: randomUUID(), tenant_id: TENANT_A, process_id: processId, kind: "DAILY",
+      period_seq: index + 1, ref_date: new Date(Date.UTC(2026, 0, 5 + index)),
+      quantity: "1.00", unit_amount: "10.00", total_amount: "10.00", currency: "BRL",
+    }));
+    try {
+      await admin.processCharge.createMany({ data: charges });
+      await admin.processCharge.create({ data: {
+        tenant_id: TENANT_A, process_id: processId, kind: "ADJUSTMENT", quantity: "1.00",
+        unit_amount: "2.00", total_amount: "-2.00", currency: "BRL", description: "Desconto autorizado",
+        adjustment_of_charge_id: charges[180]!.id,
+      } });
+      const service = new ReportService(new PrismaReportRepository(admin));
+      const read = async () => (await service.listStock(actorA, { recorte: "estoque" }, { limit: 50, offset: 0 }, NOW_DB)).items.find((item) => item.processId === processId)!;
+      assert.equal((await read()).integralDue, "1800.00");
+      assert.equal((await read()).cappedDue, "1800.00");
+      await admin.legacyImportBatch.create({ data: {
+        id: batchId, tenant_id: TENANT_A, source_snapshot: processId, extractor_version: "1",
+        transformer_version: "1", dictionary_version: "1", scope: "archive",
+      } });
+      await admin.legacyRecordMap.create({ data: {
+        tenant_id: TENANT_A, source_system: "patio_legacy", source_table: "veiculos", source_key: processId,
+        source_key_normalized: processId, target_model: "ImpoundProcess", target_id: processId,
+        relation_type: "1:1", import_batch_id: batchId,
+      } });
+      await admin.legacyBilledPeriodCheck.create({ data: {
+        tenant_id: TENANT_A, impound_process_id: processId, status: "confirmed", checked_by: randomUUID(),
+        legacy_billed_through: new Date("2026-01-24T00:00:00Z"), other_charges: "none", other_charge_ids: [],
+      } });
+      const before = await admin.processCharge.findMany({ where: { tenant_id: TENANT_A, process_id: processId }, orderBy: { id: "asc" } });
+      assert.equal((await read()).integralDue, "1600.00");
+      assert.equal((await read()).cappedDue, "1600.00");
+      assert.deepEqual(await admin.processCharge.findMany({ where: { tenant_id: TENANT_A, process_id: processId }, orderBy: { id: "asc" } }), before);
+    } finally {
+      await admin.legacyBilledPeriodCheck.deleteMany({ where: { tenant_id: TENANT_A, impound_process_id: processId } });
+      await admin.legacyRecordMap.deleteMany({ where: { tenant_id: TENANT_A, target_id: processId } });
+      await admin.legacyImportBatch.deleteMany({ where: { tenant_id: TENANT_A, id: batchId } });
+      await admin.processCharge.deleteMany({ where: { tenant_id: TENANT_A, process_id: processId } });
+      await admin.impoundProcess.deleteMany({ where: { tenant_id: TENANT_A, id: processId } });
+    }
   });
 
   test("T-perf — 120 mil linhas de encargo: ≤ 2 consultas, totais do conjunto e página em < 10 s", async () => {

@@ -11,7 +11,7 @@ import {
   allocateOnlineIngress, onlineDate,
 } from "../impound-payments/impound-payment.online-money.js";
 import { ChargeError } from "./charge.types.js";
-import { buildAccrualParams, effectiveAsOf, computeDuePeriods, summarizeAccrual } from "./charge.accrual.js";
+import { buildAccrualParams, effectiveAsOf, computeDuePeriods, summarizeAccrual, type AccrualParamsSource } from "./charge.accrual.js";
 import { chargePaidCents, dailiesLeavingQueue, dailyNetCents, dailyQueue, isExigibleCharge, summarizeOpenCharges } from "./charge.repository.js";
 import type {
   AccrualContext,
@@ -536,4 +536,20 @@ export async function withdrawFromAuctionIfNothingDue(
   if (!state.debtsSettled || state.dailyShortfall > 0) return []; // AUCTION_WITHDRAW_NOTHING_DUE_AFTER_ACT
   const { lotIds } = await unit.withdrawFromAuctionAfterFullSettlement({ ...input, occurredAt: withdrawnAt });
   return lotIds;
+}
+
+export type ChargeDueContext = AccrualParamsSource & { readonly frozenAt?: Date | null; readonly legacyHold?: boolean };
+
+// Leitura do teto, sem gravar estorno. A guia mantém o livro; os leitores da dívida não cobram a sobra.
+// A escolha das linhas é a mesma da correção e da quitação, incluindo o recebido parcialmente pelo leiloeiro.
+export function overCapDailyIds(ctx: ChargeDueContext | undefined, lines: readonly ProcessCharge[], now: Date, limit?: number): ReadonlySet<string> {
+  if (!ctx?.enteredAt || ctx.legacyHold) return new Set();
+  const params = buildAccrualParams(ctx, effectiveAsOf(ctx.frozenAt, now));
+  const summary = summarizeAccrual(params);
+  const itemCap = params.dailyItemCap && params.dailyItemCap > 0 ? params.dailyItemCap : Infinity;
+  const cap = Math.min(summary.capCount ?? Infinity, itemCap, limit ?? Infinity);
+  if (!Number.isFinite(cap)) return new Set();
+  const dueDates = new Set(computeDuePeriods(params).map((period) => period.refDate));
+  const queue = dailyQueue(lines, dueDates);
+  return new Set(dailiesLeavingQueue(queue, Math.max(0, cap - summary.legacyCoveredCount), lines).map((line) => line.id));
 }

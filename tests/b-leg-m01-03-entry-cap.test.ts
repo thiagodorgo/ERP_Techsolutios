@@ -5,7 +5,7 @@ import test from "node:test";
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
 
-import { dailyNetCents } from "../src/modules/charging/charge.repository.js";
+import { dailyNetCents, dailiesLeavingQueue } from "../src/modules/charging/charge.repository.js";
 import { createChargeServiceWithResolver, getMemoryChargeRepositoryForTests, resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
 import type { ChargeActorContext, ProcessCharge } from "../src/modules/charging/charge.types.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/financial-accounts/financial-account.service.js";
@@ -72,7 +72,17 @@ async function open(entry: string, cap: 30 | 180, through?: string) {
   const sweep = () => service.accrueProcess(tenantId, processId, NOW);
   await sweep();
   return {
-    lines, patch, sweep,
+    lines, patch, sweep, service, tenantId, processId, who,
+    context: () => repo.loadAccrualContext(tenantId, processId),
+    partial: async (date: string, cents: number) => {
+      const line = (await lines()).find((item) => item.kind === "DAILY" && item.refDate === date)!;
+      const process = (await impound.findProcessById(tenantId, processId))!;
+      await patch({ status: "AUCTION_CLOSED" });
+      await repo.settleProcess({ tenantId, processId, origin: "auctioneer", paymentCredits: [{ chargeId: line.id, amountCents: cents }],
+        accountingReceiptId: randomUUID(), onlyChargeIds: [], estornos: [], actorId: who.userId, occurredAt: NOW });
+      await patch({ status: process.status });
+      return line.id;
+    },
     correct: async (date: string) => {
       const previous = await patch({ enteredAt: entryAt(date) });
       await service.reconcileDailyAccrual(tenantId, processId, who.userId, NOW, previous);
@@ -351,3 +361,104 @@ test("teto 30: dias dispensados que saíram do período não tiram diária boa",
   await w.sweep();
   assert.equal((await w.lines()).length, size);
 });
+
+// P-TETO-FILTRO-SEM-TESTE: a paga excedente substitui uma diária com valor, nunca a dispensada.
+test("P-TETO-FILTRO: paga excedente não ocupa a vaga de uma diária com líquido zero", async () => {
+  const w = await open(daysAgo(30), 30);
+  await w.discount(daysAgo(2), PRICE);
+  await w.payOnly([daysAgo(1)]);
+  const book = await w.lines();
+  const paid = book.find((line) => line.kind === "DAILY" && line.refDate === daysAgo(1))!;
+  const waived = book.find((line) => line.kind === "DAILY" && line.refDate === daysAgo(2))!;
+  const plain = book.find((line) => line.kind === "DAILY" && line.refDate === daysAgo(3))!;
+  assert.deepEqual(dailiesLeavingQueue([plain, waived, paid], 2, book).map((line) => line.id), [plain.id]);
+});
+
+for (const releaseOpen of [false, true]) {
+test(`P-TETO-PARCIAL: recebimento parcial, liberação aberta=${releaseOpen}`, async () => {
+  const entry = daysAgo(180);
+  const w = await open(entry, 180, addDays(entry, 19));
+  await w.discount(daysAgo(2), 200);
+  const id = await w.partial(daysAgo(1), 400);
+  if (releaseOpen) await w.patch({ status: "RELEASE_IN_PROGRESS", frozenAt: NOW });
+  await w.correct(daysAgo(181));
+  const book = await w.lines();
+  assert.equal(book.find((line) => line.id === id)?.paidAmount, "4.00");
+  assert.equal(dailyNetCents(id, book), PRICE);
+  assert.equal(await w.due(), 158_400);
+  assert.equal((await w.preview()).amount, "1584.00");
+  await w.sweep();
+  assert.equal(await w.due(), 158_400);
+  await w.pay("1584.00");
+  assert.equal(await w.due(), 0);
+  assert.equal(await w.net(daysAgo(1)), PRICE, "diária parcialmente recebida não foi estornada");
+});
+}
+
+for (const [cap, legacyCount] of [[180, 0], [180, 20], [30, 0], [30, 5]] as const) {
+test(`P-TETO-LEITORES: teto ${cap}, legado ${legacyCount}, sobra na liberação aberta`, async (t) => {
+  const entry = daysAgo(cap);
+  const through = legacyCount ? addDays(entry, legacyCount - 1) : undefined;
+  const w = await open(entry, cap, through);
+  await w.discount(daysAgo(1), 200);
+  await w.patch({ status: "RELEASE_IN_PROGRESS", frozenAt: NOW });
+  await w.correct(daysAgo(cap + 1));
+  const book = await w.lines();
+  const ctx = (await w.context())!;
+  const expected = (cap - legacyCount - (legacyCount ? 1 : 0)) * PRICE;
+  const money = (expected / 100).toFixed(2);
+  assert.equal((await w.preview()).amount, money);
+  const original = JSON.stringify(book);
+  await t.test("consulta pública", async () => assert.equal((await w.service.getPublicSummary(w.tenantId, w.processId)).totalDueCents, expected));
+  await t.test("consulta itemizada", async () => {
+    const itemized = await w.service.getPublicItemizedSummary(w.tenantId, w.processId, NOW);
+    assert.equal(itemized.totalDueCents, expected);
+    assert.equal(itemized.items.reduce((sum, item) => sum + item.subtotalCents, 0), expected);
+  });
+  await t.test("leilão", async () => {
+    const { saleDebtSnapshot } = await import("../src/modules/auction/auction.repository.js");
+    assert.equal(saleDebtSnapshot(ctx, book, NOW), money);
+  });
+  await t.test("saída", async () => {
+    const { summarizeExitDebt } = await import("../src/modules/impound/impound-exit-authorization.js");
+    assert.equal(summarizeExitDebt(book, false, ctx, NOW).openAmount, money);
+  });
+  await t.test("estoque", async () => {
+    const { stockIntegralDueCents, stockCappedDueCents } = await import("../src/modules/charging/charge.stock.js");
+    assert.equal(stockIntegralDueCents(book, ctx, NOW), expected);
+    assert.equal(stockCappedDueCents(book, 180, ctx, NOW), expected);
+  });
+  await t.test("relatório de estoque no servidor", async () => {
+    const { InMemoryReportRepository } = await import("../src/modules/reports/report.repository.js");
+    const { ReportService } = await import("../src/modules/reports/report.service.js");
+    const repository = new InMemoryReportRepository();
+    repository.setStockProcesses(w.tenantId, [{
+      processId: w.processId, plate: "ABC1D23", brand: null, model: null, vehicleTypeId: null, vehicleTypeName: null,
+      yardId: null, yardName: null, branchId: null, branchName: null, enteredAt: ctx.enteredAt!, frozenAt: ctx.frozenAt!,
+      timezone: ctx.timezone, dailyModel: ctx.model, dailyCap: ctx.cap, dailyDateMidnightRule: false,
+      dailyDateOvernightRule: false, dailyFreeAllowance: null, dailyItemCap: null, suspensions: ctx.suspensions,
+      status: "ACTIVE_CUSTODY", legacyBasis: legacyCount ? { hold: false, through: through!, paidStopCandidate: null } : null,
+    }]);
+    repository.setStockCharges(w.tenantId, w.processId, book);
+    const report = await new ReportService(repository).listStock({ ...w.who, permissions: ["reports:read", "reports:money:read"] },
+      { recorte: "estoque" }, { limit: 50, offset: 0 }, NOW);
+    assert.equal(report.totalIntegral, money);
+    assert.equal(report.totalCapped, money);
+  });
+  assert.equal(JSON.stringify(await w.lines()), original, "leitores não alteram o livro");
+  await t.test("saída judicial relê o saldo antes de gravar", async () => {
+    const { judicialMandado } = await import("./helpers/exit-authorization.js");
+    const order = await judicialMandado(w.who, w.processId);
+    await w.patch({ status: "ACTIVE_CUSTODY" });
+    const result = await getMemoryImpoundRepositoryForTests().performJudicialExit({
+      tenantId: w.tenantId, processId: w.processId, actorId: w.who.userId,
+      courtCaseNumber: "PROCESSO-TESTE", courtName: "Vara de teste", officerName: "Oficial de teste",
+      officerFunctionalId: "FUNCIONAL-TESTE", orderReference: "MANDADO-TESTE", orderDocumentId: order.document_id,
+      exitAt: NOW, recordedAt: NOW, debtOpenAmount: "0.01", confirmedDebtAmount: money, debtSnapshot: {},
+    });
+    assert.equal(result.exit.debtOpenAmount, money);
+    assert.equal((result.exit.debtSnapshot as Record<string, unknown>).settledTotal, money);
+    assert.equal(JSON.stringify(await w.lines()), original, "saída preserva o livro");
+  });
+});
+}

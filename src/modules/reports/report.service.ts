@@ -1,3 +1,4 @@
+import { legacyAccrualFields } from "../charging/charge.repository.js";
 import { formatCents } from "./billing/billing.money.js";
 import type { FinancialResultEffect, FinancialResultPolicy, FinancialResultRow, FinancialResultScope } from "./report.types.js";
 import { env } from "../../config/env.js";
@@ -80,8 +81,8 @@ export class ReportService {
   }
 
   // B-LEG-M13-03 F1 — estoque em custódia com dias e saldo devedor. O saldo integral é o MESMO
-  // publicDueCents da guia de débitos; o saldo até o teto é o mesmo laço restrito às DAILY com
-  // period_seq <= capDays (tenant_settings, padrão 180); os dias vêm do motor de diárias no asOf
+  // da consulta pública, respeitando o teto do processo e os dias recebidos pelo legado. A outra coluna
+  // aplica também capDays (tenant_settings, padrão 180), pela fila lógica; os dias vêm do motor no asOf
   // min(now, frozen_at). No recorte fora_do_estoque os itens vêm sem saldos e o envelope zera (F3).
   // F1b (P-EM1249-01 A): filtros (pátio, placa, dias) e ordenação sobre o conjunto que o repositório JÁ
   // autorizou e carregou (≤ 2 consultas), ANTES da página; totais e agregados (faixas, 30+/90+) são do
@@ -101,7 +102,8 @@ export class ReportService {
     const authorized = filterAuthorizedStockRowsByYard(result.processes, filters.yardId);
     const entries = applyStockFilters(authorized.map((row): StockEntry => {
       const lines = outside ? [] : linesOf(row.processId);
-      return { row, days: stockDays(row, now), integralCents: outside ? 0 : stockIntegralDueCents(lines), cappedCents: outside ? 0 : stockCappedDueCents(lines, capDays) };
+      const context = { ...row, ...legacyAccrualFields(row.legacyBasis ?? null, lines, row.timezone), model: row.dailyModel, cap: row.dailyCap };
+      return { row, days: stockDays(row, now), integralCents: outside ? 0 : stockIntegralDueCents(lines, context, now), cappedCents: outside ? 0 : stockCappedDueCents(lines, capDays, context, now) };
     }), filters);
     const aggregates = buildStockAggregates(entries, outside, capDays);
     const items = orderStockEntries(entries, filters.order ?? "entered_asc").slice(pagination.offset, pagination.offset + pagination.limit).map((entry): StockReportItem => {
