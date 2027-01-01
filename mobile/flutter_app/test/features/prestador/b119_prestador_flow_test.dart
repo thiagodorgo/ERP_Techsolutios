@@ -287,7 +287,7 @@ void main() {
       );
       await t.pumpAndSettle();
 
-      final avancar = find.widgetWithText(FilledButton, 'Avançar');
+      final avancar = find.widgetWithText(FilledButton, 'Ir para a execução');
       expect(t.widget<FilledButton>(avancar).onPressed, isNull);
 
       await t.enterText(
@@ -327,7 +327,7 @@ void main() {
           'Equipamento com falha na fonte de alimentacao',
         );
         await t.pumpAndSettle();
-        await t.tap(find.widgetWithText(FilledButton, 'Avançar'));
+        await t.tap(find.widgetWithText(FilledButton, 'Ir para a execução'));
         await t.pumpAndSettle();
 
         await t.dragUntilVisible(
@@ -340,9 +340,21 @@ void main() {
         expect((await actionStore.load()).single, before);
         expect(find.text('Editar'), findsNothing);
 
-        await t.ensureVisible(find.byTooltip('Tirar Fusível 20A da lista'));
+        await t.ensureVisible(
+          find.byWidgetPredicate(
+            (w) =>
+                w is Semantics &&
+                w.properties.label == 'Tirar Fusível 20A da lista',
+          ),
+        );
         await t.pumpAndSettle();
-        await t.tap(find.byTooltip('Tirar Fusível 20A da lista'));
+        await t.tap(
+          find.byWidgetPredicate(
+            (w) =>
+                w is Semantics &&
+                w.properties.label == 'Tirar Fusível 20A da lista',
+          ),
+        );
         await t.pumpAndSettle();
 
         expect(find.text('ELE-0031'), findsNothing);
@@ -401,7 +413,7 @@ void main() {
             'Diagnóstico válido',
           );
           await t.pumpAndSettle();
-          await t.tap(find.widgetWithText(FilledButton, 'Avançar'));
+          await t.tap(find.widgetWithText(FilledButton, 'Ir para a execução'));
           await t.pumpAndSettle();
 
           await t.dragUntilVisible(

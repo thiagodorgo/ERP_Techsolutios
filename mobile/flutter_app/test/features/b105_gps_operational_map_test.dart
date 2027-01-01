@@ -438,7 +438,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Mapa operacional'), findsOneWidget);
-      expect(find.textContaining('Mapa operacional simples'), findsOneWidget);
+      expect(find.text('Localização'), findsOneWidget);
       expect(find.text('OS'), findsWidgets);
     });
 

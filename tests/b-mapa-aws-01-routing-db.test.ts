@@ -46,9 +46,10 @@ before(async () => {
     assigned_user_id: assigned, service_latitude: -23.6, service_longitude: -46.7,
   } });
   await admin.fieldOperatorLocation.createMany({ data: [
-    { tenant_id: tenantA, operator_user_id: assigned, source: "traccar", latitude: -23.55, longitude: -46.63, recorded_at: new Date(), metadata: {} },
-    { tenant_id: tenantA, operator_user_id: other, source: "traccar", latitude: -22.9, longitude: -43.2, recorded_at: new Date(), metadata: {} },
+    { tenant_id: tenantA, operator_user_id: assigned, source: "mobile", latitude: -23.55, longitude: -46.63, recorded_at: new Date(), metadata: {} },
+    { tenant_id: tenantA, operator_user_id: other, source: "mobile", latitude: -22.9, longitude: -43.2, recorded_at: new Date(), metadata: {} },
   ] });
+  await admin.operatorProfile.createMany({ data: [assigned, other].map(user_id => ({ tenant_id: tenantA, user_id, tracking_consent: true })) });
   process.env.DATABASE_URL = roleConnectionString;
   process.env.CORE_SAAS_PERSISTENCE = "prisma";
   ({ GeoRoutingService, loadRouteEndpointsForTenant } = await import("../src/modules/geo-routing/geo-routing.service.js"));
@@ -59,6 +60,7 @@ after(async () => {
   if (admin) {
     await clearFleetTrackingFixture(admin, tenantA);
     await admin.fieldOperatorLocation.deleteMany({ where: { tenant_id: { in: [tenantA, tenantB] } } });
+    await admin.operatorProfile.deleteMany({ where: { tenant_id: { in: [tenantA, tenantB] } } });
     await admin.workOrder.deleteMany({ where: { tenant_id: { in: [tenantA, tenantB] } } });
     await admin.userAccessScope.deleteMany({ where: { tenant_id: { in: [tenantA, tenantB] } } });
     await admin.user.deleteMany({ where: { tenant_id: { in: [tenantA, tenantB] } } });

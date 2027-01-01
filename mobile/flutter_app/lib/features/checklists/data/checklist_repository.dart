@@ -2015,6 +2015,10 @@ class ChecklistRepository extends ChangeNotifier {
   Future<MobileChecklistAcknowledgement?> getAcknowledgement(String runId) =>
       _localStore.loadAcknowledgement(runId);
 
+  /// Quantas fotos deste campo estão neste aparelho.
+  Future<int> attachmentCount(String runId, String fieldId) async =>
+      (await _localStore.loadAttachments(runId, fieldId)).length;
+
   /// Registra a foto do checklist. O METADADO vai pelo sync (ordenação/vínculo);
   /// o BINÁRIO (`bytes`) é gravado no blob store local e sobe depois pelo
   /// multipart POST /mobile/checklist-runs/:runId/attachments (offline-first).

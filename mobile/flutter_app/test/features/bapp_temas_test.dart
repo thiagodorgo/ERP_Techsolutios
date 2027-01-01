@@ -20,6 +20,7 @@ import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
 import 'package:erp_techsolutions_mobile/core/theme/theme_mode_notifier.dart';
 import 'package:erp_techsolutions_mobile/core/theme/theme_mode_store.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
+import 'package:erp_techsolutions_mobile/shared/theme/ps_acabamento.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/ps_cores.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/erp_components.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/mobile_kit.dart';
@@ -249,29 +250,28 @@ void main() {
     testWidgets('o Perfil mostra um cartão por tema e o Claro em uso', (
       t,
     ) async {
-      await _perfil(t);
-      final cartoes = find.byWidgetPredicate(
-        (w) =>
-            w.key is ValueKey<String> &&
-            (w.key! as ValueKey<String>).value.startsWith('theme-option-'),
-      );
-      expect(cartoes, findsNWidgets(3));
-      for (final mode in AppThemeMode.values) {
-        expect(_opcao(mode), findsOneWidget, reason: mode.name);
+      final semantics = t.ensureSemantics();
+      try {
+        await _perfil(t);
+        final cartoes = find.byWidgetPredicate(
+          (w) =>
+              w.key is ValueKey<String> &&
+              (w.key! as ValueKey<String>).value.startsWith('theme-option-'),
+        );
+        expect(cartoes, findsNWidgets(3));
+        for (final mode in AppThemeMode.values) {
+          expect(_opcao(mode), findsOneWidget, reason: mode.name);
+        }
+        expect(find.text('Claro'), findsOneWidget);
+        expect(find.text('Escuro'), findsOneWidget);
+        expect(find.text('Alto contraste'), findsOneWidget);
+        expect(find.text('Sistema'), findsNothing);
+        expect(find.text('Em uso'), findsNothing);
+        expect(find.bySemanticsLabel(RegExp('Claro.*em uso')), findsOneWidget);
+        expect(find.byKey(const Key('theme-note')), findsNothing);
+      } finally {
+        semantics.dispose();
       }
-      expect(find.text('Claro'), findsOneWidget);
-      expect(find.text('Escuro'), findsOneWidget);
-      expect(find.text('Alto contraste'), findsOneWidget);
-      expect(find.text('Sistema'), findsNothing);
-      expect(find.text('Em uso'), findsOneWidget);
-      expect(
-        find.descendant(
-          of: _opcao(AppThemeMode.light),
-          matching: find.text('Em uso'),
-        ),
-        findsOneWidget,
-      );
-      expect(find.byKey(const Key('theme-note')), findsOneWidget);
     });
   });
 
@@ -370,36 +370,35 @@ void main() {
 
     testWidgets('no Perfil: escolher guarda e diz; recusado diz que vale até '
         'fechar o app', (t) async {
-      final store = InMemoryThemeModeStore();
-      await _perfil(t, store: store);
-      await t.tap(_opcao(AppThemeMode.dark));
-      await t.pumpAndSettle();
-      expect(store.values[themeStorageKey(aparUser)], 'dark');
-      expect(find.byKey(const Key('theme-status-saved')), findsOneWidget);
-      expect(find.text('Guardado neste aparelho.'), findsOneWidget);
-      expect(
-        find.descendant(
-          of: _opcao(AppThemeMode.dark),
-          matching: find.text('Em uso'),
-        ),
-        findsOneWidget,
-      );
+      final semantics = t.ensureSemantics();
+      try {
+        final store = InMemoryThemeModeStore();
+        await _perfil(t, store: store);
+        await t.tap(_opcao(AppThemeMode.dark));
+        await t.pumpAndSettle();
+        expect(store.values[themeStorageKey(aparUser)], 'dark');
+        expect(find.byKey(const Key('theme-status-saved')), findsOneWidget);
+        expect(find.text('Guardado neste aparelho.'), findsNothing);
+        expect(find.bySemanticsLabel(RegExp('Escuro.*em uso')), findsOneWidget);
 
-      store.failWrites = true;
-      await t.tap(_opcao(AppThemeMode.highContrast));
-      await t.pumpAndSettle();
-      expect(store.values[themeStorageKey(aparUser)], 'dark');
-      expect(
-        find.byKey(const Key('theme-status-session-only')),
-        findsOneWidget,
-      );
-      expect(
-        find.text(
-          'Não foi possível guardar a escolha neste aparelho. Ela vale até '
-          'fechar o app.',
-        ),
-        findsOneWidget,
-      );
+        store.failWrites = true;
+        await t.tap(_opcao(AppThemeMode.highContrast));
+        await t.pumpAndSettle();
+        expect(store.values[themeStorageKey(aparUser)], 'dark');
+        expect(
+          find.byKey(const Key('theme-status-session-only')),
+          findsOneWidget,
+        );
+        expect(
+          find.text(
+            'Não foi possível guardar a escolha neste aparelho. Ela vale até '
+            'fechar o app.',
+          ),
+          findsOneWidget,
+        );
+      } finally {
+        semantics.dispose();
+      }
     });
 
     testWidgets('no Perfil: a leitura que falhou é dita', (t) async {
@@ -458,14 +457,22 @@ void main() {
             ),
           ),
         );
-        final fundo = t
-            .widget<Material>(
-              find.descendant(
-                of: find.byType(FilledButton),
-                matching: find.byType(Material),
-              ),
-            )
-            .color!;
+        // k01-acabamento: fora do alto contraste quem pinta o botão é a face
+        // (degradê); mede-se o tom mais fundo dela, o pior caso.
+        final face = find.descendant(
+          of: find.byType(FilledButton),
+          matching: find.byType(PsFaceAcao),
+        );
+        final fundo = face.evaluate().isNotEmpty
+            ? temaDe(mode).extension<PsCores>()!.acaoFunda
+            : t
+                  .widget<Material>(
+                    find.descendant(
+                      of: find.byType(FilledButton),
+                      matching: find.byType(Material),
+                    ),
+                  )
+                  .color!;
         final texto = t
             .renderObject<RenderParagraph>(find.text('Ir'))
             .text
@@ -608,10 +615,7 @@ void main() {
         expect(find.text('Ação não permitida'), findsOneWidget);
         await estado('entrega-off');
         expect(
-          find.text(
-            'Sem conexão. O que você fizer fica salvo no aparelho e é enviado '
-            'quando o sinal voltar.',
-          ),
+          find.text('Sem conexão · fica guardado no aparelho'),
           findsOneWidget,
         );
         await estado('desat');

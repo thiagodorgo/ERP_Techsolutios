@@ -140,11 +140,7 @@ class _ExpenseItemFormState extends State<_ExpenseItemForm> {
                     // Confira o texto antes que o double possa perder dígitos.
                     if (RegExp(r'\.\d{2}\d*[1-9]\d*$').hasMatch(amountText)) {
                       ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text(
-                            'Informe um valor em centavos inteiros.',
-                          ),
-                        ),
+                        const SnackBar(content: Text('Valor inválido')),
                       );
                       return;
                     }
@@ -238,7 +234,7 @@ class _ExpenseItemFormState extends State<_ExpenseItemForm> {
                                 setState(() => _restoring = true);
                                 _restoreEvidence();
                               },
-                        child: const Text('Tentar recuperar as evidências'),
+                        child: const Text('Recuperar fotos'),
                       ),
                     DropdownButtonFormField<String>(
                       key: ValueKey(_categoryId),
@@ -299,7 +295,6 @@ class _ExpenseItemFormState extends State<_ExpenseItemForm> {
                         controller: _maintenanceDescriptionController,
                         decoration: const InputDecoration(
                           labelText: 'O que foi feito?',
-                          hintText: 'Ex.: conserto de pneu',
                         ),
                         maxLength: 1000,
                         maxLines: 2,
@@ -523,9 +518,7 @@ class _VehicleField extends ConsumerWidget {
       decoration: InputDecoration(
         labelText: 'Viatura',
         helperMaxLines: 3,
-        helperText: vehicles.isEmpty
-            ? 'Sem viatura disponível. Você pode salvar.'
-            : null,
+        helperText: vehicles.isEmpty ? 'Sem viatura' : null,
       ),
       items: [
         const DropdownMenuItem<String?>(

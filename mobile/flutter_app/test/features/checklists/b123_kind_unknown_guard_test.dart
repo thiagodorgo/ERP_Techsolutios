@@ -361,7 +361,7 @@ void main() {
       await t.pumpAndSettle();
 
       expect(find.byKey(const Key('comparison-refused')), findsNothing);
-      expect(find.text('1 divergência(s) encontrada(s)'), findsOneWidget);
+      expect(find.text('1 diferença'), findsOneWidget);
       expect(find.byKey(const Key('record-divergences')), findsOneWidget);
     });
   });

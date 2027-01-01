@@ -128,9 +128,7 @@ void main() {
 
   group('B-SAN3-13 · lista sob a E1', () {
     // F27 (CA-22)
-    testWidgets('F27 — aba Concluidas vazia explica onde está o histórico', (
-      tester,
-    ) async {
+    testWidgets('F27 — aba Concluídas vazia oferece atualizar', (tester) async {
       await tester.pumpWidget(
         _wrap(const WorkOrderListScreen(), [_wo('aberta')]),
       );
@@ -138,13 +136,8 @@ void main() {
       await tester.tap(find.text('Concluídas'));
       await tester.pump();
 
-      expect(
-        find.text(
-          'As OS concluídas saem do aparelho depois de sincronizar. '
-          'O histórico fica no portal.',
-        ),
-        findsOneWidget,
-      );
+      expect(find.text('Nenhuma OS concluída no aparelho'), findsOneWidget);
+      expect(find.text('Atualizar'), findsOneWidget);
     });
 
     testWidgets('F27b — terminal retida (envio pendente) aparece na aba', (

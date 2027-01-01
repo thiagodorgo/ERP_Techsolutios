@@ -146,18 +146,16 @@ void main() {
         addTearDown(t.view.resetDevicePixelRatio);
         await t.pumpWidget(_app(tema, escala, session: longa));
         await t.pumpAndSettle();
-        expect(find.text(longa.user.name!), findsOneWidget);
-        expect(find.text(longa.user.email), findsOneWidget);
-        expect(find.text('Operação'), findsOneWidget);
-        expect(find.text('Online'), findsOneWidget);
+        expect(find.text(longa.user.name!), findsNothing);
+        expect(find.text(longa.user.email), findsNothing);
+        expect(find.textContaining('Operação ·'), findsOneWidget);
+        expect(find.text('Online'), findsNothing);
         _semCorte(t);
         expect(t.takeException(), isNull);
       });
     }
   }
-  testWidgets('sem nome mostra e-mail, função e situação sem inventar nome', (
-    t,
-  ) async {
+  testWidgets('L1-01 início não repete identidade pessoal', (t) async {
     const antiga = BootstrapSession(
       activeTenant: TenantContext(tenantId: 't1', displayName: 'Pátio Sul'),
       enabledModules: [],
@@ -172,17 +170,84 @@ void main() {
     );
     await t.pumpWidget(_app(ErpMobileTheme.light(), 1, session: antiga));
     await t.pumpAndSettle();
-    expect(find.text('pessoa@exemplo.test'), findsOneWidget);
-    expect(find.text('Operação'), findsOneWidget);
-    expect(find.text('Online'), findsOneWidget);
+    expect(find.text('pessoa@exemplo.test'), findsNothing);
+    expect(find.textContaining('Operação ·'), findsOneWidget);
+    expect(find.text('Online'), findsNothing);
     expect(find.text('Ana Exemplo'), findsNothing);
     expect(
       find.descendant(
         of: find.byType(PsCard).first,
         matching: find.byIcon(Icons.person_outline),
       ),
+      findsNothing,
+    );
+  });
+  for (final status in [WorkOrderStatus.scheduled, WorkOrderStatus.arrived]) {
+    testWidgets('L1-04/05 próxima OS $status sem seção vazia', (t) async {
+      await t.pumpWidget(
+        _app(
+          ErpMobileTheme.light(),
+          1,
+          ordens: [_os('1', status, SyncStatus.synced)],
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(find.text('Depois desta'), findsNothing);
+      expect(find.text('Em andamento'), findsNothing);
+      expect(
+        find.widgetWithText(
+          PsPrimaryButton,
+          status == WorkOrderStatus.arrived ? 'Continuar' : 'Iniciar',
+        ),
+        findsOneWidget,
+      );
+    });
+  }
+  testWidgets('L1-02 dois pendentes só um A enviar', (t) async {
+    await t.pumpWidget(
+      _app(
+        ErpMobileTheme.light(),
+        1,
+        ordens: [
+          _os('1', WorkOrderStatus.scheduled, SyncStatus.pending),
+          _os('2', WorkOrderStatus.scheduled, SyncStatus.pending),
+        ],
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(
+      find.textContaining(RegExp('a enviar', caseSensitive: false)),
       findsOneWidget,
     );
+    expect(
+      t
+          .widget<MobileStatTile>(
+            find.widgetWithText(MobileStatTile, 'A enviar'),
+          )
+          .value,
+      '2',
+    );
+  });
+  testWidgets('L1-04 com três OS mantém as próximas duas', (t) async {
+    await t.pumpWidget(
+      _app(
+        ErpMobileTheme.light(),
+        1,
+        ordens: [
+          for (final id in ['1', '2', '3'])
+            _os(id, WorkOrderStatus.scheduled, SyncStatus.synced),
+        ],
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(find.text('Depois desta'), findsOneWidget);
+    expect(find.text('OS-2'), findsOneWidget);
+    await t.scrollUntilVisible(
+      find.text('OS-3'),
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('OS-3'), findsOneWidget);
   });
   final enviada = [_os('1', WorkOrderStatus.scheduled, SyncStatus.synced)];
   final pendencias = {
@@ -232,7 +297,15 @@ void main() {
       );
       await t.pumpAndSettle();
       expect(find.text('Tudo enviado'), findsNothing);
-      expect(find.text('1 a enviar'), findsOneWidget);
+      expect(find.text('A enviar'), findsOneWidget);
+      expect(
+        t
+            .widget<MobileStatTile>(
+              find.widgetWithText(MobileStatTile, 'A enviar'),
+            )
+            .value,
+        '1',
+      );
     });
   }
   testWidgets('sem pendência nenhuma diz Tudo enviado', (t) async {
@@ -336,16 +409,17 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('A caminho'), findsOneWidget);
       expect(find.text('—'), findsNothing);
-      expect(find.textContaining('ana.exemplo'), findsOneWidget);
-      expect(find.text('Ana Exemplo'), findsOneWidget);
-      expect(find.text('AE'), findsOneWidget);
-      expect(find.text('Online'), findsOneWidget);
+      expect(find.textContaining('ana.exemplo'), findsNothing);
+      expect(find.text('Ana Exemplo'), findsNothing);
+      expect(find.text('AE'), findsNothing);
+      expect(find.text('Online'), findsNothing);
       expect(find.text('Sincronizar'), findsNothing);
       final gps = find.widgetWithText(PsSecondaryButton, 'GPS');
       final continuar = find.widgetWithText(PsPrimaryButton, 'Continuar');
       expect(t.getSize(gps).height, t.getSize(continuar).height);
       final despesas = find.byKey(const Key('home-despesas'));
-      expect(t.getSize(despesas).width, 358);
+      expect(despesas, findsNothing);
+      expect(find.text('Atalhos'), findsNothing);
       final prox = find.byWidgetPredicate(
         (w) => w is MobileOsCard && w.code == 'OS-2',
       );

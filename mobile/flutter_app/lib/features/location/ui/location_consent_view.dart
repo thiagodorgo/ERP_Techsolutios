@@ -435,7 +435,7 @@ class LocationConsentView extends StatelessWidget {
           : SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
               child: props.decisionPending
-                  ? _beforeDecision(context.psCores)
+                  ? _beforeDecision(context)
                   : _afterDecision(context.psCores),
             ),
     );
@@ -459,12 +459,28 @@ class LocationConsentView extends StatelessWidget {
     onTap: () => props.onOpenRow('registro'),
   );
 
+  Widget _blockDetail() {
+    if (props.openRow != 'registro' && props.openRow != 'gps') {
+      return const SizedBox.shrink();
+    }
+    final rows = props.rows.where((row) => row.id == props.openRow);
+    if (rows.isEmpty) return const SizedBox.shrink();
+    return LocationConsentRowDetail(
+      key: Key('consent-block-detail-${props.openRow}'),
+      row: rows.first,
+      onClose: () => props.onToggleRow(rows.first.id),
+    );
+  }
+
   Widget _usageList(PsCores c) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       const LocationConsentUsageLabel(),
       LocationConsentUsageList(
-        rows: props.rows,
+        rows: [
+          for (final row in props.rows)
+            if (row.id != 'registro' && row.id != 'gps') row,
+        ],
         openRow: props.openRow,
         onToggle: props.onToggleRow,
         checkRows: checkRows,
@@ -492,7 +508,18 @@ class LocationConsentView extends StatelessWidget {
     ),
   );
 
-  Widget _beforeDecision(PsCores c) {
+  Widget _beforeDecision(BuildContext context) {
+    final c = context.psCores;
+    // Com letra grande, três blocos lado a lado partiriam as palavras.
+    final empilhar = MediaQuery.textScalerOf(context).scale(10) > 12;
+    final avisoBlock = MobileStatusBlock(
+      key: const Key('consent-status-card'),
+      label: 'Aviso',
+      value: props.decisionTitle,
+      showDot: false,
+      selected: props.openRow == 'mudar',
+      onTap: () => props.onOpenRow('mudar'),
+    );
     const intro = MobileIntroHeader(
       key: Key('consent-b-intro'),
       icon: Icons.location_on_outlined,
@@ -505,27 +532,25 @@ class LocationConsentView extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: MobileStatusBlock(
-                    key: const Key('consent-status-card'),
-                    label: 'Aviso',
-                    value: props.decisionTitle,
-                    showDot: false,
-                    selected: props.openRow == 'mudar',
-                    onTap: () => props.onOpenRow('mudar'),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(child: _organizationBlock()),
-                const SizedBox(width: 8),
-                Expanded(child: _gpsBlock()),
-              ],
+          if (empilhar) ...[
+            avisoBlock,
+            const SizedBox(height: 8),
+            _organizationBlock(),
+            const SizedBox(height: 8),
+            _gpsBlock(),
+          ] else
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(child: avisoBlock),
+                  const SizedBox(width: 8),
+                  Expanded(child: _organizationBlock()),
+                  const SizedBox(width: 8),
+                  Expanded(child: _gpsBlock()),
+                ],
+              ),
             ),
-          ),
           if (props.showReconfirm)
             Padding(
               padding: const EdgeInsets.only(top: 10),
@@ -543,7 +568,7 @@ class LocationConsentView extends StatelessWidget {
     final usageList = _usageList(c);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [intro, statusBlocks, actions, usageList],
+      children: [intro, statusBlocks, _blockDetail(), actions, usageList],
     );
   }
 
@@ -570,6 +595,7 @@ class LocationConsentView extends StatelessWidget {
             ],
           ),
         ),
+        _blockDetail(),
         const SizedBox(height: 10),
         MobileNoticeBanner(
           key: const Key('consent-b-organization-banner'),

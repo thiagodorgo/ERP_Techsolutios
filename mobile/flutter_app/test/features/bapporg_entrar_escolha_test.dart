@@ -298,7 +298,7 @@ void main() {
     ]);
     await _entra(tester);
 
-    expect(find.text('Escolha a organização'), findsOneWidget);
+    expect(find.text('Escolha onde entrar'), findsOneWidget);
     expect(_linha(_idA), findsOneWidget);
     expect(_linha(_idB), findsOneWidget);
     expect(
@@ -311,10 +311,7 @@ void main() {
     expect(find.text('Guincho Norte'), findsOneWidget);
     expect(find.text('Guincho Sul'), findsOneWidget);
     expect(find.textContaining(_email), findsOneWidget);
-    expect(
-      find.textContaining('Sua senha vale em 2 organizações'),
-      findsOneWidget,
-    );
+    expect(find.text('Escolha onde entrar'), findsOneWidget);
     // Nada gravado, ninguém entrou, um pedido só (sem organização).
     expect(h.storage.saves, 0);
     expect(await h.storage.loadSession(), isNull);
@@ -366,7 +363,7 @@ void main() {
       await tester.tap(_linha(_idA));
       await tester.pumpAndSettle();
 
-      expect(find.text('Escolha a organização'), findsNothing);
+      expect(find.text('Escolha onde entrar'), findsNothing);
       expect(_linha(_idA), findsNothing);
       expect(find.byKey(const Key('login-entrar')), findsOneWidget);
       expect(find.text(kLoginRefusedMessage), findsOneWidget);
@@ -388,7 +385,7 @@ void main() {
       await _entra(tester);
 
       expect(find.text(_textoDoQuatrocentos), findsOneWidget);
-      expect(find.text('Escolha a organização'), findsNothing);
+      expect(find.text('Escolha onde entrar'), findsNothing);
       expect(find.textContaining('Selecione'), findsNothing);
       expect(find.byKey(const Key('login-escolha')), findsNothing);
       expect(h.storage.saves, 0);
@@ -402,12 +399,12 @@ void main() {
         _Reply(409, _escolha([_org(_idA), _org(_idB)])),
       ]);
       await _entra(tester);
-      expect(find.text('Escolha a organização'), findsOneWidget);
+      expect(find.text('Escolha onde entrar'), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('login-escolha-voltar')));
       await tester.pumpAndSettle();
 
-      expect(find.text('Escolha a organização'), findsNothing);
+      expect(find.text('Escolha onde entrar'), findsNothing);
       expect(find.byKey(const Key('login-entrar')), findsOneWidget);
       expect(h.server.requests, hasLength(1));
       expect(h.storage.saves, 0);
@@ -440,7 +437,7 @@ void main() {
       // Enquanto o 2º login espera, a escolha não aparece.
       for (var i = 0; i < 5; i++) {
         await tester.pump(const Duration(milliseconds: 20));
-        expect(find.text('Escolha a organização'), findsNothing);
+        expect(find.text('Escolha onde entrar'), findsNothing);
         expect(find.byKey(const Key('login-escolha')), findsNothing);
       }
       expect(h.server.logins, hasLength(2));
@@ -448,7 +445,7 @@ void main() {
       gate.complete();
       await tester.pumpAndSettle();
 
-      expect(find.text('Escolha a organização'), findsNothing);
+      expect(find.text('Escolha onde entrar'), findsNothing);
       expect((await h.storage.loadSession())!.user.tenantId, _idA);
       expect(h.path, '/');
     },
@@ -458,7 +455,7 @@ void main() {
       'escolha', (tester) async {
     final h = await _abre(tester, [_Reply(200, _entrou(_idA))]);
     await _entra(tester);
-    expect(find.text('Escolha a organização'), findsNothing);
+    expect(find.text('Escolha onde entrar'), findsNothing);
     expect(h.server.logins, hasLength(1));
     expect(h.path, '/');
   });
@@ -471,15 +468,12 @@ void main() {
         _Reply(409, _escolha([_org(_idA), _org(_idB), _org(_idC)])),
       ]);
       await _entra(tester);
-      expect(find.text('Escolha a organização'), findsOneWidget);
+      expect(find.text('Escolha onde entrar'), findsOneWidget);
       for (final id in [_idA, _idB, _idC]) {
         expect(_linha(id), findsOneWidget);
         expect(tester.getSize(_linha(id)).height, greaterThanOrEqualTo(44));
       }
-      expect(
-        find.textContaining('Sua senha vale em 3 organizações'),
-        findsOneWidget,
-      );
+      expect(find.text('Escolha onde entrar'), findsOneWidget);
     },
   );
 
@@ -568,7 +562,7 @@ void main() {
     (tester) async {
       await _abre(tester, [_Reply(409, _escolha(const []))]);
       await _entra(tester);
-      expect(find.text('Escolha a organização'), findsNothing);
+      expect(find.text('Escolha onde entrar'), findsNothing);
       expect(find.byKey(const Key('login-erro')), findsOneWidget);
       expect(
         find.textContaining('a lista de organizações não chegou'),

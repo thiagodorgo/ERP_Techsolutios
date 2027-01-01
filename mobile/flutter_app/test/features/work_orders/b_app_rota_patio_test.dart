@@ -310,9 +310,7 @@ void main() {
     expect(gps.destinos.single.rotulo, 'Local da entrega');
   });
 
-  testWidgets('T4-1b — sem destino o botão fica desligado, com o aviso', (
-    t,
-  ) async {
+  testWidgets('T4-1b — sem destino só o aviso, sem o botão do GPS', (t) async {
     await _pump(t, _towOrder(comDestino: false), [
       _collectionDone(),
       _entrega(),
@@ -324,15 +322,12 @@ void main() {
         of: _cartao,
         matching: find.text('Sem endereço para abrir no GPS'),
       ),
-      findsOneWidget,
+      findsNothing,
     );
-    final botao = t.widget<OutlinedButton>(
-      find.descendant(
-        of: _cartao,
-        matching: find.byWidgetPredicate((w) => w is OutlinedButton),
-      ),
+    expect(
+      find.descendant(of: _cartao, matching: find.text('Abrir no GPS')),
+      findsNothing,
     );
-    expect(botao.onPressed, isNull);
   });
 
   testWidgets('T4-2 — "Cheguei no pátio" abre a vistoria de entrega sem rede', (

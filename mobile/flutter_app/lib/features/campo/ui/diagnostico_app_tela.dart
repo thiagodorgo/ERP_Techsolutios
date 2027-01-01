@@ -38,7 +38,6 @@ class DiagnosticoAppTela extends StatelessWidget {
     required this.ultimoEnvio,
     required this.conexao,
     this.contexto,
-    this.organizacaoId,
     this.resumoFila,
     this.porDominio,
     this.acoesComFalha = 0,
@@ -53,7 +52,6 @@ class DiagnosticoAppTela extends StatelessWidget {
 
   final String organizacao;
   final Widget? contexto;
-  final String? organizacaoId;
   final String? resumoFila;
   final String? porDominio;
   final String versao;
@@ -78,7 +76,7 @@ class DiagnosticoAppTela extends StatelessWidget {
             '$acoesPendentes ações · $acoesComFalha com falha',
             CampoTom.erro,
           )
-        : CampoSelo('$acoesPendentes ações pendentes', CampoTom.atencao);
+        : CampoSelo('$acoesPendentes a enviar', CampoTom.atencao);
     final con = switch (situacao == CampoSituacao.offline
         ? DiagnosticoConexao.semConexao
         : conexao) {
@@ -154,8 +152,6 @@ class DiagnosticoAppTela extends StatelessWidget {
               kv('Fila de envio', CampoChip(fila.texto, tom: fila.tom)),
               kv('Último envio', negrito(ultimoEnvio)),
               kv('Conexão', CampoChip(con.texto, tom: con.tom)),
-              if (organizacaoId != null)
-                kv('Identificação', negrito(organizacaoId!)),
               if (resumoFila != null) Text(resumoFila!, style: t.bodySmall),
               if (porDominio != null) kv('Por domínio', negrito(porDominio!)),
             ],

@@ -17,7 +17,8 @@ import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_re
 import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_steps.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_execute_screen.dart';
-import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_stepper.dart';
+import 'package:erp_techsolutions_mobile/shared/ui/campo_kit.dart'
+    show CampoPassos;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -281,14 +282,8 @@ FilledButton _concluir(WidgetTester t) => t.widget<FilledButton>(
   ),
 );
 
-int _activeStep(WidgetTester t) {
-  final stepper = t.widget<WorkOrderStepper>(find.byType(WorkOrderStepper));
-  return workOrderActiveStepIndex(
-    stepper.serviceType,
-    stepper.status,
-    towLeg: stepper.towLeg,
-  );
-}
+int _activeStep(WidgetTester t) =>
+    t.widget<CampoPassos>(find.byType(CampoPassos)).atual;
 
 Finder _inDeliveryCard(String text) => find.descendant(
   of: find.byKey(const ValueKey('bsan314-fase-entrega')),
@@ -426,7 +421,10 @@ void main() {
       );
       await _pump(t, _towOrder(), _checklists(store, _FakeRemoteApi()));
 
-      expect(_inDeliveryCard('Concluída'), findsOneWidget);
+      expect(
+        _inDeliveryCard('Vistoria de entrega · concluída'),
+        findsOneWidget,
+      );
       expect(_concluir(t).onPressed, isNotNull);
     });
 
@@ -471,12 +469,12 @@ void main() {
       await _pump(t, _towOrder(), offline);
 
       expect(_inDeliveryCard('Não iniciada'), findsOneWidget);
-      expect(find.text('Vistoria de entrega pendente'), findsOneWidget);
-      expect(_concluir(t).onPressed, isNull);
+      expect(find.text('Concluir OS'), findsNothing);
+      expect(find.text('Cheguei no pátio'), findsOneWidget);
       // J-546, C3-F2: sem sinal é a faixa "Sem conexão…" da opção A (estado
       // 5); "dados desatualizados" é a falha COM sinal (estado 10).
       expect(
-        find.textContaining('Sem conexão. O que você fizer fica salvo'),
+        find.text('Sem conexão · fica guardado no aparelho'),
         findsOneWidget,
       );
       expect(
@@ -504,10 +502,7 @@ void main() {
 
       expect(_inDeliveryCard('Sem entrega'), findsOneWidget);
       expect(
-        _inDeliveryCard(
-          'Esta OS não tem vistoria de entrega e conclui só com a coleta, '
-          'como antes.',
-        ),
+        _inDeliveryCard('Sem vistoria de entrega: conclui só com a coleta.'),
         findsOneWidget,
       );
       expect(_concluir(t).onPressed, isNotNull);
@@ -606,7 +601,10 @@ void main() {
       ]);
       await _pump(t, _towOrder(), _checklists(store, _FakeRemoteApi()));
 
-      expect(_inDeliveryCard('Concluída'), findsOneWidget);
+      expect(
+        _inDeliveryCard('Vistoria de entrega · concluída'),
+        findsOneWidget,
+      );
       expect(find.text('Comparar coleta × entrega'), findsNothing);
     });
 

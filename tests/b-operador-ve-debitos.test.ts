@@ -17,12 +17,13 @@ process.env.LOG_LEVEL = "silent";
 
 const OPERATOR = "legacy_yard_operator";
 // Escritas à mão, nunca derivadas do catálogo: chave nova no perfil tem de passar por aqui.
+// Vistoria de chegada no próprio pátio (criar, responder, concluir e dar ciência): D-DONO-0101.
 // `charging:entry_items` (itens da entrada): decisão do dono de 20/12, D-DONO-2012-J5PERM-E-TREM, P1 = A e P2 = A.
 const OPERATOR_ACTIONS = [
   "auction:manage", "auction:record_result", "authority_removals:read", "authority_removals:receive", "authority_units:read", "charging:entry_items", "charging:read",
-  "checklist_runs:read", "dashboard:read", "faq:read", "help_articles:read", "impound:allocate", "impound:create",
+  "checklist_runs:acknowledge", "checklist_runs:complete", "checklist_runs:read", "checklist_runs:update", "dashboard:read", "faq:read", "help_articles:read", "impound:allocate", "impound:create",
   "impound:inspect", "impound:photos_upload_repairs", "impound:read", "impound:read_dashboard", "impound:read_judicial_removals",
-  "impound:read_other_destinations", "impound:receive", "impound:transition", "impound:update", "impound:yard_exit_checklist_execute", "legacy_archive:read",
+  "impound:read_other_destinations", "impound:receive", "impound:transition", "impound:update", "impound:yard_checklist_create", "impound:yard_exit_checklist_execute", "legacy_archive:read",
   "notifications:read", "notifications:update", "parties:create", "parties:external_lookup", "parties:read", "parties:read_personal",
   "presentation:read", "provider_vehicles:read", "release:process", "reports:yard_in_out", "reports:yard_removals", "tow_drivers:read",
 ];

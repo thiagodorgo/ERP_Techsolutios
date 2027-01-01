@@ -57,6 +57,8 @@ class FieldDispatchSummary {
     this.acceptedAt,
     this.failedAt,
     this.trackingStatus,
+    this.towVehiclePlate,
+    this.towVehicleModel,
   });
 
   final String id;
@@ -69,6 +71,12 @@ class FieldDispatchSummary {
   final DateTime? acceptedAt;
   final DateTime? failedAt;
   final FieldDispatchTrackingStatus? trackingStatus;
+  final String? towVehiclePlate;
+  final String? towVehicleModel;
+
+  String? get towVehicleLabel => towVehiclePlate == null
+      ? null
+      : 'Viatura: $towVehiclePlate${towVehicleModel == null ? '' : ' · $towVehicleModel'}';
 
   bool get awaitsDecision => fieldDispatchDecidableStatuses.contains(status);
 
@@ -81,6 +89,9 @@ class FieldDispatchSummary {
     final createdAt = _date(json['createdAt']);
     if (id == null || workOrderId == null || status == null) return null;
     if (createdAt == null) return null;
+    final vehicle = json['towVehicle'] is Map
+        ? json['towVehicle'] as Map
+        : null;
     return FieldDispatchSummary(
       id: id,
       workOrderId: workOrderId,
@@ -91,6 +102,8 @@ class FieldDispatchSummary {
       observation: _string(json['observation']),
       acceptedAt: _date(json['acceptedAt']),
       failedAt: _date(json['failedAt']),
+      towVehiclePlate: _string(vehicle?['plate']),
+      towVehicleModel: _string(vehicle?['model']),
       trackingStatus: FieldDispatchTrackingStatus.fromWire(
         json['trackingStatus'],
       ),

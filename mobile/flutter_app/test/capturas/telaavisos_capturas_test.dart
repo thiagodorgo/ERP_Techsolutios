@@ -173,10 +173,13 @@ void main() {
     bool canRead = true,
     bool saved = false,
     double largura = 390,
+    double escala = 1,
     bool inicio = false,
     Future<void> Function()? depois,
   }) async {
     fixarTela(t, Size(largura, 812));
+    t.platformDispatcher.textScaleFactorTestValue = escala;
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
     await t.pumpWidget(
       ProviderScope(
         overrides: [
@@ -241,10 +244,15 @@ void main() {
       await t.pump(const Duration(milliseconds: 50));
     }
     await depois?.call();
-    await capturar(t, 'cltelaavisos-2712-$nome-${tema.name}');
+    await capturar(t, 'cltelaavisos-2712-$nome-${tema.name}', pixelRatio: 1);
   }
 
   for (final tema in AppThemeMode.values) {
+    testWidgets('avisos letra grande ${tema.name}', skip: skip != null, (
+      t,
+    ) async {
+      await tela(t, tema, 'letra-150', escala: 1.5);
+    });
     testWidgets('avisos ${tema.name}', skip: skip != null, (t) async {
       await tela(t, tema, 'lista');
     });

@@ -8,6 +8,7 @@ import '../../../core/sync/sync_providers.dart';
 import '../../../shared/theme/ps_cores.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
+import '../../../shared/ui/ps_componentes.dart';
 import '../data/expense_repository.dart';
 import '../domain/expense_models.dart';
 import '../services/expense_policy_evaluator.dart';
@@ -37,11 +38,14 @@ class ExpenseReportDetailScreen extends ConsumerWidget {
           if (report == null) {
             return const ErpScaffold(
               title: 'Prestação de Contas',
-              body: EmptyState(
-                icon: Icons.search_off_outlined,
-                title: 'Prestação de Contas não encontrada',
-                message:
-                    'Esta prestação de contas não está salva neste aparelho.',
+              body: Center(
+                child: SingleChildScrollView(
+                  child: PsEmptyState(
+                    message: null,
+                    icon: Icons.search_off_outlined,
+                    title: 'Prestação de Contas não encontrada',
+                  ),
+                ),
               ),
             );
           }
@@ -65,16 +69,13 @@ class ExpenseReportDetailScreen extends ConsumerWidget {
                 _TotalsHeader(report: report, totals: totals),
                 _ReviewNotice(report: report),
                 const SizedBox(height: 8),
-                PolicyViolationBanner(violations: violations),
-                const SizedBox(height: 8),
                 Text('Itens', style: Theme.of(context).textTheme.titleMedium),
                 const SizedBox(height: 8),
                 if (report.activeItems.isEmpty)
-                  EmptyState(
+                  PsEmptyState(
+                    message: null,
                     icon: Icons.add_card_outlined,
                     title: 'Sem itens',
-                    message:
-                        'Adicione uma despesa para calcular totais e política.',
                   ),
                 for (final item in report.activeItems)
                   _ExpenseItemCard(
@@ -119,7 +120,7 @@ class ExpenseReportDetailScreen extends ConsumerWidget {
                     label: Text(
                       report.status == ExpenseReportStatus.returned
                           ? 'Corrigir e reenviar'
-                          : 'Resumo e submissão',
+                          : 'Revisar e enviar',
                     ),
                   ),
                 ],
@@ -302,7 +303,7 @@ class _ReviewNotice extends StatelessWidget {
       ExpenseReportStatus.submitted || ExpenseReportStatus.underReview => (
         Icons.hourglass_empty,
         'Aguardando a aprovação do gestor',
-        'Se faltar alguma coisa, o relatório volta para cá com o motivo.',
+        null,
       ),
       ExpenseReportStatus.returned => (
         Icons.assignment_return_outlined,
@@ -329,7 +330,7 @@ class _ReviewNotice extends StatelessWidget {
                     : Theme.of(context).colorScheme.primary,
               ),
               title: Text(title),
-              subtitle: Text(message),
+              subtitle: message == null ? null : Text(message),
             ),
           ),
         if (checkedAt != null)
@@ -366,14 +367,6 @@ class _TotalsHeader extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Align(
-              alignment: Alignment.centerRight,
-              child: OperationalStatusChip(
-                label: report.status.label,
-                status: report.status.statusTone,
-              ),
-            ),
-            const SizedBox(height: 8),
             Row(
               children: [
                 Expanded(
@@ -382,6 +375,20 @@ class _TotalsHeader extends StatelessWidget {
                     value: formatCurrency(totals.total),
                   ),
                 ),
+                Flexible(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: OperationalStatusChip(
+                      label: report.status.label,
+                      status: report.status.statusTone,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
                 Expanded(
                   child: _AmountCell(
                     label: 'Adiantamento',
@@ -456,7 +463,6 @@ class _ExpenseItemCard extends StatelessWidget {
     final hasBlocking = violations.any(
       (v) => v.severity == PolicyViolationSeverity.blocking,
     );
-    final hasReceipt = item.receipts.isNotEmpty;
 
     return Card(
       child: InkWell(
@@ -480,10 +486,32 @@ class _ExpenseItemCard extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          formatCurrency(item.amount),
-                          style: Theme.of(context).textTheme.titleSmall
-                              ?.copyWith(fontWeight: FontWeight.w700),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              formatCurrency(item.amount),
+                              style: Theme.of(context).textTheme.titleSmall
+                                  ?.copyWith(fontWeight: FontWeight.w700),
+                            ),
+                            for (final code
+                                in violations.map((v) => v.code).toSet())
+                              _PolicyTag(
+                                label: _violationLabel(code),
+                                status:
+                                    violations.any(
+                                      (v) =>
+                                          v.code == code &&
+                                          v.severity ==
+                                              PolicyViolationSeverity.blocking,
+                                    )
+                                    ? 'danger'
+                                    : 'warning',
+                                icon: Icons.warning_amber_outlined,
+                              ),
+                          ],
                         ),
                         Text(
                           '${expenseCategoryLabel(item.categoryId)}'
@@ -494,41 +522,6 @@ class _ExpenseItemCard extends StatelessWidget {
                     ),
                   ),
                   const Icon(Icons.chevron_right, size: 18),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 6,
-                runSpacing: 4,
-                children: [
-                  if (!hasReceipt)
-                    _PolicyTag(
-                      label: 'Recibo pendente',
-                      status: 'warning',
-                      icon: Icons.warning_amber_outlined,
-                    )
-                  else
-                    _PolicyTag(
-                      label: 'Recibo OK',
-                      status: 'success',
-                      icon: Icons.check_circle_outline,
-                    ),
-                  for (final v in violations)
-                    _PolicyTag(
-                      label: _violationLabel(v.code),
-                      status: v.severity == PolicyViolationSeverity.blocking
-                          ? 'danger'
-                          : 'warning',
-                      icon: v.severity == PolicyViolationSeverity.blocking
-                          ? Icons.block_outlined
-                          : Icons.warning_amber_outlined,
-                    ),
-                  if (violations.isEmpty && hasReceipt)
-                    const _PolicyTag(
-                      label: 'Dentro do limite',
-                      status: 'success',
-                      icon: Icons.verified_outlined,
-                    ),
                 ],
               ),
               if (onWithdraw != null)
@@ -549,8 +542,8 @@ class _ExpenseItemCard extends StatelessWidget {
 
   String _violationLabel(String code) => switch (code) {
     'category_limit_exceeded' => 'Acima do limite',
-    'receipt_required' => 'Recibo obrigatório',
-    _ => 'Violação de política',
+    'receipt_required' => 'Falta recibo',
+    _ => 'Conferir este gasto',
   };
 }
 

@@ -242,7 +242,10 @@ export const ROUTE_MODULE_OVERRIDES: readonly RouteOverride[] = [
   // prefixo de segmentos: um padrão curto alargaria rotas futuras.
   { method: "GET", pattern: "/mobile/yard-processes", modules: ["patios"] },
   { method: "GET", pattern: "/mobile/yard-checklists/:processId/available", modules: ["patios"] },
+  // Frota do pátio no app (D-DONO-0101): consulta do operador de pátio, na mesma classe da lista de custódias.
+  { method: "GET", pattern: "/mobile/yard-fleet", modules: ["patios"] },
   { pattern: "/mobile/sync/work-order-actions", modules: ["work_orders"] },
+  { method: "POST", pattern: "/mobile/work-orders/:workOrderId/navigation-route", modules: ["work_orders"] },
   // R-A5 — o mesmo qualquer-de do `generic_evidence_upload` do bootstrap (mobile.routes.ts).
   { pattern: "/mobile/evidence-uploads", modules: ["work_orders", "field_operations"] },
   { pattern: "/mobile/sync/evidence-actions", modules: ["work_orders", "field_operations"] },

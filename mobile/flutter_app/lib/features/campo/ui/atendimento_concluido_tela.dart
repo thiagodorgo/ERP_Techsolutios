@@ -90,11 +90,8 @@ class AtendimentoConcluidoTela extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    final enviando =
-        situacao == CampoSituacao.fila || situacao == CampoSituacao.offline;
     final falha = situacao == CampoSituacao.falha;
     final prestador = tipo == TipoAtendimento.prestador;
-    final estimada = comissao == ComissaoSituacao.estimada || enviando || falha;
     // "a conclusão, 3 fotos e a assinatura": com o número do aparelho.
     final guardado = switch (fotos) {
       null => 'a conclusão, as fotos e a assinatura',
@@ -139,7 +136,7 @@ class AtendimentoConcluidoTela extends StatelessWidget {
                   valor,
                   style: t.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
                 ),
-                Text(sub, style: t.bodySmall),
+                if (sub.isNotEmpty) Text(sub, style: t.bodySmall),
               ],
             ),
           ),
@@ -171,8 +168,7 @@ class AtendimentoConcluidoTela extends StatelessWidget {
             textoSemRede: prestador
                 ? 'Sem conexão. A conclusão e as fotos ficam guardadas no aparelho e vão quando a internet voltar. A assinatura ainda não é guardada nem enviada à central.'
                 : 'Sem conexão. A${guardado.substring(1)} ficam guardadas no aparelho e vão quando a internet voltar.',
-            textoDesatualizado:
-                'O valor da comissão pode ter mudado na central.',
+            textoDesatualizado: 'Resumo desatualizado · atualize',
           ),
         if (falha)
           CampoCartaoSituacao(
@@ -182,40 +178,6 @@ class AtendimentoConcluidoTela extends StatelessWidget {
             texto: prestador
                 ? 'A conclusão e as fotos seguem na fila, no aparelho. A assinatura ainda não é guardada nem enviada à central.'
                 : 'Nada foi perdido: $guardado seguem na fila, no aparelho.',
-          ),
-        if (comissao != ComissaoSituacao.semComissao)
-          CampoCartao(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(
-                      estimada ? Icons.schedule : Icons.payments_outlined,
-                      size: 16,
-                    ),
-                    const SizedBox(width: 6),
-                    Text('Sua comissão', style: t.labelLarge),
-                  ],
-                ),
-                Text(
-                  estimada
-                      ? '≈ ${valorComissao ?? '—'}'
-                      : (valorComissao ?? '—'),
-                  style: t.headlineMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                Text(
-                  estimada
-                      ? (comissao == ComissaoSituacao.estimada && !enviando
-                            ? 'Em cálculo na central · o valor final aparece aqui'
-                            : 'Estimativa · a central confirma depois de receber a conclusão')
-                      : (detalheComissao ?? ''),
-                  style: t.bodySmall,
-                ),
-              ],
-            ),
           ),
         if (distanciaKm != null || tempo != null)
           Padding(
@@ -227,7 +189,7 @@ class AtendimentoConcluidoTela extends StatelessWidget {
                     Icons.navigation_outlined,
                     'Distância',
                     distanciaKm!,
-                    'km · ver trechos',
+                    'km',
                     'Distância $distanciaKm km, ver trechos',
                     onVerTrechos,
                   ),
@@ -236,9 +198,7 @@ class AtendimentoConcluidoTela extends StatelessWidget {
                     Icons.schedule,
                     'Tempo',
                     tempo!,
-                    onVerTempo == null
-                        ? 'do atendimento'
-                        : 'porta a porta · detalhes',
+                    onVerTempo == null ? '' : 'porta a porta',
                     onVerTempo == null
                         ? 'Tempo $tempo do atendimento'
                         : 'Tempo $tempo porta a porta, ver detalhes',
@@ -251,17 +211,6 @@ class AtendimentoConcluidoTela extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text('Resumo do atendimento', style: t.labelLarge),
-                  ),
-                  Text(
-                    codigoOs,
-                    style: t.labelLarge?.copyWith(fontFamily: 'monospace'),
-                  ),
-                ],
-              ),
               CampoInfoLinha(
                 icone: Icons.build_outlined,
                 rotulo: 'Serviço',
@@ -297,9 +246,6 @@ class AtendimentoConcluidoTela extends StatelessWidget {
         ),
       ],
       rodape: CampoRodape(
-        nota: enviando
-            ? 'Pode seguir para a próxima OS: o envio acontece sozinho quando a internet voltar.'
-            : null,
         botao: CampoBotaoPrincipal(rotulo: 'OK', onPressed: onOk ?? () {}),
       ),
     );

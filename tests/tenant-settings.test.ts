@@ -25,6 +25,17 @@ function service() {
   return createMemoryTenantSettingService();
 }
 
+test("CA-21 expediente só aceita dias e horários válidos; null mantém nomes desligados", async () => {
+  const svc = service(), ctx = actor();
+  const key = "field_operations.work_hours";
+  const good = JSON.stringify({ days: [5], start: "22:00", end: "06:00" });
+  assert.equal((await svc.upsert(ctx, key, { value: good })).value, good);
+  for (const value of [JSON.stringify({ days: [], start: "08:00", end: "18:00" }), JSON.stringify({ days: [1, 1], start: "08:00", end: "18:00" }), JSON.stringify({ days: [1], start: "25:00", end: "18:00" }), "{invalid"]) {
+    await assert.rejects(svc.upsert(ctx, key, { value }), (error: unknown) => error instanceof TenantSettingError && error.reason === "invalid_value");
+  }
+  assert.equal((await svc.upsert(ctx, key, { value: "null" })).value, "null");
+});
+
 test("upsert cria parâmetro novo com value/category/description", async () => {
   const svc = service();
   const ctx = actor();

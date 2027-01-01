@@ -193,7 +193,6 @@ class _RevisarLeituraReciboTelaState extends State<RevisarLeituraReciboTela> {
     CampoLido? lido,
     String? dica,
     TextInputType? teclado,
-    String? erro,
   }) {
     final mostrarSelo = !_naoLeu && lido?.confianca != null;
     final tom = lido == null
@@ -210,7 +209,6 @@ class _RevisarLeituraReciboTelaState extends State<RevisarLeituraReciboTela> {
         decoration: InputDecoration(
           labelText: rotulo,
           hintText: dica,
-          errorText: erro,
           border: const OutlineInputBorder(),
           suffixIcon: mostrarSelo
               ? Padding(
@@ -275,14 +273,16 @@ class _RevisarLeituraReciboTelaState extends State<RevisarLeituraReciboTela> {
               Positioned(
                 right: 8,
                 bottom: 8,
-                child: IconButton.filled(
-                  tooltip: 'Tirar outra foto do recibo',
-                  constraints: const BoxConstraints(
-                    minWidth: 48,
-                    minHeight: 48,
+                child: Semantics(
+                  label: 'Tirar outra foto do recibo',
+                  child: IconButton.filled(
+                    constraints: const BoxConstraints(
+                      minWidth: 48,
+                      minHeight: 48,
+                    ),
+                    onPressed: w.onTirarOutraFoto,
+                    icon: const Icon(Icons.photo_camera_outlined),
                   ),
-                  onPressed: w.onTirarOutraFoto,
-                  icon: const Icon(Icons.photo_camera_outlined),
                 ),
               ),
           ],
@@ -299,8 +299,7 @@ class _RevisarLeituraReciboTelaState extends State<RevisarLeituraReciboTela> {
           const CampoFaixa(
             tom: CampoTom.atencao,
             icone: Icons.warning_amber_outlined,
-            destaque: 'Não deu para ler o recibo.',
-            texto: 'Confira o comprovante e preencha os campos.',
+            texto: 'Não deu para ler. Preencha os campos.',
           ),
         _campo(
           id: 'valor',
@@ -324,9 +323,6 @@ class _RevisarLeituraReciboTelaState extends State<RevisarLeituraReciboTela> {
           controller: _estab,
           lido: semEstab ? null : w.estabelecimento,
           dica: 'Nome no recibo',
-          erro: semEstab && _estab.text.trim().isEmpty
-              ? 'Informe o estabelecimento para concluir.'
-              : null,
         ),
       ];
     }
@@ -334,17 +330,15 @@ class _RevisarLeituraReciboTelaState extends State<RevisarLeituraReciboTela> {
     final Widget rodape;
     if (lendo) {
       rodape = const CampoRodape(
-        nota: 'Aguarde a leitura do recibo ou digite os valores.',
         botao: CampoBotaoPrincipal(rotulo: 'Concluir'),
       );
     } else {
-      final nota = !_completo
-          ? (semEstab
-                ? 'Informe o estabelecimento para concluir.'
-                : 'Preencha valor, data e estabelecimento para concluir.')
-          : (w.situacao == CampoSituacao.offline
-                ? 'Sem conexão: a despesa e a foto ficam no aparelho até a central receber.'
-                : null);
+      final faltam = [
+        if (_valor.text.trim().isEmpty) 'valor',
+        if (_data.text.trim().isEmpty) 'data',
+        if (_estab.text.trim().isEmpty) 'estabelecimento',
+      ];
+      final nota = faltam.isNotEmpty ? 'Falta: ${faltam.join(', ')}' : null;
       rodape = CampoRodape(
         nota: nota,
         botao: CampoBotaoPrincipal(
@@ -372,8 +366,7 @@ class _RevisarLeituraReciboTelaState extends State<RevisarLeituraReciboTela> {
         CampoTopoSituacao(
           situacao: w.situacao,
           mostrarHorario: false,
-          textoSemRede:
-              'Sem conexão. A foto fica guardada no aparelho e você pode digitar os valores agora.',
+          textoSemRede: 'Sem conexão · fica guardado no aparelho',
           textoDesatualizado:
               'O relatório de despesas pode ter mudado na central.',
         ),

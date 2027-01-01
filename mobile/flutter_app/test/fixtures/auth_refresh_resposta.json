@@ -20,6 +20,11 @@
           "allowed": false,
           "reason": "web_only"
         }
+      },
+      "yard": {
+        "enabled": false,
+        "reason": "profile_without_yard_operation",
+        "yards": []
       }
     }
   }

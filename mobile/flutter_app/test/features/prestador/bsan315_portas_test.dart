@@ -301,14 +301,14 @@ void main() {
         'Disjuntor do quadro queimado',
       );
       await t.pumpAndSettle();
-      await t.tap(find.text('Avançar'));
+      await t.tap(find.text('Ir para a execução'));
       await t.pumpAndSettle();
       await t.enterText(
         find.byKey(const Key('prestador-servico')),
         'Troca do disjuntor de 25 A',
       );
       await t.pumpAndSettle();
-      await t.tap(find.text('Avançar'));
+      await t.tap(find.text('Revisar e concluir'));
       await t.pumpAndSettle();
 
       // Resumo: a conclusão fica travada até a assinatura do cliente.

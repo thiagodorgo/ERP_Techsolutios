@@ -262,7 +262,7 @@ test("FP-9 · entrar, enviar duas fotos, reenviar só a segunda, abrir o pedido 
       for (const [path, name, label] of [
         ["/authority", "inicio", /Unidade Centro/],
         ["/authority/request-removal", "pedir-remocao", /^Placa do veículo/],
-        ["/authority/my-requests", "meus-pedidos-vazio", /Você ainda não pediu remoção/],
+        ["/authority/my-requests", "meus-pedidos-vazio", /Nenhum pedido/],
         ["/authority/profile", "perfil", /Unidade Centro/],
       ]) {
         await go(page, path);
@@ -273,7 +273,7 @@ test("FP-9 · entrar, enviar duas fotos, reenviar só a segunda, abrir o pedido 
 
     await page.setViewportSize(sizes[0]);
     await go(page, "/authority/my-requests");
-    await expect(visibleText(page, "Você ainda não pediu remoção").first()).toBeVisible();
+    await expect(visibleText(page, "Nenhum pedido").first()).toBeVisible();
     await go(page, "/authority/request-removal");
     await typeInto(page, /^Placa do veículo/, plate);
     await typeInto(page, /^Local do veículo/, location);

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../core/bootstrap/bootstrap_repository.dart';
 import '../../../core/location/gps_service.dart';
@@ -112,7 +113,11 @@ class _LocationConsentScreenState extends ConsumerState<LocationConsentScreen> {
       );
     }
 
-    return ErpScaffold(title: title, body: body);
+    return ErpScaffold(
+      title: title,
+      onBack: () => context.canPop() ? context.pop() : context.go('/'),
+      body: body,
+    );
   }
 
   /// O estado pronto da vista: textos, linhas e ações, calculados uma vez

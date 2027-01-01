@@ -12,12 +12,13 @@ import { useId, useState, type ReactNode } from "react";
  * A11y: colapso com aria-expanded/aria-controls; pill reabre; alvo ≥44px na pill.
  */
 
-type PanelKey = "rec" | "atd" | "tec";
+type PanelKey = "rec" | "atd" | "tec" | "car";
 
 const PILLS: readonly { readonly key: PanelKey; readonly label: string }[] = [
   { key: "atd", label: "🛠 Atendimento" },
   { key: "rec", label: "📥 Recebidas" },
   { key: "tec", label: "👤 Técnicos" },
+  { key: "car", label: "🚙 Veículos" },
 ];
 
 export function OperationsMapPanelsStack({
@@ -30,6 +31,8 @@ export function OperationsMapPanelsStack({
   newCallsCount = 0,
   showWorkOrderPanels = true,
   osSelected = false,
+  vehicles,
+  vehicleCount = 0,
 }: {
   readonly calls: ReactNode;
   readonly inService: ReactNode;
@@ -41,12 +44,14 @@ export function OperationsMapPanelsStack({
   readonly newCallsCount?: number;
   readonly showWorkOrderPanels?: boolean;
   readonly osSelected?: boolean;
+  readonly vehicles?: ReactNode;
+  readonly vehicleCount?: number;
 }) {
-  const [collapsed, setCollapsed] = useState<Record<PanelKey, boolean>>({ rec: false, atd: false, tec: false });
+  const [collapsed, setCollapsed] = useState<Record<PanelKey, boolean>>({ rec: false, atd: false, tec: false, car: true });
   const idBase = useId();
   const hasNewCalls = newCallsCount > 0;
 
-  const countFor: Record<PanelKey, number> = { rec: recCount, atd: atdCount, tec: tecCount };
+  const countFor: Record<PanelKey, number> = { rec: recCount, atd: atdCount, tec: tecCount, car: vehicleCount };
   const bodyId = (key: PanelKey) => `${idBase}-${key}`;
 
   const toggle = (key: PanelKey, next: boolean) => setCollapsed((current) => ({ ...current, [key]: next }));
@@ -85,7 +90,7 @@ export function OperationsMapPanelsStack({
     );
 
   const visiblePills = PILLS.filter(
-    (pill) => collapsed[pill.key] && (pill.key === "tec" || showWorkOrderPanels),
+    (pill) => collapsed[pill.key] && (pill.key === "car" ? Boolean(vehicles) : pill.key === "tec" || showWorkOrderPanels),
   );
 
   return (
@@ -112,6 +117,7 @@ export function OperationsMapPanelsStack({
       {showWorkOrderPanels ? panel("rec", "Chamados recebidos", calls) : null}
       {showWorkOrderPanels ? panel("atd", "Em Atendimento", inService) : null}
       {panel("tec", "Técnicos de campo", technicians, true, true)}
+      {vehicles ? panel("car", "Veículos", vehicles, true) : null}
     </div>
   );
 }

@@ -58,7 +58,7 @@ void main() {
         data: const CampoLido(valor: '13/06/2026', confianca: 'Conferido'),
       ),
     );
-    expect(find.text('Informe o estabelecimento para concluir.'), findsWidgets);
+    expect(find.text('Falta: estabelecimento'), findsOneWidget);
     expect(concluir(tester).onPressed, isNull);
     await tester.enterText(
       find.byKey(const Key('recibo-estabelecimento')),
@@ -73,19 +73,13 @@ void main() {
       tester,
       const RevisarLeituraReciboTela(leitura: LeituraRecibo.lendo),
     );
-    expect(
-      find.text('Aguarde a leitura do recibo ou digite os valores.'),
-      findsOneWidget,
-    );
+    expect(find.bySemanticsLabel('Lendo o recibo'), findsOneWidget);
     await montarCampo(
       tester,
       const RevisarLeituraReciboTela(leitura: LeituraRecibo.naoLeu),
     );
-    expect(find.textContaining('Não deu para ler o recibo.'), findsOneWidget);
-    expect(
-      find.text('Preencha valor, data e estabelecimento para concluir.'),
-      findsOneWidget,
-    );
+    expect(find.text('Não deu para ler. Preencha os campos.'), findsOneWidget);
+    expect(find.text('Falta: valor, data, estabelecimento'), findsOneWidget);
     expect(concluir(tester).onPressed, isNull);
   });
 

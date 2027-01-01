@@ -409,7 +409,7 @@ void main() {
       testWidgets('meus pedidos: estado vazio, sem overflow', (tester) async {
         await pumpAt390(tester, const AuthorityMyRequestsScreen());
         expect(tester.takeException(), isNull);
-        expect(find.textContaining('ainda não pediu remoção'), findsOneWidget);
+        expect(find.text('Nenhum pedido'), findsOneWidget);
       });
 
       testWidgets('perfil: nome + aviso + sair >= 48dp, sem overflow', (

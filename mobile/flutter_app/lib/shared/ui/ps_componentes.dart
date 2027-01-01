@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../theme/ps_acabamento.dart';
 import '../theme/ps_cores.dart';
 import '../theme/ps_medidas.dart';
 import 'mobile_kit.dart';
@@ -106,7 +107,7 @@ class PsCard extends StatelessWidget {
         color: destacado ? c.textoMudo : c.borda,
         width: destacado ? 2 : c.larguraBorda,
       ),
-      boxShadow: c.sombra,
+      boxShadow: destacado ? c.sombraNivel2 : c.sombraNivel1,
     );
 
     final inner = Container(
@@ -279,39 +280,47 @@ class PsPrimaryButton extends StatelessWidget {
         child: conteudo,
       );
     }
+    // k01: habilitado, fora do alto contraste, quem pinta é a face (degradê,
+    // realce e sombra curta); desligado segue liso, só com o contorno.
+    final comFace = ativo && !c.altoContraste;
+    final corpo = Container(
+      constraints: BoxConstraints(
+        minHeight: PsMedidas.botaoPrincipal - (comFace ? PsFaceAcao.folga : 0),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      decoration: comFace
+          ? null
+          : BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(PsMedidas.cantoBotao),
+              border: ativo
+                  ? null
+                  : Border.all(color: c.texto, width: c.larguraBorda),
+            ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          conteudo,
+          if (nota != null) ...[
+            const SizedBox(height: 2),
+            Text(
+              nota,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: PsLetra.legenda,
+                fontWeight: FontWeight.w600,
+                color: fg,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
     return PsTouchSurface(
       onTap: onPressed,
       enabled: ativo,
-      child: Container(
-        constraints: const BoxConstraints(minHeight: PsMedidas.botaoPrincipal),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(PsMedidas.cantoBotao),
-          border: ativo
-              ? null
-              : Border.all(color: c.texto, width: c.larguraBorda),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            conteudo,
-            if (nota != null) ...[
-              const SizedBox(height: 2),
-              Text(
-                nota,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: PsLetra.legenda,
-                  fontWeight: FontWeight.w600,
-                  color: fg,
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
+      child: comFace ? PsFaceAcao(child: corpo) : corpo,
     );
   }
 }

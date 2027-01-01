@@ -187,7 +187,7 @@ test("popups D/E removidos: arquivos ausentes e sem referências vivas", () => {
 // 11 — FIAÇÃO REAL: todos os gestos convergem em performAllocation → useAllocateDispatch.allocate
 //      com a payload {workOrderId, operatorUserId} (a MESMA verdade do #241).
 test("fiação: página → allocate({workOrderId, operatorUserId}) e hook → createDispatch", () => {
-  assert.match(PAGE_SRC, /allocation\.allocate\(\s*\{ workOrderId: workOrder\.id, operatorUserId: operatorUserIdOf\(location\) \}/);
+  assert.match(PAGE_SRC, /allocation\.allocate\(\s*\{ workOrderId: workOrder\.id, operatorUserId: operatorUserIdOf\(location\), \.\.\.vehicleChoicePayload\(vehicleChoice\?\.workOrderId === workOrder\.id \? vehicleChoice\.value : ""\) \}/);
   assert.match(ALLOCATE_HOOK_SRC, /createDispatch\(context,\s*payload\)/);
   // Os três gestos usam o MESMO performAllocation: linha (go), drop (DnD) e popup do marker.
   assert.match(PAGE_SRC, /onAllocate=\{\(location\) =>\s*\n?\s*selectedCall \? void performAllocation/);
@@ -217,7 +217,8 @@ test("toast de alocação usa copy honesta (estimado, sem trânsito · linha ret
 // 14 — GATING dos gestos: sem field_dispatch:create não há Alocar (linha/popup), drag nem drop.
 test("gating: canAllocate/canCreateDispatches condiciona Alocar, draggable e drop em todos os gestos", () => {
   assert.match(PAGE_SRC, /draggableEnabled=\{canCreateDispatches\}/);
-  assert.match(PAGE_SRC, /canAllocate=\{canCreateDispatches\}/);
+  // A troca de viatura ainda por confirmar fecha o gesto: trava a mais, nunca no lugar da permissão.
+  assert.equal(PAGE_SRC.match(/canAllocate=\{canCreateDispatches && !vehicleConfirmationPending\}/g)?.length, 2);
   assert.match(PAGE_SRC, /if \(!canCreateDispatches\) return/);
   assert.match(OPERATOR_LIST_SRC, /canAllocate && selectedCallId \?/);
   assert.match(MARKER_POPUP_SRC, /canAllocate \?/);
@@ -239,7 +240,7 @@ test("B-MAPA-OPERADOR-ALOCA: sem field_dispatch:create todos os gestos de aloca�
   // Todo gesto da página consome esse predicado (nenhum gesto ligado a outra chave).
   const gestos = [...PAGE_SRC.matchAll(/(canAllocate|draggableEnabled)=\{([^}]+)\}/g)].map((m) => `${m[1]}=${m[2]}`);
   assert.ok(gestos.length >= 3, `gestos encontrados: ${JSON.stringify(gestos)}`);
-  for (const gesto of gestos) assert.match(gesto, /=canCreateDispatches$/, `gesto ligado a outro predicado: ${gesto}`);
+  for (const gesto of gestos) assert.match(gesto, /=canCreateDispatches(?: && !vehicleConfirmationPending)?$/, `gesto ligado a outro predicado: ${gesto}`);
   // Lista e popup NÃO renderizam (null), em vez de desabilitar.
   assert.match(OPERATOR_LIST_SRC, /canAllocate = false,/, "a lista nasce sem o gesto por padrão");
   assert.match(OPERATOR_LIST_SRC, /\{canAllocate \? <option value="indice">Índice de conclusão<\/option> : null\}/);

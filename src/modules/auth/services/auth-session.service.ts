@@ -53,6 +53,8 @@ type RefreshSessionResult =
       readonly sessionId: string;
       // B-APP-SO-CAMPO (fix d14appxfix) — papéis efetivos do token renovado, para a rota publicar a decisão do app.
       readonly roles: readonly string[];
+      // Quem o token renovado representa; `null` quando a sessão ficou restrita (troca de senha ou dados pessoais).
+      readonly unrestrictedIdentity: { readonly tenantId: string; readonly userId: string } | null;
     }
   | {
       readonly ok: false;
@@ -455,6 +457,7 @@ export class AuthSessionService {
         refreshTokenExpiresIn,
         sessionId: payload.session_id,
         roles: tokenScope.roles,
+        unrestrictedIdentity: tokenScope.restricted ? null : { tenantId: user.tenant_id, userId: user.id },
       };
     });
   }

@@ -1,4 +1,5 @@
 export const JOB_NAMES = [
+  "vehicle-positions.cleanup",
   "aws-cur.import-cost-file",
   "cloud-cost-allocation.run",
   "checklist-attachment-postprocess",

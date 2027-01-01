@@ -1066,3 +1066,81 @@ simples. Onde houver Content-Security-Policy, liberar:
 
 - `connect-src` e `img-src`: `https://maps.geo.sa-east-1.amazonaws.com`
 - `worker-src`: `blob:` (o MapLibre cria o worker a partir de um blob)
+
+#### Operação de campo no navegador (guincho e pátio)
+
+A decisão de 01/01 determina UMA página de login web para guincheiro,
+autoridade e operador de pátio; essa decisão prevalece sobre a separação de
+páginas descrita na receita histórica acima. A frente web3 integra os três
+perfis, partindo desta base `lib/main_field_web.dart`, sem inicializar o Android.
+O job `field-web` testa a base de campo, monta o pacote e confere as entradas
+reais do compilador, recusando Drift/SQLite, FFI e a entrada Android. Não há
+publicação automática: a URL HTTPS pública e a junção dos três perfis precisam
+estar aprovadas antes de ligar o endereço.
+
+O login usa as mesmas rotas `/api/v1/auth/login`, `/auth/refresh`,
+`/auth/active-tenant` e `/auth/logout` do app (todas sob `/api/v1`). O bootstrap
+é `/api/v1/mobile/bootstrap`. O servidor decide o acesso e o pátio; a página
+não deriva permissão do nome do papel. Tokens, bootstrap, organizações e
+preferências vivem somente na memória da aba. Recarregar ou fechar a aba
+exige entrar novamente. Sem internet a página avisa; não há fila de gravação,
+cache de respostas autenticadas, evidências persistidas ou sucesso presumido.
+O botão Sair limpa a aba imediatamente e tenta revogar no servidor. Se a
+revogação não puder ser confirmada, informa isso sem conservar o token.
+
+Use a mesma política do navegador da autoridade: HTTPS, origens explícitas
+sem curinga, CSP com recursos locais, `frame-ancestors 'none'`, `no-referrer`,
+`nosniff`, HSTS e respostas autenticadas `Cache-Control: private, no-store`,
+inclusive nos erros. Não habilite credenciais CORS. O preflight da API deve
+permitir `content-type` e `authorization`. Inclua somente a origem aprovada
+em `CORS_ORIGIN`, preservando as origens existentes. Esta base de campo não
+usa o portal. Na junção web3, a autoridade continua usando a origem HTTPS
+explícita do portal e sua lista `PORTAL_CORS_ORIGIN`, conforme a receita
+histórica; inclua ali a origem aprovada da porta única, sem curinga.
+
+Para ensaiar somente a base de campo, monte com Flutter 3.47.5,
+`ERP_ENV=production`, `ERP_AUTH_MODE=remote` e
+`API_BASE_URL` como origem HTTPS canônica sem caminho ou barra final:
+
+```bash
+cd mobile/flutter_app
+flutter pub get
+flutter build web --release --no-pub -t lib/main_field_web.dart --csp --no-web-resources-cdn \
+  --dart-define=ERP_ENV=production --dart-define=ERP_AUTH_MODE=remote \
+  --dart-define="API_BASE_URL=$API_BASE_URL"
+node lib/field_web/prepare_bundle.mjs
+node --test test/field_web/field_web_bundle.test.mjs
+```
+
+Após a junção web3, sirva o pacote único `build/web/` no endereço aprovado,
+com as mesmas receitas
+`web_server/Dockerfile`, `nginx.conf.template` e
+`security-headers.conf.template` da autoridade. Para essa receita compartilhada,
+o argumento histórico `AUTHORITY_WEB_ORIGIN` recebe a origem HTTPS aprovada
+da porta única. No ensaio desta base de campo, `API_BASE_URL` e
+`PORTAL_BASE_URL` recebem ambos a origem da API, limitando `connect-src` à API
+e à própria origem. Na montagem web3, passe também `PORTAL_BASE_URL` ao
+Flutter e configure a origem real do portal na CSP para a parte da autoridade.
+Não publique dois pacotes Flutter, caches ou service workers concorrentes no
+mesmo escopo: a porta única recebe um só pacote e um só worker.
+`prepare_bundle.mjs` troca apenas os rótulos e o prefixo do cache estático da
+cópia compilada; não altera as fontes da autoridade. O service worker só
+guarda a casca estática e fontes. Rotas usam fragmento: acesso direto e Voltar
+não transportam identificadores nem tokens na URL. Para publicar sob caminho,
+termine a URL com `/` e retire o prefixo somente no ingresso, como na autoridade.
+
+Antes de liberar, conclua a junção web3 dos três perfis. Integre os providers
+de destinos de `field_web_destinations.dart`
+com `FieldTowWebHomeScreen` (campoweb) e `YardOperationHomeScreen` (patapp),
+passando o cliente autenticado, as permissões e `access.yard` da sessão viva.
+Os providers nascem fechados até essa junção. As operações devem usar o cliente
+e a verificação de conectividade recebidos, sem armazenamento no navegador.
+Confirme em navegador a 390×812: login, escolha de organização e operação,
+recusa de conta sem acesso, renovação, sessão revogada, saída e Voltar,
+sem dados sensíveis em storage/cache/histórico. A confirmação de cadastro do
+segundo fator, atualização de senha provisória e dados pessoais acontece nos
+canais de conta já existentes; sessões restritas não abrem as operações.
+Faça o teste de fotos e assinatura da frente operacional mantendo a política
+da autoridade; qualquer nova permissão de dispositivo requer receita explícita
+antes da publicação. Para voltar, retire a rota do ingresso e só a origem
+CORS acrescentada para ela, preservando as anteriores.

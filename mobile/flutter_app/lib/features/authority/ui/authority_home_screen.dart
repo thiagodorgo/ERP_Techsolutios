@@ -34,13 +34,10 @@ class AuthorityHomeScreen extends ConsumerWidget {
       authorityRemovalsProvider.select((s) => s.waitingCount),
     );
     final canRequest = AuthorityMobileGates.pedirRemocao.permite(capabilities);
-    final status = PsSituationLabel(
-      offline ? 'Sem conexão' : 'Online',
-      tone: offline ? PillTone.warning : PillTone.done,
-    );
+    final status = PsSituationLabel('Sem conexão', tone: PillTone.warning);
     final count = Text(
       queue
-          ? '$waiting ${waiting == 1 ? 'pedido' : 'pedidos'} a sincronizar'
+          ? '$waiting a enviar'
           : 'O acesso vale até você sair ou fechar esta aba.',
       style: TextStyle(fontSize: PsLetra.rotulo, color: c.textoMudo),
     );
@@ -62,7 +59,7 @@ class AuthorityHomeScreen extends ConsumerWidget {
       title: 'Início',
       destination: AuthorityDestination.home,
       capabilities: capabilities,
-      actions: queue
+      actions: queue && offline
           ? [Padding(padding: const EdgeInsets.only(right: 16), child: status)]
           : null,
       child: AuthorityPage(
@@ -70,8 +67,7 @@ class AuthorityHomeScreen extends ConsumerWidget {
           // No app o mapa fica no Início; na web, o cabeçalho de sempre.
           if (queue) ...[
             name,
-            const SizedBox(height: 2),
-            count,
+            if (waiting > 0) ...[const SizedBox(height: 2), count],
           ] else
             PsCard(
               padding: const EdgeInsets.all(14),
@@ -81,7 +77,7 @@ class AuthorityHomeScreen extends ConsumerWidget {
                   Row(
                     children: [
                       Expanded(child: name),
-                      status,
+                      if (offline) status,
                     ],
                   ),
                   const SizedBox(height: 8),
@@ -103,14 +99,6 @@ class AuthorityHomeScreen extends ConsumerWidget {
                 onPressed: request,
               ),
             ),
-            if (!queue) ...[
-              const SizedBox(height: 6),
-              Text(
-                'Placa, local e motivo. O envio precisa de internet.',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: PsLetra.rotulo, color: c.textoMudo),
-              ),
-            ],
           ],
           if (AuthorityMobileGates.meusPedidos.permite(capabilities))
             const AuthorityRequestsList(),

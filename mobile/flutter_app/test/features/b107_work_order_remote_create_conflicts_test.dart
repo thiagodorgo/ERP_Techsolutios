@@ -484,6 +484,67 @@ void main() {
       expect(action.lastSafeError, 'Conflito mantido para revisao manual.');
     });
 
+    for (final key in [
+      'work-order-conflict-keep-local',
+      'work-order-conflict-accept-server',
+      'work-order-conflict-manual-review',
+    ]) {
+      testWidgets('L1-22 $key mantém a ação e os dados', (tester) async {
+        final queue = InMemorySyncQueueRepository();
+        final store = InMemoryWorkOrderLocalStore([
+          _order(syncStatus: SyncStatus.conflict),
+        ]);
+        await queue.enqueue(
+          _createAction(
+            status: SyncStatus.conflict,
+            extra: const {'result_ref': 'server-ui'},
+          ),
+        );
+        final repository = WorkOrderRepository(
+          session: _session,
+          syncQueue: queue,
+          actionFactory: SyncActionFactory(),
+          localStore: store,
+        );
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              workOrderConflictResolutionServiceProvider.overrideWithValue(
+                WorkOrderConflictResolutionService(queue: queue, store: store),
+              ),
+            ],
+            child: MaterialApp(
+              home: Scaffold(
+                body: WorkOrderConflictResolutionPanel(
+                  workOrder: _order(syncStatus: SyncStatus.conflict),
+                  repository: repository,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.byKey(Key(key)));
+        await tester.tap(find.byKey(Key(key)));
+        await tester.pumpAndSettle();
+        final order = (await store.loadWorkOrders()).single;
+        final action = (await queue.actionsForTenant(_tenantId)).single;
+        expect(order.title, 'OS local B107');
+        switch (key) {
+          case 'work-order-conflict-keep-local':
+            expect(action.status, SyncStatus.pending);
+            expect(order.syncStatus, SyncStatus.pending);
+          case 'work-order-conflict-accept-server':
+            expect(order.serverId, 'server-ui');
+            expect(order.syncStatus, SyncStatus.synced);
+          default:
+            expect(action.status, SyncStatus.conflict);
+            expect(action.lastErrorCode, 'MANUAL_REVIEW_REQUIRED');
+            expect(order.syncStatus, SyncStatus.conflict);
+        }
+      });
+    }
+
     testWidgets('UI mostra badge, mensagem e ações de conflito', (
       tester,
     ) async {
@@ -525,9 +586,9 @@ void main() {
 
       expect(find.text('Conflito'), findsOneWidget);
       expect(find.text('Situação no aparelho: A iniciar'), findsOneWidget);
-      expect(find.text('Manter local e tentar novamente'), findsOneWidget);
-      expect(find.text('Aceitar estado do servidor'), findsOneWidget);
-      expect(find.text('Marcar para revisão manual'), findsOneWidget);
+      expect(find.text('Ficar com a minha'), findsOneWidget);
+      expect(find.text('Ficar com a da central'), findsOneWidget);
+      expect(find.text('Pedir à central'), findsOneWidget);
     });
 
     testWidgets('sync screen agrupa conflito de OS', (tester) async {
@@ -560,7 +621,7 @@ void main() {
       );
 
       expect(find.text('Ordens de Serviço'), findsOneWidget);
-      expect(find.text('1 conflito(s)'), findsOneWidget);
+      expect(find.text('1 conflito'), findsOneWidget);
       expect(find.text('Conflito'), findsOneWidget);
     });
   });

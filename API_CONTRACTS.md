@@ -3962,3 +3962,40 @@ A guia de débitos do processo ganha o campo opcional `exemption: { reason, auth
 quando a entrada foi registrada como isenta, e é lido do recibo da entrada, que não muda. O processo isento sem cobrança
 em aberto é liberado com valor zero. Com cobrança em aberto, a saída continua recusada. Nenhuma rota, permissão ou
 tabela nova.
+
+## App de campo: navegação, pátio e frota (01/01/2027)
+
+- `GET /mobile/bootstrap` ganha dois campos aditivos:
+  - `navigation: { mode, map_style_url }`. `mode` é `off`, `open` ou `aws` e nasce `off`. Vale por grupo econômico.
+  - `access.yard: { enabled, reason, yards }`. Só o pátio que a pessoa alcança aparece em `yards`.
+- `POST /mobile/work-orders/:workOrderId/navigation-route` (`mobile:tow:access` e `work_orders:update`, OS atribuída à pessoa). Corpo: `leg`,
+  `position` e `reason`. Resposta: `route_id`, `distance_meters`, `duration_seconds`, `geometry`, `steps` e `attribution`.
+  Erros: 400 `invalid_navigation_request`, 404 para OS fora do alcance, 409 `navigation_disabled`, 429
+  `navigation_limit_reached` e 503 `navigation_unavailable`. Posição e endereço não vão para log nem auditoria.
+- `GET /platform/mobile-navigation` e `PUT /platform/mobile-navigation/:groupId` (Admin Plataforma com
+  `platform:modules:manage`). Erros: 400 `invalid_group_id` e `invalid_navigation_setting`, 404 `economic_group_not_found`,
+  409 `navigation_version_conflict` e `navigation_not_configured`.
+- `GET /mobile/yard-fleet?yard_id=` (`yard_id` opcional; só consulta). Resposta: `positions_available`, `positions_reason`
+  (`module_off`, `ok` ou `tracking_off`), `yards`, `vehicles`, `generated_at` e `truncated` (acima de 500 viaturas). Cada
+  viatura traz `id`, `plate`, `model`, `type`, `base_yard_id`, `status` (`in_operation`, `available` ou `unavailable`) e
+  `position` (`latitude`, `longitude`, `recorded_at`, `stale`) ou `null`. Erros: 400 `invalid_yard_id`, 403 e 404
+  `yard_not_found`.
+
+## Carros no mapa sem a Frota (01/01/2027)
+
+O rastreamento nasce desligado: sem `ERP_VEHICLE_TRACKING_ENABLED=true` e sem o serviço contratado, nada é gravado nem lido.
+Os caminhos abaixo ficam sob `/api/v1`. O carro só aparece para quem alcança o pátio dele.
+
+- `GET /operations/vehicle-positions` (`field_location:read`): último ponto de cada carro. Desligado, responde
+  `{ enabled: false, items: [] }`.
+- `GET /operations/vehicle-assignments` (`work_orders:create`, `work_orders:assign` ou `field_dispatch:create`). `PUT` e `DELETE
+  /operations/vehicle-assignments/:vehicleId` e `GET /operations/vehicle-assignments/:vehicleId/history`
+  (`field_dispatch:create`): técnico responsável pelo carro e o histórico.
+- `PATCH /operations/dispatches/:dispatchId/vehicle` (`field_dispatch:create`): troca o carro do chamado; `towVehicleId` é
+  obrigatório e aceita `null`. O despacho passa a trazer `towVehicle` e `fixedVehicleSkipped`.
+- `GET /telemetry/vehicle-options` e `GET /telemetry/vehicle-track?vehicleId=&from=&to=` (`telemetry:read` e a tela
+  Rastreamento): trajeto do carro.
+- Motivos de erro: `vehicle_choice_required`, `vehicle_managed_by_dispatch`, `vehicle_assignment_conflict`,
+  `vehicle_already_fixed`, `technician_not_found`, `vehicle_not_found`, `tow_vehicle_unavailable`, `tow_vehicle_required`,
+  `dispatch_vehicle_unavailable` e `tracking_not_contracted`.
+- Parâmetro novo: `field_operations.work_hours`. Evento novo: `field_dispatch.vehicle_changed`.

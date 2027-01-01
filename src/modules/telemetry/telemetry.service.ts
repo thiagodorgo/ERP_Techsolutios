@@ -60,6 +60,18 @@ export type TelemetryIngestSummary = {
 
 type ResolvedWindow = { readonly from: Date; readonly to: Date };
 
+export function resolveTelemetryWindow(query: RawRecord, now = new Date()): ResolvedWindow {
+  const from = parseDateFilter(query.from, "from");
+  const to = parseDateFilter(query.to ?? query.until, "to");
+  const resolvedTo = to ?? now;
+  const resolvedFrom = from ?? new Date(resolvedTo.getTime() - TELEMETRY_WINDOW_DEFAULT_HOURS * 3_600_000);
+  if (resolvedFrom.getTime() > resolvedTo.getTime()) throw new TelemetryError(422, "TELEMETRY_VALIDATION", "invalid_window", "from must be before to.");
+  if ((resolvedTo.getTime() - resolvedFrom.getTime()) / 3_600_000 > TELEMETRY_WINDOW_MAX_HOURS) {
+    throw new TelemetryError(422, "TELEMETRY_VALIDATION", "window_too_large", `The window must not exceed ${TELEMETRY_WINDOW_MAX_HOURS} hours.`);
+  }
+  return { from: resolvedFrom, to: resolvedTo };
+}
+
 export class TelemetryService {
   constructor(
     private readonly repository: TelemetryRepository,
@@ -245,22 +257,7 @@ export class TelemetryService {
   }
 
   private resolveWindow(query: RawRecord): ResolvedWindow {
-    const from = parseDateFilter(query.from, "from");
-    const to = parseDateFilter(query.to ?? query.until, "to");
-
-    const resolvedTo = to ?? new Date();
-    const resolvedFrom = from ?? new Date(resolvedTo.getTime() - TELEMETRY_WINDOW_DEFAULT_HOURS * 3_600_000);
-
-    if (resolvedFrom.getTime() > resolvedTo.getTime()) {
-      throw new TelemetryError(422, "TELEMETRY_VALIDATION", "invalid_window", "from must be before to.");
-    }
-
-    const spanHours = (resolvedTo.getTime() - resolvedFrom.getTime()) / 3_600_000;
-    if (spanHours > TELEMETRY_WINDOW_MAX_HOURS) {
-      throw new TelemetryError(422, "TELEMETRY_VALIDATION", "window_too_large", `The window must not exceed ${TELEMETRY_WINDOW_MAX_HOURS} hours.`);
-    }
-
-    return { from: resolvedFrom, to: resolvedTo };
+    return resolveTelemetryWindow(query);
   }
 }
 

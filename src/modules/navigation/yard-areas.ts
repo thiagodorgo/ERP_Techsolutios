@@ -526,6 +526,22 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /mobile/yard-checklists/:processId/available",
   ]),
   ...area({
+    area: "frota-do-patio-no-app", class: "SEPARA", owner: null,
+    reach: ["impound:read", "impound:receive"],
+    reachAlternatives: [["impound:read", "impound:receive"]],
+    evidence: "tests/d01-patfrota-db.test.ts",
+  }, [
+    "GET /mobile/yard-fleet",
+  ]),
+  ...area({
+    area: "navegacao-do-guincheiro", class: "SEPARA", owner: null,
+    reach: ["mobile:tow:access", "work_orders:update"],
+    reachAlternatives: [["mobile:tow:access", "work_orders:update"]],
+    evidence: "tests/d01-navsrv-http.test.ts",
+  }, [
+    "POST /mobile/work-orders/:workOrderId/navigation-route",
+  ]),
+  ...area({
     area: "historico-de-custodia", class: "SEPARA", owner: null,
     reach: ["impound:read"],
     evidence: "tests/b-seg-recorte-f07c-custody-db.test.ts",
@@ -2024,6 +2040,8 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /telemetry/km",
     "GET /telemetry/refusals",
     "GET /telemetry/track",
+    "GET /telemetry/vehicle-track",
+    "GET /telemetry/vehicle-options",
     "POST /mobile/telemetry",
     "POST /mobile/field-locations",
   ]),
@@ -2150,7 +2168,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     area: "despacho-e-mapa", class: "ABERTA", owner: "B-SEG-OS-PATIO",
     reach: [
       "field_dispatch:cancel", "field_dispatch:create", "field_dispatch:read", "field_dispatch:reassign",
-      "field_dispatch:update", "field_location:history", "field_location:read", "work_orders:read",
+      "field_dispatch:update", "field_location:history", "field_location:read", "screen:telemetry.rastreamento", "work_orders:read", "work_orders:create", "work_orders:assign",
     ],
     evidence: null,
   }, [
@@ -2158,6 +2176,12 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /operations/map/routes",
     "GET /field-locations/history",
     "GET /field-locations/latest",
+    "GET /operations/vehicle-positions",
+    "GET /operations/vehicle-assignments",
+    "PUT /operations/vehicle-assignments/:vehicleId",
+    "DELETE /operations/vehicle-assignments/:vehicleId",
+    "GET /operations/vehicle-assignments/:vehicleId/history",
+    "PATCH /operations/dispatches/:dispatchId/vehicle",
     "POST /mobile/sync/dispatch-actions",
   ]),
   ...area({

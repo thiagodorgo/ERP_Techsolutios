@@ -6,6 +6,7 @@ import { usePermissions } from "../../../providers/PermissionProvider";
 import { TenantSettingsGroups } from "../components/TenantSettingsGroups";
 import { ExternalLookupLimitsSection } from "../components/ExternalLookupLimitsSection";
 import { useTenantSettings } from "../useTenantSettings";
+import { TenantSettingRow } from "../components/TenantSettingRow";
 
 // Configurações da Organização (Ω2-e) — DATA-BACKED por parâmetros key-value reais
 // (`GET /api/v1/tenant-settings`). Os parâmetros são agrupados por `category` (apresentação só
@@ -72,6 +73,12 @@ export function TenantSettingsPage() {
       ) : null}
 
       {canUpdate && !forbidden ? <ExternalLookupLimitsSection key={`tetos-${context.tenantId}`} context={context} /> : null}
+      {canUpdate && !forbidden && !loading && !error && !items.some(item => item.key === "field_operations.work_hours") ? (
+        <TenantSettingRow key={`expediente-${context.tenantId}`} canUpdate context={context} onDirtyChange={onDirtyChange} onSaved={() => void refresh(true)} item={{
+          key: "field_operations.work_hours", value: "null", category: "field_operations", updatedAt: null,
+          description: "Expediente ainda não cadastrado. As alterações só valem após salvar.",
+        }} />
+      ) : null}
     </section>
   );
 }

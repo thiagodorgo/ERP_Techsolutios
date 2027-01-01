@@ -137,18 +137,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(queue.leituras, greaterThan(0));
     expect(find.text('Carregando fila...'), findsOneWidget);
-    expect(find.text('Fila vazia'), findsNothing);
+    expect(find.text('Tudo enviado'), findsNothing);
     queue.resposta.completeError(StateError('falha de leitura'));
     await tester.pumpAndSettle();
     expect(find.text('Não foi possível carregar a fila.'), findsOneWidget);
-    expect(find.text('Fila vazia'), findsNothing);
+    expect(find.text('Tudo enviado'), findsNothing);
     queue.resposta = Completer<List<SyncAction>>();
     await tester.tap(find.text('Tentar novamente'));
     await tester.pump();
     expect(find.text('Carregando fila...'), findsOneWidget);
     queue.resposta.complete([]);
     await tester.pumpAndSettle();
-    expect(find.text('Fila vazia'), findsOneWidget);
+    expect(find.text('Tudo enviado'), findsOneWidget);
   });
 
   testWidgets('indicador de rede distingue os quatro estados', (tester) async {
@@ -189,14 +189,8 @@ void main() {
       );
       await tester.pumpWidget(_wrap(InMemorySyncActionStore([action])));
       await tester.pumpAndSettle();
-      expect(
-        find.textContaining('O servidor não confirmou esta OS'),
-        findsNothing,
-      );
-      expect(
-        find.textContaining('O servidor não confirmou este registro'),
-        findsOneWidget,
-      );
+      expect(find.textContaining('OS não confirmada'), findsNothing);
+      expect(find.textContaining('Registro não confirmado'), findsOneWidget);
     });
   }
   // A Roboto e os ícones do Material são carregados fora do zone FakeAsync do

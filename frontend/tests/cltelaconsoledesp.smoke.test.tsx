@@ -117,6 +117,7 @@ async function montar(cenario: { page?: "despachos" | "console"; permissions?: r
       return json({ items, pagination: { limit: 20, offset: 0, total: items.length } });
     }
     if (url.includes("/dashboard/summary")) return json({ data: { workOrders: { total: 10, byStatus: { open: 7 }, overdue: 0 } } });
+    if (url.includes("/operations/vehicle-assignments")) return json({ items: [] });
     if (url.includes("/field-locations/latest")) return json({ items: [] });
     return json({ data: null });
   }) as unknown as typeof fetch;

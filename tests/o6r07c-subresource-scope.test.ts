@@ -37,6 +37,8 @@ const LOTE_OS = "/api/v1/mobile/sync/work-order-actions";
 // D-DONO-2512-APP-ENXUTO-HOJE mantém a chegada pelo guincho (FP-3, CA-3-2).
 // Na implementação de FP-3 (17ce91059), só o técnico atribuído registra sua chegada.
 const CHEGADA_PATIO = `PAR ${LOTE_OS} · work_order.yard_arrival`;
+// A rota do guincho também é só do técnico da OS: nem o papel de alcance amplo calcula rota de OS que não é dele.
+const NAVEGACAO = "ROTA POST /api/v1/mobile/work-orders/:workOrderId/navigation-route";
 // B-MATERIAL-REENVIO (Emenda C2.8, E-C28.1(a)): o lote de estoque, cujos pares de material são `OS·07c-a`.
 const LOTE_ESTOQUE = "/api/v1/mobile/sync/inventory-actions";
 
@@ -62,7 +64,7 @@ test("laço G — o instantâneo tem entradas OS·07a e OS·07c-a para o laço (
 });
 
 for (const entrada of ENTRADAS_G) {
-  const exigeTecnicoAtribuido = entrada.chave === CHEGADA_PATIO;
+  const exigeTecnicoAtribuido = entrada.chave === CHEGADA_PATIO || entrada.chave === NAVEGACAO;
   const resultadoWide = exigeTecnicoAtribuido ? "G-WIDE recusado por atribuição" : "G-WIDE passa";
   test(`laço G [${entrada.classe}] ${entrada.chave} — G-NEG 403, G-POS passa, ${resultadoWide}`, async () => {
     await withApi(async (ctx) => {
@@ -85,9 +87,15 @@ for (const entrada of ENTRADAS_G) {
       // G-WIDE: um papel `tenant_wide` que ALCANÇA a via (o manager — catalog: read, comment, create, update,
       // status) não cai no escopo. Se cair em `permission_required`, o teste não provou nada: falha.
       const sementeWide = await semear(ctx);
-      const wide = await executarEntrada(ctx, entrada.chave, ctx.h(ctx.seed.managerA, "manager"), sementeWide);
+      const wide = await executarEntrada(ctx, entrada.chave, ctx.h(ctx.seed.managerA, entrada.chave === NAVEGACAO ? "tenant_admin" : "manager"), sementeWide);
       assert.notEqual(wide.reason, "permission_required", "G-WIDE vazio — escolha um papel tenant_wide que alcance a via");
-      if (exigeTecnicoAtribuido) {
+      if (entrada.chave === NAVEGACAO) {
+        assert.deepEqual(
+          [wide.status, wide.reason],
+          [404, "not_found"],
+          "G-WIDE navegação: só o técnico atribuído calcula a rota",
+        );
+      } else if (exigeTecnicoAtribuido) {
         assert.deepEqual(
           [wide.status, wide.acao, wide.reason],
           [200, "rejected", "not_assigned_to_actor"],

@@ -342,7 +342,7 @@ void main() {
       await tester.pump();
 
       final btn = tester.widget<FilledButton>(
-        find.widgetWithText(FilledButton, 'Concluir checklist'),
+        find.widgetWithText(FilledButton, 'Concluir vistoria'),
       );
       expect(btn.onPressed, isNull);
     });
@@ -375,7 +375,7 @@ void main() {
       await tester.pump();
 
       final btn = tester.widget<FilledButton>(
-        find.widgetWithText(FilledButton, 'Concluir checklist'),
+        find.widgetWithText(FilledButton, 'Concluir vistoria'),
       );
       expect(btn.onPressed, isNotNull);
     });
@@ -443,20 +443,24 @@ void main() {
       expect(find.text('Moto').evaluate().isNotEmpty, isTrue);
     });
 
-    testWidgets('11. vehicleSelector renderiza seletor de vista (4 views)', (
-      tester,
-    ) async {
-      final store = _storeWith(schema: _vehicleSchema);
-      await tester.pumpWidget(
-        _wrapRun(checklistId: 'cl-b087-vs', store: store),
-      );
-      await tester.pumpAndSettle();
+    testWidgets(
+      '11. vehicleSelector mantém só o tipo; vistas ficam nas avarias',
+      (tester) async {
+        final store = _storeWith(schema: _vehicleSchema);
+        await tester.pumpWidget(
+          _wrapRun(checklistId: 'cl-b087-vs', store: store),
+        );
+        await tester.pumpAndSettle();
 
-      expect(find.text('Esquerda'), findsOneWidget);
-      expect(find.text('Direita'), findsOneWidget);
-      expect(find.text('Frente'), findsOneWidget);
-      expect(find.text('Traseira'), findsOneWidget);
-    });
+        expect(find.text('Tipo de veiculo'), findsOneWidget);
+        expect(find.byType(DropdownButton<String>), findsOneWidget);
+        expect(find.byType(Image), findsNothing);
+        expect(find.text('Esquerda'), findsNothing);
+        expect(find.text('Direita'), findsNothing);
+        expect(find.text('Frente'), findsNothing);
+        expect(find.text('Traseira'), findsNothing);
+      },
+    );
   });
 
   // ---------------------------------------------------------------------------
@@ -589,7 +593,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byType(FloatingActionButton));
+      await tester.tap(find.widgetWithText(FilledButton, 'Marcar avaria'));
       await tester.pumpAndSettle();
 
       await tester.tap(find.widgetWithText(FilledButton, 'Amassado'));

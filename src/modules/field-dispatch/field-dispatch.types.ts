@@ -21,6 +21,7 @@ export const FIELD_DISPATCH_EVENTS = [
   "field_dispatch_created",
   "field_dispatch_status_changed",
   "field_dispatch_reassigned",
+  "field_dispatch_vehicle_changed",
   "field_dispatch_cancelled",
   // D-CHK-DISPATCH-CREATE — auditoria FAIL-OPEN: quando o efeito de domínio que provisiona a run do checklist
   // falha, o despacho segue (201) mas registra ESTE evento na timeline (durável/visível), nunca em silêncio.
@@ -47,6 +48,9 @@ export const FIELD_DISPATCH_PUBLIC_EVENT_METADATA_KEYS = [
   "observation",
   "operatorUserId",
   "previousOperatorUserId",
+  "towVehicleId",
+  "previousTowVehicleId",
+  "vehicleSource",
   "checklistId",
   "reason_code",
   "reason_text",
@@ -75,6 +79,7 @@ export type FieldDispatch = {
   readonly workOrderId: string;
   readonly operatorUserId: string;
   readonly towVehicleId: string | null;
+  readonly towVehicle?: { readonly id: string; readonly plate: string; readonly model: string; readonly type: string | null } | null;
   readonly status: FieldDispatchStatus;
   readonly observation?: string;
   readonly reason?: string;
@@ -104,6 +109,11 @@ export type FieldDispatchEvent = {
   readonly message: string;
   readonly metadata: JsonRecord;
   readonly createdAt: Date;
+};
+
+export type VehicleCallHistory = {
+  readonly events: readonly { readonly event: FieldDispatchEvent; readonly sequence: number; readonly atKey: string }[];
+  readonly snapshots: readonly FieldDispatch[];
 };
 
 export const FIELD_DISPATCH_GROUP_STATUSES = {
@@ -225,9 +235,16 @@ export type CreateFieldDispatchWithEventInput = {
 export type FieldDispatchTransitionExpected = {
   readonly status: FieldDispatchStatus;
   readonly operatorUserId: string;
+  readonly towVehicleId?: string | null;
 };
 
 export type FieldDispatchTransitionPatch =
+  | {
+      readonly kind: "vehicle";
+      readonly towVehicleId: string | null;
+      readonly metadata: JsonRecord;
+      readonly actorUserId: string;
+    }
   | {
       readonly kind: "status";
       readonly status: FieldDispatchStatus;
@@ -238,7 +255,8 @@ export type FieldDispatchTransitionPatch =
   | {
       readonly kind: "reassign";
       readonly operatorUserId: string;
-      readonly towVehicleId?: string;
+      readonly towVehicleId?: string | null;
+      readonly metadata?: JsonRecord;
       readonly reason?: string;
       readonly observation?: string;
       readonly actorUserId?: string;
@@ -268,7 +286,7 @@ export type FieldDispatchTransitionResult =
 export type FieldDispatchCreateRequest = {
   readonly workOrderId: string;
   readonly operatorUserId: string;
-  readonly towVehicleId?: string;
+  readonly towVehicleId?: string | null;
   readonly status: FieldDispatchStatus;
 };
 
@@ -368,5 +386,11 @@ export class FieldDispatchError extends Error {
   ) {
     super(message);
     this.name = "FieldDispatchError";
+  }
+}
+
+export class FieldDispatchVehicleChoiceError extends FieldDispatchError {
+  constructor(readonly vehicleChoice: { currentTowVehicleId: string | null; fixedTowVehicleId: string | null }) {
+    super(409, "FIELD_DISPATCH_VEHICLE_CHOICE_REQUIRED", "vehicle_choice_required", "Escolha se deseja manter o carro, usar o fixo do novo técnico ou deixar sem carro.");
   }
 }

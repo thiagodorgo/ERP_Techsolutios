@@ -429,12 +429,10 @@ if (!connectionString) {
     await seedFleetTrackingFixture(h.admin, s.tenantId);
 
     const after = await latestOf();
-    assert.equal(after.length, 1, JSON.stringify(after));
-    assert.equal(after[0].source, "traccar");
-    assert.equal(after[0].latitude, -22.9);
+    assert.deepEqual(after, [], "CA-01: mesmo com contrato, o técnico não é o rastreador");
     const map = await requestJson(h.baseUrl, `/api/v1/work-orders/${workOrderId}/map-start-points`, { headers: s.manager.headers });
     assert.equal(map.status, 200, JSON.stringify(map.body));
-    assert.equal((map.body.data as any)?.technician?.latitude, -22.9, "o detalhe da OS traz a viatura");
+    assert.equal((map.body.data as any)?.technician, null, "o detalhe da OS não substitui o técnico pela viatura");
     assert.deepEqual(await latestOf("?since=2026-11-14T03:01:00.000Z"), [], "o since vale para o ponto reposto");
   });
 

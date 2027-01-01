@@ -380,11 +380,11 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
     assert.equal(ROLE_PERMISSIONS[role].includes("checklist_runs:complete"), true);
     assert.equal(ROLE_PERMISSIONS[role].includes("checklist_runs:acknowledge"), true);
   }
-  // operator cria/lê/responde/conclui, mas NÃO assina o termo de ciência (acknowledge = campo+manager+admins).
+  // D-DONO-0101: operator também dá ciência, preservando o alcance do objeto no servidor.
   assert.equal(ROLE_PERMISSIONS.operator.includes("checklist_runs:read"), true);
   assert.equal(ROLE_PERMISSIONS.operator.includes("checklist_runs:update"), true);
   assert.equal(ROLE_PERMISSIONS.operator.includes("checklist_runs:complete"), true);
-  assert.equal(ROLE_PERMISSIONS.operator.includes("checklist_runs:acknowledge"), false);
+  assert.equal(ROLE_PERMISSIONS.operator.includes("checklist_runs:acknowledge"), true);
 
   // CHECKLIST P1 PR-03 (D-CHK-P1-REOPEN-RBAC) — REABRIR vistoria concluída (nova versão auditada) é ato de
   // GESTÃO sobre prova jurídica: gestão + admins têm; quem preenche no campo (e o despacho) NÃO tem — senão o

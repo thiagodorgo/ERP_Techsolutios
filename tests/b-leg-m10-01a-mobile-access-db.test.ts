@@ -68,6 +68,7 @@ const ACESSO_LIBERADO = {
   home: "mobile.workOrders",
   screens: ["mobile.workOrders", "mobile.towExecution", "mobile.towInspection"],
   tow: null,
+  yard: { enabled: false, reason: "profile_without_yard_operation", yards: [] },
 };
 const ACESSO_NEGADO = {
   version: VERSAO_ACCESS,
@@ -78,6 +79,7 @@ const ACESSO_NEGADO = {
   home: null,
   screens: [],
   tow: null,
+  yard: { enabled: false, reason: "profile_without_yard_operation", yards: [] },
 };
 
 type AcessoDto = {

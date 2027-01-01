@@ -235,6 +235,88 @@ class PsCores extends ThemeExtension<PsCores> {
 
   bool get _ehEscuro => !altoContraste && fundo == escuro.fundo;
 
+  // ── Acabamento (k01): degradê, realce e sombra do botão principal, e a
+  // sombra leve em dois níveis. Tudo nulo ou vazio no alto contraste. ─────────
+
+  /// O degradê do botão principal: o amarelo da marca mais claro no alto e um
+  /// pouco mais fundo embaixo. No escuro o clareado é menor.
+  Gradient? get degradeAcao => altoContraste
+      ? null
+      : LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          stops: const [0, 0.55, 1],
+          colors: [
+            Color.lerp(acao, _luz, _ehEscuro ? 0.10 : 0.20)!,
+            acao,
+            acaoFunda,
+          ],
+        );
+
+  /// O degradê do botão principal enquanto é tocado: sem o clareado.
+  Gradient? get degradeAcaoTocado => altoContraste
+      ? null
+      : LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [acao, acaoFunda],
+        );
+
+  /// O tom mais fundo do degradê: o ponto de menor contraste com [sobreAcao].
+  Color get acaoFunda =>
+      altoContraste ? acao : Color.lerp(acao, sobreAcao, 0.08)!;
+
+  /// O realce fino no alto do botão principal.
+  Color? get brilhoAcao =>
+      altoContraste ? null : _luz.withValues(alpha: _ehEscuro ? 0.30 : 0.60);
+
+  /// A sombra amarela curta do botão principal.
+  List<BoxShadow> get sombraAcao => altoContraste
+      ? const <BoxShadow>[]
+      : [
+          BoxShadow(
+            color: Color.lerp(
+              acao,
+              sobreAcao,
+              0.30,
+            )!.withValues(alpha: _ehEscuro ? 0.55 : 0.42),
+            blurRadius: 4,
+            spreadRadius: -1,
+            offset: const Offset(0, 2),
+          ),
+        ];
+
+  /// Sombra de nível 1: o cartão pousado na tela.
+  List<BoxShadow> get sombraNivel1 {
+    if (altoContraste) return const <BoxShadow>[];
+    if (_ehEscuro) return sombra;
+    return [
+      BoxShadow(
+        color: texto.withValues(alpha: 0.05),
+        blurRadius: 8,
+        spreadRadius: -2,
+        offset: const Offset(0, 2),
+      ),
+    ];
+  }
+
+  /// Sombra de nível 2: o cartão em destaque e o que flutua sobre a tela.
+  List<BoxShadow> get sombraNivel2 {
+    if (altoContraste) return const <BoxShadow>[];
+    return [
+      BoxShadow(
+        color: (_ehEscuro ? sobreAcao : texto).withValues(
+          alpha: _ehEscuro ? 0.50 : 0.10,
+        ),
+        blurRadius: 16,
+        spreadRadius: -4,
+        offset: const Offset(0, 6),
+      ),
+    ];
+  }
+
+  static const Color _luz = Color(0xFFFFFFFF);
+
   /// O fundo claro do estado de [cor] (sucesso, atenção, erro, informação ou
   /// pendente); para qualquer outra cor, a superfície neutra. Substitui o
   /// "fundo com transparência" de antes: o fundo vem da tabela, opaco.

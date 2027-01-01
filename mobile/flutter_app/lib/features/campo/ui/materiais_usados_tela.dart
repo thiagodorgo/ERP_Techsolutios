@@ -84,8 +84,6 @@ class MateriaisUsadosTela extends StatelessWidget {
   int get _pendentes =>
       materiais.where((m) => m.envio != MaterialEnvio.sincronizado).length;
 
-  int get _impacto => materiais.fold(0, (s, m) => s + m.quantidade);
-
   Widget _indicador(
     BuildContext context,
     String valor,
@@ -134,11 +132,13 @@ class MateriaisUsadosTela extends StatelessWidget {
       // existe), o atalho da câmera some — nenhum botão sem função.
       if (onLerCodigo != null) ...[
         const SizedBox(width: 8),
-        IconButton.outlined(
-          tooltip: 'Ler o código da peça com a câmera',
-          constraints: const BoxConstraints(minWidth: 52, minHeight: 52),
-          onPressed: onLerCodigo,
-          icon: const Icon(Icons.photo_camera_outlined),
+        Semantics(
+          label: 'Ler o código da peça com a câmera',
+          child: IconButton.outlined(
+            constraints: const BoxConstraints(minWidth: 52, minHeight: 52),
+            onPressed: onLerCodigo,
+            icon: const Icon(Icons.photo_camera_outlined),
+          ),
         ),
       ],
     ],
@@ -196,6 +196,7 @@ class MateriaisUsadosTela extends StatelessWidget {
       corpo: [
         CampoTopoSituacao(
           situacao: situacao,
+          mostrarHorario: false,
           onAtualizar: onAtualizar,
           textoSemRede:
               'Sem conexão. O consumo fica guardado no aparelho e vai quando a internet voltar.',
@@ -212,9 +213,7 @@ class MateriaisUsadosTela extends StatelessWidget {
         if (vazio)
           const CampoVazio(
             icone: Icons.inventory_2_outlined,
-            titulo: 'Nenhum material lançado',
-            descricao:
-                'Adicione as peças que você usou nesta OS. Elas saem do estoque da sua viatura.',
+            titulo: 'Nenhum material',
           )
         else ...[
           Padding(
@@ -233,13 +232,6 @@ class MateriaisUsadosTela extends StatelessWidget {
                   'Pendentes',
                   '$_pendentes pendentes, filtrar',
                   tom: CampoTom.atencao,
-                ),
-                _indicador(
-                  context,
-                  '−$_impacto',
-                  'Impacto est.',
-                  'Impacto estimado no estoque: menos $_impacto',
-                  tom: CampoTom.informacao,
                 ),
               ],
             ),
@@ -275,7 +267,7 @@ class MaterialUsadoCartao extends StatelessWidget {
 
   CampoSelo _selo(MaterialUsado m) {
     if (m.envio == MaterialEnvio.conflito) {
-      return const CampoSelo('Em conflito', CampoTom.erro);
+      return const CampoSelo('Mudou na central', CampoTom.erro);
     }
     if (m.envio == MaterialEnvio.falha) {
       return const CampoSelo('Falha no envio', CampoTom.erro);
@@ -287,7 +279,7 @@ class MaterialUsadoCartao extends StatelessWidget {
       return const CampoSelo('No aparelho', CampoTom.pendente);
     }
     if (m.envio == MaterialEnvio.sincronizado) {
-      return const CampoSelo('Sincronizado', CampoTom.sucesso);
+      return const CampoSelo('Enviado', CampoTom.sucesso);
     }
     return const CampoSelo('Pendente', CampoTom.atencao);
   }

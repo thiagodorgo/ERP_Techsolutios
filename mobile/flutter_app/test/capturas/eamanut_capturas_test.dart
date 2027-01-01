@@ -148,7 +148,7 @@ void main() {
         ),
       );
       expect(find.byType(TextFormField), findsOneWidget);
-      expect(find.text('Não informado'), findsWidgets);
+      expect(find.text('Não informado'), findsNothing);
       expect(find.byType(ChoiceChip), findsNWidgets(5));
       await t.enterText(find.byType(TextFormField), '58421');
       await t.tap(find.text('1/4'));

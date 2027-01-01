@@ -261,6 +261,20 @@ function formEvidenciaPng(evidenceId: string, clientEvidenceId: string): FormDat
   return form;
 }
 
+const CONSENTIDOS_EM_MEMORIA = new Set<string>();
+let consentimentoInstalado = false;
+function consentirEmMemoria(proto: any, usuario: string): void {
+  CONSENTIDOS_EM_MEMORIA.add(usuario);
+  if (consentimentoInstalado) return;
+  consentimentoInstalado = true;
+  const original = proto.consentedOperators;
+  proto.consentedOperators = async function (actor: unknown, ids: Iterable<string>) {
+    const lista = [...ids];
+    const consentidos: ReadonlySet<string> = await original.call(this, actor, lista);
+    return new Set([...consentidos, ...lista.filter((id) => CONSENTIDOS_EM_MEMORIA.has(id))]);
+  };
+}
+
 export async function semear(http: Http, h: Cabecalhos, u: Usuarios, opcoes: { readonly papelGestor?: string } = {}): Promise<Semente> {
   const G = h(u.gestor, opcoes.papelGestor ?? "tenant_admin");
   const A = h(u.A, "field_technician");
@@ -305,11 +319,14 @@ export async function semear(http: Http, h: Cabecalhos, u: Usuarios, opcoes: { r
   const osX = os1.id as string;
   const disp = exigir(await http("POST", "/api/v1/operations/dispatches", G, { workOrderId: osX, operatorUserId: u.A, observation: "OBSCANX" }), 201, "despacho").data;
   exigir(await http("PATCH", `/api/v1/operations/dispatches/${disp.id}/status`, A, { status: "accepted" }), 200, "aceite");
-  const { getMemoryFieldLocationRepositoryForTests } = await import(
+  const { FieldLocationService, getMemoryFieldLocationRepositoryForTests } = await import(
     pathToFileURL(path.join(RAIZ_DO_REPO, "src", "modules", "field-location", "field-location.service.ts")).href
   );
+  // A rota parte do celular consentido do técnico; o ponto do carro não localiza a pessoa. Em memória o id é `usr_…` e
+  // nenhum perfil pode existir para ele: o consentimento de A entra aqui. No banco (id UUID), quem consente é o perfil real.
+  if (u.A.startsWith("usr_")) consentirEmMemoria(FieldLocationService.prototype, u.A);
   await getMemoryFieldLocationRepositoryForTests().record({
-    tenantId: G["x-tenant-id"]!, operatorUserId: u.A, source: "traccar", latitude: -23.55, longitude: -46.63,
+    tenantId: G["x-tenant-id"]!, operatorUserId: u.A, source: "mobile", latitude: -23.55, longitude: -46.63,
     recordedAt: new Date(), metadata: {},
   });
   const runs = exigir(await http("GET", `/api/v1/mobile/checklist-runs?workOrderId=${osX}&roleAware=1`, G), 200, "runs").data;

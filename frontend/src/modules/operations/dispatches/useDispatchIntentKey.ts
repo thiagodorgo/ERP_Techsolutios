@@ -14,7 +14,7 @@ import type { DispatchCreatePayload } from "./dispatches.types";
  *
  * A chave é um UUID (cabe no formato do servidor: 8 a 128 caracteres em `[A-Za-z0-9._:-]`) e nunca aparece na tela.
  */
-export type DispatchIntent = Pick<DispatchCreatePayload, "workOrderId" | "operatorUserId" | "status">;
+export type DispatchIntent = Pick<DispatchCreatePayload, "workOrderId" | "operatorUserId" | "status" | "towVehicleId">;
 
 export type DispatchIntentKeySource = {
   /** A chave da intenção: a mesma enquanto a intenção não mudar e não tiver dado certo. */
@@ -29,7 +29,7 @@ export function createDispatchIntentKeySource(generate: () => string = () => cry
 
   return {
     keyFor(intent) {
-      const next = JSON.stringify([intent.workOrderId, intent.operatorUserId, intent.status ?? "assigned"]);
+      const next = JSON.stringify([intent.workOrderId, intent.operatorUserId, intent.status ?? "assigned", intent.towVehicleId === undefined ? "fixed" : intent.towVehicleId]);
       if (keyRef.current === null || signature !== next) {
         keyRef.current = generate();
         signature = next;

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { WorkOrderChecklistSetPort } from "../src/modules/field-dispatch/field-dispatch.service.js";
+import { FieldDispatchError } from "../src/modules/field-dispatch/field-dispatch.types.js";
 
 test("field dispatch service cria, lista, muda status, reatribui e isola tenants", async () => {
   process.env.CORE_SAAS_PERSISTENCE = "memory";
@@ -354,7 +355,8 @@ test("[CA-06] despacho não usa veículo parado em oficina", async () => {
   const tenant = core.createTenant({ name: "Oficina", modules: ["work_orders", "field_operations"] });
   const manager = core.createUser({ tenantId: tenant.id, name: "Gestor", email: `${randomUUID()}@example.invalid`, roles: ["manager"] });
   const operator = core.createUser({ tenantId: tenant.id, name: "Técnico", email: `${randomUUID()}@example.invalid`, roles: ["technician"] });
-  const vehicleId = randomUUID();
+  const { getMemoryVehicleRepositoryForTests } = await import("../src/modules/vehicles/vehicle.service.js");
+  const vehicleId = (await getMemoryVehicleRepositoryForTests().create({ tenantId: tenant.id, plate: "AAA1A11", model: "Guincho", baseYardId: randomUUID(), isActive: true })).id;
   const maintenance = getMemoryMaintenanceOrderRepositoryForTests();
   const supplierId = randomUUID();
   const order = await maintenance.create({
@@ -366,7 +368,7 @@ test("[CA-06] despacho não usa veículo parado em oficina", async () => {
   const dispatch = createMemoryFieldDispatchService(new MemoryCoreSaasAdapter(core));
   try {
     await assert.rejects(() => dispatch.create(actor(tenant.id, manager.id), { workOrderId: os.id, operatorUserId: operator.id, towVehicleId: vehicleId }),
-      (e: any) => e.statusCode === 409 && e.reason === "vehicle_in_maintenance");
+      (e: unknown) => e instanceof FieldDispatchError && e.statusCode === 422 && e.reason === "tow_vehicle_unavailable" && e.message === "Este veículo não está disponível.");
     assert.equal((await dispatch.list(actor(tenant.id, manager.id), {})).total, 0);
   } finally {
     resetFieldDispatchRuntimeForTests(); resetWorkOrderRuntimeForTests(); resetMaintenanceOrderRuntimeForTests();

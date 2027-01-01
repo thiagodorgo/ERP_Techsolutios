@@ -211,6 +211,17 @@ Widget _pecas() => Scaffold(
 
 void main() {
   setUpAll(loadRoboto);
+  testWidgets('L5 cadastro mantém o prazo visível', (t) async {
+    await t.pumpWidget(
+      _simples(temaDe(AppThemeMode.light), const PersonalDataScreen()),
+    );
+    await t.pumpAndSettle();
+    expect(find.text('Faltam dados do seu cadastro'), findsOneWidget);
+    final prazo = find.byKey(PersonalDataScreen.deadlineKey);
+    expect(prazo, findsOneWidget);
+    expect(t.widget<Text>(prazo).data, contains('completar seus dados'));
+    expect(find.widgetWithText(TextFormField, 'CPF'), findsOneWidget);
+  });
 
   final telas = <String, Future<void> Function(WidgetTester, ThemeData)>{
     'entrar da autoridade (web)': (t, tema) =>
@@ -257,7 +268,7 @@ void main() {
     'avisos': 'Marcar todas lidas',
     'peças compartilhadas e vistoria': 'Aguardando envio',
     'início da autoridade': 'ABC1D23',
-    'pedir remoção': 'Informe os dados do veículo a ser removido.',
+    'pedir remoção': 'Placa do veículo',
     'perfil da autoridade (sem fila)': 'Sair',
   };
 

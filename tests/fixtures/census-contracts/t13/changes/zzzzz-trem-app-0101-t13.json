@@ -1,0 +1,88 @@
+{
+  "schemaVersion": 1,
+  "id": "zzzzz-trem-app-0101-t13",
+  "reason": "Trem do app de 01/01: guarda de 90 dias, frota do pátio no app e configuração da navegação.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/field-location/tracking-retention.ts\t-.runTrackingRetentionBatch\ttx\tRAW-SQL($queryRaw)\tfield_operator_locations\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×2",
+      "reason": "Guarda de 90 dias do rastreamento: lê, apaga ou registra só as linhas da organização recebida, dentro do contexto transacional dela; nenhuma rota chama a rotina."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/field-location/tracking-retention.ts\t-.runTrackingRetentionBatch\ttx\tRAW-SQL($queryRaw)\ttraccar_ingress_receipts\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×3",
+      "reason": "Guarda de 90 dias do rastreamento: lê, apaga ou registra só as linhas da organização recebida, dentro do contexto transacional dela; nenhuma rota chama a rotina."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/field-location/tracking-retention.ts\t-.runTrackingRetentionBatch\ttx\tRAW-SQL($queryRaw)\ttracking_retention_runs\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+      "reason": "Guarda de 90 dias do rastreamento: lê, apaga ou registra só as linhas da organização recebida, dentro do contexto transacional dela; nenhuma rota chama a rotina."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/field-location/tracking-retention.ts\t-.runTrackingRetentionBatch\ttx\tRAW-SQL($queryRaw)\tvehicle_telemetry_events\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×2",
+      "reason": "Guarda de 90 dias do rastreamento: lê, apaga ou registra só as linhas da organização recebida, dentro do contexto transacional dela; nenhuma rota chama a rotina."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/mobile-navigation/navigation-settings.prisma.ts\tPrismaNavigationSettingsStore.put\ttx\tRAW-SQL($queryRaw) OPACO\t?\t$TRANSACTION-SEM-SETTER-PROVADO\t×3",
+      "reason": "Configuração da navegação por grupo econômico, tabela global da plataforma: só Admin Plataforma com platform:modules:manage, com trava da versão e registro de auditoria na mesma transação."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/mobile-yard-fleet/yard-fleet.repository.ts\t-.readYardFleetInTx\ttx\tRAW-SQL($queryRaw)\tfield_operator_locations\tPARAMETRO(tx)\t×1",
+      "reason": "Frota do pátio no app, só consulta: a transação já traz a organização da sessão e a leitura é limitada aos pátios que a pessoa alcança."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/mobile-yard-fleet/yard-fleet.repository.ts\t-.readYardFleetInTx\ttx\tRAW-SQL($queryRaw)\ttraccar_ingress_receipts\tPARAMETRO(tx)\t×1",
+      "reason": "Frota do pátio no app, só consulta: a transação já traz a organização da sessão e a leitura é limitada aos pátios que a pessoa alcança."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/mobile-yard-fleet/yard-fleet.repository.ts\t-.readYardFleetInTx\ttx\tRAW-SQL($queryRaw)\tvehicle_tracking_bindings\tPARAMETRO(tx)\t×1",
+      "reason": "Frota do pátio no app, só consulta: a transação já traz a organização da sessão e a leitura é limitada aos pátios que a pessoa alcança."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/mobile-yard-fleet/yard-fleet.repository.ts\t-.readYardFleetInTx\ttx.fieldDispatch\tfieldDispatch.findMany\tfield_dispatches\tPARAMETRO(tx)\t×1",
+      "reason": "Frota do pátio no app, só consulta: a transação já traz a organização da sessão e a leitura é limitada aos pátios que a pessoa alcança."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/mobile-yard-fleet/yard-fleet.repository.ts\t-.readYardFleetInTx\ttx.maintenanceOrder\tmaintenanceOrder.findMany\tmaintenance_orders\tPARAMETRO(tx)\t×1",
+      "reason": "Frota do pátio no app, só consulta: a transação já traz a organização da sessão e a leitura é limitada aos pátios que a pessoa alcança."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/mobile-yard-fleet/yard-fleet.repository.ts\t-.readYardFleetInTx\ttx.tenantSubscription\ttenantSubscription.findFirst\ttenant_subscriptions\tPARAMETRO(tx)\t×1",
+      "reason": "Frota do pátio no app, só consulta: a transação já traz a organização da sessão e a leitura é limitada aos pátios que a pessoa alcança."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/mobile-yard-fleet/yard-fleet.repository.ts\t-.readYardFleetInTx\ttx.tenantSubscription\ttenantSubscription.findFirst.select.addons\ttenant_subscription_addons\tPARAMETRO(tx)\t×1",
+      "reason": "Frota do pátio no app, só consulta: a transação já traz a organização da sessão e a leitura é limitada aos pátios que a pessoa alcança."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/mobile-yard-fleet/yard-fleet.repository.ts\t-.readYardFleetInTx\ttx.vehicle\tvehicle.findMany\tvehicles\tPARAMETRO(tx)\t×1",
+      "reason": "Frota do pátio no app, só consulta: a transação já traz a organização da sessão e a leitura é limitada aos pátios que a pessoa alcança."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/mobile-yard-fleet/yard-fleet.repository.ts\t-.readYardFleetInTx\ttx.workOrder\tworkOrder.findMany\twork_orders\tPARAMETRO(tx)\t×1",
+      "reason": "Frota do pátio no app, só consulta: a transação já traz a organização da sessão e a leitura é limitada aos pátios que a pessoa alcança."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/mobile-yard-fleet/yard-fleet.repository.ts\t-.readYardFleetInTx\ttx.yard\tyard.findMany\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "Frota do pátio no app, só consulta: a transação já traz a organização da sessão e a leitura é limitada aos pátios que a pessoa alcança."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/mobile-navigation/navigation-settings.ts\tnew PrismaNavigationSettingsStore(prisma)\tPARAMETRO(prisma de callback de then)\t×1",
+      "reason": "Configuração da navegação por grupo econômico, tabela global da plataforma: só Admin Plataforma com platform:modules:manage, com trava da versão e registro de auditoria na mesma transação."
+    }
+  ]
+}

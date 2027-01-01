@@ -1547,6 +1547,7 @@
           "authority_removals:receive",
           "branches:read",
           "charging:read",
+          "checklist_runs:acknowledge",
           "checklist_runs:complete",
           "checklist_runs:create",
           "checklist_runs:read",
@@ -1582,6 +1583,7 @@
           "impound:read",
           "impound:read_dashboard",
           "impound:receive",
+          "impound:yard_checklist_create",
           "insurance_policies:read",
           "inventory.read",
           "inventory_items:read",
@@ -1766,7 +1768,7 @@
         "G1b": true,
         "G4": false,
         "G6": true,
-        "G7": false,
+        "G7": true,
         "G9": false
       }
     },

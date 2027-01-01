@@ -258,7 +258,7 @@ void main() {
             size: const Size(390, 812),
           );
           if (rota == _detalhe) {
-            await t.ensureVisible(find.text('Localização operacional'));
+            await t.ensureVisible(find.text('Localização'));
             await t.pumpAndSettle();
           }
           expect(find.text('Abrir mapa'), findsNothing);

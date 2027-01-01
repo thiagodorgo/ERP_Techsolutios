@@ -62,12 +62,7 @@ class _ChecklistDamageMapScreenState
     final componentId = widget.componentId?.trim();
     if (componentId == null || componentId.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Não foi possível registrar o dano: componente do mapa não '
-            'identificado. Abra o mapa de danos a partir do checklist.',
-          ),
-        ),
+        const SnackBar(content: Text('Abra as avarias pela vistoria.')),
       );
       return;
     }
@@ -97,51 +92,61 @@ class _ChecklistDamageMapScreenState
   @override
   Widget build(BuildContext context) {
     return ErpScaffold(
-      title: 'Marcar avarias',
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : Column(
-              children: [
-                _VehicleViewSelector(
-                  vehicleType: widget.vehicleType,
-                  activeView: _activeView,
-                  onViewChanged: (v) => setState(() => _activeView = v),
-                ),
-                _VehicleImage(
-                  vehicleType: widget.vehicleType,
-                  view: _activeView,
-                ),
-                Expanded(
-                  child: Stack(
+      showAppBar: false,
+      body: Column(
+        children: [
+          MobileScreenHeader(
+            title: 'Marcar avarias',
+            onBack: () => Navigator.of(context).maybePop(),
+          ),
+          Expanded(
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : Column(
                     children: [
-                      _markers.isEmpty
-                          ? const Center(
-                              child: Text(
-                                'Nenhuma avaria marcada. Toque em + para marcar.',
+                      _VehicleViewSelector(
+                        vehicleType: widget.vehicleType,
+                        activeView: _activeView,
+                        onViewChanged: (v) => setState(() => _activeView = v),
+                      ),
+                      _VehicleImage(
+                        vehicleType: widget.vehicleType,
+                        view: _activeView,
+                      ),
+                      Expanded(
+                        child: _markers.isEmpty
+                            ? const Center(
+                                child: Text('Nenhuma avaria marcada'),
+                              )
+                            : ListView.separated(
+                                padding: const EdgeInsets.all(16),
+                                itemCount: _markers.length,
+                                separatorBuilder: (_, _) =>
+                                    const SizedBox(height: 8),
+                                itemBuilder: (_, i) =>
+                                    _MarkerCard(marker: _markers[i]),
                               ),
-                            )
-                          : ListView.separated(
-                              padding: const EdgeInsets.all(16),
-                              itemCount: _markers.length,
-                              separatorBuilder: (_, _) =>
-                                  const SizedBox(height: 8),
-                              itemBuilder: (_, i) =>
-                                  _MarkerCard(marker: _markers[i]),
+                      ),
+                      SafeArea(
+                        top: false,
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: SizedBox(
+                            width: double.infinity,
+                            height: 56,
+                            child: FilledButton.icon(
+                              onPressed: _addMarker,
+                              icon: const Icon(Icons.add),
+                              label: const Text('Marcar avaria'),
                             ),
-                      Positioned(
-                        bottom: 24,
-                        right: 24,
-                        child: FloatingActionButton(
-                          onPressed: _addMarker,
-                          tooltip: 'Marcar avaria',
-                          child: const Icon(Icons.add),
+                          ),
                         ),
                       ),
                     ],
                   ),
-                ),
-              ],
-            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -382,10 +387,7 @@ class _AddMarkerSheetState extends State<_AddMarkerSheet> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            'Que avaria é essa?',
-            style: Theme.of(context).textTheme.titleLarge,
-          ),
+          Text('Avaria', style: Theme.of(context).textTheme.titleLarge),
           Text(
             '${VehicleAssetHelper.viewLabels[widget.view] ?? widget.view} '
             'do veículo',
@@ -395,7 +397,7 @@ class _AddMarkerSheetState extends State<_AddMarkerSheet> {
           TextField(
             controller: _detalheCtrl,
             decoration: const InputDecoration(
-              labelText: 'Detalhe (se precisar)',
+              labelText: 'Detalhe (opcional)',
               border: OutlineInputBorder(),
             ),
           ),
