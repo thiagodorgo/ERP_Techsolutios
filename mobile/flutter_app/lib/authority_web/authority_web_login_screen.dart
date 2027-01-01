@@ -7,7 +7,6 @@ import '../core/network/connectivity_repository.dart';
 import '../features/authority/data/authority_codec.dart';
 import '../features/authority/state/authority_auth_notifier.dart';
 import '../features/authority/ui/authority_layout.dart';
-import '../shared/brand/patiosul_brand.dart';
 import '../shared/brand/patiosul_logo.dart';
 import '../shared/theme/ps_cores.dart';
 import '../shared/ui/mobile_kit.dart';
@@ -117,16 +116,6 @@ class _AuthorityWebLoginScreenState
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         Center(child: PatiosulLogo(fundo: c.superficie)),
-                        const SizedBox(height: 8),
-                        Text(
-                          patiosulNome,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: PsLetra.corpo,
-                            fontWeight: FontWeight.w800,
-                            color: c.texto,
-                          ),
-                        ),
                         const SizedBox(height: 8),
                         Text(
                           'Pedido de remoção para autoridades',
