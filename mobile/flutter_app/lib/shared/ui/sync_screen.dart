@@ -42,7 +42,8 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
     SyncAction action,
     ConflictChoice choice,
   ) async {
-    if (action.type.startsWith('work_order.') &&
+    if (choice == ConflictChoice.useServer &&
+        action.type.startsWith('work_order.') &&
         action.payload['local_id'] is String) {
       try {
         await ref
@@ -50,9 +51,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
             .resolve(
               tenantId: action.tenantId,
               localId: action.payload['local_id'] as String,
-              resolution: choice == ConflictChoice.useServer
-                  ? WorkOrderConflictResolution.acceptServer
-                  : WorkOrderConflictResolution.keepLocalAndRetry,
+              resolution: WorkOrderConflictResolution.acceptServer,
             );
         await ref.read(workOrderRepositoryProvider).refreshLocalState();
       } catch (_) {

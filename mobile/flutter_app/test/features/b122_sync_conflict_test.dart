@@ -1,3 +1,5 @@
+import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_conflict_resolution_service.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_action_store.dart';
@@ -25,7 +27,7 @@ SyncAction _conflict(String id, {String type = 'work_order.status_update'}) =>
       tenantId: 'tenant-demo',
       userId: 'u-b122',
       type: type,
-      payload: const {'local_id': 'wo-x'},
+      payload: const {'local_id': 'wo-x', 'server_id': 'server-x'},
       status: SyncStatus.conflict,
       createdAt: DateTime.utc(2026, 7, 1),
       retryCount: 2,
@@ -34,6 +36,21 @@ SyncAction _conflict(String id, {String type = 'work_order.status_update'}) =>
     );
 
 Widget _wrap(InMemorySyncActionStore store) {
+  final order = WorkOrder(
+    localId: 'wo-x',
+    serverId: 'server-x',
+    tenantId: 'tenant-demo',
+    code: 'OS-X',
+    title: 'Atendimento',
+    customerName: 'Cliente',
+    serviceAddress: 'Rua Um',
+    status: WorkOrderStatus.arrived,
+    priority: WorkOrderPriority.normal,
+    syncStatus: SyncStatus.conflict,
+    createdAt: DateTime.utc(2026, 7, 1),
+  );
+  final orders = InMemoryWorkOrderLocalStore([order]);
+
   final router = GoRouter(
     initialLocation: '/sync',
     routes: [
@@ -49,8 +66,14 @@ Widget _wrap(InMemorySyncActionStore store) {
       syncActionStoreProvider.overrideWithValue(store),
       currentSyncUserIdProvider.overrideWithValue('u-b122'),
       expenseLocalStoreProvider.overrideWithValue(InMemoryExpenseLocalStore()),
-      workOrderLocalStoreProvider.overrideWithValue(
-        InMemoryWorkOrderLocalStore(),
+      workOrderLocalStoreProvider.overrideWithValue(orders),
+      workOrderConflictResolutionServiceProvider.overrideWithValue(
+        WorkOrderConflictResolutionService(
+          queue: PersistentSyncQueueRepository(store),
+          store: orders,
+          fetchServerOrder: (_) async =>
+              order.copyWith(status: WorkOrderStatus.dispatched),
+        ),
       ),
       bootstrapSessionProvider.overrideWith((_) async => devBootstrapSession),
     ],
