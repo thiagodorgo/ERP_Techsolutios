@@ -207,6 +207,25 @@ test("P-CTE-VALOR-LIQUIDO acréscimo selecionado usa a quitação do encargo que
   assert.equal(result.amounts.get(chargeIds[1]!)?.toFixed(2), "20.00");
 });
 
+test("P-CTE-VALOR-LIQUIDO estorno do transporte impede emissão do encargo e do acréscimo", async () => {
+  const now = new Date("2027-01-01T12:00:00Z");
+  const common = { currency: "BRL", client_action_id: null, created_at: now, updated_at: now };
+  const rows = [
+    { ...common, id: chargeIds[0], kind: "REMOVAL", total_amount: new Prisma.Decimal("80.01"), settled_at: now as Date | null, adjustment_of_charge_id: null },
+    { ...common, id: chargeIds[1], kind: "ADJUSTMENT", total_amount: new Prisma.Decimal("20.00"), settled_at: null, adjustment_of_charge_id: chargeIds[0] },
+  ];
+  const tx = { async $queryRaw<T>(): Promise<T> { return rows as T; } };
+  assert.equal((await readSettledCteLedgerInTx(tx, ledgerScope, chargeIds)).total.toFixed(2), "100.01");
+  rows[0]!.settled_at = null;
+  const state = () => rows.map((row) => ({ ...row, total_amount: row.total_amount.toFixed(2) }));
+  const before = state();
+  for (const ids of [[chargeIds[0]!], [chargeIds[1]!], chargeIds]) {
+    await assert.rejects(readSettledCteLedgerInTx(tx, ledgerScope, ids),
+      { statusCode: 422, reason: "charge_not_settled" });
+  }
+  assert.deepEqual(state(), before);
+});
+
 test("P-CTE-VALOR-LIQUIDO recusa item zerado pelo desconto antes de reservar", async () => {
   await assert.rejects(readSettledCteLedgerInTx(ledger("80.01", "39.99", true, [ledgerAdjustment("-80.01")]), ledgerScope, chargeIds),
     { statusCode: 422, reason: "cte_without_billable_transport" });
