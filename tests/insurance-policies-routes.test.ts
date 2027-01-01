@@ -10,7 +10,7 @@ grantFleetScreensForRouteTests();
 
 const MILLIS_PER_DAY = 24 * 60 * 60 * 1000;
 const VIGENCIA_INICIO = "2026-01-01T00:00:00.000Z";
-const VIGENCIA_FIM = "2027-01-01T00:00:00.000Z"; // future => derived "vigente"
+const VIGENCIA_FIM = "2099-01-01T00:00:00.000Z"; // future => derived "vigente"
 
 test("POST /insurance-policies cria apolice e retorna 201 com status derivado vigente", async () => {
   await withInsuranceApi(async ({ baseUrl, seed }) => {
