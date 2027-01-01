@@ -1,4 +1,4 @@
-import { Landmark, Lock, RefreshCw } from "lucide-react";
+import { Landmark, Lock, RefreshCw, TrendingDown } from "lucide-react";
 import React, { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { useSearchParams } from "react-router-dom";
 
@@ -113,6 +113,7 @@ export function PayoutsContent(props: PayoutsContentProps) {
           {props.stale ? <StaleDataBanner lastUpdatedAt={props.updatedAt} onRetry={props.onRetry} /> : null}
           <Indicators {...props} />
           <RetainedBanner {...props} />
+          <MonthlyPayoutAlerts {...props} />
           {props.summary && props.summary.months.length > 0 ? <Months {...props} summary={props.summary} /> : null}
           {props.filtersOpen ? <PayoutFilterCard {...props} /> : null}
           <PayoutsList {...props} />
@@ -173,6 +174,27 @@ function RetainedBanner({ filters, summary, onFilters }: PayoutsContentProps) {
   );
 }
 
+/** O sinal é do servidor; a tela permite conferir o mês e o pátio que o originaram. */
+function MonthlyPayoutAlerts({ summary, onFilters }: PayoutsContentProps) {
+  const rows = summary?.yardMonthlyPayouts?.filter((row) => row.dropAlert && row.closed) ?? [];
+  if (!summary || rows.length === 0) return null;
+  return (
+    <section className="page-stack" aria-label="Avisos de repasse">
+      {rows.map((row) => {
+        const yard = summary.yards.find((item) => item.id === row.yardId)?.name ?? "Pátio não informado";
+        const month = monthLabel(row.month, "long");
+        return (
+          <div key={`${row.yardId}:${row.month}`} role="status" className="pat-banner pat-banner--warning">
+            <TrendingDown size={14} aria-hidden="true" />
+            <span><b>Queda de 20% ou mais no repasse.</b> {yard} · {month}: {formatMoney(row.amount)}, ante {formatMoney(row.previousAmount)} no mês anterior.</span>
+            <button type="button" className="pat-link" aria-label={`Conferir queda de ${yard}, ${month}`} onClick={() => onFilters({ yardId: row.yardId, month: row.month, view: undefined })}>Conferir</button>
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
 function Months({ filters, summary, onFilters }: PayoutsContentProps & { readonly summary: PayoutSummary }) {
   return (
     <article className="pat-an-card" data-grafico-meses="">
@@ -195,7 +217,10 @@ function Months({ filters, summary, onFilters }: PayoutsContentProps & { readonl
 }
 
 function PayoutFilterCard({ filters, summary, onFilters }: PayoutsContentProps) {
-  const months = [...(summary?.months ?? [])].reverse().map(({ month }) => ({ id: month, name: monthLabel(month, "long") }));
+  const months = [...new Set([
+    ...(summary?.months.map(({ month }) => month) ?? []),
+    ...(summary?.yardMonthlyPayouts?.map(({ month }) => month) ?? []),
+  ])].sort().reverse().map((month) => ({ id: month, name: monthLabel(month, "long") }));
   return (
     <div className="pat-filter-card" id="rel-filtros" role="group" aria-label="Filtros dos repasses">
       <div className="pat-filter-grid">

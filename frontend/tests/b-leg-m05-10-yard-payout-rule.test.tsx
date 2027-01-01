@@ -741,10 +741,18 @@ test("T-F3-02 confirmar a divisão: as partes aparecem com nome, só com todas a
     await type(view.container, "vigencia", "2026-12-01");
     const send = () => elements(dialog(view.container), (el) => el.localName === "button" && el.getAttribute("type") === "submit")[0];
     assert.equal(propsOf(send()).disabled, true, "sem a confirmação consciente não envia");
+    await type(view.container, "percentual-patio", "80,125");
+    await submit(view.container);
+    assert.deepEqual(writes(), [], "enviar o formulário também exige a confirmação da divisão");
+    await type(view.container, "percentual-patio", "");
     await act(async () => (propsOf(field(view.container, "confirmo")).onChange as (event: unknown) => void)({ target: { checked: true } }));
     assert.equal(propsOf(send()).disabled, false);
     await submit(view.container);
-    assert.deepEqual(writes(), [["POST", `/rules/${LEGACY}/activate`, { reason: "Conferido", expectedActiveRuleId: null, effectiveFrom: "2026-12-01T03:00:00.000Z" }]]);
+    assert.deepEqual(writes(), [], "a parte do pátio é obrigatória; as partes dos sócios não a substituem");
+    assert.match(text(dialog(view.container)), /Informe o percentual do pátio/);
+    await type(view.container, "percentual-patio", "80,125");
+    await submit(view.container);
+    assert.deepEqual(writes(), [["POST", `/rules/${LEGACY}/activate`, { reason: "Conferido", expectedActiveRuleId: null, effectiveFrom: "2026-12-01T03:00:00.000Z", yardPercentage: "80.125" }]]);
   } finally {
     await view.close();
   }
@@ -966,5 +974,101 @@ test("T-F3-05 item vigente abre seu próprio exemplo Pix sem repetir a regra ger
     assert.deepEqual(writes(), []);
   } finally {
     await view.close();
+  }
+});
+
+
+test("T-F3-09 percentual geral de perfil aparece separado da divisão dos sócios, inclusive zero", async () => {
+  for (const yardPercentage of ["80.125000", "0.000000"]) {
+    const { toPayoutRuleViewDto } = await import("../../src/modules/payouts/payout.dto");
+    const timestamp = new Date("2026-12-01T03:00:00.000Z");
+    const domain: import("../../src/modules/payouts/payout.types").PayoutRuleView = {
+      id: RULE, tenantId: "organizacao-sintetica", yardId: YARD, scope: "YARD", profileId: OTHER, yardPercentage,
+      status: "ACTIVE", version: 3, reason: "Regra confirmada", effectiveFrom: timestamp,
+      createdBy: R1, updatedBy: R1, createdAt: timestamp, updatedAt: timestamp,
+      shares: [{ recipientId: R1, recipientName: "Recebedor Um", percentage: "100.000000" }],
+    };
+    rule = toPayoutRuleViewDto(domain);
+    assert.equal(JSON.stringify(rule).includes("organizacao-sintetica"), false);
+    const view = await mount({ manage: false });
+    try {
+      assert.match(text(card(view.container, "Regra em vigor")), yardPercentage.startsWith("0") ? /0%/ : /80,125%/);
+      assert.match(text(card(view.container, "Regra em vigor")), /Dividida entre/);
+      assert.deepEqual(writes(), []);
+    } finally { await view.close(); }
+  }
+});
+
+test("T-F3-10 percentual de perfil inválido não envia; resposta perdida reenvia exatamente o percentual confirmado", async () => {
+  legacy = [{ ...legacyRule, recipientId: null, percentage: null, profileId: OTHER,
+    shares: [{ recipientId: R1, recipientName: "Recebedor Um", percentage: "100.000000" }] }];
+  const view = await mount();
+  try {
+    await openLegacy(view.container);
+    await click(button(view.container, "Confirmar a regra"));
+    await type(view.container, "motivo", "Percentual conferido");
+    await type(view.container, "vigencia", "2026-12-01");
+    await act(async () => (propsOf(field(view.container, "confirmo")).onChange as (event: unknown) => void)({ target: { checked: true } }));
+    for (const value of ["", "100,000001", "-1", "12,1234567", "1e2"]) {
+      await type(view.container, "percentual-patio", value);
+      await submit(view.container);
+      assert.deepEqual(writes(), [], value);
+    }
+    await type(view.container, "percentual-patio", "0");
+    write = () => "sem-rede";
+    await submit(view.container);
+    const first = writes()[0];
+    assert.deepEqual(first, ["POST", `/rules/${LEGACY}/activate`, { reason: "Percentual conferido", expectedActiveRuleId: null, effectiveFrom: "2026-12-01T03:00:00.000Z", yardPercentage: "0" }]);
+    assert.equal(propsOf(field(view.container, "percentual-patio")).disabled, true);
+    // Mesmo um evento atrasado não pode mudar o pedido que está sem resposta.
+    await type(view.container, "percentual-patio", "50");
+    await type(view.container, "motivo", "Outro motivo");
+    write = () => ({ data: activeRule });
+    await submit(view.container);
+    assert.deepEqual(writes(), [first, first]);
+  } finally { await view.close(); }
+});
+
+test("T-F3-11 trocar organização ou pátio descarta dados carregados, detalhe e formulário", async () => {
+  const respond = globalThis.fetch;
+  const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+  const root = createRoot(container as unknown as Element);
+  const show = (context = CONTEXT, yardId = YARD, canReadRules = true, canManageRules = true) => act(async () => root.render(
+    React.createElement(PayoutRulePanel, { yardId, context, timezone: "America/Sao_Paulo", canReadRules, canManageRules })));
+  let release!: () => void;
+  try {
+    await show(); await settle();
+    await click(button(container, "Novo recebedor"));
+    await type(container, "nome", "Dado da organização anterior");
+    const held = new Promise<Response>((resolve) => { release = () => resolve(new Response(JSON.stringify({ items: [] }), { status: 200 })); });
+    globalThis.fetch = (() => held) as typeof fetch;
+    await show({ token: "outra-sessao", tenantId: "outra-org" });
+    assert.equal(dialog(container), undefined, "formulário não cruza organização");
+    assert.doesNotMatch(text(container), /Recebedor Um|Dado da organização anterior/);
+    await act(async () => { release(); }); await settle();
+    globalThis.fetch = respond;
+    await show(); await settle();
+    await click(button(container, "Novo recebedor"));
+    await show(CONTEXT, "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");
+    assert.equal(dialog(container), undefined, "formulário não cruza pátio");
+    await show(); await settle();
+    await click(button(container, "Novo recebedor"));
+    await show(CONTEXT, YARD, true, false); await settle();
+    assert.equal(dialog(container), undefined, "revogar gestão fecha formulário");
+    assert.equal(button(container, "Novo recebedor"), undefined);
+    await show(CONTEXT, YARD, false, false); await settle();
+    assert.equal(text(container), "");
+  } finally {
+    release?.(); globalThis.fetch = respond;
+    await act(async () => root.unmount()); dom.doc.body.removeChild(container);
+  }
+});
+
+
+test("T-F3-12 percentual do pátio fora do contrato é erro, nunca zero ou divisão sem percentual", async () => {
+  for (const yardPercentage of ["100.000001", "999", "-1", 80, "1e2"]) {
+    rule = { ...activeRule, recipientId: null, percentage: null, profileId: OTHER, yardPercentage,
+      shares: [{ recipientId: R1, recipientName: "Recebedor Um", percentage: "100.000000" }] };
+    await assert.rejects(service.getYardPayoutRule(CONTEXT, YARD), /Resposta inesperada/);
   }
 });

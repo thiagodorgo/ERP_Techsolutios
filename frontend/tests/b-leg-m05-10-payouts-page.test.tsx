@@ -287,3 +287,48 @@ test("T-F1-01: UMA aparência no padrão do dono — cards no topo, gráfico cli
   assert.match(h.shown(), /TST1A11/, "linha clicável presente");
   await h.close();
 });
+
+test("T-F1-10 aviso de queda usa o sinal do servidor, mostra mês e pátio e abre a lista filtrada", async () => {
+  const rows = [
+    { yardId: YARD, month: "2026-06", closed: true, payoutCents: "8000", previousPayoutCents: "10000", dropAlert: true },
+    { yardId: YARD, month: "2026-07", closed: false, payoutCents: "0", previousPayoutCents: "8000", dropAlert: false },
+  ];
+  const summary = adaptPayoutSummary({ ...RAW_SUMMARY, yardMonthlyPayouts: rows });
+  const h = await mount({ summary });
+  try {
+    assert.match(h.shown(), /Queda de 20% ou mais no repasse/);
+    assert.match(h.shown(), /Pátio Norte.*junho de 2026.*R\$ 80,00.*R\$ 100,00/);
+    assert.doesNotMatch(h.shown(), /julho de 2026.*mês anterior/);
+    const action = h.button(/Conferir queda.*Pátio Norte.*junho/);
+    assert.ok(action);
+    await h.click(action);
+    assert.deepEqual(h.calls.at(-1), ["filters", { yardId: YARD, month: "2026-06", view: undefined }]);
+  } finally { await h.close(); }
+  const noAlert = await mount({ summary: adaptPayoutSummary({ ...RAW_SUMMARY, yardMonthlyPayouts: rows.map((row) => ({ ...row, dropAlert: false })) }) });
+  try { assert.doesNotMatch(noAlert.shown(), /Queda de 20%/); } finally { await noAlert.close(); }
+});
+
+test("T-F1-11 avisos preservam centavos grandes e recusam contrato malformado", async () => {
+  const item = { yardId: YARD, month: "2026-06", closed: true, payoutCents: "8000000000000000", previousPayoutCents: "10000000000000000", dropAlert: true };
+  const h = await mount({ summary: adaptPayoutSummary({ ...RAW_SUMMARY, yardMonthlyPayouts: [item] }) });
+  try {
+    assert.match(h.shown(), /80\.000\.000\.000\.000,00/);
+    assert.match(h.shown(), /100\.000\.000\.000\.000,00/);
+  } finally { await h.close(); }
+  for (const invalid of [{ payoutCents: "1.2" }, { payoutCents: 8000 }, { dropAlert: "false" }, { closed: "true" }, { month: "2026-13" }]) {
+    assert.throws(() => adaptPayoutSummary({ ...RAW_SUMMARY, yardMonthlyPayouts: [{ ...item, ...invalid }] }));
+  }
+});
+
+
+test("T-F1-12 queda para zero mantém o mês sem pagamentos disponível no filtro", async () => {
+  const summary = adaptPayoutSummary({ ...RAW_SUMMARY, yardMonthlyPayouts: [{
+    yardId: YARD, month: "2026-08", closed: true, payoutCents: "0", previousPayoutCents: "8000", dropAlert: true,
+  }] });
+  const h = await mount({ summary, filtersOpen: true, filters: { page: 1, month: "2026-08", yardId: YARD } });
+  try {
+    const options = elements(h.container, (el) => el.localName === "option");
+    assert.ok(options.some((option) => propsOf(option).value === "2026-08" && /agosto de 2026/.test(text(option))));
+    assert.match(h.shown(), /Pátio Norte.*agosto de 2026.*R\$ 0,00.*R\$ 80,00/);
+  } finally { await h.close(); }
+});

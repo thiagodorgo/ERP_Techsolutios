@@ -17,6 +17,14 @@ function list(value: unknown): readonly unknown[] { return Array.isArray(value) 
 function text(value: unknown): string { return typeof value === "string" && value.trim() !== "" ? value : fail(); }
 function optional(value: unknown): string | null { return value === null || value === undefined || value === "" ? null : text(value); }
 function money(value: unknown): string { return typeof value === "string" && /^-?\d+\.\d{2}$/.test(value) ? value : fail(); }
+/** Só muda a representação de centavos para reais, sem passar por ponto flutuante. */
+function centsAmount(value: unknown): string {
+  if (typeof value !== "string" || !/^\d+$/.test(value)) return fail();
+  const padded = value.padStart(3, "0");
+  return `${padded.slice(0, -2)}.${padded.slice(-2)}`;
+}
+function flag(value: unknown): boolean { return typeof value === "boolean" ? value : fail(); }
+function monthCode(value: unknown): string { return typeof value === "string" && /^\d{4}-(?:0[1-9]|1[0-2])$/.test(value) ? value : fail(); }
 function count(value: unknown): number { return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : fail(); }
 function oneOf<T extends string>(value: unknown, allowed: readonly T[]): T { return allowed.find((item) => item === value) ?? fail(); }
 function reason(value: unknown): PayoutHoldReason | null { return value === null || value === undefined ? null : oneOf(value, REASONS); }
@@ -55,6 +63,15 @@ export function adaptPayoutSummary(input: unknown): PayoutSummary {
       };
     }),
     yards: list(raw.yards).map((item) => ({ id: text(record(item).id), name: text(record(item).name) })),
+    // Servidor anterior sem este campo não fornece sinal; ausência não vira queda nem valor zero.
+    yardMonthlyPayouts: (raw.yardMonthlyPayouts === undefined ? [] : list(raw.yardMonthlyPayouts)).map((input) => {
+      const row = record(input);
+      return {
+        yardId: text(row.yardId), month: monthCode(row.month), closed: flag(row.closed),
+        amount: centsAmount(row.payoutCents), previousAmount: row.previousPayoutCents === null ? null : centsAmount(row.previousPayoutCents),
+        dropAlert: flag(row.dropAlert),
+      };
+    }),
   };
 }
 

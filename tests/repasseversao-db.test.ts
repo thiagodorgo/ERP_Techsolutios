@@ -57,6 +57,8 @@ test("T-F3-DB-04: ativação HTTP de rascunho comum de repasse", { timeout: 120_
     const snapshot = () => withTenantRls(h.client, tenantId, async (tx) => ({
       rules: await tx.payoutRule.findMany({ where: { tenant_id: tenantId }, orderBy: { id: "asc" } }),
       recipients: await tx.payoutRecipient.findMany({ where: { tenant_id: tenantId }, orderBy: { id: "asc" } }),
+      profiles: await tx.yardPayoutProfile.findMany({ where: { tenant_id: tenantId }, orderBy: { id: "asc" } }),
+      shares: await tx.yardPayoutProfileShare.findMany({ where: { tenant_id: tenantId }, orderBy: { id: "asc" } }),
       audit: await tx.auditLog.findMany({ where: { tenant_id: tenantId }, orderBy: { id: "asc" } }),
     }));
 
@@ -133,6 +135,48 @@ test("T-F3-DB-04: ativação HTTP de rascunho comum de repasse", { timeout: 120_
       assert.equal(after.audit.length, before.audit.length + 1);
       const addedAudit = after.audit.filter((row) => !before.audit.some((prior) => prior.id === row.id));
       assert.deepEqual(addedAudit.map((row) => [row.action, row.entity_id, row.actor_user_id]), [["payout_rule.activate", activeId, finance.userId]]);
+    });
+    await t.test("T-F3-DB-07: perfil exige percentual do pátio sem escrita no erro e preserva a divisão na confirmação", async () => {
+      const [{ PayoutService }, { RlsPrismaPayoutRepository }, { RlsUserAccessScopeRepository }] = await Promise.all([
+        import("../src/modules/payouts/payout.service.js"),
+        import("../src/modules/payouts/payout-prisma.repository.js"),
+        import("../src/modules/core-saas/repositories/user-access-scope.repository.js"),
+      ]);
+      const service = new PayoutService(new RlsPrismaPayoutRepository(h.client), () => new Date(), new RlsUserAccessScopeRepository(h.client));
+      const profile = await service.publishYardPayoutProfile({ tenantId, userId: finance.userId }, {
+        yardId, receiptMode: "PLATFORM_ACCOUNT", shares: [
+          { recipientId: originalRecipient, percentage: "62.5" },
+          { recipientId: selectedRecipient, percentage: "37.5" },
+        ],
+      });
+      const draft = await post("/rules", { scope: "YARD", profileId: profile.id, effectiveFrom, reason: confirmationReason });
+      assert.equal(draft.status, 201, JSON.stringify(draft.body));
+      const beforeProfile = await snapshot();
+      const previous = beforeProfile.rules.find((row) => row.status === "ACTIVE")!;
+      const input = { reason: confirmationReason, expectedActiveRuleId: previous.id };
+      for (const yardPercentage of [undefined, "100.000001", "-1"]) {
+        const refused = await post(`/rules/${draft.body.id}/activate`, { ...input, ...(yardPercentage === undefined ? {} : { yardPercentage }) });
+        assert.equal(refused.status, 422, JSON.stringify(refused.body));
+        assert.equal(refused.body.error?.reason, yardPercentage === undefined ? "payout_yard_percentage_required" : "invalid_percentage");
+        assert.deepEqual(await snapshot(), beforeProfile);
+      }
+      const body = { ...input, yardPercentage: "0" };
+      const confirmed = await post(`/rules/${draft.body.id}/activate`, body);
+      assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
+      assert.equal(confirmed.body.yardPercentage, "0.000000");
+      const after = await snapshot();
+      assert.equal(after.rules.filter((row) => row.status === "ACTIVE").length, 1);
+      assert.equal(after.rules.length, beforeProfile.rules.length + 1);
+      assert.equal(after.audit.length, beforeProfile.audit.length + 1);
+      assert.deepEqual(after.profiles, beforeProfile.profiles);
+      assert.deepEqual(after.shares, beforeProfile.shares);
+      assert.deepEqual(after.recipients, beforeProfile.recipients);
+      const active = await requestJson(h.baseUrl, `/api/v1/payouts/yards/${yardId}/rules?scope=YARD`, { headers: finance.headers });
+      assert.deepEqual(active.body.shares.map((part: { recipientId: string; percentage: string }) => [part.recipientId, part.percentage]), [
+        [originalRecipient, "62.500000"], [selectedRecipient, "37.500000"],
+      ]);
+      assert.deepEqual(await post(`/rules/${draft.body.id}/activate`, body), confirmed);
+      assert.deepEqual(await snapshot(), after, "reenvio não cria versão nem auditoria adicional");
     });
   } finally {
     await desmontarSessaoReal(h);

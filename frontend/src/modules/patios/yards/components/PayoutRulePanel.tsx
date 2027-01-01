@@ -27,13 +27,28 @@ type OpenWindow = { readonly kind: "recipient" } | { readonly kind: "rule"; read
 type View = "all" | "accounts" | "legacy" | "history";
 const FILTER_LABEL: Readonly<Record<View, string | null>> = { all: null, accounts: "Contas a conferir", legacy: "Regras do sistema antigo", history: "Versões da regra" };
 
-export function PayoutRulePanel({ yardId, timezone, context, canReadRules, canManageRules }: {
+type PayoutRulePanelProps = {
   readonly yardId: string;
   readonly timezone: string;
   readonly context: YardsApiContext;
   readonly canReadRules: boolean;
   readonly canManageRules: boolean;
-}) {
+};
+
+/** Dados, seleções e formulários pertencem a um único contexto de acesso. */
+export function PayoutRulePanel(props: PayoutRulePanelProps) {
+  const { context, yardId, canReadRules, canManageRules } = props;
+  const identity = JSON.stringify([yardId, context.tenantId, context.token, context.branchId, context.role, context.permissions, canReadRules, canManageRules]);
+  const [scope, setScope] = useState({ identity, generation: 0 });
+  if (scope.identity !== identity) {
+    setScope({ identity, generation: scope.generation + 1 });
+    return null;
+  }
+  // Só o contador vai à chave do React; a sessão não é exposta em DOM nem em chave.
+  return <PayoutRulePanelContent key={scope.generation} {...props} />;
+}
+
+function PayoutRulePanelContent({ yardId, timezone, context, canReadRules, canManageRules }: PayoutRulePanelProps) {
   const { data, failure, reload } = usePayoutRules(context, yardId, canReadRules);
   const [chosen, setChosen] = useState<View>("all");
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -290,7 +305,7 @@ function ruleCard(rule: PayoutRule | null, recipients: readonly PayoutRecipient[
   if (rule === null) return { value: "Sem regra", hint: "Falta definir" };
   const since = `Desde ${formatPayoutDay(rule.effectiveFrom, timezone)}`;
   const { share } = rule;
-  if (share.kind === "shared") return { value: "Dividida", hint: "Dividida entre os recebedores do pátio" };
+  if (share.kind === "shared") return { value: rule.yardPercentage == null ? "Dividida" : formatPayoutPercentage(rule.yardPercentage), hint: `Dividida entre os recebedores do pátio · ${rule.effectiveFrom ? since : "Vigência não informada"}` };
   const name = recipients.find((recipient) => recipient.id === share.recipientId)?.displayName ?? "Recebedor fora da lista";
   return { value: formatPayoutPercentage(share.percentage), hint: `${name} · ${rule.effectiveFrom ? since : "Vigência não informada"}` };
 }

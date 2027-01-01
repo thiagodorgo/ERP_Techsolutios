@@ -150,3 +150,34 @@ test("B-LEG-M05-10 (F1): filtro desconhecido ou fora do formato é recusado, nun
     assert.equal(h.reads.length, 0);
   } finally { await h.close(); }
 });
+
+test("T-GAVREP-01: resumo publica quedas a partir de 20%, sem arredondar centavos", async () => {
+  const { RlsPrismaPayoutLedgerReader } = await import("../src/modules/payouts/payout-ledger.prisma.js");
+  const rows = [
+    { amount_cents: "8001", previous_amount_cents: "10000", closed: true },
+    { amount_cents: "8000", previous_amount_cents: "10000", closed: true },
+    { amount_cents: "10001", previous_amount_cents: "10000", closed: true },
+    { amount_cents: "0", previous_amount_cents: "0", closed: true },
+    { amount_cents: "0", previous_amount_cents: null, closed: true },
+    { amount_cents: "0", previous_amount_cents: "10000", closed: false },
+    { amount_cents: "8000000000000001", previous_amount_cents: "10000000000000000", closed: true },
+  ].map((row, index) => ({
+    ...row, yard_id: String(index), month: "2026-06",
+  }));
+  const tx = {
+    $executeRaw: async () => 0,
+    $queryRaw: async ({ text }: Prisma.Sql) => text.includes('AS "previous_amount_cents"') ? rows : [],
+  };
+  const prisma = { $transaction: async (work: (db: typeof tx) => Promise<unknown>) => work(tx) } as unknown as PrismaClient;
+  const h = await setup([{ scopeType: "ORGANIZATION" }], undefined, new RlsPrismaPayoutLedgerReader(prisma));
+  try {
+    const summary = await h.get("finance", "/summary");
+    assert.equal(summary.status, 200);
+    assert.deepEqual(summary.body.yardMonthlyPayouts?.map(({ dropAlert }: { dropAlert: boolean }) => dropAlert),
+      [false, true, false, false, false, false, false]);
+    assert.deepEqual(summary.body.yardMonthlyPayouts[1], {
+      yardId: "1", month: "2026-06", closed: true, payoutCents: "8000", previousPayoutCents: "10000", dropAlert: true,
+    });
+    assert.equal(summary.body.yardMonthlyPayouts[6].payoutCents, "8000000000000001");
+  } finally { await h.close(); }
+});

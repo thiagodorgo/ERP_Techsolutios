@@ -34,6 +34,8 @@ export type PayoutRuleExample = {
 export type PayoutRule = {
   readonly id: string;
   readonly share: PayoutRuleShare;
+  /** Percentual da base devido ao pátio, distinto da divisão entre os recebedores. */
+  readonly yardPercentage?: string | null;
   readonly example?: PayoutRuleExample | null;
   readonly version: number | null;
   readonly effectiveFrom: string | null;
