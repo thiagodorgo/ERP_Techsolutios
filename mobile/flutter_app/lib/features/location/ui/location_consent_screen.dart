@@ -112,7 +112,11 @@ class _LocationConsentScreenState extends ConsumerState<LocationConsentScreen> {
       );
     }
 
-    return ErpScaffold(title: title, body: body);
+    return ErpScaffold(
+      title: title,
+      onBack: () => Navigator.of(context).maybePop(),
+      body: body,
+    );
   }
 
   /// O estado pronto da vista: textos, linhas e ações, calculados uma vez
