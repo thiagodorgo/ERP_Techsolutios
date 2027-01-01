@@ -525,6 +525,22 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /mobile/yard-checklists/:processId/available",
   ]),
   ...area({
+    area: "frota-do-patio-no-app", class: "SEPARA", owner: null,
+    reach: ["impound:read", "impound:receive"],
+    reachAlternatives: [["impound:read", "impound:receive"]],
+    evidence: "tests/d01-patfrota-db.test.ts",
+  }, [
+    "GET /mobile/yard-fleet",
+  ]),
+  ...area({
+    area: "navegacao-do-guincheiro", class: "SEPARA", owner: null,
+    reach: ["mobile:tow:access", "work_orders:update"],
+    reachAlternatives: [["mobile:tow:access", "work_orders:update"]],
+    evidence: "tests/d01-navsrv-http.test.ts",
+  }, [
+    "POST /mobile/work-orders/:workOrderId/navigation-route",
+  ]),
+  ...area({
     area: "historico-de-custodia", class: "SEPARA", owner: null,
     reach: ["impound:read"],
     evidence: "tests/b-seg-recorte-f07c-custody-db.test.ts",
@@ -2031,7 +2047,6 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /work-orders/:workOrderId/timeline",
     "GET /work-orders/:workOrderId/audit-logs",
     "GET /work-orders/:workOrderId/route",
-    "POST /mobile/work-orders/:workOrderId/navigation-route",
     "GET /work-orders/:workOrderId/map-start-points",
     "GET /work-orders/:workOrderId/attachments",
     "GET /work-orders/:workOrderId/attachments/:attachmentId/download",

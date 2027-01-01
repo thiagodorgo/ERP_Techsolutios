@@ -8,8 +8,8 @@ import { PrismaNavigationSettingsStore } from "../src/modules/mobile-navigation/
 // O banco é injetado explicitamente no store; o contexto JWT do teste não consulta cadastros de produção.
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 
-// Só na janela, em banco descartável explicitamente indicado. Sem fallback para DATABASE_URL.
-const connection = process.env.NAVIGATION_TEST_DATABASE_URL;
+// Banco descartável explicitamente indicado; no CI, o próprio banco do runner. Fora dele, sem fallback para DATABASE_URL.
+const connection = process.env.NAVIGATION_TEST_DATABASE_URL ?? (process.env.CI === "true" ? process.env.DATABASE_URL : undefined);
 test("T-NAV-db-01: versão e auditoria crítica são atômicas no Postgres", { skip: !connection && "Janela: exige NAVIGATION_TEST_DATABASE_URL descartável." }, async () => {
   const url = new URL(connection!);
   assert.ok(["127.0.0.1", "localhost", "postgres"].includes(url.hostname), "banco de teste local/CI");
@@ -67,7 +67,7 @@ test("T-NAV-db-01: versão e auditoria crítica são atômicas no Postgres", { s
   }
 });
 
-const redisUrl = process.env.NAVIGATION_TEST_REDIS_URL;
+const redisUrl = process.env.NAVIGATION_TEST_REDIS_URL ?? (process.env.CI === "true" ? process.env.REDIS_URL : undefined);
 test("T-NAV-db-02: reserva real de Redis fecha teto e intervalo sem consumir orçamento recusado", { skip: !redisUrl && "Janela: exige NAVIGATION_TEST_REDIS_URL descartável." }, async () => {
   const parsed = new URL(redisUrl!);
   assert.ok(["127.0.0.1", "localhost", "redis"].includes(parsed.hostname));

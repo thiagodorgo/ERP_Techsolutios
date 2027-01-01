@@ -1479,6 +1479,22 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/mobile/yard-fleet": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/platform/mobile-navigation": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA PUT /api/v1/platform/mobile-navigation/:groupId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/mobile/work-orders/:workOrderId/navigation-route": {
+  "classe": "OS·07c-a",
+  "n": 1
+ },
  "ROTA GET /api/v1/mobile/yard-processes": {
   "classe": "LEITURA",
   "n": 1

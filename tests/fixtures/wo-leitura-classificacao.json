@@ -888,6 +888,9 @@
   "GET /api/v1/mobile/yard-checklists/:processId/available": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/mobile/yard-fleet": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/mobile/yard-processes": {
     "classe": "SEM-DADO-DE-OS"
   },
@@ -1124,6 +1127,9 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/platform/cloud-usage/tenants/:tenantId/summary": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/platform/mobile-navigation": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/platform/overview": {

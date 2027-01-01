@@ -3956,3 +3956,21 @@ A guia de débitos do processo ganha o campo opcional `exemption: { reason, auth
 quando a entrada foi registrada como isenta, e é lido do recibo da entrada, que não muda. O processo isento sem cobrança
 em aberto é liberado com valor zero. Com cobrança em aberto, a saída continua recusada. Nenhuma rota, permissão ou
 tabela nova.
+
+## App de campo: navegação, pátio e frota (01/01/2027)
+
+- `GET /mobile/bootstrap` ganha dois campos aditivos:
+  - `navigation: { mode, map_style_url }`. `mode` é `off`, `open` ou `aws` e nasce `off`. Vale por grupo econômico.
+  - `access.yard: { enabled, reason, yards }`. Só o pátio que a pessoa alcança aparece em `yards`.
+- `POST /mobile/work-orders/:workOrderId/navigation-route` (`mobile:tow:access` e `work_orders:update`, OS atribuída à pessoa). Corpo: `leg`,
+  `position` e `reason`. Resposta: `route_id`, `distance_meters`, `duration_seconds`, `geometry`, `steps` e `attribution`.
+  Erros: 400 `invalid_navigation_request`, 404 para OS fora do alcance, 409 `navigation_disabled`, 429
+  `navigation_limit_reached` e 503 `navigation_unavailable`. Posição e endereço não vão para log nem auditoria.
+- `GET /platform/mobile-navigation` e `PUT /platform/mobile-navigation/:groupId` (Admin Plataforma com
+  `platform:modules:manage`). Erros: 400 `invalid_group_id` e `invalid_navigation_setting`, 404 `economic_group_not_found`,
+  409 `navigation_version_conflict` e `navigation_not_configured`.
+- `GET /mobile/yard-fleet?yard_id=` (`yard_id` opcional; só consulta). Resposta: `positions_available`, `positions_reason`
+  (`module_off`, `ok` ou `tracking_off`), `yards`, `vehicles`, `generated_at` e `truncated` (acima de 500 viaturas). Cada
+  viatura traz `id`, `plate`, `model`, `type`, `base_yard_id`, `status` (`in_operation`, `available` ou `unavailable`) e
+  `position` (`latitude`, `longitude`, `recorded_at`, `stale`) ou `null`. Erros: 400 `invalid_yard_id`, 403 e 404
+  `yard_not_found`.

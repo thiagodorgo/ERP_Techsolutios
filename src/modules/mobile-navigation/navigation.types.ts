@@ -1,7 +1,7 @@
 export type NavigationMode = "off" | "open" | "aws";
 export type NavigationActor = { readonly tenantId: string; readonly userId: string; readonly roles: readonly string[]; readonly permissions: readonly string[] };
 /** Só o que a configuração da plataforma confere: o papel. A permissão já foi cobrada na rota. */
-export type NavigationAdminActor = Pick<NavigationActor, "tenantId" | "userId" | "roles">;
+export type NavigationAdminActor = { readonly userId?: string; readonly roles: readonly string[] };
 export type NavPoint = readonly [longitude: number, latitude: number];
 export const NAV_STEP_TYPES = ["depart", "continue", "turn", "keep", "ramp", "enter_highway", "exit_highway", "roundabout_enter", "roundabout_exit", "u_turn", "arrive", "other"] as const;
 export type NavStepType = typeof NAV_STEP_TYPES[number];

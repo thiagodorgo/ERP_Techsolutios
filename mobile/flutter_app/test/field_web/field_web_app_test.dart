@@ -99,6 +99,7 @@ void main() {
         overrides: [
           fieldWebSessionProvider.overrideWithValue(session),
           connectivitySourceProvider.overrideWithValue(source),
+          fieldTowWebDestinationProvider.overrideWithValue(null),
         ],
         child: const FieldWebApp(),
       ),

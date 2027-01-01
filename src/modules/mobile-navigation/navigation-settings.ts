@@ -12,7 +12,7 @@ export type NavigationSettingsStore = {
   forTenant(tenantId: string): Promise<NavigationMode>;
   put(groupId: string, input: NavigationChange): Promise<NavigationSetting>;
 };
-export function assertNavigationPlatformAdmin(actor: NavigationAdminActor) {
+export function assertNavigationPlatformAdmin(actor: NavigationAdminActor): asserts actor is NavigationAdminActor & { readonly userId: string } {
   if (!actor.userId || actor.userId === "anonymous" || !actor.roles.includes("platform_admin")) throw new NavigationError(403, "platform_admin_required", "Só o administrador da plataforma pode configurar a navegação.");
 }
 function validOpenUrl(value: string): boolean {

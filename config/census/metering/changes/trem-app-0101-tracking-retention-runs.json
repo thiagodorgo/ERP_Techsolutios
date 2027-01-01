@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-app-0101-tracking-retention-runs",
+  "reason": "Manifesto técnico do descarte de posições (B-TRC-GUARDA-90): registro da manutenção, sem cobrança.",
+  "decisionRef": "prisma/migrations/20270120370100_tracking_retention_runs/migration.sql",
+  "operations": [
+    {
+      "kind": "technical",
+      "table": "tracking_retention_runs"
+    }
+  ]
+}
