@@ -353,9 +353,11 @@ test("sidebar visual: roleKindFor mapeia os rotulos para o RoleKind correto", as
 test("sidebar visual: cada RoleKind so usa os rotulos de grupo aprovados (IA + TELEMETRIA)", async () => {
   const { NAV_BY_ROLE } = await import("../src/layouts/appSidebarNav");
 
-  for (const groups of Object.values(NAV_BY_ROLE)) {
+  // Decisões de 01/01/2027: D-DONO-0101-VIATURAS-E-COMPRAS-NO-PERFIL e D-DONO-0101-COTACAO-QUEM-PEDE-E-APROVA.
+  for (const [kind, groups] of Object.entries(NAV_BY_ROLE)) {
+    const approved = kind === "inventory" ? [...IA_GROUP_LABELS, "COMPRAS"] : IA_GROUP_LABELS;
     for (const group of groups) {
-      assert.equal(IA_GROUP_LABELS.includes(group.label), true, `rotulo de grupo inesperado: ${group.label}`);
+      assert.equal(approved.includes(group.label), true, `rotulo de grupo inesperado: ${group.label}`);
     }
   }
 });

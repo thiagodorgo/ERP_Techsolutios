@@ -48,12 +48,19 @@ test("o auditor usa o menu do gestor, mas o subtítulo diz Auditor", () => {
 });
 
 test("[item 38] buildSidebarNav([\"Estoque\"], hidden={/dashboard}) = grupos e itens EXATOS do §4.5", () => {
-  const nav = buildSidebarNav(["Estoque"], new Set(["/dashboard"]));
+  // Sessão do Estoque com as duas chaves de Cotações concedidas pela decisão de 01/01/2027.
+  const nav = buildSidebarNav(["Estoque"], new Set(["/dashboard"]), null, [], {
+    backendRoles: ["inventory"],
+    permissions: ["purchase_quotes:read", "screen:fleet.purchase-quotes"],
+    menu: { items: [], governedPaths: [], enabledModules: [] },
+  });
   assert.deepEqual(
     nav.map((g) => ({ label: g.label, items: g.items.map((i) => i.label) })),
     [
       { label: "OPERAÇÃO", items: ["Checklists"] },
       { label: "GESTÃO", items: ["Estoque"] },
+      // Decisões de 01/01/2027: D-DONO-0101-VIATURAS-E-COMPRAS-NO-PERFIL e D-DONO-0101-COTACAO-QUEM-PEDE-E-APROVA.
+      { label: "COMPRAS", items: ["Pedidos de compra", "Cotações"] },
       { label: "ADMINISTRAÇÃO", items: ["Notificações"] },
     ],
   );
@@ -65,7 +72,8 @@ test("[item 38] o Dashboard fica no grupo do Estoque e só o esconde-fino o ocul
   assert.equal(nav[0].items[0].path, "/dashboard");
   assert.deepEqual(
     nav.map((g) => g.label),
-    ["VISÃO GERAL", "OPERAÇÃO", "GESTÃO", "ADMINISTRAÇÃO"],
+    // Decisões de 01/01/2027: D-DONO-0101-VIATURAS-E-COMPRAS-NO-PERFIL e D-DONO-0101-COTACAO-QUEM-PEDE-E-APROVA.
+    ["VISÃO GERAL", "OPERAÇÃO", "GESTÃO", "COMPRAS", "ADMINISTRAÇÃO"],
   );
 });
 
@@ -102,6 +110,8 @@ test("[item 38] usuário com os dois rótulos (Financeiro + Estoque) recebe o me
 
 test("[IA aprovada] NAV_BY_ROLE.inventory e .finance só usam rótulos de grupo aprovados", () => {
   for (const kind of ["inventory", "finance"] as const) {
-    for (const group of NAV_BY_ROLE[kind]) assert.ok(IA_GROUP_LABELS.includes(group.label), `rótulo de grupo inesperado em ${kind}: ${group.label}`);
+    // Decisões de 01/01/2027: D-DONO-0101-VIATURAS-E-COMPRAS-NO-PERFIL e D-DONO-0101-COTACAO-QUEM-PEDE-E-APROVA.
+    const approved = kind === "inventory" ? [...IA_GROUP_LABELS, "COMPRAS"] : IA_GROUP_LABELS;
+    for (const group of NAV_BY_ROLE[kind]) assert.ok(approved.includes(group.label), `rótulo de grupo inesperado em ${kind}: ${group.label}`);
   }
 });
