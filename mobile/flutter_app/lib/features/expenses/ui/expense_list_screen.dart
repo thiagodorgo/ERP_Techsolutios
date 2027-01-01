@@ -116,7 +116,7 @@ class _ExpenseListScreenState extends ConsumerState<ExpenseListScreen> {
                   padding: EdgeInsets.symmetric(horizontal: 16),
                   child: PermissionBlockedState(
                     title: 'Ação não permitida',
-                    message: 'Peça acesso à central.',
+                    message: 'Fale com o administrador da sua organização.',
                   ),
                 ),
               SingleChildScrollView(

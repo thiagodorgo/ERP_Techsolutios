@@ -615,10 +615,7 @@ void main() {
         expect(find.text('Ação não permitida'), findsOneWidget);
         await estado('entrega-off');
         expect(
-          find.text(
-            'Sem conexão. O que você fizer fica salvo no aparelho e é enviado '
-            'quando o sinal voltar.',
-          ),
+          find.text('Sem conexão · fica guardado no aparelho'),
           findsOneWidget,
         );
         await estado('desat');

@@ -70,7 +70,7 @@ class _ChecklistAvailableScreenState
             const Expanded(
               child: PermissionBlockedState(
                 title: 'Acesso não permitido',
-                message: 'Fale com o responsável pelo pátio.',
+                message: 'Fale com o administrador da sua organização.',
               ),
             ),
           ],
