@@ -25,7 +25,7 @@ async function fixture() {
   const tenantId = randomUUID();
   const actorUserId = randomUUID();
   const impound = getMemoryImpoundRepositoryForTests();
-  const process = await impound.openFromRemovalAtomic({
+  const process = await impound.openFromRemovalAtomic({ ownerName: "Pessoa proprietaria", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintetico", vehicleColor: "Prata",
     tenantId, serviceOrderId: randomUUID(), profileId: randomUUID(), originAuthority: "Autoridade",
     unidentifiedReason: "Aguardando vistoria", completedAt: real, actorId: actorUserId,
   });

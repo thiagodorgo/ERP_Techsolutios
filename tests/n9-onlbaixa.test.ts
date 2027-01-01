@@ -156,6 +156,44 @@ function deferred() {
   return { promise, release };
 }
 
+for (const field of ["ownerName", "vehiclePlate", "vehicleModel", "vehicleColor"] as const) {
+  test(`M03-07 CA-RECIBO: pagamento online não emite recibo sem ${field}`, async () => {
+    const w = await world();
+    const complete = await w.impound.findProcessById(w.tenantId, w.process.id);
+    assert.ok(complete);
+    // Registro antigo incompleto: a captura existe, mas não autoriza emitir o documento.
+    w.impound.seedProcessForTests({ ...complete, [field]: " " });
+    const chargesBefore = await w.charges.listCharges({ tenantId: w.tenantId, processId: w.process.id });
+    const result = await applyOnlinePayment(w.runner, w.input);
+    assert.ok(result.outcome === "applied" && result.kind === "held", JSON.stringify(result));
+    assert.equal((await w.acts()).length, 0);
+    assert.deepEqual(await w.charges.listCharges({ tenantId: w.tenantId, processId: w.process.id }), chargesBefore);
+    assert.equal((await w.read())?.intent.appliedCents, 0);
+    assert.equal((await w.read())?.intent.heldReason, "settlement_blocked");
+    assert.equal((await w.entries("2027-01")).length, 1, "a captura recebida deve ser preservada uma vez");
+    const replay = await applyOnlinePayment(w.runner, w.input);
+    assert.equal(replay.outcome, "applied");
+    assert.equal((await w.acts()).length, 0);
+    assert.equal((await w.entries("2027-01")).length, 1);
+  });
+}
+
+test("M03-07 CA-RECIBO: recibo online congela proprietário e veículo e replay preserva o retrato", async () => {
+  const w = await world();
+  const result = await applyOnlinePayment(w.runner, w.input);
+  assert.ok(result.outcome === "applied" && result.kind === "settled", JSON.stringify(result));
+  assert.equal(result.receipt.ownerName, w.process.ownerName);
+  assert.deepEqual([result.receipt.vehicle.plate, result.receipt.vehicle.model, result.receipt.vehicle.color],
+    [w.process.vehiclePlate, w.process.vehicleModel, w.process.vehicleColor]);
+  const before = await w.acts();
+  const complete = await w.impound.findProcessById(w.tenantId, w.process.id);
+  assert.ok(complete);
+  w.impound.seedProcessForTests({ ...complete, ownerName: "Outro proprietário" });
+  const replay = await applyOnlinePayment(w.runner, w.input);
+  assert.ok(replay.outcome === "applied" && replay.kind === "replay");
+  assert.deepEqual(await w.acts(), before);
+});
+
 function beforeAct(
   runner: SettlementUnitRunner,
   hook: (unit: Parameters<Parameters<SettlementUnitRunner["run"]>[1]>[0]) => void | Promise<void>,
