@@ -86,7 +86,10 @@ test("matriz M03 preserva a autoridade sem quitação e separa Financeiro de cus
   const finance = ROLE_PERMISSIONS.legacy_finance;
   assert.ok(finance.includes("legacy_archive:read_financial"));
   assert.ok(finance.includes("screen:financial_receipt_detail"));
-  assert.ok(!finance.includes("charging:settle"));
+  // D-DONO-0101-FINANCEIRO-RESPONSAVEL-PELO-CAIXA: o Financeiro recebe no caixa, sem estornar nem cobrar on-line.
+  assert.ok(finance.includes("charging:settle"));
+  assert.ok(!finance.includes("charging:reverse_settlement"));
+  assert.ok(!finance.includes("charging:online_payment"));
   assert.ok(ROLE_PERMISSIONS.finance.includes("service_catalog:read"));
   assert.ok(ROLE_PERMISSIONS.finance.includes("screen:billing_catalog"));
   assert.equal(ROLE_PERMISSIONS.legacy_unit_authority_manager.includes("charging:settle"), false);

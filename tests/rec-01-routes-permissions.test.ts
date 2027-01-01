@@ -404,9 +404,15 @@ test("T-04 · reemissão exige a permissão da emissão antes de avaliar o corpo
   });
 });
 
-test("T-DOM-14 · charging:online_payment tem a MESMA distribuição de charging:settle (gestão + admins; nunca operator, finance, auditor)", () => {
+test("T-DOM-14 · charging:online_payment segue charging:settle na gestão e nos admins; quem só recebe no balcão não cobra on-line", () => {
   for (const [role, permissions] of Object.entries(ROLE_PERMISSIONS)) {
     if (role === "legacy_unit_authority_manager") continue;
+    // Caixa do balcão (D-DONO-0101-FINANCEIRO-RESPONSAVEL-PELO-CAIXA): recebem ali, sem a cobrança on-line.
+    if (["operator", "finance", "legacy_finance"].includes(role)) {
+      assert.equal(permissions.includes(SETTLE), true, `${role}: recebe no balcão`);
+      assert.equal(permissions.includes(ONLINE_PAYMENT), false, `${role}: não cobra on-line`);
+      continue;
+    }
     assert.equal(permissions.includes(ONLINE_PAYMENT), permissions.includes(SETTLE), `${role}: online_payment ≠ settle`);
   }
   for (const role of ["manager", "tenant_admin", "super_admin", "platform_admin"] as const) {

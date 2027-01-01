@@ -42,11 +42,16 @@ test("[B-GRV-TESTES-921] servidor: só a tela da lista → 403 no detalhe; a tel
     import("../src/modules/core-saas/store/core-saas.store.js"),
   ]);
 
-  // `finance` tem `professional_statements:read` (RBAC_MATRIX) e, depois do B-FROTA-SEG, nenhuma tela de Frota por padrão.
-  // A liberação nominal é simulada só neste processo, uma tela de cada vez.
+  // `finance` tem `professional_statements:read` e, pela tabela aprovada da Frota, as duas telas do extrato. Este caso
+  // parte sem nenhuma e simula só neste processo uma tela de cada vez; no fim as duas voltam.
   const finance = ROLE_PERMISSIONS.finance as Permission[];
   assert.ok(finance.includes("professional_statements:read" as Permission));
-  assert.equal(finance.includes(LIST_SCREEN) || finance.includes(DETAIL_SCREEN), false, "finance não nasce com as telas do extrato");
+  const original = [...finance];
+  for (const key of [LIST_SCREEN, DETAIL_SCREEN]) {
+    const at = finance.indexOf(key);
+    if (at !== -1) finance.splice(at, 1);
+  }
+  assert.equal(finance.includes(LIST_SCREEN) || finance.includes(DETAIL_SCREEN), false, "o caso parte sem as telas do extrato");
 
   const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
   const tenant = core.createTenant({ name: "Extrato detalhe", modules: ["finance"] });
@@ -70,10 +75,7 @@ test("[B-GRV-TESTES-921] servidor: só a tela da lista → 403 no detalhe; a tel
     const detail = await fetch(`${base}/api/v1/professional-statements/${groupId}`, { headers });
     assert.equal(detail.status, 404, "com a tela do detalhe o portão abre (o grupo inexistente dá 404)");
   } finally {
-    for (const key of [LIST_SCREEN, DETAIL_SCREEN]) {
-      const at = finance.indexOf(key);
-      if (at !== -1) finance.splice(at, 1);
-    }
+    finance.splice(0, finance.length, ...original);
     await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
   }
 });

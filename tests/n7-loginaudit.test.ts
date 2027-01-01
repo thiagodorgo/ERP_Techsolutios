@@ -26,7 +26,8 @@ const user = {
   name: "Audit user",
   status: "active",
 };
-const role = { id: "operator-role", key: "operator", name: "Operator" };
+// Papel sem segundo fator obrigatório: o Operador passou a receber no caixa e precisa dele.
+const role = { id: "inventory-role", key: "inventory", name: "Inventory" };
 const password = "AuditFixturePassword!";
 const recoveryCode = "AAAABBBBCCCCDDDDEEEE";
 const root = "test-root-secret-with-at-least-32-characters";

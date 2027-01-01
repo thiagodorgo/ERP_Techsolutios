@@ -1,5 +1,5 @@
 import { deriveBusinessDate, parseBusinessDate } from "../../config/business-time.js";
-import { canReadNonDebtMoney } from "../core-saas/permissions/money-visibility.js";
+import { canReadCashDrawer } from "../core-saas/permissions/money-visibility.js";
 import { FinancialCashSessionError } from "./financial-cash-session.service.js";
 import type { CashSessionTransaction } from "./financial-cash-session.repository.js";
 import { mayReverseCashIn } from "./cash-in.service.js";
@@ -117,7 +117,7 @@ export type YardCashMovementsResponse = {
     /**
      * B-PAGINA-DO-CAIXA f2 (P-CAIXA-GAVETAS-TOTAL) — o total que DEVE HAVER nas gavetas do recorte do
      * ator, somado no servidor em decimal: Σ do esperado dos caixas ABERTOS (mesma regra da leitura de
-     * um pátio, `openDrawerCents`). `null` = o perfil não pode ver valores (`canReadNonDebtMoney`, o
+     * um pátio, `openDrawerCents`). `null` = o perfil não pode ver valores (`canReadCashDrawer`, o
      * predicado único do servidor); a tela não soma dinheiro.
      */
     readonly drawer: string | null;
@@ -369,14 +369,14 @@ const DRAWER_NO_FLOWS: CashSessionFlows = {
  * `null` = organização inteira). Reaproveita o quadro do balcão (`findBoardRows` + `sumSessionFlows`):
  * nenhum acesso novo ao banco, e o valor bate ao centavo com o cartão "Na gaveta" de cada pátio —
  * caixas abertos em conta que não é a do pátio (`otherOpenSessions`) ficam FORA, como no cartão.
- * Quem não pode ver valores (`canReadNonDebtMoney`) recebe `null` e a consulta nem roda.
+ * Quem não pode ver valores (`canReadCashDrawer`) recebe `null` e a consulta nem roda.
  */
 async function mountDrawerTotal(
   ctx: CashSessionTransaction,
   actor: FinancialCashSessionActor,
   yardIds: readonly string[] | null,
 ): Promise<string | null> {
-  if (!canReadNonDebtMoney(actor.permissions)) return null; // DRAWER_MONEY_VISIBILITY
+  if (!canReadCashDrawer(actor.permissions)) return null; // DRAWER_MONEY_VISIBILITY
   const rows = await ctx.findBoardRows(actor.tenantId, yardIds);
   const openSessionIds = rows.flatMap((row) => (row.openSessionId === null ? [] : [row.openSessionId]));
   if (openSessionIds.length === 0) return money(0n);

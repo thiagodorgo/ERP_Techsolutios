@@ -104,7 +104,8 @@ test("T-09 ações fiscais exigem a chave individual da própria ação", async 
     effect: "allow", startsAt: new Date(Date.now() - 60_000), expiresAt: new Date(Date.now() + 3_600_000),
     reason: "Controle de rota fiscal fechada",
   }, { tenantId: tenant.id, userId: administrator.id, roles: ["tenant_admin"],
-    permissions: ROLE_PERMISSIONS.tenant_admin, explicitPermissions: false });
+    // Só concede quem tem: o administrador deste caso recebeu a chave antes.
+    permissions: [...ROLE_PERMISSIONS.tenant_admin, "fiscal_documents:cancel"], explicitPermissions: false });
   assert.equal(core.listUserPermissionGrants(grantee.id, tenant.id)[0]?.id, grant.id);
   const server: Server = createApp(new MemoryCoreSaasAdapter(core)).listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server.once("listening", resolve));
