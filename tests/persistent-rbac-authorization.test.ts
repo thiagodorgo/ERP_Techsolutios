@@ -15,12 +15,14 @@ if (!connectionString) {
       { RoleRepository, UserRoleRepository },
       { PersistentAuthorizationService },
       { FLEET_PROFILE_DEFAULTS },
+      { readEffectiveReachInTx },
     ] = await Promise.all([
       import("@prisma/adapter-pg"),
       import("@prisma/client"),
       import("../src/modules/core-saas/repositories/index.js"),
       import("../src/modules/core-saas/services/persistent-authorization.service.js"),
       import("../src/modules/core-saas/permissions/fleet-profile-policy.js"),
+      import("../src/modules/core-saas/access-scope/effective-reach.js"),
     ]);
 
     const client = new PrismaClient({
@@ -37,7 +39,8 @@ if (!connectionString) {
           where: { id: userId, tenant_id: tenantId },
           select: { status: true },
         }),
-    });
+      // O alcance vem da mesma leitura que a API usa (persistent-rbac-context.middleware).
+    }, undefined, undefined, undefined, (actor) => client.$transaction((tx) => readEffectiveReachInTx(tx, actor)));
     const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
     const tenantIds: string[] = [];
     const userIds: string[] = [];
@@ -76,7 +79,23 @@ if (!connectionString) {
           email: `persistent-rbac-empty-${suffix}@example.com`,
         },
       });
-      userIds.push(userA.id, userWithoutRoles.id);
+      const userWide = await client.user.create({
+        data: {
+          tenant_id: tenantA.id,
+          name: "Persistent RBAC User Organization Wide",
+          email: `persistent-rbac-wide-${suffix}@example.com`,
+        },
+      });
+      userIds.push(userA.id, userWithoutRoles.id, userWide.id);
+      await client.userAccessScope.create({
+        data: {
+          tenant_id: tenantA.id,
+          user_id: userWide.id,
+          scope_type: "ORGANIZATION",
+          created_by: userWide.id,
+          updated_by: userWide.id,
+        },
+      });
 
       const tenantRole = await client.role.create({
         data: {
@@ -107,16 +126,15 @@ if (!connectionString) {
           },
         ],
       });
-      await userRoleRepository.assignRole({
-        tenant_id: tenantA.id,
-        user_id: userA.id,
-        role_id: tenantRole.id,
-      });
-      await userRoleRepository.assignRole({
-        tenant_id: tenantA.id,
-        user_id: userA.id,
-        role_id: globalRole.id,
-      });
+      for (const user of [userA, userWide]) {
+        for (const role of [tenantRole, globalRole]) {
+          await userRoleRepository.assignRole({
+            tenant_id: tenantA.id,
+            user_id: user.id,
+            role_id: role.id,
+          });
+        }
+      }
 
       const resolved = await service.resolveForActor({
         tenantId: tenantA.id,
@@ -124,14 +142,33 @@ if (!connectionString) {
       });
       assert.deepEqual([...resolved.roles].sort(), ["auditor", "manager"]);
       // O padrão da Frota vem do perfil (D-DONO-0101), além do que está gravado no banco.
+      const profilePermissions = [
+        ...new Set(["audit.read", "users.read", ...FLEET_PROFILE_DEFAULTS.manager!, ...FLEET_PROFILE_DEFAULTS.auditor!]),
+      ].sort();
+      // O extrato do profissional soma todos os pátios: só chega a quem alcança a organização inteira.
+      const organizationWideOnly = ["professional_statements:read", "screen:fleet.statement", "screen:fleet.statementDetail"];
       assert.deepEqual(
         [...resolved.permissions].sort(),
-        [...new Set(["audit.read", "users.read", ...FLEET_PROFILE_DEFAULTS.manager!, ...FLEET_PROFILE_DEFAULTS.auditor!])].sort(),
+        profilePermissions.filter((key) => !organizationWideOnly.includes(key)),
       );
+      for (const key of organizationWideOnly) {
+        assert.ok(!resolved.permissions.includes(key as never), `sem alcance de organização inteira: ${key}`);
+      }
       for (const key of ["fines:create", "insurance_policies:create"]) {
         assert.ok(!resolved.permissions.includes(key as never), key);
       }
       assert.equal(resolved.source, "persistent_rbac");
+
+      // Contraprova: mesmos papéis, com alcance de organização inteira gravado, recebem as três.
+      const resolvedWide = await service.resolveForActor({
+        tenantId: tenantA.id,
+        userId: userWide.id,
+      });
+      assert.deepEqual([...resolvedWide.roles].sort(), ["auditor", "manager"]);
+      for (const key of organizationWideOnly) {
+        assert.ok(resolvedWide.permissions.includes(key as never), `com alcance de organização inteira: ${key}`);
+      }
+      assert.deepEqual([...resolvedWide.permissions].sort(), profilePermissions);
 
       const wrongTenant = await service.resolveForActor({
         tenantId: tenantB.id,
@@ -147,6 +184,13 @@ if (!connectionString) {
       assert.deepEqual(withoutRoles.roles, []);
       assert.deepEqual(withoutRoles.permissions, []);
     } finally {
+      await client.userAccessScope.deleteMany({
+        where: {
+          tenant_id: {
+            in: tenantIds,
+          },
+        },
+      });
       await client.userRoleAssignment.deleteMany({
         where: {
           tenant_id: {
