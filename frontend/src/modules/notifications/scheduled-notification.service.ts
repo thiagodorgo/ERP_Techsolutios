@@ -1,3 +1,4 @@
+import { readAllApiPages } from "../../services/api/read-all-api-pages";
 import { isMockMode } from "../../config/env";
 import { ApiError, apiRequest } from "../../services/api/client";
 import { listUserOptions } from "../users/users.service";
@@ -42,7 +43,7 @@ export async function listScheduledNotifications(context: NotificationApiContext
   if (isMockMode()) return { items: [], source: "mock", forbidden: false };
 
   try {
-    const raw = await apiRequest<unknown>("/notifications/scheduled", toRequestOptions(context));
+    const raw = await readAllApiPages<unknown>("/notifications/scheduled", toRequestOptions(context));
     return { items: adaptScheduledNotifications(raw), source: "api", forbidden: false };
   } catch (err) {
     if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
@@ -71,7 +72,7 @@ export async function listCentralScheduledNotifications(
   const path = suffix ? `/notifications/scheduled/central?${suffix}` : "/notifications/scheduled/central";
 
   try {
-    const raw = await apiRequest<unknown>(path, toRequestOptions(context));
+    const raw = await readAllApiPages<unknown>(path, toRequestOptions(context));
     return { items: adaptCentralList(raw), source: "api", forbidden: false };
   } catch (err) {
     if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {

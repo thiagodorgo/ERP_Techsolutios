@@ -1,3 +1,4 @@
+import { readAllApiPages } from "../../../services/api/read-all-api-pages";
 import { isMockMode } from "../../../config/env";
 import { apiBlobRequest, apiFormDataRequest, apiRequest } from "../../../services/api/client";
 import { adaptDamageAttachment, adaptDamageResponse, adaptDamagesResponse, adaptStatementDebitResponse } from "./damages.adapter";
@@ -18,13 +19,13 @@ import type {
 const EMPTY_PAGINATION = { limit: 20, offset: 0, total: 0 } as const;
 
 // D-007: nunca fabricar linhas. Modo mock → dataset vazio; erro real → fallback vazio.
-export async function listDamagesFromApi(context: DamageApiContext, params: Partial<DamageFilters> = {}): Promise<DamageData> {
+export async function listDamagesFromApi(context: DamageApiContext, params: Partial<DamageFilters> = {}, options: { readonly allPages?: boolean } = {}): Promise<DamageData> {
   if (isMockMode()) {
     return { items: [], pagination: { ...EMPTY_PAGINATION }, source: "mock" };
   }
 
   try {
-    const response = await apiRequest<unknown>(`/damages${buildQuery(params)}`, context);
+    const response = await (options.allPages ? readAllApiPages<unknown> : apiRequest<unknown>)(`/damages${buildQuery(params)}`, context);
     return adaptDamagesResponse(response, "api");
   } catch (error) {
     // F2 (§7) — 403 é "acesso não permitido", não falha de rede: a tela mostra o estado próprio.

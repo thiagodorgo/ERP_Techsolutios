@@ -1,3 +1,4 @@
+import { readAllApiPages } from "../../services/api/read-all-api-pages";
 import { isMockMode } from "../../config/env";
 import { ApiError, apiData, apiRequest } from "../../services/api/client";
 import { parseDashboardSummary, type DashboardSummaryModel } from "../dashboard/dashboard.adapter";
@@ -87,7 +88,7 @@ async function readSummary(context: OperationsMapApiContext): Promise<ConsoleSou
 
 async function readWorkOrders(context: OperationsMapApiContext): Promise<ConsoleSourceResult<ConsoleWorkOrders>> {
   try {
-    const response = await apiRequest<unknown>(`/work-orders?limit=${DISPATCH_CONSOLE_WORK_ORDERS_LIMIT}`, context);
+    const response = await readAllApiPages<unknown>(`/work-orders?limit=${DISPATCH_CONSOLE_WORK_ORDERS_LIMIT}`, context);
     if (!hasWorkOrdersList(response)) return { kind: "error", message: WORK_ORDERS_ERROR };
     const adapted = adaptWorkOrdersResponse(response, "api");
     return { kind: "ok", data: { items: adapted.items, total: Math.max(adapted.pagination.total, adapted.items.length) } };

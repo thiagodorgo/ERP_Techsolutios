@@ -1,3 +1,4 @@
+import { readAllApiPages } from "../../../services/api/read-all-api-pages";
 import { isMockMode } from "../../../config/env";
 import { ApiError, apiRequest } from "../../../services/api/client";
 import { adaptServiceQuoteLineList, adaptServiceQuoteResponse, adaptServiceQuotesResponse, adaptWorkOrderYard } from "./service-quotes.adapter";
@@ -18,14 +19,14 @@ const EMPTY_PAGINATION = { limit: 20, offset: 0, total: 0 } as const;
 // D-007: nunca fabricar linhas. Modo mock → dataset vazio (mock honesto); erro real → fallback vazio.
 export async function listServiceQuotesFromApi(
   context: ServiceQuotesApiContext,
-  params: Partial<ServiceQuotesFilters> = {},
+  params: Partial<ServiceQuotesFilters> = {}, options: { readonly allPages?: boolean } = {},
 ): Promise<ServiceQuotesData> {
   if (isMockMode()) {
     return { items: [], pagination: { ...EMPTY_PAGINATION }, source: "mock" };
   }
 
   try {
-    const response = await apiRequest<unknown>(`/service-quotes${buildQuery(params)}`, context);
+    const response = await (options.allPages ? readAllApiPages<unknown> : apiRequest<unknown>)(`/service-quotes${buildQuery(params)}`, context);
     return adaptServiceQuotesResponse(response, "api");
   } catch (error) {
     return {

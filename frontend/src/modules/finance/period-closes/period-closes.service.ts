@@ -1,3 +1,4 @@
+import { readAllApiPages } from "../../../services/api/read-all-api-pages";
 import { isMockMode } from "../../../config/env";
 import { apiRequest } from "../../../services/api/client";
 import { adaptPeriodDetail, adaptPeriodsList } from "./period-closes.adapter";
@@ -13,7 +14,7 @@ export async function listPeriods(context: PeriodsApiContext, page: { readonly l
   const params = new URLSearchParams({ limit: String(Math.min(page.limit, 100)) });
   if (page.offset) params.set("offset", String(page.offset));
   try {
-    return adaptPeriodsList(await apiRequest<unknown>(`/financial-periods?${params}`, context));
+    return adaptPeriodsList(await readAllApiPages<unknown>(`/financial-periods?${params}`, context));
   } catch (error) {
     const status = (error as { status?: unknown } | null)?.status;
     return { items: [], total: 0, source: "fallback", ...(typeof status === "number" ? { fallbackStatus: status } : {}) };

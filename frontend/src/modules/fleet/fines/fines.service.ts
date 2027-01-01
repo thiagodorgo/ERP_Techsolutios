@@ -1,3 +1,4 @@
+import { readAllApiPages } from "../../../services/api/read-all-api-pages";
 import { isMockMode } from "../../../config/env";
 import { ApiError, apiRequest } from "../../../services/api/client";
 import { adaptFineResponse, adaptFinesResponse } from "./fines.adapter";
@@ -6,13 +7,13 @@ import type { Fine, FineCreatePayload, FineUpdatePayload, FinesApiContext, Fines
 const EMPTY_PAGINATION = { limit: 20, offset: 0, total: 0 } as const;
 
 // D-007: nunca fabricar linhas. Modo mock → dataset vazio; erro real → fallback vazio.
-export async function listFinesFromApi(context: FinesApiContext, params: Partial<FinesFilters> = {}): Promise<FinesData> {
+export async function listFinesFromApi(context: FinesApiContext, params: Partial<FinesFilters> = {}, options: { readonly allPages?: boolean } = {}): Promise<FinesData> {
   if (isMockMode()) {
     return { items: [], pagination: { ...EMPTY_PAGINATION }, source: "mock" };
   }
 
   try {
-    const response = await apiRequest<unknown>(`/fines${buildQuery(params)}`, context);
+    const response = await (options.allPages ? readAllApiPages<unknown> : apiRequest<unknown>)(`/fines${buildQuery(params)}`, context);
     return adaptFinesResponse(response, "api");
   } catch (error) {
     return {

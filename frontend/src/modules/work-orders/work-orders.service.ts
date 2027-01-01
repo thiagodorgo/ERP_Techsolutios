@@ -1,3 +1,4 @@
+import { readAllApiPages } from "../../services/api/read-all-api-pages";
 import { isMockMode } from "../../config/env";
 import { ApiError, apiRequest } from "../../services/api/client";
 import { adaptWorkOrderResponse, adaptWorkOrdersResponse, adaptWorkOrderTimelineResponse, adaptWorkOrderYardOptions, hasWorkOrdersList } from "./work-orders.adapter";
@@ -47,11 +48,11 @@ const EMPTY_PAGINATION: WorkOrdersPagination = { limit: 20, offset: 0, total: 0 
 
 type WorkOrderListParams = Partial<WorkOrdersFilters> & { readonly dispatchSearch?: string; readonly limit?: number };
 
-export async function listWorkOrdersFromApi(context: WorkOrdersApiContext, params: WorkOrderListParams = {}): Promise<WorkOrdersData> {
+export async function listWorkOrdersFromApi(context: WorkOrdersApiContext, params: WorkOrderListParams = {}, options: { readonly allPages?: boolean } = {}): Promise<WorkOrdersData> {
   if (isMockMode()) return getMockWorkOrdersData("mock");
 
   try {
-    const response = await apiRequest<unknown>(`/work-orders${buildQuery(params)}`, context);
+    const response = await (options.allPages ? readAllApiPages<unknown> : apiRequest<unknown>)(`/work-orders${buildQuery(params)}`, context);
     // Ciclo 2 (emenda 3 (r), C2-N2) — 2xx sem lista no corpo não é "vazio": é falha (P2, o desconhecido cai no erro).
     // Pedido o recorte "sem faturar" e o servidor não confirmou com a soma dele: a lista seria a de todas as OS.
     if (!hasWorkOrdersList(response) || (params.billingStatus && !readBillingPending(response))) {

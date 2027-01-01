@@ -39,7 +39,7 @@ export function useCities(filters: CitiesFilters) {
     else setLoading(true);
     setError(null);
     const mine = ++sequence.current;
-    const nextData = await listCitiesFromApi(context, filters);
+    const nextData = await listCitiesFromApi(context, filters, { allPages: true });
     if (mine !== sequence.current) return;
     setData(nextData);
     if (nextData.source === "fallback") setError(nextData.fallbackReason ?? "Fallback local ativo.");
