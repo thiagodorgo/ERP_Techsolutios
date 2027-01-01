@@ -2200,7 +2200,7 @@ export class WorkOrderService {
     if (current.status === "accepted") return;
     assertStatusTransition(current.status, "accepted");
     const updated = await repository.changeStatus({
-      tenantId: actor.tenantId, workOrderId, expectedStatus: current.status, status: "accepted",
+      tenantId: actor.tenantId, workOrderId, expectedStatus: current.status, status: "accepted", expectedAssignedUserId: actor.userId,
       actorUserId: actor.userId, message: "Ordem de serviço aceita pelo técnico.",
       statusEvent: {
         tenantId: actor.tenantId, workOrderId, eventType: "work_order_status_changed",

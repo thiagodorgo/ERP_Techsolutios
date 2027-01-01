@@ -553,6 +553,7 @@ export class InMemoryWorkOrderRepository implements WorkOrderRepository {
     const current = this.liveWorkOrder(input.tenantId, input.workOrderId);
     if (!current) return undefined;
     if (current.status !== input.expectedStatus) return undefined;
+    if (input.expectedAssignedUserId !== undefined && current.assignedUserId !== input.expectedAssignedUserId) return undefined;
     // Paridade InMemory↔Prisma da invariante do cancelamento (o Prisma tem o CHECK; aqui é a assertion
     // equivalente): OS 'cancelled' EXIGE decisão financeira (o único caminho legítimo é cancel(), que sempre
     // a grava; o /status legado passou a recusar cancelled). Um caminho rogue falha idêntico nos dois lados.

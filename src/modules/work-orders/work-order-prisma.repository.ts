@@ -772,6 +772,7 @@ export class PrismaWorkOrderRepository implements WorkOrderRepository {
         tenant_id: input.tenantId,
         id: input.workOrderId,
         status: input.expectedStatus, // B-SAN3-23:cas-status
+        assigned_user_id: input.expectedAssignedUserId,
       },
       data: compactRecord({
         status: input.status,

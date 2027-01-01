@@ -319,6 +319,23 @@ if (!connectionString) {
     });
   });
 
+  test("P01-DB6 · pré-entrada conclui OS e despacho com recibo idempotente", async () => {
+    await comCenario(async c => {
+      const d = await c.despachar(c.tecnicoA);
+      const os = (await c.linha(d)).work_order_id;
+      assert.equal((await c.decidir(c.tecnicoA, { dispatchId: d, decision: "accept" })).status, "applied");
+      for (const status of ["on_route", "on_site", "in_progress"]) assert.equal((await c.status(os, status)).summary.accepted, 1);
+      const actionId = randomUUID();
+      const result = await c.intake(os, actionId);
+      assert.equal(result.summary.accepted, 1, JSON.stringify(result));
+      assert.equal((await c.linha(d)).status, "completed");
+      const events = await c.eventos(d);
+      assert.equal((await c.intake(os, actionId)).summary.already_applied, 1);
+      assert.equal(await c.eventos(d), events);
+      assert.equal((await c.admin.workOrder.findUniqueOrThrow({ where: { id: os } })).status, "completed");
+    });
+  });
+
   type Cenario = Awaited<ReturnType<typeof montarCenario>>;
 
   async function montarCenario(h: Harness) {
@@ -349,6 +366,17 @@ if (!connectionString) {
       tecnicoB: tecnicoB.id,
       tecnicoC: tecnicoC.id,
       sql,
+      async intake(workOrderId: string, actionId: string) {
+        const { syncMobileWorkOrderActions } = await import("../src/modules/mobile/mobile-work-order-sync.js");
+        const actor = atorDe(tecnicoA.id, "field_technician");
+        return syncMobileWorkOrderActions({ ...actor, permissions: [...actor.permissions, "mobile:tow:access", "mobile:tow:intake"] } as never, {
+          actions: [{ client_action_id: actionId, type: "work_order.tow_complete_with_intake", payload: {
+            work_order_id: workOrderId, version: "tow_intake_v1", drv_number: "DRV-123",
+            vehicle: { plate: "ABC1D23", brand: "Marca", model: "Modelo", color: "branco" },
+            driver: { name: "Condutor sintético" }, owner: { name: "Proprietário sintético" },
+          } }],
+        }, async () => h.ordens);
+      },
       async status(workOrderId: string, status: string) {
         const { syncMobileWorkOrderActions } = await import("../src/modules/mobile/mobile-work-order-sync.js");
         return syncMobileWorkOrderActions(atorDe(tecnicoA.id, "field_technician") as never, {

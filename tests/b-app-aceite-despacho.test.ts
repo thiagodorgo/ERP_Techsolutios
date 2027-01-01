@@ -229,6 +229,32 @@ async function mobileStatus(ctx: Ctx, os: string, status: string, technician = c
   });
 }
 
+test("P01-T8 · aceite revalida o técnico na escrita mesmo com status assigned preservado", async () => {
+  await comApi(async ctx => {
+    const os = await ctx.novaOs();
+    const d = await ctx.despachar(os, ctx.seed.tecnicoA);
+    const { createMemoryWorkOrderService, getMemoryWorkOrderRepositoryForTests } = await import("../src/modules/work-orders/work-order.service.js");
+    const repository = getMemoryWorkOrderRepositoryForTests();
+    const service = createMemoryWorkOrderService();
+    const actor = { tenantId: ctx.seed.tenantA.id, userId: ctx.seed.tecnicoA.id, roles: ["field_technician"], permissions: [] } as never;
+    await assert.rejects(service.acceptFromDispatch(actor, os, d, {
+      findById: repository.findById.bind(repository), createEvent: repository.createEvent.bind(repository),
+      changeStatus: async input => {
+        await repository.assignFromDispatch({
+          tenantId: ctx.seed.tenantA.id, workOrderId: os, operatorId: ctx.seed.tecnicoA2.id,
+          userId: ctx.seed.tecnicoA2.id, dispatchId: d, source: "field_dispatch_reassign", assignedBy: ctx.seed.gestorA.id,
+          event: { fromStatus: "assigned", actorUserId: ctx.seed.gestorA.id, message: "Nova atribuição", metadata: {} },
+        });
+        return repository.changeStatus(input);
+      },
+    }), (error: any) => error.reason === "assignment_changed_pending_review");
+    const current = await repository.findById(ctx.seed.tenantA.id, os);
+    assert.equal(current?.assignedUserId, ctx.seed.tecnicoA2.id);
+    assert.equal(current?.status, "assigned");
+    assert.equal((await repository.listTimeline(ctx.seed.tenantA.id, os)).filter(e => e.toStatus === "accepted").length, 0);
+  });
+});
+
 test("P01-T7 · pré-entrada conclui o despacho na unidade da OS e replay não duplica", async () => {
   await comApi(async ctx => {
     const os = await ctx.novaOs();
