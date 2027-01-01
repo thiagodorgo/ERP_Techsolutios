@@ -201,9 +201,7 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
       _refreshTimer?.dispose();
       _refreshTimer = woRepository == null
           ? null
-          : SessionListRefresh(() async {
-              await _woRepo?.refresh();
-            });
+          : SessionListRefresh(_refresh);
       _refreshTimer?.setOnline(networkStatus != NetworkStatus.offline);
     }
 

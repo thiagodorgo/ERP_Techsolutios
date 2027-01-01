@@ -52,6 +52,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
               tenantId: action.tenantId,
               localId: action.payload['local_id'] as String,
               resolution: WorkOrderConflictResolution.acceptServer,
+              clientActionId: action.clientActionId,
             );
         await ref.read(workOrderRepositoryProvider).refreshLocalState();
       } catch (_) {

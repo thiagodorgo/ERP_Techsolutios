@@ -72,7 +72,7 @@ Widget _wrap(InMemorySyncActionStore store) {
           queue: PersistentSyncQueueRepository(store),
           store: orders,
           fetchServerOrder: (_) async =>
-              order.copyWith(status: WorkOrderStatus.dispatched),
+              order.copyWith(tenantId: '', status: WorkOrderStatus.dispatched),
         ),
       ),
       bootstrapSessionProvider.overrideWith((_) async => devBootstrapSession),
@@ -82,6 +82,27 @@ Widget _wrap(InMemorySyncActionStore store) {
 }
 
 void main() {
+  testWidgets(
+    'aceite3 N1 Da central seleciona segundo conflito sem encerrar primeiro',
+    (t) async {
+      final first = _conflict('first');
+      final second = _conflict('second');
+      final store = InMemorySyncActionStore([first, second]);
+      await t.pumpWidget(_wrap(store));
+      await t.pumpAndSettle();
+      final choice = find.byKey(const Key('conflict-use-server-second'));
+      await t.ensureVisible(choice);
+      await t.tap(choice);
+      await t.pumpAndSettle();
+      final actions = {for (final a in await store.load()) a.clientActionId: a};
+      expect(actions['first'], first);
+      expect(actions['second']!.status, SyncStatus.synced);
+      expect(actions['second']!.lastErrorCode, syncServerVersionKeptErrorCode);
+      expect(find.byKey(const Key('conflict-card-first')), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+    },
+  );
+
   testWidgets('L5 Envios aberto como raiz volta ao início', (t) async {
     await t.pumpWidget(_wrap(InMemorySyncActionStore()));
     await t.pumpAndSettle();

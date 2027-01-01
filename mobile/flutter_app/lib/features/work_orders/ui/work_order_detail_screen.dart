@@ -1,3 +1,4 @@
+import '../../../core/network/api_error.dart';
 import 'field_dispatch_execution_gate.dart';
 import 'dart:async';
 
@@ -606,6 +607,9 @@ class _WorkOrderConflictResolutionPanelState
                       : () => _resolve(
                           service,
                           WorkOrderConflictResolution.acceptServer,
+                          clientActionId: conflicts
+                              .firstWhere(_hasRemoteReference)
+                              .clientActionId,
                         ),
                   icon: const Icon(Icons.cloud_download_outlined),
                   label: const Text('Ficar com a da central'),
@@ -841,14 +845,16 @@ class _WorkOrderConflictResolutionPanelState
 
   Future<void> _resolve(
     WorkOrderConflictResolutionService service,
-    WorkOrderConflictResolution resolution,
-  ) async {
+    WorkOrderConflictResolution resolution, {
+    String? clientActionId,
+  }) async {
     setState(() => _resolving = true);
     try {
       await service.resolve(
         tenantId: widget.workOrder.tenantId,
         localId: widget.workOrder.localId,
         resolution: resolution,
+        clientActionId: clientActionId,
       );
       await widget.repository.refreshLocalState();
       if (!mounted) return;
@@ -860,6 +866,11 @@ class _WorkOrderConflictResolutionPanelState
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text(error.message.toString())));
+    } on ApiError catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(error.safeMessage)));
     } finally {
       if (mounted) setState(() => _resolving = false);
     }

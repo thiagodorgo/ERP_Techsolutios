@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../core/bootstrap/bootstrap_repository.dart';
 import '../../../shared/ui/erp_components.dart';
@@ -81,6 +82,17 @@ class _GateState extends ConsumerState<FieldDispatchExecutionGate> {
         }
         if (snapshot.hasError) {
           return Scaffold(
+            appBar: AppBar(
+              leading: BackButton(
+                onPressed: () {
+                  if (context.canPop()) {
+                    context.pop();
+                  } else {
+                    context.go('/work-orders');
+                  }
+                },
+              ),
+            ),
             body: SafeArea(
               child: EmptyState(
                 icon: Icons.sync_problem,

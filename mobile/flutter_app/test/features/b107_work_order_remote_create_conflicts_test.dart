@@ -131,6 +131,68 @@ WorkOrderSyncReplayService _replay(
 }
 
 void main() {
+  for (final error in [
+    const ApiForbiddenError(),
+    const ApiServerError(statusCode: 404),
+  ]) {
+    testWidgets(
+      'aceite3 N2 detalhe mostra falha HTTP ${error.runtimeType} e preserva ação',
+      (t) async {
+        final q = InMemorySyncQueueRepository();
+        final order = _order(
+          serverId: 'server-ui',
+          syncStatus: SyncStatus.conflict,
+        );
+        final store = InMemoryWorkOrderLocalStore([order]);
+        final action = _statusAction(
+          status: SyncStatus.conflict,
+          serverId: 'server-ui',
+          userId: 'u-b107',
+        );
+        await q.enqueue(action);
+        final repo = WorkOrderRepository(
+          session: _session,
+          syncQueue: q,
+          actionFactory: SyncActionFactory(),
+          localStore: store,
+        );
+        await t.pumpWidget(
+          ProviderScope(
+            overrides: [
+              workOrderConflictResolutionServiceProvider.overrideWithValue(
+                WorkOrderConflictResolutionService(
+                  queue: q,
+                  store: store,
+                  fetchServerOrder: (_) async => throw error,
+                ),
+              ),
+            ],
+            child: MaterialApp(
+              home: Scaffold(
+                body: WorkOrderConflictResolutionPanel(
+                  workOrder: order,
+                  repository: repo,
+                ),
+              ),
+            ),
+          ),
+        );
+        await t.pumpAndSettle();
+        final button = find.byKey(
+          const Key('work-order-conflict-accept-server'),
+        );
+        await t.ensureVisible(button);
+        await t.tap(button);
+        await t.pumpAndSettle();
+        expect(t.takeException(), isNull);
+        expect(find.text(error.safeMessage), findsOneWidget);
+        expect((await q.actionsForTenant(_tenantId)).single, action);
+        expect((await store.loadWorkOrders()).single, order);
+        await t.pumpWidget(const SizedBox());
+      },
+    );
+  }
+
   testWidgets('p01 d botão Da central atualiza situação sem puxar lista', (
     t,
   ) async {
@@ -172,7 +234,7 @@ void main() {
               fetchServerOrder: (_) async => _order(
                 serverId: 'server-ui',
                 syncStatus: SyncStatus.synced,
-              ).copyWith(status: WorkOrderStatus.dispatched),
+              ).copyWith(tenantId: '', status: WorkOrderStatus.dispatched),
             ),
           ),
         ],
@@ -213,7 +275,7 @@ void main() {
     ).replayTenant(_tenantId);
     expect(
       (await queue.actionsForTenant(_tenantId)).single.lastSafeError,
-      'Abra Envio e escolha: Minha versão ou Da central.',
+      'Escolha qual versão manter.',
     );
   });
 
@@ -240,7 +302,7 @@ void main() {
         fetchServerOrder: (_) async => _order(
           serverId: 'server-1',
           syncStatus: SyncStatus.synced,
-        ).copyWith(status: WorkOrderStatus.dispatched),
+        ).copyWith(tenantId: '', status: WorkOrderStatus.dispatched),
       );
       await service.resolve(
         tenantId: _tenantId,

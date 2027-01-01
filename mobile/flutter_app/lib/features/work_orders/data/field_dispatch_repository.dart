@@ -2,7 +2,7 @@
 //
 // Regras:
 // - a resposta vai para a fila do aparelho (offline-first) e só vira "Aceita"/"Recusada" com o recibo do servidor;
-// - uma resposta por OS: enquanto ela não foi enviada (ou ficou para a central revisar), não dá para trocá-la;
+// - uma resposta por atribuição do despacho: enquanto ela não foi enviada (ou ficou para a central revisar), não dá para trocá-la;
 // - o conflito `assignment_changed_pending_review` fica guardado e o app não tenta de novo sozinho;
 // - o motivo da recusa é obrigatório, de 1 a 500 caracteres.
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -106,6 +106,7 @@ FieldDispatchViewState resolveFieldDispatchState({
   required SyncAction? action,
   required String userId,
 }) {
+  action = _actionForAssignment(dispatch, action);
   if (action != null) {
     switch (action.status) {
       case SyncStatus.local:
@@ -128,8 +129,37 @@ FieldDispatchViewState resolveFieldDispatchState({
     return FieldDispatchViewState.gone;
   }
   if (dispatch.awaitsDecision) return FieldDispatchViewState.awaiting;
-  if (dispatch.status == 'accepted') return FieldDispatchViewState.accepted;
+  if (const {
+    'accepted',
+    'on_route',
+    'arrived',
+    'in_service',
+    'completed',
+  }.contains(dispatch.status)) {
+    return FieldDispatchViewState.accepted;
+  }
   return FieldDispatchViewState.gone;
+}
+
+// A reatribuição pode reutilizar o id. O retrato local identifica a atribuição
+// vista no aceite; esse campo nunca sai no payload do servidor.
+SyncAction? _actionForAssignment(
+  FieldDispatchSummary? dispatch,
+  SyncAction? action,
+) {
+  if (dispatch == null || action == null || !dispatch.awaitsDecision) {
+    return action;
+  }
+  if (action.payload['expected_status'] != dispatch.status) return null;
+  final version = action.payload['dispatch_updated_at'];
+  if (version is String &&
+      version != dispatch.updatedAt.toUtc().toIso8601String()) {
+    return null;
+  }
+  // Sem retrato da atribuição, o recibo legado não prova o novo aceite.
+  // O relógio do aparelho pode estar adiantado em relação ao servidor.
+  if (version == null && action.status == SyncStatus.synced) return null;
+  return action;
 }
 
 class FieldDispatchRepository {
@@ -253,25 +283,51 @@ class FieldDispatchRepository {
     return items;
   }
 
-  /// A execução só abre depois do recibo de aceite da central.
+  /// Só o despacho atual conhecido como aguardando exige resposta local.
   Future<String?> blockingDispatchForOrder(String serverId) async {
-    await loadInbox();
+    try {
+      await loadInbox();
+    } on ApiError catch (error) {
+      // Rede indisponível não invalida os dados guardados no aparelho.
+      if (error is! ApiNetworkError &&
+          error is! ApiTimeoutError &&
+          !(error is ApiServerError &&
+              error.statusCode >= 500 &&
+              error.statusCode < 600)) {
+        rethrow;
+      }
+    }
     final dispatches =
         _lastKnown.entries
             .where((e) => e.key.startsWith(_key('')))
             .map((e) => e.value)
             .where((d) => d.workOrderId.toLowerCase() == serverId.toLowerCase())
+            .where(
+              (d) =>
+                  d.awaitsDecision ||
+                  const {
+                    'accepted',
+                    'on_route',
+                    'arrived',
+                    'in_service',
+                    'completed',
+                  }.contains(d.status),
+            )
             .toList()
           ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
     if (dispatches.isEmpty) return null;
     final dispatch = dispatches.first;
     final actions = await _myActions(requireOwner: true);
-    final state = resolveFieldDispatchState(
-      dispatch: dispatch,
-      action: actions[dispatch.id.toLowerCase()],
-      userId: userId,
+    if (!dispatch.awaitsDecision) return null;
+    final action = _actionForAssignment(
+      dispatch,
+      actions[dispatch.id.toLowerCase()],
     );
-    return state == FieldDispatchViewState.accepted ? null : dispatch.id;
+    final locallyAccepted =
+        action != null &&
+        decisionOf(action) == FieldDispatchDecision.accept &&
+        action.status != SyncStatus.conflict;
+    return locallyAccepted ? null : dispatch.id;
   }
 
   /// A tela de uma OS recebida.
@@ -330,7 +386,10 @@ class FieldDispatchRepository {
         'Esta OS não espera mais a sua resposta.',
       );
     }
-    final existing = (await _myActions())[dispatch.id.toLowerCase()];
+    final existing = _actionForAssignment(
+      dispatch,
+      (await _myActions())[dispatch.id.toLowerCase()],
+    );
     if (existing != null) {
       throw const FieldDispatchDecisionBlocked(
         'Enquanto a resposta não for enviada, não dá para trocá-la.',
@@ -340,6 +399,7 @@ class FieldDispatchRepository {
       'dispatch_id': dispatch.id,
       'decision': decision.wire,
       'expected_status': dispatch.status,
+      'dispatch_updated_at': dispatch.updatedAt.toUtc().toIso8601String(),
       // Só no aparelho (o codec não envia): liga a resposta à OS na tela.
       'work_order_id': dispatch.workOrderId,
     };
@@ -380,8 +440,9 @@ class FieldDispatchRepository {
       }
       final id = _string(action.payload['dispatch_id'])?.toLowerCase();
       if (id == null) continue;
+      if (_actionForAssignment(_lastKnown[_key(id)], action) == null) continue;
       final current = byDispatch[id];
-      if (current == null || action.createdAt.isAfter(current.createdAt)) {
+      if (current == null || !action.createdAt.isBefore(current.createdAt)) {
         byDispatch[id] = action;
       }
     }

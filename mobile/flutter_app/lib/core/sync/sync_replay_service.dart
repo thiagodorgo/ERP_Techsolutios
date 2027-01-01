@@ -1651,7 +1651,7 @@ class WorkOrderSyncReplayService {
           'conflict' => a.copyWith(
             status: SyncStatus.conflict,
             lastErrorCode: result.errorCode ?? 'CONFLICT',
-            lastSafeError: 'Abra Envio e escolha: Minha versão ou Da central.',
+            lastSafeError: 'Escolha qual versão manter.',
             payload: result.resultRef != null
                 ? {...a.payload, 'result_ref': result.resultRef}
                 : a.payload,
