@@ -1,7 +1,7 @@
 // B-APP-ACEITE-DESPACHO — o destaque, no alto da lista de OS, da OS que a central mandou e espera resposta.
 //
 // Referência aprovada: tela "lista" de app-aceite-despacho.reference.html — cartão com borda amarela, "Recebida às
-// HH:MM · toque para responder", sem janela que abre sozinha. Três ou mais viram um bloco só ("3 OS esperando
+// HH:MM", sem janela que abre sozinha. Três ou mais viram um bloco só ("3 OS esperando
 // resposta"). Só aparece para quem pode ler E responder (`field_dispatch:read` + `field_dispatch:update`).
 import 'dart:async';
 
@@ -103,7 +103,7 @@ class _FieldDispatchInboxState extends ConsumerState<FieldDispatchInbox> {
             child: _InboxCard(
               key: const Key('dispatch-inbox-block'),
               title: '${items.length} OS esperando resposta',
-              subtitle: 'Toque para ver as OS recebidas',
+              subtitle: 'OS recebidas',
               pill: null,
               onTap: () => setState(() => _expanded = true),
             ),
@@ -141,13 +141,17 @@ class _FieldDispatchInboxState extends ConsumerState<FieldDispatchInbox> {
     final at = item.dispatch.createdAt.toLocal();
     final hhmm =
         '${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')}';
-    return switch (item.state) {
-      FieldDispatchViewState.awaiting =>
-        'Recebida às $hhmm · toque para responder',
-      FieldDispatchViewState.queued ||
-      FieldDispatchViewState.sending => 'Resposta guardada · aguardando envio',
-      _ => 'Resposta não aplicada · toque para ver',
-    };
+    final order = item.workOrder;
+    if (order != null) {
+      final due = order.slaDueAt?.toLocal();
+      return [
+        order.customerName,
+        order.serviceAddress,
+        if (due != null)
+          'Prazo: até ${due.hour.toString().padLeft(2, '0')}:${due.minute.toString().padLeft(2, '0')}',
+      ].where((value) => value.trim().isNotEmpty).join(' · ');
+    }
+    return 'Recebida às $hhmm';
   }
 }
 
