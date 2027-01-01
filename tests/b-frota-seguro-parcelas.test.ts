@@ -308,7 +308,7 @@ test("T-F4-SEGURO-6b — pessoa não retira a agenda de apólice fora do seu pá
   assert.equal((await servico(true).removePayableSchedule(actor, apolice.id)).removed.length, 3, "quem alcança a organização inteira retira");
 });
 
-// Cancelar, desativar e mudar o valor usam o pátio de base atual da viatura, como a apólice.
+// Cancelar, desativar e mudar o valor exigem a apólice visível e, com parcelas, a conta no alcance; sem pátio, é de quem vê a empresa inteira.
 test("T-F4-SEGURO-6c — quem só alcança o pátio A não mexe na apólice com parcelas de viatura do pátio B", async (t) => {
   const f = await fixture(t);
   const { getMemoryVehicleRepositoryForTests } = await import("../src/modules/vehicles/vehicle.service.js");
@@ -347,7 +347,7 @@ test("T-F4-SEGURO-6c — quem só alcança o pátio A não mexe na apólice com 
     return apolice;
   };
 
-  for (const viaturaFora of [daB]) {
+  for (const viaturaFora of [daB, semBase]) {
     const apolice = await lancar(viaturaFora.id);
     const inexistente = await mudar(randomUUID(), { status: "cancelada" });
     for (const body of [{ status: "cancelada" }, { is_active: false }, { valor: 900 }]) {
@@ -365,10 +365,9 @@ test("T-F4-SEGURO-6c — quem só alcança o pátio A não mexe na apólice com 
   assert.equal((await mudar(minha.id, { status: "cancelada" }) as { status: string }).status, "cancelada");
   assert.equal((await f.active(minha.id)).length, 0);
 
-  // Sem base também fica visível; a agenda segue as mesmas regras monetárias.
-  const semBasePolicy = await lancar(semBase.id);
-  assert.equal((await mudar(semBasePolicy.id, { status: "cancelada" }) as { status: string }).status, "cancelada");
-  assert.equal((await f.active(semBasePolicy.id)).length, 0);
+  // A apólice da viatura sem base aparece; sem parcela, não há conta em jogo e o cadastro segue editável.
+  const semBaseSemParcela = await f.policy(500, { vehicleId: semBase.id });
+  assert.equal((await mudar(semBaseSemParcela.id, { status: "cancelada" }) as { status: string }).status, "cancelada");
 
   // Apólice de fora fica fechada mesmo sem parcelas.
   const semParcela = await f.policy(500, { vehicleId: daB.id });

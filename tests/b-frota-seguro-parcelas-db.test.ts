@@ -339,8 +339,10 @@ if (!databaseUrl) {
     assert.equal((await mudar(minha.id, { status: "cancelada" }) as { status: string }).status, "cancelada");
     assert.equal((await agendaAtiva(tenantId, minha.id)).length, 0);
 
+    // Sem parcela a regra é a do cadastro: a apólice da viatura de B também é inexistente para quem é de A.
     const semParcela = await criarApolice(tenantId, daB.id, 300, inicio);
-    assert.equal((await mudar(semParcela.id, { status: "cancelada" }) as { status: string }).status, "cancelada");
+    assert.deepEqual(await mudar(semParcela.id, { status: "cancelada" }), inexistente);
+    assert.equal((await admin.insurancePolicy.findUniqueOrThrow({ where: { id: semParcela.id } })).status, "vigente");
   });
 
   test("T-F4-SEGURO-db 4 — mês fechado recusa sem gravar nada; reaberto, lança no mês aberto preserving vencimentos", async () => {
