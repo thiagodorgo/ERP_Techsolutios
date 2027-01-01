@@ -19,14 +19,17 @@ import '../../field_web/field_web_unified_test.dart' show UnifiedTab;
 
 Future<void> fillRequest(WidgetTester t) async {
   await t.enterText(find.byKey(const Key('authority-plate')), 'ABC1D23');
+  await t.pumpAndSettle();
   await t.enterText(
     find.byKey(const Key('authority-location')),
     'Rua de teste, 10',
   );
+  await t.pumpAndSettle();
   await t.enterText(
     find.byKey(const Key('authority-reason')),
     'Estacionamento irregular',
   );
+  await t.pumpAndSettle();
   FocusManager.instance.primaryFocus?.unfocus();
   await t.pumpAndSettle();
   await t.ensureVisible(find.text('Adicionar foto'));
@@ -38,7 +41,10 @@ Future<void> fillRequest(WidgetTester t) async {
   expect(find.byType(Image), findsWidgets);
 }
 
-void expectRequest(WidgetTester t) {
+Future<void> expectRequest(WidgetTester t) async {
+  expect(find.byType(Image), findsWidgets);
+  await t.drag(find.byType(ListView).first, const Offset(0, 1000));
+  await t.pumpAndSettle();
   expect(
     t
         .widget<TextField>(find.byKey(const Key('authority-plate')))
@@ -60,7 +66,6 @@ void expectRequest(WidgetTester t) {
         .text,
     'Estacionamento irregular',
   );
-  expect(find.byType(Image), findsWidgets);
 }
 
 void main() {
@@ -117,10 +122,12 @@ void main() {
         expect(find.byType(AlertDialog), findsOneWidget);
         await t.tap(find.textContaining(RegExp(r'^(Continuar|Ficar aqui)$')));
         await t.pumpAndSettle();
-        expectRequest(t);
+        await expectRequest(t);
         expect(tab.session.authenticated, isTrue);
         expect(tab.session.session!.user.tenantId, 'org-test');
         await t.pumpWidget(const SizedBox.shrink());
+        container.dispose();
+        await t.pump();
       },
     );
   }
@@ -159,7 +166,7 @@ void main() {
       expect(find.byType(AlertDialog), findsOneWidget);
       await t.tap(find.textContaining(RegExp(r'^(Continuar|Ficar aqui)$')));
       await t.pumpAndSettle();
-      expectRequest(t);
+      await expectRequest(t);
       expect(find.byType(AuthorityRequestRemovalScreen), findsOneWidget);
       if (back != null) await back;
       if (target != 'Voltar') {
@@ -171,6 +178,8 @@ void main() {
         expect(container.read(pendingWorkProvider).hasPending, isFalse);
       }
       await t.pumpWidget(const SizedBox.shrink());
+      container.dispose();
+      await t.pump();
     });
   }
 }
