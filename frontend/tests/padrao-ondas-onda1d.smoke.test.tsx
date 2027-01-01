@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { elements, installMiniDom, propsOf, serialize, type MiniDomElement } from "./helpers/mini-dom";
+import { pagedList } from "./helpers/paged-list";
 
 // B-PADRAO-ONDAS-WEB 1D — Abastecimento no padrão: cabeçalho da biblioteca, cartões que filtram, gráficos que filtram,
 // linha que abre o detalhe (sem botão na linha) e os estados. DOM antes do react-dom.
@@ -24,7 +25,7 @@ const logs = [
   { ...base, id: "fl-3", vehicleId: "veh-2", fuelType: "gasolina", liters: 20, totalValue: 120.5, odometer: 900, kmPerLiter: null, distanceKm: null, isActive: false },
 ];
 
-type Cenario = { holdWrite?: boolean; permissions?: readonly string[]; fail?: boolean; empty?: boolean; hang?: boolean; total?: number };
+type Cenario = { holdWrite?: boolean; permissions?: readonly string[]; fail?: boolean; empty?: boolean; hang?: boolean; items?: typeof logs };
 const ALL = ["fuel_logs:read", "fuel_logs:create", "fuel_logs:update"];
 
 async function montar(cenario: Cenario = {}) {
@@ -45,8 +46,7 @@ async function montar(cenario: Cenario = {}) {
     if (url.startsWith("/api/v1/fuel-logs")) {
       if (cenario.hang) return new Promise<Response>(() => {});
       if (estado.fail) return json({ error: { message: "falhou" } }, 500);
-      const items = cenario.empty ? [] : logs;
-      return json({ items, pagination: { limit: 100, offset: 0, total: cenario.total ?? items.length } });
+      return json(pagedList(url, cenario.empty ? [] : cenario.items ?? logs));
     }
     return json({ items: [] });
   }) as unknown as typeof fetch;
@@ -232,7 +232,7 @@ test("abastecimento: a janela trava os campos desde o envio", async () => {
   await tela.fechar();
 });
 
-test("abastecimento: carregando, vazio, erro, sem permissão, dados desatualizados e lista cortada", async () => {
+test("abastecimento: carregando, vazio, erro, sem permissão, dados desatualizados e lista de várias páginas", async () => {
   const carregando = await montar({ hang: true });
   assert.ok(carregando.byClass("pat-kpi__value").every((el) => el.textContent === "—"));
   assert.equal(carregando.rows().length, 0);
@@ -268,8 +268,8 @@ test("abastecimento: carregando, vazio, erro, sem permissão, dados desatualizad
   assert.equal(negado.rows().length, 0);
   await negado.fechar();
 
-  const cortada = await montar({ total: 240 });
-  assert.match(cortada.html(), /nos primeiros 3 de 240/);
-  assert.ok(cortada.byClass("pat-kpi__hint").every((el) => el.textContent === "nos primeiros 3"));
-  await cortada.fechar();
+  const longa = await montar({ items: Array.from({ length: 240 }, (_, index) => ({ ...logs[0]!, id: `fl-${index}` })) });
+  assert.equal(longa.cardValue(LABELS[0]!), "240");
+  assert.doesNotMatch(longa.html(), /nos primeiros/);
+  await longa.fechar();
 });

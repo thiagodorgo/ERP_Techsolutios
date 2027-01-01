@@ -192,8 +192,8 @@ export function PriorityQueueRows({ model, items }: { readonly model: DashboardV
 
 /**
  * D-007: o universo de cada contagem da fila. As atrasadas e prioritárias vêm das OS críticas que o painel recebe (e da
- * página de OS, quando lida); "Sem técnico" vem só da primeira página que o servidor devolve, com o total que ele informa
- * — com "Ver todas" para a lista de OS já recortada quando há mais. Falha ou 403 da página: o tipo some com o aviso.
+ * lista de OS, quando lida); "Sem técnico" vem da lista de OS lida por inteiro, com o total que o servidor informa — com
+ * "Ver todas" para a lista já recortada se ainda houver OS fora do que foi carregado. Falha ou 403 da página: o tipo some com o aviso.
  */
 export function PriorityQueueUniverse({ model }: { readonly model: DashboardViewModel }) {
   const critical = model.summary.critical.length;

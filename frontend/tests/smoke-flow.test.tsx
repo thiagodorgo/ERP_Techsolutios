@@ -652,7 +652,7 @@ test("operations map service enriquece operadores com OS somente quando RBAC per
   });
 
   assert.equal(calls[0].url, "/api/v1/field-locations/latest");
-  assert.equal(calls[1].url, "/api/v1/work-orders?limit=100"); // Ω1b R1 — carrega até 100 OS (não o default 20)
+  assert.equal(calls[1].url, "/api/v1/work-orders?limit=100&offset=0"); // páginas de 100 OS, até o fim da lista
   assert.equal(withWorkOrders.locations[0].currentWorkOrder?.code, "OS-API");
 
   const fieldOnlyCalls = installFetchJson({

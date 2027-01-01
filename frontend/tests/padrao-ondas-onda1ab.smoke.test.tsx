@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { elements, installMiniDom, propsOf, serialize, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
+import { pagedList } from "./helpers/paged-list";
 
 // B-PADRAO-ONDAS-WEB 1A (parte) — Etiquetas, Cidades e Pontos de Interesse montadas de verdade no DOM mínimo do
 // repositório: cabeçalho da biblioteca; cartões que filtram; gráfico que filtra; linha sem botão que abre o detalhe por
@@ -143,7 +144,9 @@ async function mount(screen: Screen, options: { permissions?: readonly string[];
     if (!url.startsWith(screen.api)) return json(404, {});
     if (server.mode === "hang") return new Promise<Response>(() => undefined);
     if (server.mode === "fail") return json(500, { error: { message: "falhou" } });
-    return json(200, { data, pagination: { limit: 100, offset: 0, total: options.total ?? data.length } });
+    if (options.total) return json(200, { data, pagination: { limit: 100, offset: 0, total: options.total } });
+    const page = pagedList(url, data);
+    return json(200, { data: page.items, pagination: page.pagination });
   }) as typeof fetch;
 
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
@@ -313,7 +316,17 @@ for (const screen of SCREENS) {
     }
   });
 
-  test(`${screen.label}: lista cortada diz "nos primeiros N"`, async () => {
+  // As cidades são lidas por inteiro; etiquetas e pontos leem uma janela e dizem o corte.
+  if (screen.api === "/geographic-codes") test("cidades: lista maior que uma página é lida inteira, sem aviso de corte", async () => {
+    const view = await mount(screen, { data: Array.from({ length: 150 }, (_, index) => ({ ...CITIES[0], id: `c-${index}`, name: `Vila ${index}` })) });
+    try {
+      assert.match(text(view.container), /150Cidades/);
+      assert.doesNotMatch(text(view.container), /nos primeiros/);
+    } finally {
+      await view.unmount();
+    }
+  });
+  else test(`${screen.label}: lista cortada diz "nos primeiros N"`, async () => {
     const view = await mount(screen, { total: 500 });
     try {
       assert.match(text(view.container), new RegExp(`nos primeiros ${screen.data.length}`));

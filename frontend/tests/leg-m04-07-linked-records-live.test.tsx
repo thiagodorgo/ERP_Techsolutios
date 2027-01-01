@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { all, button, calls, details, FINANCE, json, link, mount, plain, press, refuse, release, row, title, uuid, type Call } from "./helpers/finance-live";
+import { pagedList } from "./helpers/paged-list";
 
 // B-LEG-M04-07 (07e) — o financeiro da pessoa no detalhe do cadastro e o faturamento no resumo da OS concluída.
 const { ClientesPage } = await import("../src/modules/registry/customers/pages/ClientesPage");
@@ -151,7 +152,7 @@ const charge = (n: number, invoiced: boolean, totalAmount = 50) => ({ id: uuid(n
 test("07e o bloco Concluídas sem faturar mostra a contagem e o valor do servidor e filtra a lista nele", async () => {
   const permissions = ["work_orders:read", "work_order_financials:read"];
   const totals = { count: 7, byCurrency: [{ currency: "BRL", amount: 1234.5 }] };
-  let pending: (call: Call) => Response = () => json(200, { items: [order({ code: "OS-SEMFAT" })], pagination: { limit: 20, offset: 0, total: 7 }, billingTotals: totals });
+  let pending: (call: Call) => Response = (call) => json(200, { ...pagedList(call.query, Array.from({ length: 7 }, (_, index) => order({ id: uuid(700 + index), code: index ? `OS-SEMFAT-${index}` : "OS-SEMFAT" }))), billingTotals: totals });
   const respond = (call: Call) => (call.path !== "/work-orders" ? null : call.query.get("billing_status") ? pending(call) : list([order({ code: "OS-TODAS" })]));
   const asked = () => calls.filter((call) => call.path === "/work-orders" && call.query.get("billing_status") === "not_invoiced");
   const block = (container: Parameters<typeof plain>[0]) => button(container, /^Concluídas sem faturar/);
@@ -161,7 +162,7 @@ test("07e o bloco Concluídas sem faturar mostra a contagem e o valor do servido
     assert.match(plain(container), /OS-TODAS/);
     await press(block(container));
     assert.equal(block(container)?.getAttribute("aria-pressed"), "true");
-    assert.ok(asked().some((call) => call.query.get("limit") === null), "a lista é relida no recorte do servidor");
+    assert.ok(asked().some((call) => call.query.get("limit") !== "1"), "a lista é relida no recorte do servidor");
     assert.match(plain(container), /OS-SEMFAT/);
     assert.doesNotMatch(plain(container), /OS-TODAS/);
     await press(block(container));

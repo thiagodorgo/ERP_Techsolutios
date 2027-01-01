@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { elements, installMiniDom, propsOf, serialize, type MiniDomElement } from "./helpers/mini-dom";
+import { pagedList } from "./helpers/paged-list";
 
 // B-PADRAO-ONDAS-WEB 1D — Manutenção e Multas no padrão: cabeçalho da biblioteca, cartões e gráficos que filtram, linha
 // que abre o detalhe com as ações (a mesma permissão de antes), os estados e a recusa do servidor. DOM antes do react-dom.
@@ -17,6 +18,8 @@ function confere(value: unknown, message = "a condição do teste vale"): assert
   assert.ok(value, message);
 }
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+/** Uma lista de várias páginas, com ids próprios. */
+const repetidas = (items: readonly Row[], total: number): Row[] => Array.from({ length: total }, (_, index) => (items[index] ?? { ...items[index % items.length]!, id: `rep-${index}` }));
 const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString();
 const AT = "2026-06-01T12:00:00.000Z";
 const month = (iso: string) => `${new Date(iso).getFullYear()}-${String(new Date(iso).getMonth() + 1).padStart(2, "0")}`;
@@ -47,7 +50,7 @@ const FINES: Row[] = [
 
 type Mode = "ok" | "fail" | "hang" | "refused" | "withdrawn";
 type Screen = "maintenance" | "fines";
-type Cenario = { permissions?: readonly string[]; mode?: Mode; items?: readonly Row[]; total?: number; url?: string; admin?: boolean; summary?: unknown };
+type Cenario = { permissions?: readonly string[]; mode?: Mode; items?: readonly Row[]; url?: string; admin?: boolean; summary?: unknown };
 
 const SCREENS = {
   maintenance: { url: "/fleet/maintenance", api: "maintenance-orders", key: "maintenance_orders", items: ORDERS, create: "Nova manutenção" },
@@ -80,7 +83,7 @@ async function montar(screen: Screen, cenario: Cenario = {}) {
       const selected = screen === "fines" && search ? candidates.filter((item) =>
         Object.values(item).some((value) => String(value).toLowerCase().includes(search)) || (search === "zzz9" && item.id === "fi-101"),
       ) : candidates;
-      return json({ summary: screen === "fines" ? cenario.summary ?? summarizeFines(selected.map(f => ({valor: f.valor, status: String(f.status), orgao: String(f.orgao), prazo_recurso: f.prazoRecurso ? new Date(String(f.prazoRecurso)) : null, prazo_pagamento: f.prazoPagamento ? new Date(String(f.prazoPagamento)) : null}))) : undefined, items: selected, pagination: { limit: 100, offset: 0, total: search && screen === "fines" ? selected.length : cenario.total ?? server.items.length } });
+      return json({ summary: screen === "fines" ? cenario.summary ?? summarizeFines(selected.map(f => ({valor: f.valor, status: String(f.status), orgao: String(f.orgao), prazo_recurso: f.prazoRecurso ? new Date(String(f.prazoRecurso)) : null, prazo_pagamento: f.prazoPagamento ? new Date(String(f.prazoPagamento)) : null}))) : undefined, ...pagedList(url, selected) });
     }
     return json({ items: [] });
   }) as unknown as typeof fetch;
@@ -195,7 +198,7 @@ for (const caso of CASOS) {
     await tela.fechar();
   });
 
-  test(`${nome}: carregando, vazio, erro, sem permissão, dados desatualizados e lista cortada`, async () => {
+  test(`${nome}: carregando, vazio, erro, sem permissão, dados desatualizados e lista de várias páginas`, async () => {
     const semNumero = (tela: { byClass: (cls: string) => MiniDomElement[] }) => {
       const valores = tela.byClass("pat-kpi__value");
       confere(valores.length > 0 && valores.every((el) => el.textContent === "—"));
@@ -225,12 +228,13 @@ for (const caso of CASOS) {
     confere(!negado.botao(SCREENS[screen].create));
     await negado.fechar();
 
-    const cortada = await montar(screen, { total: 240 });
-    const n = SCREENS[screen].items.length;
-    if (screen === "maintenance") confere(cortada.byClass("pat-kpi__hint").every((el) => el.textContent === `nos primeiros ${n}`));
-    else assert.deepEqual(cortada.byClass("pat-kpi__hint").map(el=>el.textContent), ["todas as situações", "soma das multas listadas", "recurso ou pagamento, já vencidos incluídos"]);
-    assert.equal(cortada.html().split(`nos primeiros ${n} de 240`).length - 1, 3);
-    await cortada.fechar();
+    // Mais de uma página: a tela lê todas, e nem cartão, nem gráfico, nem lista fala em "nos primeiros N".
+    const longa = await montar(screen, { items: repetidas(SCREENS[screen].items, 240) });
+    assert.doesNotMatch(longa.html(), /nos primeiros/);
+    assert.ok(longa.server.reads.some((url) => url.includes(SCREENS[screen].api) && url.includes("offset=200")), "a última página é lida");
+    if (screen === "fines") assert.equal(longa.cardValue("Total de multas"), "240");
+    if (screen === "fines") assert.deepEqual(longa.byClass("pat-kpi__hint").map(el=>el.textContent), ["todas as situações", "soma das multas listadas", "recurso ou pagamento, já vencidos incluídos"]);
+    await longa.fechar();
   });
 
   test(`${nome}: queda mantém os dados com o aviso; 401 e 403 tiram lista, números, detalhe e janela`, async () => {
@@ -525,7 +529,7 @@ for (const { screen, term, id } of [
 
 test("T-MULTA-WEB-BUSCA a busca lateral encontra fora das primeiras 100 e abre o recorte do servidor", async () => {
   const { findPaletteItems } = await import("../src/components/command-palette/sources");
-  const tela = await montar("fines", { total: 101 });
+  const tela = await montar("fines", { items: repetidas(FINES, 101) });
   try {
     tela.server.items = [{ ...fine, id: "fi-101", numeroAuto: "AUTO-101", vehicleId: "veh-101", driverId: "condutor-101" }];
     const found = await findPaletteItems("ZZZ9");
@@ -541,7 +545,7 @@ test("T-MULTA-WEB-BUSCA a busca lateral encontra fora das primeiras 100 e abre o
 
 
 test("T-MULTA-TOTAIS-SERVIDOR o cartão não soma a janela nem arredonda o decimal do servidor", async () => {
- const tela = await montar("fines", { total: 101, summary: { count: 101, totalValor: "90071992547409.93", dueSoonCount: 85, byStatus: [{status: "recebida", count: 101}], byAgency: [{key: "orgao um", label: "Órgão Um", amount: "90071992547409.93"}] } });
+ const tela = await montar("fines", { items: repetidas(FINES, 101), summary: { count: 101, totalValor: "90071992547409.93", dueSoonCount: 85, byStatus: [{status: "recebida", count: 101}], byAgency: [{key: "orgao um", label: "Órgão Um", amount: "90071992547409.93"}] } });
  try {
   assert.equal(tela.cardValue("Total de multas"), "101");
   assert.match(tela.cardValue("Valor total"), /90\.071\.992\.547\.409,93/);

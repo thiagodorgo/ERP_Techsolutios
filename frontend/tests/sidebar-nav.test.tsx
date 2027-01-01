@@ -479,6 +479,8 @@ const API_LITERALS_ALLOWED: readonly { readonly file: string; readonly line: str
   // Relatórios de contas e prestação mensal: caminhos do servidor; as telas respondem em /relatorios/.
   { file: "src/modules/financial-reports/financial-reports.service.ts", line: 'export const FINANCIAL_REPORT_PATH = "/reports/financial-titles";' },
   { file: "src/modules/financial-reports/financial-reports.service.ts", line: 'export const FINANCIAL_EXPORT_JOBS_PATH = "/reports/exports";' },
+  // Resultado do mês: caminhos do servidor; a tela responde em /finance?aba=resultado.
+  { file: "src/modules/finance/reports/financial-result.service.ts", line: 'export const FINANCIAL_RESULT_API = { result: "/reports/financial-result", scopes: "/reports/scopes" } as const;' },
   { file: "src/modules/monthly-authority/monthly-authority.service.ts", line: 'export const MONTHLY_PATH = "/reports/monthly-authority-information";' },
   { file: "src/modules/payment-receipts/payment-receipts.service.ts", line: 'export const RECEIPTS_API_PATH = "/reports/payment-receipts";' },
 ];
@@ -499,8 +501,8 @@ test("[06a·C3] nenhum literal de caminho para as duas telas em frontend/src", (
           return;
         }
         // B-FROTA-COMPRAS c1 reintroduz o recurso somente como endpoint do servidor. A tela nova
-        // responde em /fleet/purchase-orders; chamadas apiRequest não ressuscitam o deep-link aposentado.
-        const approvedApiCall = file.endsWith("purchase-orders.service.ts") && line.includes("apiRequest");
+        // responde em /fleet/purchase-orders; chamadas à API (uma página ou a lista inteira) não ressuscitam o deep-link aposentado.
+        const approvedApiCall = file.endsWith("purchase-orders.service.ts") && /\b(apiRequest|readAllApiPages)\b/.test(line);
         if (!approvedApiCall && literal.test(line)) {
           hits.push(`${relative}:${index + 1}`);
         }

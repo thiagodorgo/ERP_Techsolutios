@@ -195,7 +195,7 @@ function consoleApiA(): Record<string, ConsoleRoute> {
         },
       },
     },
-    "/api/v1/work-orders?limit=100": {
+    "/api/v1/work-orders?limit=100&offset=0": {
       status: 200,
       body: {
         data: [
@@ -223,7 +223,7 @@ function consoleApiA(): Record<string, ConsoleRoute> {
 function consoleApiEmpty(): Record<string, ConsoleRoute> {
   return {
     "/api/v1/dashboard/summary": { status: 200, body: { data: { workOrders: { total: 0, byStatus: {}, overdue: 0 }, registry: {} } } },
-    "/api/v1/work-orders?limit=100": { status: 200, body: { data: [], pagination: { limit: 100, offset: 0, total: 0 } } },
+    "/api/v1/work-orders?limit=100&offset=0": { status: 200, body: { data: [], pagination: { limit: 100, offset: 0, total: 0 } } },
     "/api/v1/field-locations/latest": { status: 200, body: { data: [] } },
     "/api/v1/operations/dispatches": { status: 200, body: { data: [] } },
   };
@@ -304,7 +304,7 @@ test("[06a·C7] sem field_location:read NÃO sai requisição a /field-locations
 
 test("[06a·C5] 403 da fonte é 'acesso não permitido' (nunca vazio); 5xx é erro; 2xx sem o bloco do resumo é erro", async () => {
   const routes = consoleApiA();
-  routes["/api/v1/work-orders?limit=100"] = { status: 403, body: { error: { code: "forbidden", reason: "missing_permission" } } };
+  routes["/api/v1/work-orders?limit=100&offset=0"] = { status: 403, body: { error: { code: "forbidden", reason: "missing_permission" } } };
   routes["/api/v1/field-locations/latest"] = { status: 500, body: { error: { code: "internal_error" } } };
   routes["/api/v1/dashboard/summary"] = { status: 200, body: { data: { qualquer: true } } };
   const { snapshot } = await loadConsole(routes);

@@ -90,8 +90,10 @@ test("[P1/P2/item 13] Financeiro vê OS, Clientes, Serviços, Checklists, Financ
   }
   assert.deepEqual(
     nav.map((g) => g.label),
-    ["VISÃO GERAL", "OPERAÇÃO", "FROTA", "GESTÃO", "ADMINISTRAÇÃO"],
+    ["VISÃO GERAL", "OPERAÇÃO", "PÁTIOS", "FROTA", "GESTÃO", "ADMINISTRAÇÃO"],
   );
+  // D-DONO-0101-FINANCEIRO-CONSULTA-FICHA: de Pátios o Financeiro recebe só a consulta da ficha, nada mais do console.
+  assert.deepEqual(nav.find((g) => g.label === "PÁTIOS")?.items.map((item) => item.path), ["/patios/processos"]);
 });
 
 test("[item 38] usuário com os dois rótulos (Financeiro + Estoque) recebe o menu do Financeiro (precedência declarada)", () => {

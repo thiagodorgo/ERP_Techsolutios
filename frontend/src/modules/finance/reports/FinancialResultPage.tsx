@@ -115,7 +115,11 @@ export function financialResultBridgeSteps(data: FinancialResult): readonly Step
   ] as const;
   const values = definitions.map(({ field }) => BigInt(data.totals[field].replace(".", "")));
   const absolute = (value: bigint) => value < 0n ? -value : value;
-  const maximum = values.reduce((largest, value) => absolute(value) > largest ? absolute(value) : largest, 1n);
+  // Só a escala do desenho: o maior valor da ponte. Nenhum dinheiro é somado na tela.
+  let maximum = 1n;
+  for (const value of values) {
+    if (absolute(value) > maximum) maximum = absolute(value);
+  }
   return definitions.map(({ key, label, field, kind }, index) => {
     const scaled = values[index] * 10_000n / maximum;
     // A ponte usa o sinal geométrico para exibir créditos: um negativo pequeno não pode virar zero.

@@ -3,7 +3,7 @@ import type { LegacyMoneyCell, LegacyReconciliationSnapshot } from "../legacy-im
 import { parseCents } from "./billing/billing.money.js";
 import { financialComplementsCode, type FinancialComplementsScope } from "./financial-complements.code.js";
 import { FINANCIAL_AUDIT_PRINT_MANIFEST, FINANCIAL_COMPLEMENTS_MANIFEST as manifest } from "./financial-complements.manifest.js";
-import type { buildFinancialResult } from "./report.service.js";
+import type { buildFinancialResult } from "./report.financial-result.js";
 import type { CashFlowProjectionResult } from "./report.types.js";
 
 type TargetAmounts = ReadonlyMap<string, string>;

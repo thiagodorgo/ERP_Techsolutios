@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
 import { elements, hasClass, installMiniDom, propsOf, serialize, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
+import { pagedList } from "./helpers/paged-list";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -61,6 +62,15 @@ const DETAIL = { id: "wo-0418", code: "OS-2026-0418", title: "Remoção de veíc
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const calls: string[] = [];
+const ALL_ORDERS = [
+  ...Array.from({ length: PAGE_TOTAL - PAGE_DTOS.length }, (_, index) => ({
+    id: `wo-concluida-${index}`, code: `OS-CONCLUIDA-${index}`, title: "OS concluída", status: "completed", priority: "low",
+    scheduled_for: null, assigned_operator_id: "u-pedro", created_at: DETAIL.created_at, updated_at: DETAIL.created_at,
+  })),
+  ...PAGE_DTOS,
+];
+/** Uma leitura da lista inteira, da primeira à última página. */
+const LIST_PAGES = Math.ceil(PAGE_TOTAL / 100);
 
 function installFetch(permissions: readonly string[]) {
   calls.length = 0;
@@ -77,9 +87,8 @@ function installFetch(permissions: readonly string[]) {
     if (/^\/field-locations\/latest/.test(url)) return json(200, { data: LOCATIONS_DTO });
     if (/^\/approvals\/pending/.test(url)) return json(200, { data: APPROVALS_DTO });
     if (/^\/work-orders\/wo-0418(\?|$)/.test(url)) return json(200, { data: DETAIL });
-    // A página de OS da C: GET /work-orders SEM query (o serviço vivo, sem `limit`). Com query é o enriquecimento do mapa.
-    if (url === "/work-orders") return json(200, { items: PAGE_DTOS, pagination: { limit: 20, offset: 0, total: PAGE_TOTAL } });
-    if (/^\/work-orders\?/.test(url)) return json(200, { items: [], pagination: { limit: 100, offset: 0, total: 0 } });
+    // A lista de OS é lida inteira, página a página. As OS que os testes procuram ficam na última.
+    if (/^\/work-orders\?/.test(url)) return json(200, pagedList(url, ALL_ORDERS));
     return json(404, { error: { code: "NOT_FOUND", reason: "not_found", message: "não previsto no teste" } });
   }) as typeof fetch;
 }
@@ -272,28 +281,27 @@ test("[DL6] Suporte não vê os três assuntos nem aciona série, aprovações o
   }
 });
 
-test("[DL7] Sem técnico usa a primeira página do serviço vivo de OS e informa o universo", async () => {
-  // O despacho tem sua própria leitura da lista. Sem essa alçada, a chamada medida é só a da fila.
+test("[DL7] Sem técnico usa a lista inteira do serviço vivo de OS e informa o universo", async () => {
+  // Duas leituras da lista: a da fila e a que enriquece as posições do mapa.
   const permissions = PERMISSIONS.filter((permission) => permission !== "field_dispatch:read");
   const { container, unmount } = await mount("/dashboard", permissions);
   try {
-    assert.equal(countCalls(/^GET \/work-orders$/), 1, JSON.stringify(calls));
+    assert.equal(countCalls(/^GET \/work-orders\?/), 2 * LIST_PAGES, JSON.stringify(calls));
     await press(priorityTabFor(container, "Sem técnico"));
     assert.ok(row(container, "fila:os_sem_operador:OS-2026-0430"));
     assert.equal(row(container, "fila:os_sem_operador:OS-2026-0429"), undefined, "a OS atrasada entra no grupo mais crítico");
     assert.ok(buttonLabel(container, "Sem técnico: 1 — filtrar a fila"));
-    assert.ok(text(pageRoot(container)!).includes(`OS sem técnico: entre as 11 OS carregadas, de ${PAGE_TOTAL}.`));
+    assert.ok(text(pageRoot(container)!).includes(`OS sem técnico: entre as ${PAGE_TOTAL} OS carregadas, de ${PAGE_TOTAL}.`));
     await press(priorityTabFor(container, "Aprovações"));
     await press(priorityTabFor(container, "Sem técnico"));
-    assert.equal(countCalls(/^GET \/work-orders$/), 1, "a troca de abas reaproveita a leitura");
-    await press(buttonText(container, "Ver todas"));
-    assert.equal(currentLocation, "/work-orders?aba=sem-tecnico");
+    assert.equal(countCalls(/^GET \/work-orders\?/), 2 * LIST_PAGES, "a troca de abas reaproveita a leitura");
+    assert.equal(buttonText(container, "Ver todas"), undefined, "nada ficou de fora da leitura");
   } finally {
     await unmount();
   }
 });
 
-test("[DL8] guard estático (Emenda 4): nenhum arquivo do bloco usa o repositório legado `listWorkOrders`; o contêiner chama `listWorkOrdersFromApi(context, {})`", () => {
+test("[DL8] guard estático (Emenda 4): nenhum arquivo do bloco usa o repositório legado `listWorkOrders`; o contêiner lê todas as páginas por `listWorkOrdersFromApi`", () => {
   const SRC = fileURLToPath(new URL("../src/", import.meta.url));
   const files = [join(SRC, "pages", "DashboardPage.tsx")];
   const walk = (dir: string) => {
@@ -311,7 +319,7 @@ test("[DL8] guard estático (Emenda 4): nenhum arquivo do bloco usa o repositór
     assert.doesNotMatch(code, /work-orders\/repository/, `${file} importa o repositório legado de OS`);
   }
   const container = readFileSync(files[0], "utf8");
-  assert.match(container, /listWorkOrdersFromApi\(context, \{\}\)/, "a função viva, sem filtro nem limit");
+  assert.match(container, /listWorkOrdersFromApi\(context, \{\}, \{ allPages: true \}\)/, "a função viva, sem filtro e com a lista inteira");
 });
 
 test("CA-14 D2: a visão analítica reúne os três tipos da fila com detalhes e ações", async () => {
@@ -338,7 +346,7 @@ test("CA-14 D2: a visão analítica reúne os três tipos da fila com detalhes e
     await press(tab("Sem técnico"));
     assert.ok(row(container, "fila:os_sem_operador:OS-2026-0430"));
     assert.equal(row(container, "fila:approval-ap1"), undefined);
-    assert.match(text(pageRoot(container)!), new RegExp(`OS sem técnico: entre as 11 OS carregadas, de ${PAGE_TOTAL}`));
+    assert.match(text(pageRoot(container)!), new RegExp(`OS sem técnico: entre as ${PAGE_TOTAL} OS carregadas, de ${PAGE_TOTAL}`));
     await press(row(container, "fila:os_sem_operador:OS-2026-0430"));
     await press(buttonText(container, "Despachar"));
     assert.equal(currentLocation, "/operations/dispatches?workOrderId=wo-0430");
@@ -349,7 +357,7 @@ test("CA-14 D2: a visão analítica reúne os três tipos da fila com detalhes e
   }
 });
 
-test("CA-14 D2 desenho único: a escolha antiga converge e a fila conserva as OS da primeira página", async () => {
+test("CA-14 D2 desenho único: a escolha antiga converge e a fila conserva as OS de todas as páginas", async () => {
   const { container, unmount } = await mount("/dashboard", PERMISSIONS, ["Gestor Operacional"], "C");
   try {
     assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "B");
@@ -360,7 +368,7 @@ test("CA-14 D2 desenho único: a escolha antiga converge e a fila conserva as OS
 
     await press(buttonText(container, "Atrasadas"));
     assert.ok(row(container, "crit:OS-2026-0418"), "as OS críticas do painel continuam");
-    assert.ok(row(container, "crit:OS-2026-0429"), "a OS atrasada da página, fora do agregado, continua na fila");
+    assert.ok(row(container, "crit:OS-2026-0429"), "a OS atrasada da última página, fora do agregado, continua na fila");
     assert.equal(countCalls(/^GET \/dashboard\/summary/), 1);
   } finally {
     await unmount();

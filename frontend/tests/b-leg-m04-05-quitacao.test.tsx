@@ -674,7 +674,9 @@ test("N-01: o link destaca a quitação fora da primeira página e avisa quando 
             assert.match(text(finance), /Lançamento da quitação não encontrado neste extrato/);
             assert.doesNotMatch(text(finance), /Pagamento do pátio/);
           }
-          assert.ok(calls.includes("GET /financial-entries/" + ENTRY_ID));
+          // A leitura inteira já traz o lançamento das páginas seguintes; a consulta pontual só sai quando ele não veio.
+          assert.equal(calls.includes("GET /financial-entries/" + ENTRY_ID), location !== "later-page");
+          assert.ok(entryQueries.some((query) => query.get("offset") === "100"), "a segunda página é lida");
         });
       } finally {
         entryLocation = "first-page";

@@ -3,6 +3,7 @@ import test from "node:test";
 import { act } from "react";
 
 import { calls, details, dialog, dom, json, mount, plain, press, button, rows, uuid, type Call } from "./helpers/finance-live";
+import { pagedList } from "./helpers/paged-list";
 import { byId, byLabel, change, submit } from "./helpers/fill";
 
 // B-FROTA-INTERLIGADA f2 — CA-13 (salvar atualiza cartão, gráfico e tabela sem recarregar) e CA-14 (a caixa antiga sai;
@@ -288,17 +289,17 @@ test("[G2.1] a busca conserva o resultado remoto de uma viatura fora da página 
   }
 });
 
-test("[G2.3] a busca abre o detalhe lido do servidor para um abastecimento fora da página inicial", async () => {
+test("[G2.3] a busca abre o detalhe lido do servidor para um abastecimento fora da lista da tela", async () => {
   const target = log({ id: uuid(201), vehicleId: VEHICLES[1].id, notes: "Resumo da busca" });
-  const firstPage = Array.from({ length: 100 }, (_, index) => log({ id: uuid(300 + index) }));
+  const pages = Array.from({ length: 101 }, (_, index) => log({ id: uuid(300 + index) }));
   const screen = await mount(AbastecimentoPage, {
     url: `/fleet/fuel?q=ABC1D23&vehicle=${VEHICLES[0].id}&page=2`,
     permissions: [...PERMISSIONS, "screen:fleet.fuel"],
     respond: (call) => {
       if (call.path === "/fuel-logs" && call.method === "GET") {
         const search = call.query.get("search");
-        const items = search === "XYZ9K88" ? [target] : firstPage;
-        return json(200, { items, pagination: { limit: 100, offset: 0, total: search ? 1 : 101 } });
+        const items = search === "XYZ9K88" ? [target] : pages;
+        return json(200, pagedList(call.query, items));
       }
       if (call.path === `/fuel-logs/${target.id}` && call.method === "GET") {
         return json(200, { data: { ...target, notes: "Observação lida no detalhe do servidor" } });

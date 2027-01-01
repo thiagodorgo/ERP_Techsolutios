@@ -60,18 +60,20 @@ export function adaptFinancialResult(value: unknown): FinancialResult {
   };
 }
 
+export const FINANCIAL_RESULT_API = { result: "/reports/financial-result", scopes: "/reports/scopes" } as const;
+
 export function financialResultPath(filters: FinancialResultFilters): string {
   const query = new URLSearchParams({ competencia: filters.competence });
   if (filters.yardId) query.set("yard_id", filters.yardId);
   if (filters.branchId) query.set("branch_id", filters.branchId);
-  return `/reports/financial-result?${query}`;
+  return `${FINANCIAL_RESULT_API.result}?${query}`;
 }
 
 export type FinancialResultScopeOption = { readonly id: string; readonly label: string };
 export type FinancialResultScopes = { readonly yards: readonly FinancialResultScopeOption[]; readonly branches: readonly FinancialResultScopeOption[] };
 
 export async function getFinancialResultScopes(context: FinancialAccountsApiContext): Promise<FinancialResultScopes> {
-  const data = object(await apiData<unknown>("/reports/scopes", context));
+  const data = object(await apiData<unknown>(FINANCIAL_RESULT_API.scopes, context));
   const options = (value: unknown) => {
     if (!Array.isArray(value)) throw new Error("financial_result_invalid_response");
     return value.map((item) => { const option = object(item); return { id: text(option.id), label: text(option.label) }; });

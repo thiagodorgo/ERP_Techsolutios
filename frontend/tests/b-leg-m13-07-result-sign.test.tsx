@@ -4,7 +4,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { StepBridge } from "../src/components/charts/StepBridge";
 import { financialResultBridgeSteps } from "../src/modules/finance/reports/FinancialResultPage";
-import { buildFinancialResult } from "../../src/modules/reports/report.service";
+import { buildFinancialResult } from "../../src/modules/reports/report.financial-result";
 
 // Exercita o relatório real: créditos de um centavo junto a receita acima de 2^53 centavos.
 test("C01-SINAL créditos pequenos conservam adição e resultado negativo conserva sinal na ponte", () => {

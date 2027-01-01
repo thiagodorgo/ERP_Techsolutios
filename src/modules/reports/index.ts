@@ -9,6 +9,7 @@ export * from "./report.controller.js";
 export * from "./report.export.js";
 export * from "./report.export-jobs.js";
 export * from "./report.export.tabular.js";
+export * from "./report.financial-result.js";
 export * from "./report.process.controller.js";
 export * from "./report.process.export.js";
 export * from "./report.process.repository.js";

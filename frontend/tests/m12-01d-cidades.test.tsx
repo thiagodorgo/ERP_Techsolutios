@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { elements, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
+import { pagedList } from "./helpers/paged-list";
 
 // M12-01d — Cidades atendidas: o que a parte visual do bloco acrescentou à tela já padronizada (sem conexão, recusa do
 // servidor, resposta atrasada, busca que sai com um clique, total do servidor e a janela em paisagem).
@@ -22,6 +23,9 @@ const { CitiesPage } = await import("../src/modules/registry/cities/pages/Cities
 const session = mockSessionForEmail("gestor.web@techsolutions.example");
 const city = (id: string, name: string, uf = "SP") => ({ id, kind: "MUNICIPIO", code: "3550308", name, uf, version: "2024", isAttended: true, createdAt: "2026-06-01T12:00:00.000Z" });
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+/** A lista inteira, servida em páginas como no servidor. */
+const paged = (url: string, data: readonly unknown[]) => { const { items, pagination } = pagedList(url, data); return json(200, { data: items, pagination }); };
+const vilas = (total: number) => Array.from({ length: total }, (_, index) => city(`v${index}`, `Vila ${index}`));
 const page = (data: unknown[], total = data.length) => json(200, { data, pagination: { limit: 100, offset: 0, total } });
 
 async function settle() {
@@ -119,10 +123,10 @@ test("resposta atrasada de uma consulta antiga não passa por cima da mais nova"
 });
 
 test("busca vira filtro que sai com um clique e o cartão Atendidas usa o total do servidor", async () => {
-  const view = await mount(() => page([city("c1", "Campinas Teste"), city("c2", "Santos Teste")], 500));
+  const view = await mount((url) => paged(url, [city("c1", "Campinas Teste"), ...vilas(148), city("c2", "Santos Teste")]));
   try {
     const atendidas = elements(view.container, (el) => el.localName === "button" && el.getAttribute("aria-label") === "Atendidas")[0];
-    assert.match(text(atendidas), /500/);
+    assert.match(text(atendidas), /^150/);
     // A busca fica na barra lateral: a tela entrega os itens dela e a escolha aplica o filtro.
     const { findPaletteItems } = await import("../src/components/command-palette/sources");
     const found = await findPaletteItems("Santos");
@@ -132,7 +136,7 @@ test("busca vira filtro que sai com um clique e o cartão Atendidas usa o total 
     assert.equal(rows(view.container).length, 1);
     assert.match(text(view.container), /Filtro: Busca: Santos/);
     await press(elements(view.container, (el) => el.getAttribute("aria-label") === "Limpar filtro")[0]);
-    assert.equal(rows(view.container).length, 2);
+    assert.ok(rows(view.container).length > 1, "sem o filtro a lista volta");
   } finally { await view.unmount(); }
 });
 
@@ -177,10 +181,18 @@ test("o cartão Estados conta as UFs atendidas e leva ao gráfico, sem filtrar a
   } finally { await view.unmount(); }
 });
 
-test("com a lista parcial o cartão Estados não mostra número", async () => {
-  const view = await mount(() => page([city("c1", "Campinas Teste"), city("c2", "Niterói Teste", "RJ")], 500));
+test("o cartão Estados conta a lista inteira, inclusive a segunda página; se ela falha, não mostra número", async () => {
+  const cities = [...vilas(100), city("c2", "Niterói Teste", "RJ")];
+  const view = await mount((url) => paged(url, cities));
   try {
-    assert.match(text(estados(view.container)!), /^—Estados/);
-    assert.match(text(estados(view.container)!), /lista parcial/);
+    assert.match(text(estados(view.container)!), /^2Estados/);
+    assert.doesNotMatch(text(view.container), /lista parcial/);
   } finally { await view.unmount(); }
+
+  const failed = await mount((url) => (url.includes("offset=100") ? json(500, {}) : paged(url, cities)));
+  try {
+    assert.match(text(estados(failed.container)!), /^—Estados/);
+    assert.equal(state(failed.container, "error").length, 1);
+    assert.equal(rows(failed.container).length, 0, "a parte lida não passa pela lista inteira");
+  } finally { await failed.unmount(); }
 });
