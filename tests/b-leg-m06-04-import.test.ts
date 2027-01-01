@@ -256,6 +256,9 @@ test("T-10: defaultAuction preserva SOLD imutável + defaulted_sale_round; relot
   ].join("\n");
   await grantOrg(tenantId, who.userId);
   const eventT10 = await seedEvent(tenantId, who.userId, ctx.processId);
+  const replayDefault = await auction.recordResults(who, eventT10, { results: [{ process_id: ctx.processId, outcome: "NO_PAYMENT" }] });
+  assert.equal(replayDefault.failedCount, 0);
+  assert.equal((replayDefault.rows[0] as { created: boolean }).created, false);
   const importConflict = await auction.importResults(who, eventT10, { content: csvConflict, file_name: "conflict.csv" });
   // A rodada 2 já tem NO_PAYMENT → o import falha (sem reclaim: AUC_PERMISSAO_INSUFICIENTE; com reclaim: round conflict)
   assert.ok(importConflict.appliedCount === 0 || importConflict.rows.some((r) => (r as { code?: string }).code !== undefined),

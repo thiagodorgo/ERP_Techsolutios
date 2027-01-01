@@ -1126,6 +1126,7 @@ test("P01-T3 · não pagamento exige leitura atual, inclusive em reentrega e no 
   assert.equal(await outcome(auction.defaultAuction(who(ctx), ctx.processId, { round_number: 2, custody_seq: seq })), "409 auction_reading_stale");
   const freshSeq = (await processOf(ctx)).custodySeqHead;
   assert.equal((await auction.defaultAuction(who(ctx), ctx.processId, { round_number: 2, custody_seq: freshSeq })).created, false);
+  assert.equal((await auction.defaultAuction(who(ctx), ctx.processId, { custody_seq: freshSeq })).created, false);
   assert.equal((await processOf(ctx)).custodySeqHead, freshSeq);
   assert.equal((await repo.getState(ctx.tenantId, ctx.processId))?.attempts.length, 2);
 });
@@ -1152,6 +1153,9 @@ test("P01-T2 · próxima disputa prepara, loteia e vende na rodada 3 calculada p
   const resold = await auction.recordSale(who(ctx), ctx.processId, nextSale);
   assert.equal(resold.attempt.roundNumber, 3);
   assert.equal(resold.status, "AUCTIONED");
+  const replay = await auction.recordSale(who(ctx), ctx.processId, nextSale);
+  assert.equal(replay.created, false);
+  assert.equal(replay.attempt.roundNumber, 3);
   assert.deepEqual((await getMemoryAuctionRepositoryForTests().getState(ctx.tenantId, ctx.processId))?.attempts.map(({ roundNumber, outcome }) => [roundNumber, outcome]), [[1, "SOLD"], [2, "NO_PAYMENT"], [3, "SOLD"]]);
 });
 

@@ -787,7 +787,7 @@ export class AuctionService {
   async defaultAuction(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<RecordSaleResult> {
     const normalizedId = parseRequiredUuid(processId, "processId");
     const process = await this.assertAuctionProcessScope(actor, normalizedId);
-    const roundNumber = await this.resolveRoundNumber(actor.tenantId, normalizedId, body, "new");
+    const roundNumber = await this.resolveRoundNumber(actor.tenantId, normalizedId, body, "default");
     const expectedCustodySeq = parseCustodySeq(body.custody_seq ?? body.custodySeq);
     if (process.custodySeqHead !== expectedCustodySeq) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "auction_reading_stale", "A leitura do leilão mudou. Atualize a tela e tente novamente.");
@@ -1113,7 +1113,7 @@ export class AuctionService {
           continue;
         }
         const resolvedProcessId = target.processId;
-        const roundNumber = await this.resolveRoundNumber(actor.tenantId, resolvedProcessId, item, outcome === "NO_PAYMENT" ? "new" : "lotted");
+        const roundNumber = await this.resolveRoundNumber(actor.tenantId, resolvedProcessId, item, outcome === "NO_PAYMENT" ? "default" : "lotted");
         const itemBody: RawRecord = {
           round_number: roundNumber,
           outcome: item.outcome,
@@ -1650,13 +1650,20 @@ export class AuctionService {
   // O edital de uma rodada (metadados + SIGILOSOS appraisal/min_bid) p/ o gate da venda. undefined se ausente.
   // Resultados são imutáveis: SOLD(1), NO_PAYMENT(2), próxima disputa(3).
   // Sem número no gesto, o servidor escolhe a rodada atual ou a próxima livre.
-  private async resolveRoundNumber(tenantId: string, processId: string, body: RawRecord, mode: "new" | "designated" | "lotted"): Promise<number> {
+  private async resolveRoundNumber(tenantId: string, processId: string, body: RawRecord, mode: "new" | "default" | "designated" | "lotted"): Promise<number> {
     const supplied = body.round_number ?? body.roundNumber;
     if (supplied !== undefined && supplied !== null) return parseRoundNumber(supplied);
     const state = await this.repository.getState(tenantId, processId);
     const next = Math.max(0, ...(state?.attempts ?? []).map((attempt) => attempt.roundNumber)) + 1;
     if (mode === "new") return next;
+    // Reentrega sem número conserva o resultado, sem consumir uma nova rodada.
+    if (mode === "default") {
+      const last = state?.attempts.at(-1);
+      return state?.status === "ACTIVE_CUSTODY" && last?.outcome === "NO_PAYMENT" ? last.roundNumber : next;
+    }
     if (mode === "lotted") {
+      const standingSale = findActiveSoldRound(state?.attempts ?? []);
+      if (standingSale !== undefined) return standingSale;
       const lotted = state?.edicts.find((edict) => edict.status === "LOTTED" && edict.roundNumber >= next);
       if (lotted) return lotted.roundNumber;
     }
