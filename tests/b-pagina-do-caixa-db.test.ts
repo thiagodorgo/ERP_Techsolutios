@@ -421,7 +421,7 @@ type MovementsBody = {
   day: string;
   // B-PAGINA-DO-CAIXA f2 — `drawer`: total que deve haver nas gavetas dos caixas ABERTOS do recorte,
   // somado no servidor; null para quem não pode ver valores (canReadNonDebtMoney).
-  totals: { received: string; byMethod: Record<string, string>; drawer: string | null };
+  totals: { received: string; byMethod: Record<string, string>; drawer: string | null; byPerson: { userId: string; name: string; received: string; byMethod: Record<string, string> }[] };
   total: number;
   items: Movement[];
 };
@@ -458,6 +458,44 @@ type BoardLine = {
 function boardOf(reply: { body: unknown }): BoardLine[] {
   return ((reply.body as { data?: BoardLine[] }).data ?? []);
 }
+
+for (const roleKey of ["operator", "finance", "legacy_finance"] as const) {
+  test(`D01-T-DB-02 ${roleKey}: caixa compartilhado, pessoas e pátios autorizados`, opcoes(120_000), async () => {
+    const h = await harness();
+    const c = await seedCounter(h, { roleKey });
+    const otherPerson = await seedExtraUser(h, c.tenantId, "Outra pessoa do caixa");
+    const sessionId = await openCash(h, c, "0.00");
+    const processId = await seedProcess(h, c.tenantId, c.yardId, "ABC1D23", "Modelo");
+    const first = await seedSettlement(h, { ...c, processId, method: "pix", amountCents: 125, createdBy: c.userId, openedBy: c.userId });
+    await seedSettlement(h, { ...c, processId, cashSessionId: sessionId, method: "cash", amountCents: 275, createdBy: otherPerson, openedBy: c.userId });
+    const reply = await requestJson(h.baseUrl, "/api/v1/yard-cash-sessions/movements?limit=1", { headers: c.headers });
+    assert.equal(reply.status, 200, JSON.stringify(reply.body));
+    const body = movementsOf(reply);
+    assert.equal(body.total, 2);
+    assert.equal(body.items.length, 1);
+    assert.equal(body.totals.received, "4.00");
+    assert.deepEqual(body.totals.byPerson.map((person) => [person.userId, person.received]).sort(), [[c.userId, "1.25"], [otherPerson, "2.75"]].sort());
+    const detail = await requestJson(h.baseUrl, `/api/v1/yard-cash-sessions/${sessionId}`, { headers: c.headers });
+    assert.equal(detail.status, 200);
+    const reversal = await requestJson(h.baseUrl, `/api/v1/impound-processes/${processId}/settlement-receipt/${first.settlementId}/reverse`, { method: "POST", headers: c.headers, body: { reason: "Conferência" } });
+    assert.equal(reversal.status, 403, "o novo recebimento não concede estorno");
+    const neighbor = await h.admin.yard.create({ data: { tenant_id: c.tenantId, branch_id: await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(h.admin, c.tenantId), name: "Pátio fora do alcance", address: "Endereço" } });
+    const outside = await requestJson(h.baseUrl, `/api/v1/yard-cash-sessions/movements?yard_id=${neighbor.id}`, { headers: c.headers });
+    assert.equal(outside.status, 404);
+    const another = await seedCounter(h);
+    const anotherSession = await openCash(h, another, "0.00");
+    const anotherDetail = await requestJson(h.baseUrl, `/api/v1/yard-cash-sessions/${anotherSession}`, { headers: c.headers });
+    assert.equal(anotherDetail.status, 404);
+  });
+}
+
+test("D01-T-DB-03 operador de pátio não abre caixa", opcoes(120_000), async () => {
+  const h = await harness();
+  const c = await seedCounter(h, { roleKey: "legacy_yard_operator" });
+  const reply = await requestJson(h.baseUrl, "/api/v1/yard-cash-sessions/open", { method: "POST", headers: c.headers, body: { yard_id: c.yardId, opening_amount: "0.00" } });
+  assert.equal(reply.status, 403);
+  assert.equal(await h.admin.financialCashSession.count({ where: { tenant_id: c.tenantId, yard_id: c.yardId } }), 0);
+});
 
 test("T-01: o dia traz todas as formas e o total nao depende da pagina", opcoes(120_000), async () => {
   const h = await harness();
@@ -500,6 +538,7 @@ test("T-01: o dia traz todas as formas e o total nao depende da pagina", opcoes(
     card: "300.00",
     transfer: "400.00",
     boleto: "500.00",
+    counter_received: "0.00",
   });
   // Cinco quitações (uma por forma) + a Pix de data passada + o estorno = 7 linhas no dia.
   assert.equal(m.total, 7);
@@ -519,7 +558,7 @@ test("T-01: o dia traz todas as formas e o total nao depende da pagina", opcoes(
   const filtrado = movementsOf(await requestJson(h.baseUrl, "/api/v1/yard-cash-sessions/movements?method=cash", { headers: c.headers }));
   assert.equal(filtrado.totals.received, "1500.00");
   assert.deepEqual(filtrado.totals.byMethod, {
-    cash: "100.00", pix: "200.00", card: "300.00", transfer: "400.00", boleto: "500.00",
+    cash: "100.00", pix: "200.00", card: "300.00", transfer: "400.00", boleto: "500.00", counter_received: "0.00",
   });
   assert.equal(filtrado.total, 1);
   assert.equal(filtrado.items.length, 1);

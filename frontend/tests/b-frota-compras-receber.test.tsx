@@ -64,7 +64,7 @@ for (const kind of ["quotes", "orders"] as const) {
     const yard = { id: uuid(62), name: "Pátio A", address: "Endereço de exemplo", active: true, isActive: true };
     const screen = await mount(PurchaseOrdersPage, {
       url: "/fleet/purchase-orders",
-      permissions: ["screen:fleet.purchase-orders", "purchase_orders:read", `${member}:read`, `${member}:create`, "suppliers:read", "yard:read"],
+      permissions: ["screen:fleet.purchase-orders", "purchase_orders:read", `${member}:read`, `${member}:create`, ...(kind === "quotes" ? ["screen:fleet.purchase-quotes"] : []), "suppliers:read", "yard:read"],
       respond: (call) => {
         if (call.path === "/suppliers") return json(200, { items: [supplier] });
         if (call.path === "/yards") return json(200, { items: [yard] });
@@ -104,7 +104,7 @@ test("[CA-03] comparação mostra quantidade, valor unitário e total de cada fo
     items: [{ id: uuid(74), description: "Filtro", partNumber: "F-10", quantity: "3.000", unitValue: "9.70" }] };
   const screen = await mount(PurchaseOrdersPage, {
     url: "/fleet/purchase-orders",
-    permissions: ["screen:fleet.purchase-orders", "purchase_orders:read", "purchase_quotes:read"],
+    permissions: ["screen:fleet.purchase-orders", "purchase_orders:read", "purchase_quotes:read", "screen:fleet.purchase-quotes"],
     respond: (call) => {
       if (call.path === "/purchase-orders") return json(200, { items: [] });
       if (call.path === "/purchase-quotes") return json(200, { items: [first, second] });
@@ -129,7 +129,7 @@ test("[CA-04] cotação só oferece decisão quando o detalhe confirma alçada e
   const second = { id: uuid(82), title: "Cotação de outra pessoa", supplierName: "Distribuidora B", status: "submitted", total: "20.00", items: [] };
   const screen = await mount(PurchaseOrdersPage, {
     url: "/fleet/purchase-orders",
-    permissions: ["screen:fleet.purchase-orders", "purchase_orders:read", "purchase_quotes:read", "purchase_quotes:approve"],
+    permissions: ["screen:fleet.purchase-orders", "purchase_orders:read", "purchase_quotes:read", "screen:fleet.purchase-quotes", "purchase_quotes:approve"],
     respond: (call) => {
       if (call.path === "/purchase-orders") return json(200, { items: [] });
       if (call.path === "/purchase-quotes") return json(200, { items: [first, second] });
@@ -186,7 +186,7 @@ test("[CA-05] decisão do pedido aparece para cancelar estados elegíveis e a co
   const quote = { id: uuid(102), title: "Cotação aprovada", supplierName: "Distribuidora A", status: "approved", total: "30.00", items: [] };
   const screen = await mount(PurchaseOrdersPage, {
     url: "/fleet/purchase-orders",
-    permissions: ["screen:fleet.purchase-orders", "purchase_orders:read", "purchase_orders:update", "purchase_quotes:read", "purchase_quotes:create"],
+    permissions: ["screen:fleet.purchase-orders", "purchase_orders:read", "purchase_orders:update", "purchase_quotes:read", "screen:fleet.purchase-quotes", "purchase_quotes:create"],
     respond: (call) => {
       if (call.path === "/purchase-orders") return json(200, { items: [order] });
       if (call.path === "/purchase-quotes") return json(200, { items: [quote] });

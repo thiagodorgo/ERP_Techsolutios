@@ -259,7 +259,7 @@ test("T-B-04: pop-up paisagem mostra valor somente leitura, conta, meio, data e 
     assert.match(said(view.container), /Total a receberR\$ 300,00/);
     assert.match(said(view.container), /Conta do pátioConta do pátio/);
     assert.deepEqual(field(view.container, "meio").map(el => propsOf(el).value), [
-      "counter_received", "transfer", "boleto", "cash",
+      "pix", "card", "counter_received", "transfer", "boleto", "cash",
     ]);
     assert.match(said(view.container), /Recebido no balc\u00e3o/);
     const fields = elements(window_, (el) => ["input", "textarea", "select"].includes(el.localName));

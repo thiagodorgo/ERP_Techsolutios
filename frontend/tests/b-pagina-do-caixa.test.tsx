@@ -50,7 +50,7 @@ const movement = (over: Record<string, unknown> = {}) => ({
   processId: "proc-1", receiptId: "rec-1", vehicle: { plate: "EXE1A11", model: "Modelo Um" }, ...over,
 });
 // O total não é a soma das linhas de propósito: a tela mostra o do servidor, com o dia inteiro, e não o da página.
-const TOTALS = { received: "5235.00", byMethod: { cash: "1105.00", pix: "2140.00", card: "640.00", transfer: "1350.00", boleto: "0.00" } };
+const TOTALS = { received: "5235.00", byMethod: { cash: "1105.00", pix: "2140.00", card: "640.00", transfer: "1350.00", boleto: "0.00", counter_received: "0.00" } };
 const SP_DAY = (at: Date) => new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo" }).format(at);
 const day = (over: Record<string, unknown> = {}) => ({ day: SP_DAY(new Date()), totals: TOTALS, total: 1, items: [movement()], ...over });
 const history = (over: Record<string, unknown> = {}) => ({ total: 0, people: [], toReview: { count: 0, short: "0.00", over: "0.00" }, items: [], ...over });
