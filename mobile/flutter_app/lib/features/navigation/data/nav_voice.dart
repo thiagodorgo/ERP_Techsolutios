@@ -52,8 +52,16 @@ class SecureNavMuteStore implements NavMuteStore {
 }
 
 class FlutterNavSpeechPort implements NavSpeechPort {
-  FlutterNavSpeechPort(this.tts);
+  FlutterNavSpeechPort(this.tts) {
+    tts.setErrorHandler((_) {
+      final error = _error;
+      if (error != null && !error.isCompleted) {
+        error.completeError(StateError('voice_unavailable'));
+      }
+    });
+  }
   final FlutterTts tts;
+  Completer<dynamic>? _error;
 
   @override
   Future<bool> initializePortuguese() async {
@@ -69,8 +77,17 @@ class FlutterNavSpeechPort implements NavSpeechPort {
   // no fim, cancelamento, erro e stop. Não altera o volume global.
   @override
   Future<void> speak(String text) async {
-    final result = await tts.speak(text, focus: true);
-    if (result != 1) throw StateError('voice_unavailable');
+    final error = Completer<dynamic>();
+    _error = error;
+    try {
+      final result = await Future.any([
+        tts.speak(text, focus: true),
+        error.future,
+      ]);
+      if (result != 1) throw StateError('voice_unavailable');
+    } finally {
+      if (identical(_error, error)) _error = null;
+    }
   }
 
   @override

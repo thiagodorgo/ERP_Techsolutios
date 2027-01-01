@@ -217,4 +217,25 @@ void main() {
     expect(calls[3].arguments, 0);
     expect(calls[5].arguments, {'text': 'Vire à esquerda.', 'focus': true});
   });
+
+  test('erro TTS por callback libera await sem retorno de speak', () async {
+    const channel = MethodChannel('flutter_tts');
+    final neverCompletes = Completer<Object?>();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) {
+          if (call.method == 'speak') return neverCompletes.future;
+          return Future.value(1);
+        });
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+    final tts = FlutterTts();
+    final port = FlutterNavSpeechPort(tts);
+    final result = expectLater(port.speak('Siga.'), throwsStateError);
+    await tts.platformCallHandler(const MethodCall('speak.onError', 'device'));
+    await result;
+    await port.stop();
+    neverCompletes.complete(0);
+  });
 }
