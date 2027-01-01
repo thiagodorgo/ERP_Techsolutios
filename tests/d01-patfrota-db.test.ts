@@ -120,6 +120,10 @@ test("yard-fleet banco e HTTP: acesso, recorte, contrato, rastreador e estados",
         await h.admin.maintenanceOrder.update({ where: { id: maintenance.id }, data: { status: state } });
         assert.equal(await status(), ["agendada", "em_execucao"].includes(state) ? "unavailable" : "available");
       }
+      for (const workshop of ["confirmed", "in_service", "done", "canceled"]) {
+        await h.admin.maintenanceOrder.update({ where: { id: maintenance.id }, data: { workshop_status: workshop } });
+        assert.equal(await status(), ["confirmed", "in_service"].includes(workshop) ? "unavailable" : "available");
+      }
       const order = await h.admin.workOrder.create({ data: {
         tenant_id: org.tenantId, yard_id: a.yardId, vehicle_id: v.id, code: `PF-${randomUUID()}`, title: "OS sintética",
       } });

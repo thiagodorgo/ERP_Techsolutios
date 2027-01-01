@@ -6,13 +6,13 @@ import { resolveUserAccessScope } from "../src/modules/core-saas/access-scope/us
 
 const actor = { tenantId: "org-a", userId: "user-a", permissions: ["impound:read", "impound:receive"] };
 const now = new Date("2027-01-01T12:00:00Z");
-const vehicle = (id: string, yard = "yard-a", tenant = "org-a") => ({ id, plate: id, model: "Guincho", type: "tow", base_yard_id: yard, tenant_id: tenant, is_active: true, status: "active" });
+const vehicle = (id: string, yard: string | null = "yard-a", tenant = "org-a") => ({ id, plate: id, model: "Guincho", type: "tow", base_yard_id: yard, tenant_id: tenant, is_active: true, status: "active" });
 
 function fixture() {
   const f = {
     modules: ["patios", "vehicles", "telemetry"], tracking: true, subscription: true, whole: false,
     yards: [{ id: "yard-a", name: "A" }, { id: "yard-b", name: "B" }],
-    vehicles: [vehicle("a"), vehicle("b", "yard-b"), vehicle("other", "yard-a", "org-b")],
+    vehicles: [vehicle("a"), vehicle("b", "yard-b"), vehicle("other", "yard-a", "org-b"), vehicle("legacy", null), { ...vehicle("disabled"), is_active: false }],
     work: [] as { vehicle_id: string }[], dispatch: [] as { tow_vehicle_id: string }[], maintenance: [] as { vehicle_id: string }[],
     positions: [{ vehicle_id: "a", latitude: -23, longitude: -46, recorded_at: new Date(now.getTime() - 16 * 60_000) }],
     positionReads: 0, vehicleReads: 0,
@@ -20,9 +20,13 @@ function fixture() {
   // Applies the production query's tenant/base-yard predicates to independent fixture rows.
   const tx = {
     tenant: { findUnique: async () => ({ modules: f.modules }) },
-    yard: { findMany: async ({ where }: any) => f.yards.filter(y => !where.id || where.id.in.includes(y.id)) },
+    yard: { findMany: async ({ where }: { where: { id?: { in: string[] } } }) => f.yards.filter(y => !where.id || where.id.in.includes(y.id)) },
     tenantSubscription: { findFirst: async () => f.subscription ? { addons: f.tracking ? [{ id: "addon" }] : [] } : null },
-    vehicle: { findMany: async ({ where, take }: any) => { f.vehicleReads++; return f.vehicles.filter(v => v.tenant_id === where.tenant_id && v.is_active === where.is_active && (!where.base_yard_id || where.base_yard_id.in.includes(v.base_yard_id))).slice(0, take); } },
+    vehicle: { findMany: async ({ where, take }: { where: { tenant_id: string; is_active: boolean; base_yard_id?: { in: string[] } }; take: number }) => {
+      f.vehicleReads++;
+      return f.vehicles.filter(v => v.tenant_id === where.tenant_id && v.is_active === where.is_active
+        && (!where.base_yard_id || (v.base_yard_id !== null && where.base_yard_id.in.includes(v.base_yard_id)))).slice(0, take);
+    } },
     workOrder: { findMany: async () => f.work },
     fieldDispatch: { findMany: async () => f.dispatch },
     maintenanceOrder: { findMany: async () => f.maintenance },
@@ -105,7 +109,7 @@ test("T-5 situações por OS, despacho, manutenção e cadastro; operação prev
 
 test("T-6 alcance total, filtro permitido, teto 500 e aviso truncated", async () => {
   const { f, run } = fixture(); f.whole = true;
-  assert.deepEqual((await run()).vehicles.map(v => v.id), ["a", "b"]);
+  assert.deepEqual((await run()).vehicles.map(v => v.id), ["a", "b", "legacy"]);
   assert.deepEqual((await run("yard-b")).vehicles.map(v => v.id), ["b"]);
   f.vehicles = Array.from({ length: 501 }, (_, n) => vehicle(String(n)));
   const data = await run();
