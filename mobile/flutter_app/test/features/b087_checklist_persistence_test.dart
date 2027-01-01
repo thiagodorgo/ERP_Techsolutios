@@ -342,7 +342,7 @@ void main() {
       await tester.pump();
 
       final btn = tester.widget<FilledButton>(
-        find.widgetWithText(FilledButton, 'Concluir checklist'),
+        find.widgetWithText(FilledButton, 'Concluir vistoria'),
       );
       expect(btn.onPressed, isNull);
     });
@@ -375,7 +375,7 @@ void main() {
       await tester.pump();
 
       final btn = tester.widget<FilledButton>(
-        find.widgetWithText(FilledButton, 'Concluir checklist'),
+        find.widgetWithText(FilledButton, 'Concluir vistoria'),
       );
       expect(btn.onPressed, isNotNull);
     });
@@ -589,7 +589,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byType(FloatingActionButton));
+      await tester.tap(find.widgetWithText(FilledButton, 'Marcar avaria'));
       await tester.pumpAndSettle();
 
       await tester.tap(find.widgetWithText(FilledButton, 'Amassado'));

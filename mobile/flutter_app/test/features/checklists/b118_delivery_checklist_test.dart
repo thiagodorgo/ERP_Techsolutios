@@ -468,7 +468,7 @@ void main() {
         await t.pumpAndSettle();
 
         expect(
-          find.text('Entrega não verificada — conecte-se para atualizar.'),
+          find.text('Entrega não verificada. Conecte-se e atualize.'),
           findsOneWidget,
         );
         expect(find.byType(AwaitingDispatchView), findsOneWidget);

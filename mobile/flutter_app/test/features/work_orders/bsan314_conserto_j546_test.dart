@@ -818,7 +818,7 @@ void main() {
     await t.tap(registrar);
     await t.pumpAndSettle();
     expect(find.text('Registro de evidência'), findsOneWidget);
-    await t.tap(find.text('Anexar evidência'));
+    await t.tap(find.text('Anexar'));
     await t.pumpAndSettle();
     await t.tap(find.text('Galeria'));
     await t.pump(const Duration(milliseconds: 350));
