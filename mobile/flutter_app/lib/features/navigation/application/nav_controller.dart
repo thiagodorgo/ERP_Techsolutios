@@ -165,7 +165,9 @@ class NavController extends ChangeNotifier {
     progress = engine.update(fix);
     final current = progress!;
     if (current.status == NavStatus.arrived) {
+      _locationEpoch++;
       phase = NavPhase.arrived;
+      message = null;
       unawaited(_subscription?.cancel());
       _stopVoice();
       _effect(() async {

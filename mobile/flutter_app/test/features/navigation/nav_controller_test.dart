@@ -255,4 +255,31 @@ void main() {
       expect(rig.awake.enabled, isFalse);
     },
   );
+  test(
+    'T-C01-ARRIVAL recálculo tardio preserva chegada e recursos encerrados',
+    () async {
+      await rig.boot();
+      rig.routes.pending = Completer<NavRoute>();
+      rig.engine.status = NavStatus.offRoute;
+      rig.fixes.stream.add(fix(1));
+      await rig.flush();
+      rig.engine.status = NavStatus.arrived;
+      rig.fixes.stream.add(fix(2));
+      await rig.flush();
+      expect(rig.controller.phase, NavPhase.arrived);
+      final updates = rig.engine.updates;
+      final spoken = rig.voice.phrases.length;
+      // Uma rota nova carregada não pode reabrir uma viagem já chegada.
+      rig.engine.status = NavStatus.onRoute;
+      rig.routes.pending!.complete(route);
+      await rig.flush();
+      expect(rig.controller.phase, NavPhase.arrived);
+      expect(rig.controller.message, isNull);
+      expect(rig.engine.loads, 1);
+      expect(rig.engine.updates, updates);
+      expect(rig.voice.phrases.length, spoken);
+      expect(rig.fixes.stream.hasListener, isFalse);
+      expect(rig.awake.enabled, isFalse);
+    },
+  );
 }
