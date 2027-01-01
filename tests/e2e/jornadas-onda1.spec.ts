@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { expect, test, type APIResponse, type Page } from "@playwright/test";
 
 import { authSessionStorageKey } from "../../frontend/src/modules/auth/auth.storage.js";
+import { generateTotp } from "../../src/modules/auth/services/account-security.crypto.js";
+import { hashPassword } from "../../src/modules/auth/services/password.service.js";
 import { cpfDeTeste } from "../helpers/cpf-de-teste.js";
 import { createE2ePrisma } from "./apoio/banco.js";
 import { SESSAO_ADMIN } from "./apoio/sessao.js";
@@ -147,14 +149,14 @@ test("liberação por autoridade percorrida de ponta a ponta", async ({ page }) 
   await test.step("Relê o processo liberado, a dívida quitada e a liberação concluída", async () => {
     const relido = await comBanco(async (prisma, tenantId) => ({
       processo: await prisma.impoundProcess.findFirstOrThrow({ where: { tenant_id: tenantId, id: processId }, select: { status: true } }),
-      liberacoes: await prisma.impoundRelease.findMany({ where: { tenant_id: tenantId, process_id: processId }, select: { status: true } }),
+      liberacoes: await prisma.impoundRelease.findMany({ where: { tenant_id: tenantId, process_id: processId }, select: { status: true, recipient_name: true, authority_reference: true, authority_document_id: true } }),
       emAberto: await prisma.processCharge.count({ where: { tenant_id: tenantId, process_id: processId, settled_at: null } }),
     }));
-    expect(relido).toEqual({ processo: { status: "RELEASED" }, liberacoes: [{ status: "COMPLETED" }], emAberto: 0 });
+    expect(relido).toEqual({ processo: { status: "RELEASED" }, liberacoes: [{ status: "COMPLETED", recipient_name: "Quem Retira", authority_reference: "OF-123/2026", authority_document_id: documentId }], emAberto: 0 });
   });
 });
 
-test("usuários, perfis e acesso percorridos de ponta a ponta", async ({ page }) => {
+test("usuários, perfis e acesso percorridos de ponta a ponta", async ({ page, playwright }) => {
   const sufixo = randomUUID().slice(0, 8);
   const nome = `Pessoa E2E ${sufixo}`;
   const email = `pessoa-e2e-${sufixo}@example.com`;
@@ -194,8 +196,61 @@ test("usuários, perfis e acesso percorridos de ponta a ponta", async ({ page })
     expect((await exigir(200, "GET", acesso)).scopes).toEqual([{ scopeType: "ORGANIZATION", resourceId: null }]);
   });
 
-  await test.step("Troca o perfil e desativa a pessoa", async () => {
+  await test.step("Troca o perfil e confere o acesso com a sessão da pessoa criada", async () => {
     await exigir(200, "PATCH", `/users/${userId}`, { roles: ["finance"], expected_roles: ["operator"] });
+    // Precondição do arnês: credencial definitiva só desta pessoa. O perfil e o alcance
+    // continuam sendo os gravados pelas rotas acima; a sessão nasce pelo login real.
+    const password = `E2e!${randomUUID()}`;
+    const credential = await hashPassword(password);
+    await comBanco(async (prisma, tenantId) => {
+      const updated = await prisma.localAuthCredential.updateMany({
+        where: { tenant_id: tenantId, user_id: userId, email },
+        data: { ...credential, must_change_password: false },
+      });
+      expect(updated.count).toBe(1);
+    });
+    const sessao = await playwright.request.newContext({ storageState: { cookies: [], origins: [] } });
+    try {
+      let login = await sessao.post(`${apiBaseUrl}/auth/login`, { data: { email, password } });
+      test.info().annotations.push({ type: "e2e-login", description: email });
+      if (login.status() === 401) {
+        const desafio = await login.json() as { error: { code: string; challenge_token: string } };
+        expect(desafio.error.code).toBe("MFA_ENROLLMENT_REQUIRED");
+        const challengeToken = desafio.error.challenge_token;
+        expect(challengeToken).toBeTruthy();
+        const inicio = await sessao.post(`${apiBaseUrl}/auth/mfa/challenge/enroll`, { data: { challengeToken } });
+        expect(inicio.status()).toBe(201);
+        const { data: { secret } } = await inicio.json() as { data: { secret: string } };
+        login = await sessao.post(`${apiBaseUrl}/auth/mfa/challenge/confirm`, {
+          data: { challengeToken, code: generateTotp(secret).code },
+        });
+      }
+      expect(login.status()).toBe(200);
+      const { data: autenticada } = await login.json() as {
+        data: { accessToken: string; user: { id: string }; permissions: string[]; must_change_password: boolean };
+      };
+      expect(autenticada.user.id).toBe(userId);
+      expect(autenticada.must_change_password).toBe(false);
+      expect(autenticada.accessToken).toBeTruthy();
+      expect(autenticada.permissions).toContain("financial_accounts:read");
+      const headers = { Authorization: `Bearer ${autenticada.accessToken}` };
+      const contexto = await sessao.get(`${apiBaseUrl}/me`, { headers });
+      expect(contexto.status()).toBe(200);
+      const { data: efetivo } = await contexto.json();
+      expect(efetivo).toMatchObject({
+        user: { id: userId, email, status: "active" },
+        roles: ["finance"], accessScope: { organizationWide: true },
+      });
+      expect(efetivo.permissions).toContain("financial_accounts:read");
+      const contas = await sessao.get(`${apiBaseUrl}/financial-accounts`, { headers });
+      expect(contas.status()).toBe(200);
+      expect((await contas.json()).data).toBeDefined();
+    } finally {
+      await sessao.dispose();
+    }
+  });
+
+  await test.step("Desativa a pessoa e relê o cadastro", async () => {
     await exigir(200, "PATCH", `/users/${userId}`, { status: "inactive" });
     expect(await exigir(200, "GET", `/users/${userId}`)).toMatchObject({ id: userId, name: nome, roles: ["finance"], status: "inactive" });
   });
@@ -299,6 +354,13 @@ test("financeiro do dia a dia percorrido de ponta a ponta", async ({ page }) => 
   await test.step("O extrato e o saldo da conta trazem as duas entradas", async () => {
     const extrato = await exigir(200, "GET", `/financial-accounts/${conta.id}/statement`);
     expect(extrato).toMatchObject({ total: 2, closingBalanceCents: 12_000 });
+    const entradas = await comBanco((prisma, tenantId) => prisma.financialEntry.findMany({
+      where: { tenant_id: tenantId, account_id: conta.id, title_id: titulo.id, deleted_at: null },
+      select: { amount: true, direction: true },
+    }));
+    expect(entradas.map((entrada) => ({ amount: Number(entrada.amount), direction: entrada.direction })))
+      .toEqual(expect.arrayContaining([{ amount: 50, direction: "in" }, { amount: 70, direction: "in" }]));
+    expect(entradas).toHaveLength(2);
   });
 
   await test.step("Título recebido não se exclui; título em aberto, sim", async () => {
