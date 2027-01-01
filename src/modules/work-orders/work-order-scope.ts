@@ -32,7 +32,7 @@ export type WorkOrderWriteScope = { readonly kind: "prisma"; readonly tx: Prisma
 // atravessa até a mãe, que volta inteira. Único chamador: `PrismaFieldDispatchRepository.txScope` (guarda (vii)).
 export type WorkOrderAssignRepository = Pick<
   WorkOrderRepository,
-  "findById" | "assignFromDispatch" | "freezeChecklistSnapshot" | "freezeChecklistLinkSnapshots"
+  "findById" | "assignFromDispatch" | "freezeChecklistSnapshot" | "freezeChecklistLinkSnapshots" | "changeStatus" | "createEvent"
 >;
 
 export function workOrderAssignRepositoryForTx(tx: Prisma.TransactionClient): WorkOrderAssignRepository {

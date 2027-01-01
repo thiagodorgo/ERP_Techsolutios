@@ -18,6 +18,38 @@ if (!connectionString) {
   process.env.LOG_LEVEL = "silent";
   process.env.JWT_SECRET = process.env.JWT_SECRET || "dev-only-change-me";
 
+  test("P01-DB5 · sessão real aceita só a OS própria no pátio permitido, sem permissão nova", async () => {
+    const m = await mundo();
+    const gestor = await novaPessoa(m, ["manager"], "empresa");
+    const tecnico = await novaPessoa(m, ["field_technician"], { patios: [m.p1] });
+    const colega = await novaPessoa(m, ["field_technician"], { patios: [m.p1] });
+    const leitor = await novaPessoa(m, ["viewer"], { patios: [m.p1] });
+    const created = await chamar(m, gestor, "/work-orders", "POST", {
+      title: "Aceite com sessão real", yard_id: m.p1, service_details: { is_vehicle: false, plate: "ABC1D23" },
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    const os = created.body.data.id;
+    const dispatched = await chamar(m, gestor, "/operations/dispatches", "POST", { workOrderId: os, operatorUserId: tecnico.userId });
+    assert.equal(dispatched.status, 201, JSON.stringify(dispatched.body));
+    const id = dispatched.body.data.id;
+    const body = { actions: [{ client_action_id: randomUUID(), type: "field_dispatch_decision", payload: {
+      dispatch_id: id, expected_status: "assigned", decision: "accept",
+    } }] };
+    const denied = await chamar(m, leitor, "/mobile/sync/dispatch-actions", "POST", body);
+    assert.equal(denied.status, 403, JSON.stringify(denied.body));
+    const wrong = await chamar(m, colega, "/mobile/sync/dispatch-actions", "POST", body);
+    assert.equal(wrong.body.data.results[0].status, "rejected", JSON.stringify(wrong.body));
+    await gravarAlcance(m, tecnico.userId, { patios: [m.p2] });
+    const outside = await chamar(m, tecnico, "/mobile/sync/dispatch-actions", "POST", body);
+    assert.equal(outside.body.data.results[0].status, "conflict", JSON.stringify(outside.body));
+    assert.equal((await m.h.admin.workOrder.findUniqueOrThrow({ where: { id: os } })).status, "assigned");
+    assert.equal((await m.h.admin.fieldDispatch.findUniqueOrThrow({ where: { id } })).status, "assigned");
+    await gravarAlcance(m, tecnico.userId, { patios: [m.p1] });
+    const accepted = await chamar(m, tecnico, "/mobile/sync/dispatch-actions", "POST", body);
+    assert.equal(accepted.body.data.results[0].status, "applied", JSON.stringify(accepted.body));
+    assert.equal((await m.h.admin.workOrder.findUniqueOrThrow({ where: { id: os } })).status, "accepted");
+  });
+
   type Corpo = Record<string, unknown>;
   type Mundo = MundoOsPatio & {
     gestor: Pessoa;

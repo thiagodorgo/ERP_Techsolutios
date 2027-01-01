@@ -896,6 +896,9 @@ export class FieldDispatchService {
       return current;
     }
 
+    if (nextStatus === "accepted" && current.operatorUserId !== actor.userId) {
+      throw new FieldDispatchError(403, "FIELD_DISPATCH_FORBIDDEN", "not_assigned_to_actor", "Only the assigned technician may accept the dispatch.");
+    }
     assertStatusTransition(current.status, nextStatus);
     if (nextStatus === "cancelled" && !reason) {
       throw new FieldDispatchError(400, "FIELD_DISPATCH_INVALID", "cancel_reason_required", "reason is required when cancelling a dispatch.");
@@ -959,7 +962,9 @@ export class FieldDispatchService {
                 },
                 scope,
               )
-          : undefined,
+          : nextStatus === "accepted"
+            ? (accepted, scope) => this.workOrderService.acceptFromDispatch(actor, accepted.workOrderId, accepted.id, scope.workOrders)
+            : undefined,
       },
     );
     const updated = this.transitionOutcome(result);
@@ -1224,6 +1229,10 @@ export class FieldDispatchService {
         message: input.message,
         metadata: input.eventMetadata,
       },
+    }, {
+      beforeCommit: input.nextStatus === "accepted"
+        ? (accepted, scope) => this.workOrderService.acceptFromDispatch(actor, accepted.workOrderId, accepted.id, scope.workOrders)
+        : undefined,
     });
     if (result.kind === "not_found") return { kind: "not_found" };
     if (result.kind === "conflict" || result.kind === "noop") return { kind: "changed" };

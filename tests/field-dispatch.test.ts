@@ -52,7 +52,7 @@ test("field dispatch service cria, lista, muda status, reatribui e isola tenants
       /Field operator was not found/,
     );
 
-    const accepted = await dispatchService.changeStatus(actor(tenantA.id, managerA.id), dispatch.id, { status: "accepted" });
+    const accepted = await dispatchService.changeStatus(actor(tenantA.id, operatorA.id), dispatch.id, { status: "accepted" });
     const onRoute = await dispatchService.changeStatus(actor(tenantA.id, managerA.id), dispatch.id, { status: "on_route" });
     assert.equal(accepted.status, "accepted");
     assert.equal(onRoute.status, "on_route");

@@ -59,6 +59,36 @@ function acaoDe(a: { id?: string; dispatchId: string; decision: string; reasonTe
   };
 }
 
+test("P01-T1 · aceite seguido da sequência instalada percorre OS e despacho até completed", async () => {
+  await comApi(async (ctx) => {
+    const os = await ctx.novaOs();
+    const d = await ctx.despachar(os, ctx.seed.tecnicoA);
+    const decision = await ctx.decidir(ctx.seed.tecnicoA, { dispatchId: d, decision: "accept" });
+    assert.equal(decision.item.status, "applied", JSON.stringify(decision));
+    for (const [status, dispatchStatus] of [["on_route", "on_route"], ["on_site", "arrived"], ["in_progress", "in_service"], ["completed", "completed"]]) {
+      if (status === "on_site") {
+        const wrong = await req(ctx.baseUrl, "/api/v1/mobile/sync/work-order-actions", {
+          method: "POST", headers: h(ctx.seed.tenantA, ctx.seed.tecnicoA, "field_technician"),
+          body: { actions: [{ client_action_id: randomUUID(), type: "work_order.status_change", payload: {
+            work_order_id: os, status, checkin_confirmation: { last_digits: "99" },
+          } }] },
+        });
+        assert.equal(wrong.body.data.summary.accepted, 0, JSON.stringify(wrong.body));
+        assert.equal((await ctx.detalhe(d)).status, "on_route");
+      }
+      const response = await req(ctx.baseUrl, "/api/v1/mobile/sync/work-order-actions", {
+        method: "POST", headers: h(ctx.seed.tenantA, ctx.seed.tecnicoA, "field_technician"),
+        body: { actions: [{ client_action_id: randomUUID(), type: "work_order.status_change", payload: {
+          work_order_id: os, status, ...(status === "on_site" ? { checkin_confirmation: { last_digits: "23" } } : {}),
+        } }] },
+      });
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      assert.equal(response.body.data.summary.accepted, 1, JSON.stringify(response.body));
+      assert.equal((await ctx.detalhe(d)).status, dispatchStatus);
+    }
+  });
+});
+
 test("T-01 · técnico lista apenas despachos próprios pelo endpoint existente, sem filtro do cliente valer", async () => {
   await comApi(async (ctx) => {
     const { seed } = ctx;
@@ -100,6 +130,130 @@ test("T-01 · técnico lista apenas despachos próprios pelo endpoint existente,
       [meu, novo].sort(),
       "o despacho cancelado do colega, na OS que agora é do técnico, não aparece para ele",
     );
+  });
+});
+
+test("P01-T2 · aceite repete sem duplicar a linha do tempo da OS", async () => {
+  await comApi(async (ctx) => {
+    const os = await ctx.novaOs();
+    const d = await ctx.despachar(os, ctx.seed.tecnicoA);
+    const id = randomUUID();
+    assert.equal((await ctx.decidir(ctx.seed.tecnicoA, { id, dispatchId: d, decision: "accept" })).item.status, "applied");
+    assert.equal((await ctx.decidir(ctx.seed.tecnicoA, { id, dispatchId: d, decision: "accept" })).item.status, "already_applied");
+    const { createMemoryWorkOrderService } = await import("../src/modules/work-orders/work-order.service.js");
+    const service = createMemoryWorkOrderService();
+    const actor = { tenantId: ctx.seed.tenantA.id, userId: ctx.seed.gestorA.id, roles: ["manager"], permissions: [] } as never;
+    assert.equal((await service.get(actor, os)).status, "accepted");
+    assert.equal((await service.timeline(actor, os)).filter(e => e.toStatus === "accepted").length, 1);
+  });
+});
+
+test("P01-T3 · registro antigo assigned/accepted recupera no próximo on_route, sem migração", async () => {
+  await comApi(async (ctx) => {
+    const os = await ctx.novaOs();
+    const d = await ctx.despachar(os, ctx.seed.tecnicoA);
+    const { getMemoryFieldDispatchRepositoryForTests } = await import("../src/modules/field-dispatch/field-dispatch.service.js");
+    await getMemoryFieldDispatchRepositoryForTests().transitionWithEvent({
+      tenantId: ctx.seed.tenantA.id, dispatchId: d,
+      expected: { status: "assigned", operatorUserId: ctx.seed.tecnicoA.id },
+      patch: { kind: "status", status: "accepted", actorUserId: ctx.seed.tecnicoA.id },
+      event: { eventType: "field_dispatch_status_changed", fromStatus: "assigned", toStatus: "accepted", message: "Registro antigo" },
+    });
+    const response = await mobileStatus(ctx, os, "on_route");
+    assert.equal(response.body.data.summary.accepted, 1, JSON.stringify(response.body));
+    assert.equal((await ctx.detalhe(d)).status, "on_route");
+  });
+});
+
+test("P01-T4 · reatribuir exige aceite do novo técnico e não aproveita o aceite anterior", async () => {
+  await comApi(async (ctx) => {
+    const os = await ctx.novaOs();
+    const d = await ctx.despachar(os, ctx.seed.tecnicoA);
+    await ctx.decidir(ctx.seed.tecnicoA, { dispatchId: d, decision: "accept" });
+    assert.equal((await mobileStatus(ctx, os, "on_route")).body.data.summary.accepted, 1);
+    const changed = await req(ctx.baseUrl, `${DESPACHOS}/${d}/reassign`, {
+      method: "PATCH", headers: h(ctx.seed.tenantA, ctx.seed.gestorA, "manager"),
+      body: { operatorUserId: ctx.seed.tecnicoA2.id, reason: "Troca antes do atendimento." },
+    });
+    assert.equal(changed.status, 200, JSON.stringify(changed.body));
+    assert.equal((await mobileStatus(ctx, os, "on_route", ctx.seed.tecnicoA2)).body.data.summary.accepted, 0);
+    const ex = await mobileStatus(ctx, os, "on_route");
+    assert.equal(ex.body.data.summary.accepted, 0);
+    assert.equal((await ctx.decidir(ctx.seed.tecnicoA2, { dispatchId: d, decision: "accept", expected: "reassigned" })).item.status, "applied");
+    assert.equal((await mobileStatus(ctx, os, "on_route", ctx.seed.tecnicoA2)).body.data.summary.accepted, 1);
+  });
+});
+
+test("P01-T5 · sem aceite, recusado ou cancelado não autoriza on_route", async () => {
+  await comApi(async (ctx) => {
+    for (const decision of ["nenhuma", "decline", "cancelled"]) {
+      const os = await ctx.novaOs();
+      const d = await ctx.despachar(os, ctx.seed.tecnicoA);
+      if (decision === "decline") await ctx.decidir(ctx.seed.tecnicoA, { dispatchId: d, decision, reasonCode: "dispatch_declined_by_technician", reasonText: "Indisponível." });
+      if (decision === "cancelled") assert.equal((await req(ctx.baseUrl, `${DESPACHOS}/${d}/status`, {
+        method: "PATCH", headers: h(ctx.seed.tenantA, ctx.seed.gestorA, "manager"), body: { status: decision, reason: "Cancelado pela base." },
+      })).status, 200);
+      const r = await mobileStatus(ctx, os, "on_route");
+      assert.equal(r.body.data.summary.accepted, 0, JSON.stringify(r.body));
+      assert.equal(r.body.data.conflicts[0].error.reason, "invalid_status_transition");
+    }
+  });
+});
+
+test("P01-T6 · OS aceita por outra porta não duplica aceite e porta de status do despacho também acopla", async () => {
+  await comApi(async (ctx) => {
+    const os = await ctx.novaOs();
+    const d = await ctx.despachar(os, ctx.seed.tecnicoA);
+    const office = await req(ctx.baseUrl, `/api/v1/work-orders/${os}/status`, {
+      method: "PATCH", headers: h(ctx.seed.tenantA, ctx.seed.tecnicoA, "field_technician"), body: { status: "accepted" },
+    });
+    assert.equal(office.status, 200, JSON.stringify(office.body));
+    assert.equal((await ctx.decidir(ctx.seed.tecnicoA, { dispatchId: d, decision: "accept" })).item.status, "applied");
+    assert.equal((await mobileStatus(ctx, os, "on_route")).body.data.summary.accepted, 1);
+    const os2 = await ctx.novaOs();
+    const d2 = await ctx.despachar(os2, ctx.seed.tecnicoA);
+    const web = await req(ctx.baseUrl, `${DESPACHOS}/${d2}/status`, {
+      method: "PATCH", headers: h(ctx.seed.tenantA, ctx.seed.tecnicoA, "field_technician"), body: { status: "accepted" },
+    });
+    assert.equal(web.status, 200, JSON.stringify(web.body));
+    assert.equal((await mobileStatus(ctx, os2, "on_route")).body.data.summary.accepted, 1);
+  });
+});
+
+async function mobileStatus(ctx: Ctx, os: string, status: string, technician = ctx.seed.tecnicoA) {
+  return req(ctx.baseUrl, "/api/v1/mobile/sync/work-order-actions", {
+    method: "POST", headers: h(ctx.seed.tenantA, technician, "field_technician"),
+    body: { actions: [{ client_action_id: randomUUID(), type: "work_order.status_change", payload: {
+      work_order_id: os, status, ...(status === "on_site" ? { checkin_confirmation: { last_digits: "23" } } : {}),
+    } }] },
+  });
+}
+
+test("P01-T7 · pré-entrada conclui o despacho na unidade da OS e replay não duplica", async () => {
+  await comApi(async ctx => {
+    const os = await ctx.novaOs();
+    const d = await ctx.despachar(os, ctx.seed.tecnicoA);
+    await ctx.decidir(ctx.seed.tecnicoA, { dispatchId: d, decision: "accept" });
+    for (const status of ["on_route", "on_site", "in_progress"]) {
+      assert.equal((await mobileStatus(ctx, os, status)).body.data.summary.accepted, 1);
+    }
+    const { createMemoryWorkOrderService } = await import("../src/modules/work-orders/work-order.service.js");
+    const { resolvePermissionsForRoles } = await import("../src/modules/core-saas/permissions/catalog.js");
+    const { syncMobileWorkOrderActions } = await import("../src/modules/mobile/mobile-work-order-sync.js");
+    const actor = { tenantId: ctx.seed.tenantA.id, userId: ctx.seed.tecnicoA.id, roles: ["field_technician"],
+      permissions: [...resolvePermissionsForRoles(["field_technician"]), "mobile:tow:access", "mobile:tow:intake"] } as never;
+    const body = { actions: [{ client_action_id: randomUUID(), type: "work_order.tow_complete_with_intake", payload: {
+      work_order_id: os, version: "tow_intake_v1", drv_number: "DRV-123",
+      vehicle: { plate: "ABC1D23", brand: "Marca", model: "Modelo", color: "branco" },
+      driver: { name: "Condutor sintético" }, owner: { name: "Proprietário sintético" },
+    } }] };
+    const service = createMemoryWorkOrderService();
+    const result = await syncMobileWorkOrderActions(actor, body, async () => service);
+    assert.equal(result.summary.accepted, 1, JSON.stringify(result));
+    const before = await ctx.detalhe(d);
+    assert.equal(before.status, "completed");
+    assert.equal((await syncMobileWorkOrderActions(actor, body, async () => service)).summary.already_applied, 1);
+    assert.deepEqual(await ctx.detalhe(d), before);
   });
 });
 
@@ -276,7 +430,7 @@ async function comApi(callback: (ctx: Ctx) => Promise<void>): Promise<void> {
     baseUrl,
     seed,
     async novaOs() {
-      const r = await req(baseUrl, "/api/v1/work-orders", { method: "POST", headers: h(seed.tenantA, seed.gestorA, "manager"), body: { service_details: { is_vehicle: false }, title: "OS do aceite" } });
+      const r = await req(baseUrl, "/api/v1/work-orders", { method: "POST", headers: h(seed.tenantA, seed.gestorA, "manager"), body: { service_details: { is_vehicle: false, plate: "ABC1D23" }, title: "OS do aceite" } });
       assert.equal(r.status, 201, JSON.stringify(r.body));
       return r.body.data.id;
     },

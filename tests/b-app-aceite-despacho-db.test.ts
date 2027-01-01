@@ -243,6 +243,82 @@ if (!connectionString) {
     }
   }
 
+  test("P01-DB1 · aceite, replay e sync da OS atualizam despacho e duas linhas do tempo", async () => {
+    await comCenario(async c => {
+      const d = await c.despachar(c.tecnicoA);
+      const os = (await c.linha(d)).work_order_id;
+      const id = randomUUID();
+      assert.equal((await c.decidir(c.tecnicoA, { id, dispatchId: d, decision: "accept" })).status, "applied");
+      assert.equal((await c.decidir(c.tecnicoA, { id, dispatchId: d, decision: "accept" })).status, "already_applied");
+      assert.equal((await c.admin.workOrder.findUniqueOrThrow({ where: { id: os } })).status, "accepted");
+      assert.equal(await c.admin.workOrderEvent.count({ where: { tenant_id: c.tenantId, work_order_id: os, to_status: "accepted" } }), 1);
+      for (const [status, stage] of [["on_route", "on_route"], ["on_site", "arrived"], ["in_progress", "in_service"], ["completed", "completed"]]) {
+        const r = await c.status(os, status);
+        assert.equal(r.summary.accepted, 1, JSON.stringify(r));
+        assert.equal((await c.linha(d)).status, stage);
+        assert.equal((await c.admin.workOrder.findUniqueOrThrow({ where: { id: os } })).status, status);
+      }
+    });
+  });
+
+  test("P01-DB2 · par antigo assigned/accepted recupera sem liberar despacho não aceito", async () => {
+    await comCenario(async c => {
+      const d = await c.despachar(c.tecnicoA);
+      const os = (await c.linha(d)).work_order_id;
+      assert.equal((await c.status(os, "on_route")).summary.accepted, 0);
+      await c.admin.fieldDispatch.update({ where: { id: d }, data: { status: "accepted", accepted_at: new Date() } });
+      assert.equal((await c.status(os, "on_route")).summary.accepted, 1);
+      assert.equal((await c.linha(d)).status, "on_route");
+      const events = await c.admin.workOrderEvent.findMany({ where: { work_order_id: os, to_status: { in: ["accepted", "on_route"] } } });
+      assert.deepEqual(events.map(e => [e.from_status, e.to_status]).sort(), [["accepted", "on_route"], ["assigned", "accepted"]]);
+    });
+  });
+
+  test("P01-DB3 · falha da timeline da OS desfaz aceite, recibo e ambas as entidades", async () => {
+    await comCenario(async c => {
+      const d = await c.despachar(c.tecnicoA);
+      const os = (await c.linha(d)).work_order_id;
+      const id = randomUUID();
+      const nome = `p01_os_event_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
+      await runHarnessDdl(c.admin, `CREATE FUNCTION ${nome}() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RAISE EXCEPTION 'P01_OS_EVENT'; END $f$`);
+      let erro: unknown;
+      try {
+        await runHarnessDdl(c.admin, `CREATE TRIGGER ${nome} BEFORE INSERT ON work_order_events FOR EACH ROW WHEN (NEW.work_order_id = '${os}'::uuid AND NEW.to_status = 'accepted') EXECUTE FUNCTION ${nome}()`);
+        const r = await c.decidir(c.tecnicoA, { id, dispatchId: d, decision: "accept" });
+        assert.equal(r.status, "retryable", JSON.stringify(r));
+        assert.equal((await c.linha(d)).status, "assigned");
+        assert.equal((await c.admin.workOrder.findUniqueOrThrow({ where: { id: os } })).status, "assigned");
+        assert.equal(await c.recibos(id), 0);
+        assert.equal(await c.admin.workOrderEvent.count({ where: { work_order_id: os, to_status: "accepted" } }), 0);
+      } catch (error) { erro = error; }
+      finally { await dropHarnessObjects(c.admin, erro, [`DROP TRIGGER IF EXISTS ${nome} ON work_order_events`, `DROP FUNCTION IF EXISTS ${nome}()`]); }
+      if (erro !== undefined) throw erro;
+      assert.equal((await c.decidir(c.tecnicoA, { id, dispatchId: d, decision: "accept" })).status, "applied");
+    });
+  });
+
+  test("P01-DB4 · falha da timeline do despacho desfaz avanço da OS e seu evento", async () => {
+    await comCenario(async c => {
+      const d = await c.despachar(c.tecnicoA);
+      const os = (await c.linha(d)).work_order_id;
+      await c.decidir(c.tecnicoA, { dispatchId: d, decision: "accept" });
+      const nome = `p01_dispatch_event_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
+      await runHarnessDdl(c.admin, `CREATE FUNCTION ${nome}() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RAISE EXCEPTION 'P01_DISPATCH_EVENT'; END $f$`);
+      let erro: unknown;
+      try {
+        await runHarnessDdl(c.admin, `CREATE TRIGGER ${nome} BEFORE INSERT ON field_dispatch_events FOR EACH ROW WHEN (NEW.dispatch_id = '${d}'::uuid AND NEW.to_status = 'on_route') EXECUTE FUNCTION ${nome}()`);
+        const r = await c.status(os, "on_route");
+        assert.equal(r.summary.accepted, 0, JSON.stringify(r));
+        assert.equal((await c.linha(d)).status, "accepted");
+        assert.equal((await c.admin.workOrder.findUniqueOrThrow({ where: { id: os } })).status, "accepted");
+        assert.equal(await c.admin.workOrderEvent.count({ where: { work_order_id: os, to_status: "on_route" } }), 0);
+      } catch (error) { erro = error; }
+      finally { await dropHarnessObjects(c.admin, erro, [`DROP TRIGGER IF EXISTS ${nome} ON field_dispatch_events`, `DROP FUNCTION IF EXISTS ${nome}()`]); }
+      if (erro !== undefined) throw erro;
+      assert.equal((await c.status(os, "on_route")).summary.accepted, 1);
+    });
+  });
+
   type Cenario = Awaited<ReturnType<typeof montarCenario>>;
 
   async function montarCenario(h: Harness) {
@@ -273,8 +349,16 @@ if (!connectionString) {
       tecnicoB: tecnicoB.id,
       tecnicoC: tecnicoC.id,
       sql,
+      async status(workOrderId: string, status: string) {
+        const { syncMobileWorkOrderActions } = await import("../src/modules/mobile/mobile-work-order-sync.js");
+        return syncMobileWorkOrderActions(atorDe(tecnicoA.id, "field_technician") as never, {
+          actions: [{ client_action_id: randomUUID(), type: "work_order.status_change", payload: {
+            work_order_id: workOrderId, status, ...(status === "on_site" ? { checkin_confirmation: { last_digits: "23" } } : {}),
+          } }],
+        }, async () => h.ordens);
+      },
       async despachar(tecnico: string): Promise<string> {
-        const os = await h.ordens.create(gestao, { title: "OS do aceite no banco", serviceDetails: { is_vehicle: false } });
+        const os = await h.ordens.create(gestao, { title: "OS do aceite no banco", serviceDetails: { is_vehicle: false, plate: "ABC1D23" } });
         const d = await h.despachos.create(gestao, { workOrderId: os.id, operatorUserId: tecnico });
         assert.equal(d.status, "assigned");
         return d.id;
@@ -304,7 +388,7 @@ if (!connectionString) {
       },
       async linha(dispatchId: string): Promise<Record<string, any>> {
         const [linha] = await sql(
-          "SELECT status, operator_user_id::text, reason, accepted_at, on_route_at, failed_at, updated_at FROM field_dispatches WHERE tenant_id = $1::uuid AND id = $2::uuid",
+          "SELECT work_order_id::text, status, operator_user_id::text, reason, accepted_at, on_route_at, failed_at, updated_at FROM field_dispatches WHERE tenant_id = $1::uuid AND id = $2::uuid",
           [tenantId, dispatchId],
         );
         return linha;

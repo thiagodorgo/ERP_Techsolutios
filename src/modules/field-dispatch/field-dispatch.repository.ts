@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { dispatchStageForWorkOrder } from "../work-orders/work-order-dispatch-stage.js";
 import type { MobileStageReceiptInput, MobileStageResult } from "./mobile-stage-receipt.js";
 
 import type {
@@ -276,6 +277,24 @@ export class InMemoryFieldDispatchRepository implements FieldDispatchRepository 
       offset: input.offset,
       summary,
     };
+  }
+
+  /** P01: synchronous commit alongside the memory OS writer; no recursive transition hooks. */
+  syncWorkOrderStage(workOrder: import("../work-orders/work-order.types.js").WorkOrder, actorUserId?: string): void {
+    for (const current of this.dispatches.values()) {
+      if (current.tenantId !== workOrder.tenantId || current.workOrderId !== workOrder.id || current.operatorUserId !== workOrder.assignedUserId) continue;
+      const status = dispatchStageForWorkOrder(workOrder.status, current.status);
+      if (!status) continue;
+      const now = new Date();
+      const updated = applyTransitionPatch(current, { kind: "status", status, actorUserId }, now);
+      const event = buildEvent(updated, {
+        eventType: "field_dispatch_status_changed",
+        fromStatus: current.status, toStatus: status, actorUserId,
+        message: "Despacho atualizado pela evolução da ordem de serviço.", metadata: { source: "work_order" },
+      }, now);
+      this.dispatches.set(updated.id, updated);
+      this.events.set(event.id, event);
+    }
   }
 
   async findById(tenantId: string, dispatchId: string): Promise<FieldDispatch | undefined> {

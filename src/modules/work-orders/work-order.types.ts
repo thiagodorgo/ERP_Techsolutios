@@ -582,6 +582,9 @@ export type UpdateWorkOrderInput = Partial<
 };
 
 type ChangeWorkOrderStatusCommon = {
+  /** P01: written with the status, including the recovered acceptance of an old dispatch. */
+  readonly statusEvent?: Omit<WorkOrderEvent, "id" | "createdAt">;
+  readonly recoverDispatchAcceptance?: boolean;
   readonly tenantId: string;
   readonly workOrderId: string;
   // B-SAN3-23 (P-23.4, Q1 = A) — CAS: a situação que o serviço VALIDOU. O repositório só grava se a OS ainda estiver

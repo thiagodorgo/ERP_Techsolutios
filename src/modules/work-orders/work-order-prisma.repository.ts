@@ -1,5 +1,7 @@
 import { Prisma } from "@prisma/client";
 import type { PrismaClient } from "@prisma/client";
+import { dispatchStageForWorkOrder, recoveredAcceptanceEvent } from "./work-order-dispatch-stage.js";
+import type { FieldDispatchStatus } from "../field-dispatch/field-dispatch.types.js";
 
 import { withTenantRls } from "../../database/rls.js";
 // B-LEG-M04-07 07e — o arredondamento monetário da casa (meio-para-cima, 2 casas) para o billingTotals.
@@ -102,6 +104,33 @@ type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
 function removalClaimAssignmentChanged(): WorkOrderError {
   return new WorkOrderError(409, "WORK_ORDER_CONFLICT", "work_order_changed", "The work order could not be accepted.");
+}
+
+/** P01: runs in the OS writer's transaction, after holding its row. */
+async function syncDispatchStageInTx(tx: PrismaExecutor, order: WorkOrder, actorUserId?: string): Promise<void> {
+  if (!order.assignedUserId || !["on_route", "on_site", "in_progress", "completed"].includes(order.status)) return;
+  const dispatches = await tx.fieldDispatch.findMany({
+    where: { tenant_id: order.tenantId, work_order_id: order.id, operator_user_id: order.assignedUserId,
+      status: { in: ["assigned", "reassigned", "accepted", "on_route", "arrived", "in_service"] } },
+  });
+  for (const current of dispatches) {
+    const status = dispatchStageForWorkOrder(order.status, current.status as FieldDispatchStatus);
+    if (!status) continue;
+    const now = new Date();
+    const result = await tx.fieldDispatch.updateMany({
+      where: { tenant_id: order.tenantId, id: current.id, status: current.status, operator_user_id: current.operator_user_id },
+      data: { status, updated_by: actorUserId,
+        on_route_at: status === "on_route" ? now : undefined, arrived_at: status === "arrived" ? now : undefined,
+        in_service_at: status === "in_service" ? now : undefined, completed_at: status === "completed" ? now : undefined },
+    });
+    if (result.count !== 1) throw new WorkOrderError(409, "WORK_ORDER_STATUS_INVALID", "dispatch_changed_concurrently", "Dispatch changed; reload and try again.");
+    await tx.fieldDispatchEvent.create({ data: {
+      tenant_id: order.tenantId, dispatch_id: current.id, work_order_id: order.id,
+      event_type: "field_dispatch_status_changed",
+      from_status: current.status, to_status: status, actor_user_id: actorUserId,
+      message: "Despacho atualizado pela evolução da ordem de serviço.", metadata: { source: "work_order" },
+    } });
+  }
 }
 
 // Usar o cliente da unidade de escrita para manter a derivação no mesmo commit da conclusão.
@@ -716,10 +745,24 @@ export class PrismaWorkOrderRepository implements WorkOrderRepository {
     return updated[0] ? mapWorkOrderRecord(updated[0]) : undefined;
   }
 
+  async hasAcceptedDispatch(tenantId: string, workOrderId: string, actorUserId: string): Promise<boolean> {
+    const dispatch = await this.client.fieldDispatch.findFirst({
+      where: { tenant_id: tenantId, work_order_id: workOrderId, operator_user_id: actorUserId, status: "accepted",
+        work_order: { assigned_user_id: actorUserId } }, select: { id: true },
+    });
+    return !!dispatch;
+  }
+
   async changeStatus(input: ChangeWorkOrderStatusInput): Promise<WorkOrder | undefined> {
     // B-SAN3-26 (C26-08) — `on_site` só com um veredito emitido por `verifyCheckin`, ANTES de tocar o banco.
     assertCheckinVerdictForStatus(input);
     assertApprovalRequestOnlyOnCompletion(input);
+    // P01: both directions lock the OS before the dispatch.
+    await this.client.$queryRaw`SELECT id FROM work_orders WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.workOrderId}::uuid FOR UPDATE`;
+    if (input.recoverDispatchAcceptance) {
+      if (input.expectedStatus !== "assigned" || input.status !== "on_route" || !input.actorUserId
+        || !await this.hasAcceptedDispatch(input.tenantId, input.workOrderId, input.actorUserId)) return undefined;
+    }
     const now = new Date();
     // B-SAN3-23 (P-23.4) — CAS: grava só se a OS ainda estiver na situação que o serviço validou. Quem espera o
     // cancelamento re-avalia o predicado contra a linha cancelada (READ COMMITTED) e casa 0 linhas: o cancelamento
@@ -758,12 +801,19 @@ export class PrismaWorkOrderRepository implements WorkOrderRepository {
       await this.approvals.request(completionApprovalRequestInput(input, input.approvalRequest)); // B-APROV:pedido-na-unidade
     }
 
+    if (updated[0] && input.recoverDispatchAcceptance) {
+      await this.createEvent(recoveredAcceptanceEvent(input.tenantId, input.workOrderId, input.actorUserId!));
+    }
     // A fila do pátio só pode enxergar a entrega se o evento também foi gravado neste tx.
     if (updated[0] && input.checkinEvent) {
       await this.createEvent(input.checkinEvent);
     } else if (updated[0] && input.status === "completed") {
       await this.createEvent(completionEventInput(input));
+    } else if (updated[0] && input.statusEvent) {
+      await this.createEvent(input.statusEvent);
     }
+
+    if (updated[0]) await syncDispatchStageInTx(this.client, mapWorkOrderRecord(updated[0]), input.actorUserId);
 
     return updated[0] ? mapWorkOrderRecord(updated[0]) : undefined;
   }
@@ -876,6 +926,7 @@ export class PrismaWorkOrderRepository implements WorkOrderRepository {
       const parsed = input.parsed;
       const workOrder = await unit.updateWorkOrderAndComplete(parsed); // B-LEG-M10-03:complete-in-unit
       if (!workOrder) return undefined;
+      await syncDispatchStageInTx(tx, workOrder, input.actorUserId);
       // A aprovação da conclusão nasce NESTA transação (a forma A de N1 aplicada ao `tx` interno): se falhar,
       // o savepoint reverte status/details/evento/recibo juntos (a prova é DB04).
       await new PrismaApprovalRepository(tx).request(
@@ -1033,14 +1084,14 @@ export class PrismaWorkOrderRepository implements WorkOrderRepository {
           id: input.workOrderId,
         },
         select: {
-          status: true,
+          status: true, assigned_user_id: true,
         },
       });
       if (!current) return undefined;
       // B-SAN3-23 (P-23.4, C23R2-01) — o CAS e a situação de destino saem da situação que o SERVIÇO validou
       // (`event.fromStatus`), nunca desta leitura sem trava: se um cancelamento commitou entre a checagem do serviço e
       // aqui, esta leitura já diz `cancelled`, e um CAS sobre ela casaria e daria técnico a uma OS cancelada.
-      const nextStatus = input.event.fromStatus === "open" ? "assigned" : input.event.fromStatus;
+      const nextStatus = input.event.fromStatus === "open" || current.assigned_user_id !== input.userId ? "assigned" : input.event.fromStatus;
       const updated = await tx.workOrder.updateManyAndReturn({
         where: {
           tenant_id: input.tenantId,
@@ -1291,6 +1342,10 @@ export class RlsPrismaWorkOrderRepository implements WorkOrderRepository {
 
   changeStatus(input: ChangeWorkOrderStatusInput): Promise<WorkOrder | undefined> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaWorkOrderRepository(tx, new PrismaApprovalRepository(tx)).changeStatus(input));
+  }
+
+  hasAcceptedDispatch(tenantId: string, workOrderId: string, actorUserId: string): Promise<boolean> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaWorkOrderRepository(tx).hasAcceptedDispatch(tenantId, workOrderId, actorUserId));
   }
 
   // B-LEG-M10-03 (G-1/R4.4) — o recibo e a unidade da conclusão sob RLS, como todo o resto. O repositório de

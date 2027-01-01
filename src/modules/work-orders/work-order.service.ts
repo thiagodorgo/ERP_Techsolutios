@@ -2186,6 +2186,31 @@ export class WorkOrderService {
     return outcome;
   }
 
+  /** P01: the caller owns the dispatch transaction; never opens another one. */
+  async acceptFromDispatch(
+    actor: WorkOrderActorContext,
+    workOrderId: string,
+    dispatchId: string,
+    repository: Pick<WorkOrderRepository, "findById" | "changeStatus" | "createEvent"> = this.repository,
+  ): Promise<void> {
+    const current = await repository.findById(actor.tenantId, workOrderId);
+    if (!current || current.assignedUserId !== actor.userId) {
+      throw new WorkOrderError(409, "WORK_ORDER_STATUS_INVALID", "assignment_changed_pending_review", "The work order is no longer assigned to this technician.");
+    }
+    if (current.status === "accepted") return;
+    assertStatusTransition(current.status, "accepted");
+    const updated = await repository.changeStatus({
+      tenantId: actor.tenantId, workOrderId, expectedStatus: current.status, status: "accepted",
+      actorUserId: actor.userId, message: "Ordem de serviço aceita pelo técnico.",
+      statusEvent: {
+        tenantId: actor.tenantId, workOrderId, eventType: "work_order_status_changed",
+        fromStatus: current.status, toStatus: "accepted", actorUserId: actor.userId,
+        message: "Ordem de serviço aceita pelo técnico.", metadata: { source: "field_dispatch", dispatchId },
+      },
+    });
+    if (!updated) throw new WorkOrderError(409, "WORK_ORDER_STATUS_INVALID", "assignment_changed_pending_review", "The work order changed; reload and try again.");
+  }
+
   async changeStatus(
     actor: WorkOrderActorContext,
     workOrderId: string,
@@ -2230,7 +2255,11 @@ export class WorkOrderService {
       );
     }
 
-    assertStatusTransition(current.status, nextStatus);
+    const mayRecover = async (order: WorkOrder) => nextStatus === "on_route" && order.status === "assigned"
+      && order.assignedUserId === actor.userId
+      && await this.repository.hasAcceptedDispatch(actor.tenantId, order.id, actor.userId);
+    let recoverDispatchAcceptance = await mayRecover(current);
+    assertStatusTransition(recoverDispatchAcceptance ? "accepted" : current.status, nextStatus);
 
     // B-SAN3-14 (R-A4) — a OS com vistoria de ENTREGA em aberto não conclui por nenhum caminho (console, app, sync):
     // sem isso, a entrega vazia iria para o dossiê de custódia, que é prova. Depois da transição, para a transição
@@ -2291,14 +2320,16 @@ export class WorkOrderService {
             checkin: requireCheckinVerdict(verdict),
             checkinEvent: statusEvent(expectedStatus, message, verdict),
           }
-        : { ...statusInputBase, message, expectedStatus, status: nextStatus };
+        : { ...statusInputBase, message, expectedStatus, status: nextStatus, recoverDispatchAcceptance,
+            statusEvent: statusEvent(recoverDispatchAcceptance ? "accepted" : expectedStatus, message, verdict) };
     };
     let fromStatus = current.status;
     let write = statusWrite(checkin, fromStatus);
     let updated = await this.repository.changeStatus(write);
     if (!updated) {
       const reread = await this.rereadAfterStatusMiss(actor, current.id); // B-SAN3-23:releitura-status
-      await this.revalidateStatusChange(actor, reread, nextStatus); // B-SAN3-23:revalida-status
+      recoverDispatchAcceptance = await mayRecover(reread);
+      await this.revalidateStatusChange(actor, recoverDispatchAcceptance ? { ...reread, status: "accepted" } : reread, nextStatus); // B-SAN3-23:revalida-status
       // B-SAN3-14 (Emenda 3, E3.1) — a trava R-A4 da entrada, de novo e na mesma ordem, sobre a OS relida: entre a
       // 1ª leitura e a escrita pode ter nascido uma vistoria de entrega em aberto.
       if (nextStatus === "completed" && (await this.hasOpenDeliveryChecklistRun(actor, reread))) { // B-SAN3-14:trava-na-releitura
@@ -2320,7 +2351,7 @@ export class WorkOrderService {
       if (!updated) throw await this.statusWriteMissError(actor, current.id, nextStatus); // B-SAN3-23:segunda-falha-status
     }
     // A conclusão e a chegada já gravaram o evento na transação do status.
-    if (write.status !== "on_site" && write.status !== "completed") {
+    if (write.status !== "on_site" && write.status !== "completed" && !write.statusEvent) {
       await this.repository.createEvent(statusEvent(fromStatus, write.message, checkin));
     }
 

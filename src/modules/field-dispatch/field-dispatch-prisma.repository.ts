@@ -293,7 +293,7 @@ export class PrismaFieldDispatchRepository implements Omit<FieldDispatchReposito
   // em que a transição foi validada: sob READ COMMITTED, quem chega depois espera a linha e reavalia o `where` sobre a
   // versão que o vencedor gravou — zero linhas, sem evento. Uma linha → o evento → o gancho (a atribuição da OS).
   async transitionWithEvent(input: TransitionFieldDispatchInput, hooks?: FieldDispatchWriteHooks): Promise<FieldDispatchTransitionResult> {
-    if (input.patch.kind === "status" && ["arrived", "in_service", "completed"].includes(input.patch.status)) {
+    if (input.patch.kind === "reassign" || (input.patch.kind === "status" && ["accepted", "arrived", "in_service", "completed"].includes(input.patch.status))) {
       const current = await this.client.fieldDispatch.findFirst({
         where: { tenant_id: input.tenantId, id: input.dispatchId },
         select: { work_order_id: true },
