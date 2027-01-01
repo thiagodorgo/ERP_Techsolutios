@@ -37,6 +37,7 @@ import { useAllocateDispatch } from "../hooks/useAllocateDispatch";
 import { getWorkOrderPriorityLabel } from "../../../work-orders/work-orders.adapter";
 import { OperationsMapCanvas } from "../components/OperationsMapCanvas";
 import { OperationsMapPanelsStack } from "../components/OperationsMapPanelsStack";
+import { OperationsVehiclesPanel } from "../components/OperationsVehiclesPanel";
 import { OperationsIncomingCallsList } from "../components/OperationsIncomingCallsList";
 import { OperationsInServiceList } from "../components/OperationsInServiceList";
 import { OperationsOperatorList } from "../components/OperationsOperatorList";
@@ -45,6 +46,8 @@ import { OperationsTechnicianDetailPopover } from "../components/OperationsTechn
 import { OperationsOsMarkerPopup } from "../components/OperationsOsMarkerPopup";
 import { OperationsAllocationToast } from "../components/OperationsAllocationToast";
 import { geocodeWorkOrder } from "../../../work-orders/work-orders.service";
+import { DispatchVehiclePicker, vehicleChoicePayload } from "../../dispatches/components/DispatchVehiclePicker";
+import { DispatchVehicleChangeForm } from "../../dispatches/components/DispatchVehicleChangeForm";
 
 /**
  * J-MAPAS-10 (PLANO-MAPA-PIXEL, PR-1) — Mapa Operacional recriado "pixel a pixel" sobre o
@@ -78,6 +81,7 @@ export function OperationsMapPage() {
     refreshedAt,
     maintenanceVehicleIds,
     insuredVehicleIds,
+    vehiclePositions,
   } = useOperationsMap();
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
@@ -87,6 +91,7 @@ export function OperationsMapPage() {
 
   // Seleção de OS ("os-selected") + detalhe de técnico + pan imperativo + popup/toast.
   const [selectedWorkOrderId, setSelectedWorkOrderId] = useState<string | undefined>(undefined);
+  const [vehicleChoice, setVehicleChoice] = useState<{ workOrderId: string; value: string }>();
   const [detailId, setDetailId] = useState<string | undefined>(undefined);
   const [panTarget, setPanTarget] = useState<OperationsMapFocusTarget | null>(null);
   const [closePopupSignal, setClosePopupSignal] = useState(0);
@@ -276,11 +281,11 @@ export function OperationsMapPage() {
           ? `✓ ${workOrder.code} alocada para ${location.displayName} — ${formatAllocationRoute(km, candidateRoute)}`
           : `✓ ${workOrder.code} alocada para ${location.displayName}`;
       await allocation.allocate(
-        { workOrderId: workOrder.id, operatorUserId: operatorUserIdOf(location) },
+        { workOrderId: workOrder.id, operatorUserId: operatorUserIdOf(location), ...vehicleChoicePayload(vehicleChoice?.workOrderId === workOrder.id ? vehicleChoice.value : "") },
         location.displayName,
       );
     },
-    [allocation, callCoordinateById, canCreateDispatches, candidateRoutesByUser, dispatchContext.tenantId, selectedCall?.id],
+    [allocation, callCoordinateById, canCreateDispatches, candidateRoutesByUser, dispatchContext.tenantId, selectedCall?.id, vehicleChoice],
   );
 
   // Resultado REAL da alocação → toast (sucesso com a copy honesta; erro traduzido do backend).
@@ -481,6 +486,7 @@ export function OperationsMapPage() {
       <main className="opmap-stage" aria-label="Mapa operacional em tempo real">
         <div className="opmap-stage__map">
           <OperationsMapCanvas
+            vehiclePositions={vehiclePositions.enabled ? vehiclePositions.items : []}
             locations={legend.visibleLocations}
             selectedId={detailId}
             onSelect={openTechnicianDetail}
@@ -570,6 +576,13 @@ export function OperationsMapPage() {
 
         {/* Stack 348px à direita (verbatim): Recebidas / Em Atendimento / Técnicos (+ pills). */}
         <OperationsMapPanelsStack
+          vehicleCount={vehiclePositions.items.length}
+          vehicles={["work_orders:create", "work_orders:assign", "field_dispatch:create"].some(key => can(key)) ? <OperationsVehiclesPanel
+            key={`${activeContext?.tenantId}:${activeContext?.branchId}:${session?.accessToken}`}
+            context={dispatchContext} positions={vehiclePositions}
+            onChanged={() => void refresh()}
+            onPan={(lat, lng) => setPanTarget({ lat, lng, minimumZoom: DRIVER_FOCUS_MINIMUM_ZOOM })}
+          /> : undefined}
           recCount={incomingCalls.length}
           atdCount={inServiceCalls.length}
           tecCount={workOrderContextLocations.length}
@@ -580,6 +593,10 @@ export function OperationsMapPage() {
             panelSkeleton ? (
               <Skeleton lines={3} />
             ) : (
+              <>
+              {canCreateDispatches && selectedCall ? <DispatchVehiclePicker context={dispatchContext}
+                value={vehicleChoice?.workOrderId === selectedCall.id ? vehicleChoice.value : ""}
+                onChange={value => setVehicleChoice({ workOrderId: selectedCall.id, value })} /> : null}
               <OperationsIncomingCallsList
                 calls={incomingCalls}
                 selectedId={selectedWorkOrderId}
@@ -588,6 +605,7 @@ export function OperationsMapPage() {
                 draggableEnabled={canCreateDispatches}
                 onGeocode={handleGeocodeWorkOrder}
               />
+              </>
             )
           }
           inService={
@@ -621,11 +639,14 @@ export function OperationsMapPage() {
             location={detailLocation}
             currentWorkOrder={detailCurrentWorkOrder}
             onClose={closeTechnicianDetail}
-          />
+          >
+            {canCreateDispatches && detailLocation.currentDispatch && !["completed", "cancelled", "failed"].includes(detailLocation.currentDispatch.status) ?
+              <DispatchVehicleChangeForm key={`${activeContext?.tenantId}:${detailLocation.currentDispatch.id}`} context={dispatchContext} dispatchId={detailLocation.currentDispatch.id} onChanged={() => void refresh()} /> : null}
+          </OperationsTechnicianDetailPopover>
         ) : null}
 
         {/* D6 — legenda-FILTRO no rodapé (8 itens verbatim + hint + disclaimer honesto). */}
-        <OperationsMapLegendFooter entries={legend.entries} onToggle={legend.toggle} />
+        <OperationsMapLegendFooter entries={legend.entries} onToggle={legend.toggle} showsVehicles={vehiclePositions.enabled} />
 
         {/* Toast de alocação bottom-center (copy honesta; erro real do backend em vermelho). */}
         <OperationsAllocationToast toll={chosenRoute?.toll} message={allocToast?.message ?? null} tone={allocToast?.tone ?? "success"} />

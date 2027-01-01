@@ -643,7 +643,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     // ÚNICA superfície que consome /telemetry/track (coordenada crua, gated forte + consent na origem).
     id: "telemetry.rastreamento",
     label: "Rastreamento",
-    description: "Trajeto (mapa) do profissional a partir da telemetria consentida do app de campo.",
+    description: "Trajeto do técnico pelo aplicativo ou do veículo durante chamados aceitos.",
     path: "/telemetria/rastreamento",
     icon: "Route",
     group: "tenant",
@@ -653,7 +653,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     requiredScreenPermissions: ["screen:telemetry.rastreamento"],
     requiredModules: ["vehicles", "telemetry"],
     tenantOnly: true,
-    relatedEndpoints: ["GET /api/v1/telemetry/track"],
+    relatedEndpoints: ["GET /api/v1/telemetry/track", "GET /api/v1/telemetry/vehicle-track", "GET /api/v1/telemetry/vehicle-options"],
   },
   // Ω5P PR-04 — Pátios (console do operador): 3 paths GOVERNADOS (esconde-fino, lição Ω4C PR-14/15/20). Cada um
   // com gate ÚNICO por permissão (yard:read / jurisdiction:read / price_tables:read; SEM permissão nova) e SEM

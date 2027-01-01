@@ -5,6 +5,7 @@ import type {
   CreateFieldDispatchWithEventInput,
   FieldDispatch,
   FieldDispatchEvent,
+  VehicleCallHistory,
   FieldDispatchEventType,
   FieldDispatchStatus,
   FieldDispatchSummary,
@@ -72,6 +73,7 @@ export function classifyOperatorsAtFixTime(candidates: readonly OperatorAtFixTim
 }
 
 export interface FieldDispatchRepository {
+  vehicleHistory(tenantId: string, vehicleId: string): Promise<VehicleCallHistory>;
   vehicleOfWorkOrders(tenantId: string, ids: readonly string[]): Promise<Map<string, { vehicleId: string | null; managed: boolean }>>;
   /**
    * B-O6R-09 (P1/P4 do plano v2) — o despacho e o evento `field_dispatch_created` numa transação só. O gancho
@@ -120,6 +122,14 @@ export type CreateFieldDispatchEventInput = {
 };
 
 export class InMemoryFieldDispatchRepository implements FieldDispatchRepository {
+  async vehicleHistory(tenantId: string, vehicleId: string): Promise<VehicleCallHistory> {
+    const related = new Set([...this.events.values()].filter(event => event.tenantId === tenantId
+      && (event.metadata.towVehicleId === vehicleId || event.metadata.previousTowVehicleId === vehicleId)).map(event => event.dispatchId));
+    for (const row of this.dispatches.values()) if (row.tenantId === tenantId && row.towVehicleId === vehicleId) related.add(row.id);
+    const events = [...this.events.values()].filter(event => event.tenantId === tenantId && related.has(event.dispatchId));
+    return { events: events.map((event, sequence) => ({ event, sequence, atKey: `${event.createdAt.toISOString()}:${String(sequence).padStart(12, "0")}` })),
+      snapshots: [...this.dispatches.values()].filter(row => row.tenantId === tenantId && related.has(row.id)) };
+  }
   async vehicleOfWorkOrders(tenantId: string, ids: readonly string[]): Promise<Map<string, { vehicleId: string | null; managed: boolean }>> {
     const result = new Map<string, { vehicleId: string | null; managed: boolean }>();
     const rows = [...this.dispatches.values()].filter(row => row.tenantId === tenantId && ids.includes(row.workOrderId) && row.status !== "failed" && row.status !== "cancelled")

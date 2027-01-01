@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
-import { InMemoryVehicleAssignmentRepository } from "../src/modules/vehicle-assignments/vehicle-assignment.repository.js";
+import { effectiveVehicleHistory, InMemoryVehicleAssignmentRepository, type VehicleAssignment } from "../src/modules/vehicle-assignments/vehicle-assignment.repository.js";
+import type { FieldDispatch, FieldDispatchEvent, VehicleCallHistory } from "../src/modules/field-dispatch/field-dispatch.types.js";
 
 process.env.LOG_LEVEL = "silent";
 
@@ -52,4 +53,42 @@ test("CA-08 duas fixações no mesmo carro têm um vencedor; falha antes da grav
   await assert.rejects(repository.fix(actor, { vehicleId: "car", operatorUserId: "tech-c", replace: true }, async () => { throw new Error("validation_failed"); }), /validation_failed/);
   assert.deepEqual(await repository.activeForVehicles("org", ["car"]), before);
   assert.equal((await repository.activeForVehicles("other-org", ["car"])).length, 0);
+});
+
+test("CA-08 histórico tem um responsável por instante; trocar carro não renova o aceite", () => {
+  const at = (hour: number) => new Date(Date.UTC(2027, 0, 1) + hour * 3_600_000);
+  const fixed: VehicleAssignment = { id: "fixed", tenantId: "org", vehicleId: "car-a", operatorUserId: "fixed-tech", startedAt: at(0), startedBy: "manager", endedAt: null, endedBy: null, endReason: null };
+  const entries: VehicleCallHistory["events"][number][] = [];
+  const event = (dispatchId: string, hour: number, eventType: FieldDispatchEvent["eventType"], toStatus: FieldDispatchEvent["toStatus"], metadata: Record<string, unknown>) => {
+    const sequence = entries.length;
+    entries.push({ sequence, atKey: `${at(hour).toISOString()}:${sequence}`, event: { id: `event-${sequence}`, tenantId: "org", dispatchId, workOrderId: `wo-${dispatchId}`, eventType, toStatus, metadata, message: "Histórico", createdAt: at(hour) } });
+  };
+  event("a", 0, "field_dispatch_created", "assigned", { operatorUserId: "tech-a", towVehicleId: "car-a" });
+  event("a", 1, "field_dispatch_status_changed", "accepted", {});
+  event("b", 1, "field_dispatch_created", "assigned", { operatorUserId: "tech-b", towVehicleId: "car-a" });
+  event("b", 2, "field_dispatch_status_changed", "accepted", {});
+  event("a", 2.5, "field_dispatch_vehicle_changed", "accepted", { towVehicleId: "car-b" });
+  event("a", 3, "field_dispatch_vehicle_changed", "accepted", { towVehicleId: "car-a" });
+  event("b", 4, "field_dispatch_status_changed", "completed", {});
+  event("a", 5, "field_dispatch_status_changed", "completed", {});
+  const snapshot = (id: string, operatorUserId: string, accepted: number, completed: number): FieldDispatch => ({
+    id, tenantId: "org", workOrderId: `wo-${id}`, operatorUserId, towVehicleId: "car-a", status: "completed",
+    metadata: {}, createdAt: at(0), updatedAt: at(completed), acceptedAt: at(accepted), completedAt: at(completed),
+  });
+  const history = { events: [...entries].reverse(), snapshots: [snapshot("a", "tech-a", 1, 5), snapshot("b", "tech-b", 2, 4)] };
+  const result = effectiveVehicleHistory("car-a", [fixed], history).reverse();
+  assert.deepEqual(result.map(period => [period.operatorUserId, period.startedAt.getUTCHours(), period.endedAt?.getUTCHours() ?? null]), [
+    ["fixed-tech", 0, 1], ["tech-a", 1, 2], ["tech-b", 2, 4], ["tech-a", 4, 5], ["fixed-tech", 5, null],
+  ]);
+  for (let i = 1; i < result.length; i++) assert.equal(result[i - 1]!.endedAt?.getTime(), result[i]!.startedAt.getTime());
+});
+
+test("CA-08 histórico antigo sem eventos suficientes não atribui dinheiro a um técnico por suposição", () => {
+  const acceptedAt = new Date("2027-01-01T01:00:00Z");
+  const snapshot: FieldDispatch = { id: "old", tenantId: "org", workOrderId: "wo", operatorUserId: "tech", towVehicleId: "car", status: "accepted", acceptedAt,
+    metadata: {}, createdAt: acceptedAt, updatedAt: acceptedAt };
+  const result = effectiveVehicleHistory("car", [], { events: [], snapshots: [snapshot] });
+  assert.equal(result.length, 1);
+  assert.equal(result[0]!.source, "unknown");
+  assert.equal(result[0]!.operatorUserId, null);
 });

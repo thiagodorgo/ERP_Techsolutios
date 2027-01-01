@@ -1,0 +1,90 @@
+import { useEffect, useState } from "react";
+import { Button, Select } from "../../../../components/ui";
+import { ApiError } from "../../../../services/api/client";
+import type { OperationsMapApiContext } from "../operations-map.types";
+import { fixVehicle, getVehicleResponsibility, listAllocationVehicles, releaseVehicle, type AllocationVehicle, type VehicleResponsibilityPeriod, type VehiclePositionLayer } from "../vehicle-assignments.service";
+import { listUserOptions } from "../../../users/users.service";
+
+export function OperationsVehiclesPanel({ context, positions, onPan, onChanged }: {
+  context: OperationsMapApiContext; positions: VehiclePositionLayer;
+  onPan: (latitude: number, longitude: number) => void; onChanged: () => void;
+}) {
+  const [attempt, setAttempt] = useState(0);
+  const [loaded, setLoaded] = useState<{ context: typeof context; items: AllocationVehicle[]; error?: string }>();
+  const [selection, setSelection] = useState<{ vehicleId: string; operatorId: string; confirm: boolean }>();
+  const [history, setHistory] = useState<{ context: typeof context; vehicleId: string; items?: VehicleResponsibilityPeriod[]; error?: string }>();
+  const [pending, setPending] = useState(false);
+  const [notice, setNotice] = useState<string>();
+  const [technicians, setTechnicians] = useState<{ context: typeof context; items: { id: string; name: string }[]; error: boolean }>();
+  const canList = ["work_orders:create", "work_orders:assign", "field_dispatch:create"].some(key => context.permissions?.includes(key));
+  const canEdit = context.permissions?.includes("field_dispatch:create") === true;
+  useEffect(() => {
+    if (!canEdit) return;
+    let active = true;
+    void listUserOptions(context, undefined, "dispatch").then(result => {
+      if (active) setTechnicians({ context, items: result.items.filter(item => item.active !== false), error: result.source !== "api" });
+    });
+    return () => { active = false; };
+  }, [context, attempt, canEdit]);
+  useEffect(() => {
+    if (!canList) return;
+    const controller = new AbortController();
+    setSelection(undefined); setHistory(undefined); setNotice(undefined);
+    void listAllocationVehicles(context, controller.signal).then(items => { if (!controller.signal.aborted) setLoaded({ context, items }); })
+      .catch(error => { if (!controller.signal.aborted) setLoaded({ context, items: [], error: error instanceof ApiError && error.status === 403 ? "Acesso aos veículos não permitido." : "Não foi possível carregar os veículos." }); });
+    return () => controller.abort();
+  }, [context, attempt, canList]);
+  useEffect(() => {
+    if (!history || history.context !== context || history.items || history.error) return;
+    const controller = new AbortController();
+    void getVehicleResponsibility(context, history.vehicleId, controller.signal)
+      .then(items => { if (!controller.signal.aborted) setHistory({ ...history, items }); })
+      .catch(() => { if (!controller.signal.aborted) setHistory({ ...history, error: "Não foi possível carregar o histórico." }); });
+    return () => controller.abort();
+  }, [context, history]);
+  if (!canList) return null;
+  const data = loaded?.context === context ? loaded : undefined;
+  async function change(action: () => Promise<void>) {
+    const scope = context;
+    setPending(true); setNotice(undefined);
+    try { await action(); if (scope === context) { setAttempt(value => value + 1); onChanged(); } }
+    catch (error) { setNotice(error instanceof ApiError ? error.safeMessage : "Não foi possível concluir. Tente novamente."); }
+    finally { setPending(false); }
+  }
+  return <div className="opmap-pbody">
+    <p>Fixo é o carro do dia. A escolha de um chamado pode ser diferente.</p>
+    {!data ? <p role="status">Carregando veículos…</p> : data.error ? <div><p role="alert">{data.error}</p><Button size="sm" variant="secondary" onClick={() => setAttempt(value => value + 1)}>Tentar novamente</Button></div>
+      : !data.items.length ? <p>Nenhum veículo disponível.</p> : data.items.map(vehicle => {
+        const point = positions.enabled ? positions.items.find(item => item.vehicleId === vehicle.id) : undefined;
+        return <article key={vehicle.id} className="opmap-operator-row">
+          <strong>{vehicle.plate} · {vehicle.model}</strong>
+          <p>{vehicle.holder && "name" in vehicle.holder ? `Fixo: ${vehicle.holder.name}` : vehicle.holder ? "Responsável fora do seu alcance" : "Sem técnico fixo"}</p>
+          {positions.enabled ? <p>{point ? `${point.technician?.name ?? "Sem técnico identificado"} · ${new Date(point.recordedAt).toLocaleString("pt-BR")}` : "Sem posição informada"}</p> : null}
+          {point ? <Button size="sm" variant="ghost" onClick={() => onPan(point.latitude, point.longitude)}>Localizar no mapa</Button> : null}
+          {canEdit ? <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="secondary" disabled={pending} onClick={() => setSelection({ vehicleId: vehicle.id, operatorId: "", confirm: false })}>Fixar ou trocar técnico</Button>
+            {vehicle.holder ? <Button size="sm" variant="ghost" disabled={pending} onClick={() => void change(() => releaseVehicle(context, vehicle.id))}>Soltar fixo</Button> : null}
+            <Button size="sm" variant="ghost" onClick={() => setHistory({ context, vehicleId: vehicle.id })}>Ver histórico</Button>
+          </div> : null}
+          {canEdit && selection?.vehicleId === vehicle.id ? <div>
+            <Select label="Técnico do carro fixo" value={selection.operatorId} onChange={event => setSelection({ ...selection, operatorId: event.target.value, confirm: false })}>
+              <option value="">Selecione um técnico</option>
+              {(technicians?.context === context ? technicians.items : []).map(tech => <option key={tech.id} value={tech.id}>{tech.name}</option>)}
+            </Select>
+            {technicians?.context !== context ? <p role="status">Carregando técnicos…</p> : technicians.error ? <div><p role="alert">Não foi possível carregar os técnicos.</p><Button size="sm" variant="ghost" onClick={() => setAttempt(value => value + 1)}>Tentar novamente</Button></div> : !technicians.items.length ? <p>Nenhum técnico disponível.</p> : null}
+            {vehicle.holder && !selection.confirm ? <Button size="sm" disabled={!selection.operatorId || pending} onClick={() => setSelection({ ...selection, confirm: true })}>Confirmar troca do fixo</Button>
+              : <Button size="sm" disabled={!selection.operatorId || pending} onClick={() => void change(() => fixVehicle(context, vehicle.id, selection.operatorId, Boolean(vehicle.holder)))}>Salvar fixo</Button>}
+            <Button size="sm" variant="ghost" disabled={pending} onClick={() => setSelection(undefined)}>Cancelar</Button>
+          </div> : null}
+          {canEdit && history?.context === context && history.vehicleId === vehicle.id ? <div aria-label={`Histórico de ${vehicle.plate}`}>
+            {!history.items && !history.error ? <p role="status">Carregando histórico…</p> : history.error ? <p role="alert">{history.error}</p> : !history.items?.length ? <p>Nenhum período registrado.</p> : <ol>{history.items.map(period => <li key={period.id}>
+              {"name" in period.holder ? period.holder.name : "hidden" in period.holder ? "Responsável fora do seu alcance" : "Responsável não comprovado"} · {new Date(period.startedAt).toLocaleString("pt-BR")} até {period.endedAt ? new Date(period.endedAt).toLocaleString("pt-BR") : "agora"}
+            </li>)}</ol>}
+            <Button size="sm" variant="ghost" onClick={() => setHistory(undefined)}>Fechar histórico</Button>
+          </div> : null}
+        </article>;
+      })}
+    {notice ? <p role="alert">{notice}</p> : null}
+    {positions.error ? <p role="alert">{positions.error}</p> : null}
+  </div>;
+}

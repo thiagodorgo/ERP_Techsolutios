@@ -2015,6 +2015,8 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /telemetry/km",
     "GET /telemetry/refusals",
     "GET /telemetry/track",
+    "GET /telemetry/vehicle-track",
+    "GET /telemetry/vehicle-options",
     "POST /mobile/telemetry",
     "POST /mobile/field-locations",
   ]),

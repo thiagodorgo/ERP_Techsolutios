@@ -1,6 +1,31 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { getLatestFieldLocations } from "../src/modules/operations/map/operations-map.service";
+import { adaptVehiclePositionLayer } from "../src/modules/operations/map/vehicle-assignments.service";
+
+test("T-17 a camada de carros e os selos só aparecem quando podem", async () => {
+  process.env.VITE_USE_MOCKS = "false";
+  assert.deepEqual(adaptVehiclePositionLayer({ enabled: false, items: [{ vehicleId: "secret" }] }), { enabled: false, items: [] });
+  const original = globalThis.fetch;
+  const calls: string[] = [];
+  globalThis.fetch = (async (url: string | URL | Request) => {
+    const path = String(url); calls.push(path);
+    const data = path.includes("field-locations/latest") ? { data: [{ id: "loc", operatorUserId: "tech", displayName: "Técnico", latitude: -23, longitude: -46, capturedAt: new Date().toISOString() }] }
+      : path.includes("work-orders?") ? { data: { items: [{ id: "wo", code: "OS-1", title: "Atendimento", status: "in_progress", assigned_user_id: "tech", vehicle_id: "car" }], pagination: { total: 1 } } }
+      : { data: { items: [], pagination: { total: 0 } } };
+    return new Response(JSON.stringify(data), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  try {
+    const actions = ["field_location:read", "work_orders:read", "maintenance_orders:read", "insurance_policies:read"];
+    const result = await getLatestFieldLocations({ token: "test", permissions: actions });
+    assert.equal(result.locations[0]?.currentWorkOrder?.vehicleId, "car");
+    assert.deepEqual(calls.filter(path => /maintenance-orders|insurance-policies/.test(path)), []);
+    calls.length = 0;
+    await getLatestFieldLocations({ token: "test", permissions: [...actions, "screen:fleet.maintenance", "screen:fleet.insurance"] });
+    assert.equal(calls.filter(path => path.includes("maintenance-orders")).length, 1);
+    assert.equal(calls.filter(path => path.includes("insurance-policies")).length, 1);
+  } finally { globalThis.fetch = original; }
+});
 
 test("T-15 as OS ficam no mapa sem nenhum técnico localizado", async () => {
   process.env.VITE_USE_MOCKS = "false";

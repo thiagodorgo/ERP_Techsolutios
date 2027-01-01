@@ -9,6 +9,27 @@ export type OperationalVehiclePosition = {
 };
 export type VehiclePositionLayer = { readonly enabled: boolean; readonly items: OperationalVehiclePosition[]; readonly error?: string };
 
+export type AllocationVehicle = { readonly id: string; readonly plate: string; readonly model: string;
+  readonly holder: { readonly operatorUserId: string; readonly name: string } | { readonly hidden: true } | null };
+export type VehicleResponsibilityPeriod = { readonly id: string; readonly source: string; readonly startedAt: string; readonly endedAt: string | null;
+  readonly holder: { readonly name: string } | { readonly hidden: true } | { readonly unknown: true } };
+
+export async function listAllocationVehicles(context: OperationsMapApiContext, signal?: AbortSignal): Promise<AllocationVehicle[]> {
+  if (isMockMode()) return [];
+  const result = await apiRequest<{ items: AllocationVehicle[] }>("/operations/vehicle-assignments", { ...context, signal });
+  return result.items;
+}
+export async function fixVehicle(context: OperationsMapApiContext, vehicleId: string, operatorUserId: string, replace: boolean): Promise<void> {
+  await apiRequest(`/operations/vehicle-assignments/${encodeURIComponent(vehicleId)}`, { ...context, method: "PUT", body: { operatorUserId, replace } });
+}
+export async function releaseVehicle(context: OperationsMapApiContext, vehicleId: string): Promise<void> {
+  await apiRequest(`/operations/vehicle-assignments/${encodeURIComponent(vehicleId)}`, { ...context, method: "DELETE" });
+}
+export async function getVehicleResponsibility(context: OperationsMapApiContext, vehicleId: string, signal?: AbortSignal): Promise<VehicleResponsibilityPeriod[]> {
+  const result = await apiRequest<{ items: VehicleResponsibilityPeriod[] }>(`/operations/vehicle-assignments/${encodeURIComponent(vehicleId)}/history`, { ...context, signal });
+  return result.items;
+}
+
 export function adaptVehiclePositionLayer(raw: unknown): VehiclePositionLayer {
   if (!raw || typeof raw !== "object" || !("enabled" in raw) || raw.enabled !== true || !("items" in raw) || !Array.isArray(raw.items)) return { enabled: false, items: [] };
   const items: OperationalVehiclePosition[] = [];

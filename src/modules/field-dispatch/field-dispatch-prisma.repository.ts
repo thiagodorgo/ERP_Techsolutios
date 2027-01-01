@@ -109,6 +109,18 @@ export function createFieldDispatchWithEventInTx(
 }
 
 export class PrismaFieldDispatchRepository implements FieldDispatchRepository {
+  async vehicleHistory(tenantId: string, vehicleId: string): Promise<import("./field-dispatch.types.js").VehicleCallHistory> {
+    const snapshots = await this.client.$queryRaw<Array<Parameters<typeof mapFieldDispatchRecord>[0]>>`
+      SELECT d.* FROM field_dispatches d WHERE d.tenant_id = ${tenantId}::uuid AND (d.tow_vehicle_id = ${vehicleId}::uuid OR EXISTS (
+        SELECT 1 FROM field_dispatch_events e WHERE e.tenant_id = d.tenant_id AND e.dispatch_id = d.id
+          AND (e.metadata->>'towVehicleId' = ${vehicleId} OR e.metadata->>'previousTowVehicleId' = ${vehicleId})))`;
+    if (!snapshots.length) return { events: [], snapshots: [] };
+    const events = await this.client.$queryRaw<Array<Parameters<typeof mapFieldDispatchEventRecord>[0] & { atKey: string }>>`
+      SELECT e.*, to_char(e.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US') AS "atKey"
+      FROM field_dispatch_events e WHERE e.tenant_id = ${tenantId}::uuid AND e.dispatch_id = ANY(${snapshots.map(row => row.id)}::uuid[])
+      ORDER BY e.created_at ASC, e.id ASC`;
+    return { snapshots: snapshots.map(mapFieldDispatchRecord), events: events.map((row, sequence) => ({ event: mapFieldDispatchEventRecord(row), sequence, atKey: row.atKey })) };
+  }
   async vehicleOfWorkOrders(tenantId: string, ids: readonly string[]): Promise<Map<string, { vehicleId: string | null; managed: boolean }>> {
     if (!ids.length) return new Map();
     const rows = await this.client.$queryRaw<Array<{ workOrderId: string; vehicleId: string | null; managed: boolean }>>`
@@ -442,6 +454,9 @@ export class PrismaFieldDispatchRepository implements FieldDispatchRepository {
 }
 
 export class RlsPrismaFieldDispatchRepository implements FieldDispatchRepository {
+  vehicleHistory(tenantId: string, vehicleId: string): Promise<import("./field-dispatch.types.js").VehicleCallHistory> {
+    return withTenantRls(this.prismaClient, tenantId, tx => new PrismaFieldDispatchRepository(tx).vehicleHistory(tenantId, vehicleId));
+  }
   vehicleOfWorkOrders(tenantId: string, ids: readonly string[]): Promise<Map<string, { vehicleId: string | null; managed: boolean }>> {
     return withTenantRls(this.prismaClient, tenantId, tx => new PrismaFieldDispatchRepository(tx).vehicleOfWorkOrders(tenantId, ids));
   }

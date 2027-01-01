@@ -8,6 +8,7 @@ import { parseRequiredUuid } from "../field-dispatch/field-dispatch.validators.j
 import { createDefaultVehicleService, type VehicleService } from "../vehicles/vehicle.service.js";
 import { createDefaultMaintenanceOrderService } from "../maintenance-orders/maintenance-order.service.js";
 import type { VehicleAssignmentRepository } from "./vehicle-assignment.repository.js";
+import { effectiveVehicleHistory } from "./vehicle-assignment.repository.js";
 
 export const technicianNotFound = () => new FieldDispatchError(404, "TECHNICIAN_NOT_FOUND", "technician_not_found", "Este técnico não tem pátio cadastrado ou é de outro pátio. Peça ao administrador.");
 export const vehicleNotFound = () => new FieldDispatchError(404, "VEHICLE_NOT_FOUND", "vehicle_not_found", "Veículo não encontrado.");
@@ -71,11 +72,13 @@ export class VehicleAssignmentService {
     this.requireAllocator(actor);
     const id = parseRequiredUuid(vehicleId, "vehicleId");
     await this.requireVehicle(actor, id, false);
-    const rows = await this.repository.history(actor, id);
-    const reach = await this.reachUsers({ tenantId: actor.tenantId, actorUserId: actor.userId, userIds: rows.map(row => row.operatorUserId) });
+    const history = await this.repository.responsibilityHistory(actor, id);
+    const rows = effectiveVehicleHistory(id, history.fixed, history.calls);
+    const reach = await this.reachUsers({ tenantId: actor.tenantId, actorUserId: actor.userId, userIds: rows.map(row => row.operatorUserId).filter((userId): userId is string => userId !== null) });
     return { items: await Promise.all(rows.map(async row => {
+      const period = { id: `${row.source}:${row.startedAt.toISOString()}`, source: row.source, startedAt: row.startedAt.toISOString(), endedAt: row.endedAt?.toISOString() ?? null, endReason: row.endReason };
+      if (!row.operatorUserId) return { ...period, holder: { unknown: true } };
       const scope = reach.scopeOf(row.operatorUserId);
-      const period = { id: row.id, startedAt: row.startedAt.toISOString(), endedAt: row.endedAt?.toISOString() ?? null, endReason: row.endReason };
       if (!scope.yardIds.size || !canReadUserTarget(reach.actorScope, scope, isSamePerson(actor.userId, row.operatorUserId))) return { ...period, holder: { hidden: true } };
       try { const user = await this.core.getUserForTenant(row.operatorUserId, actor.tenantId); return { ...period, holder: { operatorUserId: user.id, name: user.name } }; }
       catch { return { ...period, holder: { hidden: true } }; }

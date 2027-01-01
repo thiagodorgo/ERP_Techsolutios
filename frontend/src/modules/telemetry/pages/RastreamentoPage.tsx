@@ -6,9 +6,10 @@ import { ProportionBars } from "../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../components/dense-list";
 import { DenseListPagination, DenseTable, useDenseList } from "../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../components/patterns";
-import { Card, Skeleton } from "../../../components/ui";
+import { Card, Select, Skeleton } from "../../../components/ui";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { ProfessionalPicker } from "../components/ProfessionalPicker";
+import { VehiclePicker } from "../components/VehiclePicker";
 import { TelemetryPeriodPanel, TelemetryPeriodToggle } from "../components/TelemetryPeriodFilter";
 import { TrackMapCanvas } from "../components/TrackMapCanvas";
 import { orderTrackPoints, summarizeTrack } from "../map/trackGeometry";
@@ -106,21 +107,24 @@ function matchesFilter(row: PointRow, filter: string | null, average: number | n
 export function RastreamentoPage() {
   const { activeContext } = useTenantContext();
   const [professionalId, setProfessionalId] = useState("");
+  const [vehicleId, setVehicleId] = useState("");
+  const [trackKind, setTrackKind] = useState<"technician" | "vehicle">("technician");
   const [period, setPeriod] = useState(DEFAULT_TELEMETRY_PERIOD);
   const [periodOpen, setPeriodOpen] = useState(false);
   const [forbidden, setForbidden] = useState(false);
   // Cada consulta tem o seu resultado: ao trocar, a resposta anterior (mesmo atrasada) não aparece sob o filtro novo.
-  const queryKey = [activeContext?.tenantId, activeContext?.branchId, professionalId, period.from, period.to].join("|");
+  const queryKey = [activeContext?.tenantId, activeContext?.branchId, trackKind, professionalId, vehicleId, period.from, period.to].join("|");
 
   return (
     <section className="page-stack work-orders-page">
       <PageHeader
         kicker="Controle · Telemetria"
         title="Rastreamento"
-        subtitle="Trajeto percorrido por um profissional no período, traçado a partir das leituras de localização consentidas do app de campo."
+        subtitle="Trajeto do técnico pelo aplicativo ou do veículo durante chamados aceitos."
         actions={forbidden ? undefined : (
           <>
-            <ProfessionalPicker value={professionalId} onChange={setProfessionalId} />
+            <Select label="Rastrear" aria-label="Rastrear" value={trackKind} onChange={event => setTrackKind(event.target.value === "vehicle" ? "vehicle" : "technician")}><option value="technician">Técnico</option><option value="vehicle">Veículo</option></Select>
+            {trackKind === "vehicle" ? <VehiclePicker value={vehicleId} onChange={setVehicleId} /> : <ProfessionalPicker value={professionalId} onChange={setProfessionalId} />}
             <TelemetryPeriodToggle open={periodOpen} onToggle={() => setPeriodOpen((open) => !open)} />
           </>
         )}
@@ -128,21 +132,25 @@ export function RastreamentoPage() {
 
       {!forbidden && periodOpen ? <TelemetryPeriodPanel period={period} onChange={setPeriod} /> : null}
 
-      <TrackResult key={queryKey} professionalId={professionalId} period={period} onForbidden={setForbidden} />
+      <TrackResult key={queryKey} professionalId={professionalId} vehicleId={vehicleId} kind={trackKind} period={period} onForbidden={setForbidden} />
     </section>
   );
 }
 
 function TrackResult({
   professionalId,
+  vehicleId,
+  kind,
   period,
   onForbidden,
 }: {
   readonly professionalId: string;
+  readonly vehicleId: string;
+  readonly kind: "technician" | "vehicle";
   readonly period: TelemetryPeriod;
   readonly onForbidden: (forbidden: boolean) => void;
 }) {
-  const { data, loading, isRefreshing, refresh } = useTelemetryTrack(professionalId, period);
+  const { data, loading, isRefreshing, refresh } = useTelemetryTrack(professionalId, period, vehicleId, kind);
   const { source } = data;
   const [listFilter, setListFilter] = useState<string | null>(null);
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
@@ -189,7 +197,7 @@ function TrackResult({
   }
 
   if (display === "needs_professional") {
-    return <StatePanel tone="empty" title="Selecione um profissional" detail="Escolha um profissional no filtro acima para consultar o trajeto do período." />;
+    return <StatePanel tone="empty" title={kind === "vehicle" ? "Selecione um veículo" : "Selecione um profissional"} detail={kind === "vehicle" ? "Escolha um veículo no filtro acima para consultar o trajeto do período." : "Escolha um profissional no filtro acima para consultar o trajeto do período."} />;
   }
 
   if (display === "invalid_window") {

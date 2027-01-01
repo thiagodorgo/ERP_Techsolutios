@@ -111,6 +111,11 @@ export type FieldDispatchEvent = {
   readonly createdAt: Date;
 };
 
+export type VehicleCallHistory = {
+  readonly events: readonly { readonly event: FieldDispatchEvent; readonly sequence: number; readonly atKey: string }[];
+  readonly snapshots: readonly FieldDispatch[];
+};
+
 export const FIELD_DISPATCH_GROUP_STATUSES = {
   assigned: ["assigned", "accepted", "reassigned"],
   inRoute: ["on_route", "arrived"],
