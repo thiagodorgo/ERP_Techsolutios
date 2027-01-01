@@ -72,3 +72,19 @@ test("D01-CAP-3 capacity has a retryable HTTP response without exception details
   assert.deepEqual(result.body, { error: { code: "SERVICE_UNAVAILABLE", reason: "password_processing_busy", message: "Tente novamente em instantes." } });
   assert.equal(sendPasswordWorkBusy(response, new Error("private")), false);
 });
+
+test("D01-CAP-5 deadline is enforced even before the delayed timer callback runs", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 0 });
+  const pool = new PasswordWorkPool(1, 1, 20);
+  const held = deferred();
+  const running = pool.run(() => held.promise);
+  let started = false;
+  const waiting = pool.run(async () => { started = true; });
+  const result = waiting.then(() => "started", (error) => error);
+  t.mock.timers.setTime(21);
+  held.resolve();
+  await running;
+  assert.ok(await result instanceof PasswordWorkBusy);
+  assert.equal(started, false);
+  assert.equal(await pool.run(async () => "available"), "available");
+});
