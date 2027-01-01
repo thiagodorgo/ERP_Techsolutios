@@ -136,8 +136,6 @@ const knownInlineDifferences: Readonly<Record<string, Readonly<Record<string, st
   "tenant.usersWeb": { "011": "manager viewer", "010": "field_dispatcher field_technician technician" },
   // Menu e rota exigem audit.read. A entrada é do núcleo e o diagnóstico do gestor não deriva chave de tela.
   "tenant.userAccess": { "011": "manager" },
-  // Menu do núcleo sem ação; a rota exige sessions:read.
-  "tenant.userSessions": { 110: "legacy_management_consultation", "010": "field_dispatcher field_technician manager technician viewer" },
   // Entrada só de rota sem módulo para derivar gate individual; rota exige legacy_archive:read_media.
   "tenant.legacyArchiveMedia": { "0-1": "manager" },
   // A página de Estoque em custódia não tem PermissionGuard inline; o menu aplica módulo e gates financeiros.
@@ -245,7 +243,6 @@ const knownAdditionalDifferences: typeof knownInlineDifferences = {
   "tenant.billing": { "sem:011": "manager" },
   "tenant.usersWeb": { "sem:011": "manager viewer", "sem:010": "field_dispatcher field_technician technician" },
   "tenant.userAccess": { "sem:011": "manager" },
-  "tenant.userSessions": { "sem:010": "field_dispatcher field_technician manager technician viewer", "sem:110": "legacy_management_consultation" },
   "tenant.legacyArchiveMedia": { "sem:0-1": "manager" },
 };
 

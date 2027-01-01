@@ -502,4 +502,60 @@ if (!connectionString) {
     assert.equal((await settle(who, process.id, { ...body, payment_method: "pix", occurred_at: yesterday })).status, 200, "Pix de ontem segue aceito");
     await closeCash(who, session, "50.00");
   });
+
+  // D-DONO-0101-FINANCEIRO-RESPONSAVEL-PELO-CAIXA com D-DONO-0101-FINANCEIRO-CONSULTA-FICHA: o caminho inteiro da tela Caixa
+  // pelo perfil Financeiro, e o pátio e os leilões fechados para a mesma pessoa.
+  test("financeiro no caixa: abre, acha pela placa, recebe Pix e maquininha, emite o recibo e fecha; o pátio segue fechado", async () => {
+    const { h, a } = await world();
+    for (const role of ["finance", "legacy_finance"] as const) {
+      await h.religarServidor();
+      const who = await person(a, role, a.yardX);
+      const session = await openCash(who, a.yardX, "50.00");
+      const board = await cash(who, "GET", "");
+      assert.equal(board.status, 200, `${role}: ${JSON.stringify(board.body)}`);
+      const paidIds: string[] = [];
+      for (const method of ["pix", "card"] as const) {
+        const seeded = await seedProcess(a);
+        paidIds.push(seeded.id);
+        const plate = (await h.admin.impoundProcess.findUniqueOrThrow({ where: { id: seeded.id } })).vehicle_plate!;
+        const found = await requestJson(h.baseUrl, `/api/v1/impound-processes?plate=${plate}&yard_id=${a.yardX}&limit=10`, { headers: who.headers });
+        assert.equal(found.status, 200, `${role}: ${JSON.stringify(found.body)}`);
+        assert.match(JSON.stringify(found.body), new RegExp(seeded.id), `${role}: acha pela placa`);
+        assert.equal((await request(who, "GET", seeded.id)).status, 200, `${role}: ficha`);
+        const seen = await preview(who, seeded.id);
+        assert.deepEqual([seen.status, seen.body.data?.amount, seen.body.data?.cashSessionOpen], [200, "300.00", true], `${role}: prévia`);
+        const paid = await settle(who, seeded.id, { amount: seen.body.data.amount, account_id: seen.body.data.account.id, payment_method: method, occurred_at: seen.body.data.today });
+        assert.equal(paid.status, 200, `${role} ${method}: ${JSON.stringify(paid.body)}`);
+        const entry = await h.admin.financialEntry.findUniqueOrThrow({ where: { id: paid.body.data.settlement.entryId } });
+        assert.deepEqual([entry.amount.toFixed(2), entry.payment_method, entry.yard_id, entry.created_by], ["300.00", method, a.yardX, who.userId], `${role} ${method}`);
+        const listed = await request(who, "GET", `${seeded.id}/settlement-receipts`);
+        assert.equal(listed.status, 200, `${role} ${method}: ${JSON.stringify(listed.body)}`);
+        const receipt = await request(who, "GET", `${seeded.id}/settlement-receipt/${paid.body.data.settlement.id}`);
+        assert.equal(receipt.status, 200, `${role} ${method}: ${JSON.stringify(receipt.body)}`);
+        assert.equal(receipt.body.data.paidAmount, "300.00", `${role} ${method}: recibo`);
+      }
+      const day = await cash(who, "GET", `/movements?yard_id=${a.yardX}&day=${await today()}`);
+      assert.equal(day.status, 200, `${role}: ${JSON.stringify(day.body)}`);
+      const mine = (day.body.data.totals.byPerson as Array<{ userId: string; received: string; byMethod: Record<string, string> }>).find((line) => line.userId === who.userId);
+      assert.deepEqual([mine?.received, mine?.byMethod.pix, mine?.byMethod.card], ["600.00", "300.00", "300.00"], `${role}: o dia mostra o que esta pessoa recebeu`);
+      // Pix e maquininha não entram na gaveta: fecha com o valor da abertura, sem diferença.
+      await closeCash(who, session, "50.00");
+      const closed = await h.admin.financialCashSession.findUniqueOrThrow({ where: { id: session } });
+      assert.deepEqual([closed.status, closed.difference_amount?.toFixed(2), closed.closed_by], ["closed", "0.00", who.userId], role);
+
+      const custody = async () => (await picture(a.tenantId)).impound_processes;
+      const before = await custody();
+      const shut: ReadonlyArray<readonly [string, string]> = [
+        ["GET", "/auction-events"], ["GET", "/auction-pickups"], ["GET", "/impound-processes/auction-funnel"], ["GET", "/impound-processes/exit-aggregates"],
+        ["POST", "/yards"], ["PATCH", `/yards/${a.yardX}`], ["GET", "/impound-processes/entry-options"], ["POST", "/impound-processes"],
+        ["POST", `/impound-processes/${paidIds[0]}/transitions`], ["POST", `/impound-processes/${paidIds[0]}/exits`],
+        ["POST", `/impound-processes/${paidIds[0]}/release/approve`], ["POST", `/impound-processes/${paidIds[0]}/release/consume`],
+      ];
+      for (const [method, path] of shut) {
+        const reply = await requestJson(h.baseUrl, `/api/v1${path}`, { method, headers: who.headers, ...(method === "GET" ? {} : { body: {} }) });
+        assert.deepEqual([reply.status, reply.body?.error?.reason], [403, "permission_required"], `${role} ${method} ${path}`);
+      }
+      assert.equal(await custody(), before, `${role}: nada mudou no pátio`);
+    }
+  });
 }

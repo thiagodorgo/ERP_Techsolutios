@@ -27,6 +27,24 @@ const CLOSED: ReadonlyArray<readonly [string, string]> = [
   ["GET", "/mobile/yard-processes"], ["GET", `/mobile/yard-checklists/${ID}/available`],
   ["GET", "/vehicle-identities"], ["GET", `/vehicle-identities/${ID}`],
 ];
+// Cadastro do pátio, entrada, movimentação e saída do veículo: o Financeiro recebe, mas não opera o pátio.
+const YARD_ACTS: ReadonlyArray<readonly [string, string]> = [
+  ["POST", "/yards"], ["PATCH", `/yards/${ID}`], ["GET", "/impound-processes/entry-options"], ["POST", "/impound-processes"],
+  ["POST", `/impound-processes/${ID}/transitions`], ["PUT", `/impound-processes/${ID}/inspection`], ["POST", `/impound-processes/${ID}/spot/move`],
+  ["POST", `/impound-processes/${ID}/exits`], ["POST", `/impound-processes/${ID}/judicial-exit`],
+  ["POST", `/impound-processes/${ID}/release/start`], ["POST", `/impound-processes/${ID}/release/approve`], ["POST", `/impound-processes/${ID}/release/consume`],
+  ["POST", `/impound-processes/${ID}/charges`], ["POST", `/impound-processes/${ID}/settlement-receipt/${ID}/reverse`],
+];
+// D-DONO-0101-FINANCEIRO-RESPONSAVEL-PELO-CAIXA — toda chamada da tela Caixa, da abertura ao fechamento, na ordem da tela.
+const CASH_PATH: ReadonlyArray<readonly [string, string]> = [
+  ["GET", "/yard-cash-sessions"], ["POST", "/yard-cash-sessions/open"], ["GET", "/yard-cash-sessions/movements"], ["GET", "/yard-cash-sessions/history"],
+  ["GET", "/impound-processes?plate=ABC1D23&limit=10"], ["GET", `/impound-processes/${ID}`],
+  ["GET", `/impound-processes/${ID}/charges/settlement-preview`], ["POST", `/impound-processes/${ID}/charges/settle`],
+  ["GET", `/legacy-archive/payouts?processId=${ID}`],
+  ["GET", `/impound-processes/${ID}/settlement-receipts`], ["GET", `/impound-processes/${ID}/settlement-receipt/${ID}`],
+  ["GET", `/impound-processes/${ID}/settlement-receipt/${ID}/logo`],
+  ["GET", `/yard-cash-sessions/${ID}`], ["POST", `/yard-cash-sessions/${ID}/close`],
+];
 const OPEN: ReadonlyArray<readonly [string, string]> = [
   ["GET", "/impound-processes"], ["GET", "/impound-processes/branch-options"], ["GET", "/impound-processes/yard-transfers"],
   ["GET", "/parties/process-filters/preferences"], ["GET", `/impound-processes/${ID}`], ["GET", `/impound-processes/${ID}/events`],
@@ -69,6 +87,8 @@ test("Financeiro lê a ficha e as Liberações; Leilões e as demais telas do p�
     for (const [method, path] of CLOSED) assert.deepEqual(await call(method, path), { status: 403, reason: "permission_required" }, `${role} ${method} ${path}`);
     for (const [method, path] of OPEN) assert.notEqual((await call(method, path)).status, 403, `${role} ${method} ${path}`);
     assert.equal((await call("GET", "/impound-processes")).status, 200, `${role}: lista`);
+    for (const [method, path] of CASH_PATH) assert.notEqual((await call(method, path)).status, 403, `${role} recebe: ${method} ${path}`);
+    for (const [method, path] of YARD_ACTS) assert.deepEqual(await call(method, path), { status: 403, reason: "permission_required" }, `${role} ${method} ${path}`);
   }
   for (const roles of [["finance", "manager"], ["finance", "operator"], ["legacy_finance", "legacy_yard_operator"]]) {
     const call = await person(roles);

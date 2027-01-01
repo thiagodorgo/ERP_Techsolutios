@@ -15,6 +15,8 @@ const DOSSIER_READS: readonly RegExp[] = [
   // A ficha e as guias dela. Nome fixo no lugar do processo (funil do leilão, filas de saída) não casa.
   new RegExp(`^/api/v1/impound-processes/${PROCESS}(?:/.*)?$`, "i"),
   new RegExp(`^/api/v1/legacy-archive/processes/${PROCESS}/.+$`, "i"),
+  // Repasse antigo dentro da ficha: a rota só pede a chave da ficha quando vem dela, com o filtro do processo.
+  /^\/api\/v1\/legacy-archive\/payouts\/?$/i,
   // A etiqueta lida leva à ficha.
   /^\/api\/v1\/impound-qr\/[^/]+\/?$/i,
   // Fila de Liberações, só leitura.
