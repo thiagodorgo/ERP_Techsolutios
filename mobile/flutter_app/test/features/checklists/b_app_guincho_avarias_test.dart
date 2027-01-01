@@ -26,6 +26,7 @@ import 'package:erp_techsolutions_mobile/shared/theme/ps_cores.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/campo_kit.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/mobile_kit.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -928,7 +929,9 @@ void main() {
     setUpAll(() async {
       if (skip) return;
       await loadRoboto();
-      await loadMaterialIcons();
+      await (FontLoader(
+        'MaterialIcons',
+      )..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'))).load();
     });
 
     for (final tema in AppThemeMode.values) {
@@ -1013,7 +1016,11 @@ void main() {
             'mapa-${tema.name}-390-fonte-$escala',
             pixelRatio: 1,
           );
-          await tester.tap(find.widgetWithText(FilledButton, 'Marcar avaria'));
+          await tester.tap(
+            find.byType(FloatingActionButton).evaluate().isNotEmpty
+                ? find.byType(FloatingActionButton)
+                : find.widgetWithText(FilledButton, 'Marcar avaria'),
+          );
           await tester.pumpAndSettle();
           await capturar(
             tester,
