@@ -32,7 +32,7 @@ export function readRememberedFilter(key: string | null): InspectionReviewFilter
   if (!key) return "all";
   try {
     const value = storage()?.getItem(key);
-    return value && value in FILTER_LABEL ? (value as InspectionReviewFilter) : "all";
+    return value && Object.hasOwn(FILTER_LABEL, value) ? (value as InspectionReviewFilter) : "all";
   } catch {
     return "all";
   }

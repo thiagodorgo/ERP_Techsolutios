@@ -119,7 +119,8 @@ export class PrismaImpoundChecklistLinkRepository implements ImpoundChecklistLin
 
     // Sem filtro de situação: a página e o total saem do banco como antes; a situação e os nomes enriquecem
     // SÓ a página. Com filtro: o banco resolve as runs correntes e devolve os ids que satisfazem a situação
-    // dentro do MESMO recorte. O findMany e o count recebem o mesmo where filtrado; só o findMany pagina.
+    // dentro do MESMO recorte. O tamanho desse conjunto é o total; a paginação SQL limita os IDs
+    // antes da projeção Prisma.
     if (!entryInspectionStatuses) {
       const [rows, total] = await Promise.all([
         this.client.impoundProcess.findMany({
@@ -157,8 +158,21 @@ export class PrismaImpoundChecklistLinkRepository implements ImpoundChecklistLin
       query,
       entryInspectionStatuses,
     );
+    // O conjunto já recebeu todos os filtros, inclusive o recorte do ator. Passá-lo inteiro
+    // para `in` estoura o limite de parâmetros do Prisma em organizações grandes (P-849).
+    // ANY recebe um único array; só a página ordenada segue para a projeção Prisma.
+    const pageIds = matchingIds === undefined
+      ? undefined
+      : matchingIds.length === 0
+        ? []
+        : (await this.client.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+            SELECT id FROM impound_processes
+            WHERE tenant_id = ${tenantId}::uuid AND id = ANY(${[...matchingIds]}::uuid[])
+            ORDER BY created_at DESC, id ASC
+            LIMIT ${query.limit} OFFSET ${query.offset}
+          `)).map((row) => row.id);
     const filteredWhere: Prisma.ImpoundProcessWhereInput =
-      matchingIds === undefined ? where : { AND: [where, { id: { in: [...matchingIds] } }] };
+      pageIds === undefined ? where : { AND: [where, { id: { in: pageIds } }] };
     const [rows, total] = await Promise.all([
       this.client.impoundProcess.findMany({
         where: filteredWhere,
@@ -177,9 +191,9 @@ export class PrismaImpoundChecklistLinkRepository implements ImpoundChecklistLin
         },
         orderBy: [{ created_at: "desc" }, { id: "asc" }],
         take: query.limit,
-        skip: query.offset,
+        skip: pageIds === undefined ? query.offset : 0,
       }),
-      this.client.impoundProcess.count({ where: filteredWhere }),
+      matchingIds === undefined ? this.client.impoundProcess.count({ where: filteredWhere }) : matchingIds.length,
     ]);
     const summaries = rows.map(mapYardProcess);
     const situations = await this.loadYardEntrySituations(tenantId, summaries);
