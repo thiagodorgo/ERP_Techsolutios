@@ -333,17 +333,23 @@ Widget _vista({
     vehicle: vehicle,
     slaDueAt: sla,
   );
-  return MaterialApp.router(
-    debugShowCheckedModeBanner: false,
-    theme: ErpMobileTheme.light(),
-    routerConfig: GoRouter(
-      initialLocation: '/work-orders/$_wo',
-      routes: [
-        GoRoute(
-          path: '/work-orders/:id',
-          builder: (_, _) => DetalheOsView(props: p),
-        ),
-      ],
+  return ProviderScope(
+    overrides: [
+      towMobileScreenOverride,
+      bootstrapSessionProvider.overrideWith((_) async => _session(_todas)),
+    ],
+    child: MaterialApp.router(
+      debugShowCheckedModeBanner: false,
+      theme: ErpMobileTheme.light(),
+      routerConfig: GoRouter(
+        initialLocation: '/work-orders/$_wo',
+        routes: [
+          GoRoute(
+            path: '/work-orders/:id',
+            builder: (_, _) => DetalheOsView(props: p),
+          ),
+        ],
+      ),
     ),
   );
 }
