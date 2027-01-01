@@ -392,7 +392,7 @@ test("sidebar visual: gestor/admin recebem os grupos aprovados; dispatcher tem F
   assert.deepEqual(gestor, IA_GROUP_LABELS);
 
   const admin = buildSidebarNav(["Administrador"], new Set(), null, [], fleetSession("tenant_admin")).map((group) => group.label);
-  assert.deepEqual(admin, ["VISÃO GERAL", "FROTA", "OPERAÇÃO", "GESTÃO", "PÁTIOS", "TELEMETRIA", "ADMINISTRAÇÃO"]);
+  assert.deepEqual(admin, ["VISÃO GERAL", "FROTA", "OPERAÇÃO", "GESTÃO", "PÁTIOS", "RELATÓRIOS", "TELEMETRIA", "ADMINISTRAÇÃO"]);
 
   const dispatcher = buildSidebarNav(["Operador Logistico"], new Set(), null, [], fleetSession("field_dispatcher"));
   const dispatcherLabels = dispatcher.map((group) => group.label);

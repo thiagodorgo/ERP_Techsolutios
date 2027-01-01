@@ -12,6 +12,12 @@ import { buildSidebarNav, NAV_BY_ROLE, roleKindFor, ROLE_SUBTITLE, roleSubtitleF
 // Vermelho-controle no head-base (`13e3783c`): `resolveFrontendRoles(["inventory"])` = `[]` (mapBackendRole → null),
 // `roleKindFor(["Estoque"])` = "gestor", `ROLE_SUBTITLE.inventory` inexistente, finance com Auditoria e sem OS/Clientes/Serviços.
 
+// Fixture de Financeiro com as duas subtelas de titulos explicitamente concedidas.
+const financeWithTitleGrants = () => {
+  const session = fleetSession("finance");
+  return { ...session, permissions: [...session.permissions, "screen:finance.receivables", "screen:finance.payables"] };
+};
+
 const IA_GROUP_LABELS = ["VISÃO GERAL", "OPERAÇÃO", "FROTA", "GESTÃO", "PÁTIOS", "TELEMETRIA", "ADMINISTRAÇÃO"];
 
 const pathsOf = (nav: ReturnType<typeof buildSidebarNav>) => nav.flatMap((g) => g.items.map((i) => i.path));
@@ -81,7 +87,7 @@ test("[item 38] o Estoque nunca vê Frota, Cadastros mestres, Pátios, Telemetri
 });
 
 test("[P1/P2/item 13] Financeiro vê OS, Clientes, Serviços, Checklists, Financeiro, Cobranças e Pagamentos — e não vê Auditoria", () => {
-  const nav = buildSidebarNav(["Financeiro"], new Set(), null, [], fleetSession("finance"));
+  const nav = buildSidebarNav(["Financeiro"], new Set(), null, [], financeWithTitleGrants());
   const labels = labelsOf(nav);
   for (const l of ["Ordens de Serviço", "Orçamentos", "Aprovações", "Checklists", "Clientes", "Serviços", "Estoque", "Remunerações", "Financeiro", "Cobranças", "Pagamentos", "Notificações"]) {
     assert.ok(labels.includes(l), `Financeiro sem "${l}"`);
@@ -99,7 +105,7 @@ test("[P1/P2/item 13] Financeiro vê OS, Clientes, Serviços, Checklists, Financ
 });
 
 test("[item 38] usuário com os dois rótulos (Financeiro + Estoque) recebe o menu do Financeiro (precedência declarada)", () => {
-  const nav = buildSidebarNav(["Financeiro", "Estoque"], new Set(), null, [], fleetSession("finance"));
+  const nav = buildSidebarNav(["Financeiro", "Estoque"], new Set(), null, [], financeWithTitleGrants());
   assert.equal(labelsOf(nav).includes("Cobranças"), true);
   assert.equal(nav.map((g) => g.label).includes("FROTA"), true);
 });
