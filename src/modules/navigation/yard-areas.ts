@@ -2031,6 +2031,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /work-orders/:workOrderId/timeline",
     "GET /work-orders/:workOrderId/audit-logs",
     "GET /work-orders/:workOrderId/route",
+    "POST /mobile/work-orders/:workOrderId/navigation-route",
     "GET /work-orders/:workOrderId/map-start-points",
     "GET /work-orders/:workOrderId/attachments",
     "GET /work-orders/:workOrderId/attachments/:attachmentId/download",

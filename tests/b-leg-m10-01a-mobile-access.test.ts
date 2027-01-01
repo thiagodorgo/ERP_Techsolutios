@@ -92,6 +92,7 @@ const CHAVES_DE_TOPO_DO_BOOTSTRAP = [
   "permissions",
   "modules",
   "feature_flags",
+  "navigation",
   "mobile_policy",
   "catalogs",
   "expenseCategories",
