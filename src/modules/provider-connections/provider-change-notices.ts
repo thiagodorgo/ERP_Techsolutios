@@ -1,7 +1,6 @@
 import type {
   ProviderApprovalBasis, ProviderChangeOperation, ProviderChangeRequest, ProviderChangeTransaction,
 } from "./provider-change-requests.repository.js";
-import { readValidConfirmerDesignation, reachesProviderChange } from "./provider-authority.js";
 
 type NoticeReader = Pick<ProviderChangeTransaction, "listConfirmationCandidates" | "readUserManagementReach" | "lockLiveConfirmerDesignation" | "isOrganizationInGroupToday">;
 type NoticeWriter = Pick<ProviderChangeTransaction, "listActiveAdministratorIds" | "insertNotices">;
@@ -16,19 +15,12 @@ const appliedText: Record<ProviderChangeOperation, string> = {
 };
 
 /**
- * Mesma seleção para entrega e disponibilidade: designação viva, gerir e alcance integral. O gestor conserva a via própria.
+ * A decisão de 18/12 restringe a confirmação ao gestor do grupo. A designação histórica
+ * não autoriza entrega. O envio pela marca do gestor depende da decisão E-PROV-5/E-3;
+ * o gestor acessa os pedidos pela lista autorizada, inclusive sem aviso pessoal.
  */
-export async function listQualifiedConfirmers(reader: NoticeReader, request: ProviderChangeRequest): Promise<string[]> {
-  const requestedRecipientIds: string[] = [];
-  for (const candidate of await reader.listConfirmationCandidates()) {
-    if (candidate.userId === request.proposedBy) continue;
-    const hasLiveDesignation = await readValidConfirmerDesignation(reader, candidate.userId) !== null;
-    const reach = hasLiveDesignation ? await reader.readUserManagementReach(candidate.userId) : null;
-    const canManage = reach !== null && reachesProviderChange(reach, request);
-    const canReceive = hasLiveDesignation && canManage;
-    if (canReceive) requestedRecipientIds.push(candidate.userId);
-  }
-  return [...new Set(requestedRecipientIds)].sort();
+export async function listQualifiedConfirmers(_reader: NoticeReader, _request: ProviderChangeRequest): Promise<string[]> {
+  return []; // Nenhum envio por designação histórica.
 }
 
 export function pickProviderChangeNoticeMetadata(request: ProviderChangeRequest): Record<string, unknown> {

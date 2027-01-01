@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { once } from "node:events";
 import { mock, test, type TestContext } from "node:test";
-import { Prisma } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import express from "express";
 import { env } from "../src/config/env.js";
 import { resolvePermissionsForRoles, type Permission, type Role } from "../src/modules/core-saas/permissions/catalog.js";
@@ -11,6 +11,7 @@ import { PersistentAuthorizationService } from "../src/modules/core-saas/service
 import { sealProviderCredential, openPendingProviderValue, openProviderCredential, pendingValueMac } from "../src/modules/provider-connections/provider-connections.vault.js";
 import { createProviderRouter } from "../src/modules/provider-connections/provider.routes.js";
 import { EnvVaultKeyProvider } from "../src/modules/subscription-billing/vault/vault-keys.js";
+import { ProviderStore } from "../src/modules/provider-connections/provider-store.js";
 
 // O roteador, o serviço e o repositório são os de produção. Só o cliente do banco é um dublê: ele guarda as linhas em
 // memória, desfaz a transação que falha e põe as transações em fila, como a trava da linha do pedido faz no banco.
@@ -246,7 +247,7 @@ async function fixture(t: TestContext) {
             pending_ciphertext, pending_iv, pending_auth_tag, pending_key_version, value_mac, value_mac_key_version, expected_state,
             state_hash, request_digest, client_action_id, reason: requestReason, proposed_by, proposed_at: control.now,
             expires_at: new Date(control.now.getTime() + 86_400_000), status: "pending",
-            approval_basis: null, decided_by: null, decided_at: null, decision_reason: null,
+            approval_basis: null, decided_by: null, decided_at: null, decision_reason: null, confirmer_designation_id: null,
           } as unknown as RequestRow;
           state.requests.push(row);
           return [structuredClone(row)];
@@ -1063,9 +1064,11 @@ test("T-CDA-02/07: a rota permite designar e revogar ao gestor reconhecido, com 
   f.users[operator].organizationScope = true;
   const pending = await f.create(admin, { operation: "set_default", connectionId: next });
   assert.equal(pending.status, 201);
+  const beforeConfirmation = structuredClone(f.state);
   assert.deepEqual(outcome(await f.confirm(operator, pending.body.id, pending.body.stateHash)),
-    { status: 200, body: { id: pending.body.id, status: "applied" } });
-  assert.equal(f.state.requests[0].confirmer_designation_id, renewed.body.id);
+    refused(403, "confirmer_not_independent"));
+  assert.deepEqual(f.state, beforeConfirmation);
+  assert.equal(f.state.requests[0].confirmer_designation_id, null);
 });
 
 
@@ -1154,26 +1157,69 @@ function designateForCdc(f: Fixture, userId = delegate, extra: Row = {}) {
   return row;
 }
 
-test("T-CDC-02/19: rota confirma pelo designado e audita a designação em cada ato", async t => {
+for (const [name, change] of Object.entries(changes)) {
+  test(`T-D01-01 somente gestor confirma ${name}, mesmo com designação e permissão`, async t => {
+    const f = await fixture(t);
+    f.users[delegate].organizationScope = true;
+    designateForCdc(f);
+    if (name === "end") assignLive(f);
+    const created = await f.create(admin, change);
+    assert.equal(created.status, 201);
+    const before = structuredClone(f.state);
+    assert.deepEqual(outcome(await f.confirm(delegate, created.body.id, created.body.stateHash)),
+      refused(403, "confirmer_not_independent"));
+    assert.deepEqual(f.state, before, "A recusa preserva pedido, alvo, auditoria e avisos");
+    const listed = await f.list(delegate);
+    assert.equal(listed.status, 200);
+    assert.equal(listed.body[0].canConfirm, false);
+  });
+}
+
+test("T-D01-02 designação não entrega pedido a quem não pode confirmar", async t => {
   const f = await fixture(t);
   f.users[delegate].organizationScope = true;
-  const designation = designateForCdc(f);
+  designateForCdc(f);
   const created = await f.create(admin, changes.setDefault);
   assert.equal(created.status, 201);
-  assert.deepEqual(f.state.notices.map(n => [n.recipient_user_id, n.type]), [[delegate, "provider_change.requested"]]);
-  const listed = await f.call(delegate, "provider-change-requests?status=pending");
-  assert.equal(listed.body[0].canConfirm, true);
-  assert.deepEqual(outcome(await f.confirm(delegate, created.body.id, created.body.stateHash)), { status: 200, body: { id: created.body.id, status: "applied" } });
+  assert.deepEqual(f.state.notices, []);
+  assert.deepEqual((f.state.audits[0].metadata as Row).confirmationRecipientUserIds, []);
+  const listed = await f.list(admin);
+  assert.equal(listed.body[0].confirmationAvailability, "no_confirmer");
+  assert.equal((await f.confirm(manager, created.body.id, created.body.stateHash)).status, 200);
   assertApplied(f, "setDefault");
-  assert.equal(f.state.requests[0].confirmer_designation_id, designation.id);
-  for (const audit of f.state.audits.filter(a => a.action !== "provider_change.requested")) {
-    const metadata = audit.metadata as Row;
-    assert.equal(metadata.confirmedVia, "designated");
-    assert.equal(metadata.confirmerDesignationId, designation.id);
-    assert.equal(metadata.decidedBy, delegate);
-    assert.ok(!JSON.stringify(metadata).includes(liveKey("Old1")));
-  }
-  assert.ok(f.statements.some(sql => sql.includes("FROM provider_change_confirmers") && sql.includes("FOR SHARE")));
+});
+
+test("T-D01-03 serviço recusa designado mesmo com contexto de gestão anterior", async t => {
+  const f = await fixture(t);
+  f.users[delegate].organizationScope = true;
+  designateForCdc(f);
+  const created = await f.create(admin, changes.setDefault);
+  assert.equal(created.status, 201);
+  const before = structuredClone(f.state);
+  const store = new ProviderStore((globalThis as unknown as { prisma: PrismaClient }).prisma, {
+    tenantId: org, userId: delegate, roles: ["operator"], permissions: ["provider_connections:manage"],
+  });
+  await assert.rejects(() => store.withChangeRequests(service => service.confirm(created.body.id, {
+    reason: decision, stateHash: created.body.stateHash,
+  })), { status: 403, message: "confirmer_not_independent" });
+  assert.deepEqual(f.state, before);
+});
+
+test("T-CDC-02/19 atualizado em 18/12: designação não confirma nem gera trilha de aplicação", async t => {
+  const f = await fixture(t);
+  f.users[delegate].organizationScope = true;
+  designateForCdc(f);
+  const created = await f.create(admin, changes.setDefault);
+  assert.equal(created.status, 201);
+  assert.deepEqual(f.state.notices, []);
+  const listed = await f.call(delegate, "provider-change-requests?status=pending");
+  assert.equal(listed.body[0].canConfirm, false);
+  const before = structuredClone(f.state);
+  assert.deepEqual(outcome(await f.confirm(delegate, created.body.id, created.body.stateHash)), refused(403, "confirmer_not_independent"));
+  assert.deepEqual(f.state, before);
+  assert.equal(f.state.requests[0].confirmer_designation_id, null);
+  assert.deepEqual(actions(f), ["provider_change.requested"]);
+  assert.ok(!JSON.stringify(f.state.audits).includes(liveKey("Old1")));
 });
 
 for (const situation of ["revogada", "usuário inativo", "grupo encerrado", "sem gerir", "permissão retirada", "outro pátio", "sem designação", "outra organização", "de outro usuário", "designação só no corpo", "próprio pedido"] as const) {
@@ -1221,22 +1267,25 @@ test("T-CDC-12/16/20: aviso exige designação, gerir e todos os pátios, e excl
   assert.equal(f.state.requests[0].status, "pending");
 });
 
-test("T-CDC-09: designado com recorte recebe e confirma apenas a troca do seu pátio", async t => {
+test("T-CDC-09 atualizado em 18/12: recorte e designação não substituem o gestor", async t => {
   const f = await fixture(t);
   assignLive(f);
-  const designation = designateForCdc(f);
+  designateForCdc(f);
   const created = await f.create(admin, changes.end);
   assert.equal(created.status, 201);
-  assert.deepEqual(f.state.notices.map(n => [n.recipient_user_id, n.type]), [[delegate, "provider_change.requested"]]);
-  assert.deepEqual((f.state.audits[0].metadata as Row).confirmationRecipientUserIds, [delegate]);
+  assert.deepEqual(f.state.notices, []);
+  assert.deepEqual((f.state.audits[0].metadata as Row).confirmationRecipientUserIds, []);
   const list = await f.list(delegate);
-  assert.equal(list.body[0].canConfirm, true);
-  assert.equal(list.body[0].confirmationAvailability, "ready");
+  assert.equal(list.body[0].canConfirm, false);
+  assert.equal(list.body[0].confirmationAvailability, "no_confirmer");
+  const before = structuredClone(f.state);
   assert.deepEqual(outcome(await f.confirm(delegate, created.body.id, created.body.stateHash)), {
-    status: 200, body: { id: created.body.id, status: "applied" },
+    status: 403, body: { error: "confirmer_not_independent" },
   });
+  assert.deepEqual(f.state, before);
+  assert.equal((await f.confirm(manager, created.body.id, created.body.stateHash)).status, 200);
   assertApplied(f, "end");
-  assert.equal(f.state.requests[0].confirmer_designation_id, designation.id);
+  assert.equal(f.state.requests[0].confirmer_designation_id, null);
 });
 
 test("T-CDC-08/18: revogar preserva pendentes, gestor confirma e o prazo continua em 24 horas", async t => {
@@ -1257,7 +1306,7 @@ test("T-CDC-08/18: revogar preserva pendentes, gestor confirma e o prazo continu
   assert.equal(f.state.requests[1].pending_ciphertext, null);
 });
 
-test("T-CDC-12/13/16/19: só qualificado recebe uma vez, com destinatários exatos na trilha", async t => {
+test("T-CDC-12/13/16/19 atualizado em 18/12: sem envio ao designado, replay conserva destinatários vazios", async t => {
   const f = await fixture(t);
   f.users[delegate].organizationScope = true;
   designateForCdc(f);
@@ -1267,9 +1316,9 @@ test("T-CDC-12/13/16/19: só qualificado recebe uma vez, com destinatários exat
   const created = await f.call(admin, "provider-change-requests", body);
   assert.equal(created.status, 201);
   assert.equal((await f.call(admin, "provider-change-requests", body)).status, 200);
-  assert.deepEqual(f.state.notices.map(n => [n.recipient_user_id, n.type]), [[delegate, "provider_change.requested"]]);
+  assert.deepEqual(f.state.notices, []);
   assert.equal(f.state.audits.length, 1);
-  assert.deepEqual((f.state.audits[0].metadata as Row).confirmationRecipientUserIds, [delegate]);
+  assert.deepEqual((f.state.audits[0].metadata as Row).confirmationRecipientUserIds, []);
   const before = structuredClone(f.state);
   assert.deepEqual(outcome(await f.confirm(operator, created.body.id, created.body.stateHash)), refused(403, "permission_required"));
   assert.deepEqual(outcome(await f.confirm(otherAdmin, created.body.id, created.body.stateHash)), refused(403, "confirmer_not_independent"));
@@ -1277,7 +1326,7 @@ test("T-CDC-12/13/16/19: só qualificado recebe uma vez, com destinatários exat
   assert.deepEqual(f.state, before);
 });
 
-test("T-CDC-17: cada organização recebe e lista somente o próprio pedido", async t => {
+test("T-CDC-17 atualizado em 18/12: sem envio aos designados, cada organização lista o próprio pedido", async t => {
   const f = await fixture(t);
   const otherDelegate = uuid(200);
   f.users[delegate].organizationScope = true;
@@ -1289,9 +1338,7 @@ test("T-CDC-17: cada organização recebe e lista somente o próprio pedido", as
   const second = await f.create(foreignAdmin, { operation: "activate_connection", connectionId: foreign });
   assert.equal(first.status, 201);
   assert.equal(second.status, 201);
-  assert.deepEqual(f.state.notices.map(n => [n.tenant_id, n.recipient_user_id, n.metadata.requestId]).sort(), [
-    [org, delegate, first.body.id], [otherOrg, otherDelegate, second.body.id],
-  ].sort());
+  assert.deepEqual(f.state.notices, []);
   assert.deepEqual((await f.list(delegate)).body.map((row: Row) => row.id), [first.body.id]);
   assert.deepEqual((await f.list(otherDelegate)).body.map((row: Row) => row.id), [second.body.id]);
 });
