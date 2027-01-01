@@ -59,7 +59,7 @@ export const movement = (over: Record<string, unknown> = {}) => ({
 export const cashOutRow = (over: Record<string, unknown> = {}) =>
   movement({ id: "m-out", kind: "other_out", amount: "-35.00", receivedBy: "Ana", paidOn: null, processId: null, receiptId: null, vehicle: null, cashOutRequestId: REQUEST_ID, cashOutKind: "expense", destination: "Loja da Esquina", registeredBy: "Ana", ...over });
 export const day = (items: readonly unknown[] = [movement()]) => ({
-  day: "2026-12-27", totals: { received: "5235.00", byMethod: { cash: "1105.00", pix: "2140.00", card: "640.00", transfer: "1350.00", boleto: "0.00" } }, total: items.length, items,
+  day: "2026-12-27", totals: { received: "5235.00", byMethod: { cash: "1105.00", pix: "2140.00", card: "640.00", transfer: "1350.00", boleto: "0.00", counter_received: "0.00" } }, total: items.length, items,
 });
 
 export type Reply = { readonly status: number; readonly body: unknown } | "offline" | "never" | Promise<unknown>;

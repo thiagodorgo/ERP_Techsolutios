@@ -1,6 +1,6 @@
 // B-PAGINA-DO-CAIXA F2 — o dia do caixa do pátio. Todo valor é texto com duas casas e vem somado do servidor.
 
-export const CASH_METHODS = ["cash", "pix", "card", "transfer", "boleto"] as const;
+export const CASH_METHODS = ["pix", "card", "cash", "transfer", "boleto", "counter_received"] as const;
 export type CashMethod = (typeof CASH_METHODS)[number];
 
 /** Despesa do pátio ou retirada da gaveta. */
@@ -68,6 +68,12 @@ export type CashDayTotals = {
   readonly day: string;
   readonly received: string;
   readonly byMethod: Readonly<Record<CashMethod, string>>;
+  readonly byPerson?: readonly {
+    readonly userId: string;
+    readonly name: string;
+    readonly received: string;
+    readonly byMethod: Readonly<Record<CashMethod, string>>;
+  }[];
 };
 
 export type CashDayReport = {

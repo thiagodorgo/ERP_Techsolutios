@@ -96,6 +96,7 @@ const GUINCHEIROS: NavItem = { label: "Guincheiros", path: "/cadastros/guincheir
 const ABASTECIMENTO: NavItem = { label: "Abastecimento", path: "/fleet/fuel", icon: Fuel };
 const MANUTENCAO: NavItem = { label: "Manutenção", path: "/fleet/maintenance", icon: Wrench };
 const PEDIDOS_COMPRA: NavItem = { label: "Pedidos de compra", path: "/fleet/purchase-orders", icon: ShoppingCart };
+const COTACOES_COMPRA: NavItem = { label: "Cotações", path: "/fleet/purchase-quotes", icon: ShoppingCart };
 const MULTAS: NavItem = { label: "Multas", path: "/fleet/fines", icon: Gavel };
 const SEGUROS: NavItem = { label: "Seguros", path: "/fleet/insurance", icon: ShieldCheck };
 const DANOS: NavItem = { label: "Danos", path: "/fleet/damages", icon: AlertTriangle };
@@ -229,13 +230,13 @@ const G_VISAO_GERAL_GRUPO: NavGroup = { label: "VISÃO GERAL", items: [DASHBOARD
 const G_OPERACAO_FULL: NavGroup = { label: "OPERAÇÃO", items: [OS, DESPACHOS, MAPA, ORCAMENTOS, APROVACOES, CHECKLISTS] };
 const G_FROTA_FULL: NavGroup = {
   label: "FROTA",
-  items: [VIATURAS, REBOQUES, GUINCHEIROS, ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS, EXTRATO_PROFISSIONAL],
+  items: [VIATURAS, REBOQUES, GUINCHEIROS, ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, COTACOES_COMPRA, MULTAS, SEGUROS, DANOS, EXTRATO_PROFISSIONAL],
 };
 // FROTA operacional (dispatcher/operador de campo): SEM "Extrato do Profissional" — a folha do profissional
 // é sensível e o operador não tem professional_statements:read (D-Ω4C-EXTRATO-RBAC). O backend é a autoridade.
 const G_FROTA_OPERACIONAL: NavGroup = {
   label: "FROTA",
-  items: [VIATURAS, REBOQUES, GUINCHEIROS, ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS],
+  items: [VIATURAS, REBOQUES, GUINCHEIROS, ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, COTACOES_COMPRA, MULTAS, SEGUROS, DANOS],
 };
 const G_GESTAO_FULL: NavGroup = {
   label: "GESTÃO",
@@ -266,7 +267,7 @@ export const MODULE_NAV: Readonly<Record<string, readonly NavItem[]>> = {
   despacho: [DESPACHOS, MAPA],
   orcamentos: [ORCAMENTOS],
   vistorias: [CHECKLISTS],
-  frota: [VIATURAS, REBOQUES, GUINCHEIROS, ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS],
+  frota: [VIATURAS, REBOQUES, GUINCHEIROS, ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, COTACOES_COMPRA, MULTAS, SEGUROS, DANOS],
   cadastros: [CLIENTES, PESSOAS, FILIAIS, FORNECEDORES, EQUIPES, PROFISSIONAIS, SERVICOS, TABELAS_VALORES, TARIFAS, TAGS, CLASSIFICACOES_FINANCEIRAS, TIPOS_VEICULO, PONTOS_INTERESSE, CIDADES],
   estoque: [ESTOQUE],
   financeiro: [FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, REPASSE, ESTOQUE_CUSTODIA],
@@ -311,8 +312,8 @@ export const NAV_BY_ROLE: Record<RoleKind, readonly NavGroup[]> = {
     // AUDITORIA sai: o guard da rota é audit:read, que a matriz (l.56, "scoped") não concede sem recorte — o item só
     // levava ao 403. O backend é a autoridade; esta camada só molda o menu.
     { label: "OPERAÇÃO", items: [OS, ORCAMENTOS, APROVACOES, CHECKLISTS] },
-    { label: "FROTA", items: [ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS, EXTRATO_PROFISSIONAL] },
-    { label: "GESTÃO", items: [PESSOAS, CLIENTES, SERVICOS, CLASSIFICACOES_FINANCEIRAS, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, REPASSE, DOCUMENTOS_FISCAIS, ESTOQUE_CUSTODIA, FATURAMENTO, CONTAS_RELATORIO, RECEBIMENTOS, MARGEM_VEICULOS, PRESTACAO_MENSAL] },
+    { label: "FROTA", items: [ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, COTACOES_COMPRA, MULTAS, SEGUROS, DANOS, EXTRATO_PROFISSIONAL] },
+    { label: "GESTÃO", items: [PESSOAS, CLIENTES, SERVICOS, CLASSIFICACOES_FINANCEIRAS, ESTOQUE, REMUNERACOES, FINANCEIRO, CAIXA_PATIO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, REPASSE, DOCUMENTOS_FISCAIS, ESTOQUE_CUSTODIA, FATURAMENTO, CONTAS_RELATORIO, RECEBIMENTOS, MARGEM_VEICULOS, PRESTACAO_MENSAL] },
     { label: "ADMINISTRAÇÃO", items: [NOTIFICACOES, CONFIGURACAO_FISCAL, INTEGRACOES, VOLTA_LEGADO, MINHA_ASSINATURA] },
   ],
   // B-SAN3-04a (item 38, P-026) — Estoque (inventory): menu PRÓPRIO. Antes o papel não tinha rótulo, caía em "gestor"
@@ -324,6 +325,7 @@ export const NAV_BY_ROLE: Record<RoleKind, readonly NavGroup[]> = {
     G_VISAO_GERAL,
     { label: "OPERAÇÃO", items: [CHECKLISTS] },
     { label: "GESTÃO", items: [ESTOQUE] },
+    { label: "COMPRAS", items: [PEDIDOS_COMPRA, COTACOES_COMPRA] },
     { label: "ADMINISTRAÇÃO", items: [NOTIFICACOES] },
   ],
   // support — apenas administração limitada (nunca Frota/Cadastros/Operação).
@@ -394,6 +396,7 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/fleet/fuel",
   "/fleet/maintenance",
   "/fleet/purchase-orders",
+  "/fleet/purchase-quotes",
   "/fleet/fines",
   "/fleet/insurance",
   "/fleet/damages",
@@ -720,6 +723,7 @@ export function computeHiddenNavPaths(
   if (permissions && !canAccessFinancialClassifications(permissions)) {
     hidden.add(CLASSIFICACOES_FINANCEIRAS.path);
   }
+  if (permissions && !["purchase_quotes:read", "screen:fleet.purchase-quotes"].every((key) => permissions.includes(key))) hidden.add(COTACOES_COMPRA.path);
   if (permissions && !canAccessYardCash(permissions)) {
     hidden.add(YARD_CASH_PATH);
   }

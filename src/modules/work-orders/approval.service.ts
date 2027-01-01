@@ -212,6 +212,11 @@ export class ApprovalService {
     if (current.entityType === "purchase_quote" && !actor.permissions.includes("purchase_quotes:approve")) {
       throw new ApprovalError(403, "FORBIDDEN", "purchase_quote_approve_required", "Você não tem permissão para decidir esta cotação de compra.");
     }
+    // D-DONO-0101: Financeiro só entra quando existir o limite de gasto persistido.
+    // O gestor do grupo já usa tenant_admin na organização; manager não identifica o gestor pai.
+    if (current.entityType === "purchase_quote" && !actor.roles.includes("tenant_admin")) {
+      throw new ApprovalError(403, "FORBIDDEN", "purchase_quote_spending_limit_required", "Até existir o limite de gasto, a cotação é decidida pelo administrador ou gestor do grupo.");
+    }
 
     if (current.status !== "pending_approval") {
       throw new ApprovalError(

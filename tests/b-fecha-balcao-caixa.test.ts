@@ -42,6 +42,9 @@ process.env.CORE_SAAS_PERSISTENCE = "prisma";
 // Matriz congelada no plano (CA-17): perfis que quitam → 200; demais → 403.
 // Nenhum perfil fixo tem apenas UMA das duas chaves (assert estático abaixo).
 const ALLOW = [
+  "operator",
+  "finance",
+  "legacy_finance",
   "tenant_admin",
   "manager",
   "legacy_release_operator",
@@ -51,10 +54,7 @@ const ALLOW = [
 const DENY = [
   "legacy_yard_operator",
   "legacy_unit_authority_manager",
-  "operator",
   "technician",
-  "finance",
-  "legacy_finance",
 ] as const;
 
 type Harness = {

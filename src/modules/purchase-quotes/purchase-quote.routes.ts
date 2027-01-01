@@ -41,6 +41,7 @@ export function createPurchaseQuoteRouter(options: PurchaseQuoteRouterOptions = 
   router.get(
     "/purchase-quotes",
     requirePermission(PURCHASE_QUOTE_PERMISSIONS.read),
+    requirePermission("screen:fleet.purchase-quotes"),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.list(request));
     }),
@@ -49,6 +50,7 @@ export function createPurchaseQuoteRouter(options: PurchaseQuoteRouterOptions = 
   router.post(
     "/purchase-quotes",
     requirePermission(PURCHASE_QUOTE_PERMISSIONS.create),
+    requirePermission("screen:fleet.purchase-quotes"),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.create(request));
     }),
@@ -57,6 +59,7 @@ export function createPurchaseQuoteRouter(options: PurchaseQuoteRouterOptions = 
   router.get(
     "/purchase-quotes/:quoteId",
     requirePermission(PURCHASE_QUOTE_PERMISSIONS.read),
+    requirePermission("screen:fleet.purchase-quotes"),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.get(request));
     }),
@@ -65,6 +68,7 @@ export function createPurchaseQuoteRouter(options: PurchaseQuoteRouterOptions = 
   router.patch(
     "/purchase-quotes/:quoteId",
     requirePermission(PURCHASE_QUOTE_PERMISSIONS.create),
+    requirePermission("screen:fleet.purchase-quotes"),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.update(request));
     }),
@@ -73,6 +77,7 @@ export function createPurchaseQuoteRouter(options: PurchaseQuoteRouterOptions = 
   router.post(
     "/purchase-quotes/:quoteId/approve",
     requirePermission(PURCHASE_QUOTE_PERMISSIONS.approve),
+    requirePermission("screen:fleet.purchase-quotes"),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.approve(request));
     }),
@@ -81,6 +86,7 @@ export function createPurchaseQuoteRouter(options: PurchaseQuoteRouterOptions = 
   router.post(
     "/purchase-quotes/:quoteId/reject",
     requirePermission(PURCHASE_QUOTE_PERMISSIONS.approve),
+    requirePermission("screen:fleet.purchase-quotes"),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.reject(request));
     }),
@@ -89,6 +95,7 @@ export function createPurchaseQuoteRouter(options: PurchaseQuoteRouterOptions = 
   router.post(
     "/purchase-quotes/:quoteId/share",
     requirePermission(PURCHASE_QUOTE_PERMISSIONS.share),
+    requirePermission("screen:fleet.purchase-quotes"),
     handleAsyncRoute(async (request, response) => {
       response.set("Cache-Control", "no-store");
       sendResult(response, await controller.share(request));
@@ -98,6 +105,7 @@ export function createPurchaseQuoteRouter(options: PurchaseQuoteRouterOptions = 
   router.post(
     "/purchase-quotes/:quoteId/share/revoke",
     requirePermission(PURCHASE_QUOTE_PERMISSIONS.share),
+    requirePermission("screen:fleet.purchase-quotes"),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.revokeShare(request));
     }),

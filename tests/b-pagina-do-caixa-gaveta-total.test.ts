@@ -68,6 +68,7 @@ function txMundo(boardProbe: BoardProbe): CashSessionTransaction {
   ]);
   return {
     sumDayByMethod: async () => new Map([["cash", 7_000n]]),
+    sumDayByPerson: async () => [{ userId: "recebedor", method: "cash", receivedCents: 7_000n }],
     findDayRows: async () => ({ total: 0, rows: [] }),
     findUserNames: async () => new Map<string, string>(),
     findBoardRows: async (_tenantId: string, yardFilter: readonly string[] | null) => {

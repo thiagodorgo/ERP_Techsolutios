@@ -653,6 +653,18 @@ class PrismaCashSessionRepository {
         `;
         return new Map(rows.map((row) => [row.method, row.received_cents]));
       },
+      sumDayByPerson: async (tenantId, yardIds, start, end) => {
+        if (yardIds !== null && yardIds.length === 0) return [];
+        const rows = await this.tx.$queryRaw<Array<{ user_id: string; method: string; received_cents: bigint }>>`
+          SELECT COALESCE(e.created_by::text, '') AS user_id, e.payment_method AS method,
+                 round(sum(CASE WHEN e.direction = 'out' THEN -e.amount ELSE e.amount END) * 100)::bigint AS received_cents
+            ${movementRows(tenantId, yardIds, start, end)}
+             AND (ims.id IS NOT NULL OR sr.id IS NOT NULL)
+           GROUP BY e.created_by, e.payment_method
+           ORDER BY e.created_by, e.payment_method
+        `;
+        return rows.map((row) => ({ userId: row.user_id, method: row.method, receivedCents: row.received_cents }));
+      },
       findDayRows: async (tenantId, yardIds, start, end, filter, limit, offset) => {
         if (yardIds !== null && yardIds.length === 0) return { rows: [], total: 0 };
         const methodFilter = filter.method === undefined ? Prisma.empty : Prisma.sql`AND e.payment_method = ${filter.method}`;

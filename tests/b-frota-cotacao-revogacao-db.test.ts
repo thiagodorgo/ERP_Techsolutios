@@ -67,7 +67,7 @@ test("T-REVOGACAO-COTACAO-DB [CA-07] revogação persiste, impede consumo e deix
   role = await createEphemeralRole(admin, connectionString);
   const client = role.client;
   const actor: PurchaseQuoteActorContext = {
-    tenantId: tenant.id, userId: user.id, roles: ["manager"], permissions: ["purchase_quotes:share"],
+    tenantId: tenant.id, userId: user.id, roles: ["manager"], permissions: ["purchase_quotes:share", "screen:fleet.purchase-quotes"],
   };
   const makeService = () => new PurchaseQuoteService(new RlsPrismaPurchaseQuoteRepository(client), {
     accessScopes: new RlsUserAccessScopeRepository(client),
@@ -128,7 +128,7 @@ test("T-REVOGACAO-COTACAO-DB [CA-07] revogação persiste, impede consumo e deix
     resolveAuthorization: async () => ({
       source: "persistent_rbac",
       roles: ["manager"],
-      permissions: canShare ? ["purchase_quotes:read", "purchase_quotes:share"] : ["purchase_quotes:read"],
+      permissions: canShare ? ["purchase_quotes:read", "purchase_quotes:share", "screen:fleet.purchase-quotes"] : ["purchase_quotes:read", "screen:fleet.purchase-quotes"],
     }),
   }));
   const server = app.listen(0, "127.0.0.1");
