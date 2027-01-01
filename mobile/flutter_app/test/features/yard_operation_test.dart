@@ -1,3 +1,5 @@
+import 'package:erp_techsolutions_mobile/core/sync/pending_count_provider.dart';
+import 'yard_l6_capture.dart';
 import 'package:dio/dio.dart';
 import 'dart:convert';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_codec.dart';
@@ -18,7 +20,21 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 
 class _Backend extends YardOperationBackend {
-  _Backend({this.web = false, this.receiveAllowed = false});
+  _Backend({this.web = false, this.receiveAllowed = false, this.item});
+  final YardProcessItem? item;
+  bool photosAllowed = false;
+  bool comparisonAllowed = false;
+  bool receptionPermitted = true;
+  int comparisons = 0;
+  @override
+  bool get supportsArrivalPhotos => photosAllowed;
+  @override
+  bool get canCompare => comparisonAllowed;
+  @override
+  Future<YardArrivalPhotos> arrivalPhotos(
+    String processId, {
+    required bool online,
+  }) async => const YardArrivalPhotos(requirements: []);
   final bool web;
   final bool receiveAllowed;
   int lists = 0;
@@ -43,13 +59,14 @@ class _Backend extends YardOperationBackend {
     return YardOperationPage(
       empty
           ? const []
-          : const [
-              YardProcessItem(
-                processId: 'process',
-                vehiclePlate: 'ABC1D23',
-                yardName: 'Pátio',
-                status: 'RECEPTION',
-              ),
+          : [
+              item ??
+                  const YardProcessItem(
+                    processId: 'process',
+                    vehiclePlate: 'ABC1D23',
+                    yardName: 'Pátio',
+                    status: 'RECEPTION',
+                  ),
             ],
       cached: !online,
     );
@@ -62,14 +79,26 @@ class _Backend extends YardOperationBackend {
   }
 
   @override
-  Future<List<YardCollectionValue>?> compare(String processId) async => null;
+  Future<List<YardCollectionValue>?> compare(String processId) async {
+    comparisons++;
+    return null;
+  }
+
   @override
   Future<YardReception> reception(String processId) async =>
-      YardReception(canReceive: receiveAllowed);
+      YardReception(canReceive: receiveAllowed && receptionPermitted);
   @override
   Future<void> receive(String processId) async {
     receives++;
   }
+}
+
+class _VisualBackend extends _Backend {
+  _VisualBackend() : super(receiveAllowed: true);
+  @override
+  bool get canCompare => true;
+  @override
+  bool get supportsArrivalPhotos => true;
 }
 
 Future<ProviderContainer> _open(
@@ -79,9 +108,14 @@ Future<ProviderContainer> _open(
   bool online = true,
   ThemeData? theme,
   VoidCallback? onOpenSync,
+  double textScale = 1,
+  int pending = 0,
+  VoidCallback? onChooseOperation,
+  VoidCallback? onLogout,
 }) async {
   final container = ProviderContainer(
     overrides: [
+      pendingCountForActiveSessionProvider.overrideWith((_) async => pending),
       yardOperationAccessProvider.overrideWithValue(
         YardOperationAccess(enabled: enabled),
       ),
@@ -95,7 +129,13 @@ Future<ProviderContainer> _open(
       container: container,
       child: MaterialApp(
         theme: theme,
-        home: YardOperationHomeScreen(onOpenSync: onOpenSync),
+        builder: (context, child) =>
+            yardCaptureFrame(context, child!, textScale),
+        home: YardOperationHomeScreen(
+          onOpenSync: onOpenSync,
+          onChooseOperation: onChooseOperation,
+          onLogout: onLogout,
+        ),
       ),
     ),
   );
@@ -142,6 +182,200 @@ Future<ProviderContainer> _project(
 }
 
 void main() {
+  for (final state in [
+    'none',
+    'in_progress',
+    'completed',
+    'pending_acknowledgement',
+    'received',
+  ]) {
+    for (final receiveAllowed in [false, true]) {
+      for (final online in [false, true]) {
+        testWidgets(
+          'L6-10 situação $state · recepção $receiveAllowed · internet $online',
+          (tester) async {
+            final received = state == 'received';
+            final complete =
+                received ||
+                state == 'completed' ||
+                state == 'pending_acknowledgement';
+            final receiveVisible = !received && receiveAllowed && online;
+            await _open(
+              tester,
+              _Backend(
+                  receiveAllowed: receiveAllowed,
+                  item: YardProcessItem(
+                    processId: 'process',
+                    vehiclePlate: 'ABC1D23',
+                    status: received ? 'ACTIVE_CUSTODY' : 'RECEPTION',
+                    entryInspectionStatus: received ? 'completed' : state,
+                  ),
+                )
+                ..photosAllowed = true
+                ..comparisonAllowed = true,
+              online: online,
+            );
+            expect(
+              find.byType(FilledButton),
+              !received && (!complete || receiveVisible)
+                  ? findsOneWidget
+                  : findsNothing,
+            );
+            expect(find.text('Fotos da chegada'), findsNothing);
+            expect(find.text('Comparar coleta'), findsNothing);
+            expect(
+              find.text('Vistoria de chegada'),
+              !complete ? findsOneWidget : findsNothing,
+            );
+            expect(
+              find.text('Conferir recepção'),
+              complete && receiveVisible ? findsOneWidget : findsNothing,
+            );
+            expect(
+              find.text('Falta vistoria'),
+              !complete ? findsOneWidget : findsNothing,
+            );
+            await tester.tap(find.text('ABC1D23'));
+            await tester.pumpAndSettle();
+            expect(find.text('Fotos da chegada'), findsOneWidget);
+            expect(find.text('Vistoria de chegada'), findsAtLeastNWidgets(1));
+            expect(find.text('Comparar coleta'), findsOneWidget);
+            expect(
+              find.text('Conferir recepção'),
+              receiveVisible ? findsAtLeastNWidgets(1) : findsNothing,
+            );
+          },
+        );
+      }
+    }
+  }
+  testWidgets('L6-10 ações secundárias abrem fotos, comparação e vistoria', (
+    tester,
+  ) async {
+    final backend = _Backend()
+      ..photosAllowed = true
+      ..comparisonAllowed = true;
+    await _open(tester, backend);
+    await tester.tap(find.text('ABC1D23'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Fotos da chegada'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sem fotos obrigatórias'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('ABC1D23'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Comparar coleta'));
+    await tester.pump();
+    final comparisonRoute = ModalRoute.of(
+      tester.element(find.text('Coleta e chegada')),
+    )!;
+    await tester.pump(comparisonRoute.transitionDuration);
+    expect(find.text('Sem vistoria de coleta'), findsOneWidget);
+    expect(backend.comparisons, 1);
+    await tester.tap(
+      find.descendant(
+        of: find.widgetWithText(AlertDialog, 'Coleta e chegada'),
+        matching: find.widgetWithText(TextButton, 'Fechar'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('ABC1D23'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('Vistoria de chegada'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(backend.inspections, 1);
+  });
+  testWidgets('L6-10 cartão mantém ações restritas ocultas', (tester) async {
+    await _open(tester, _Backend());
+    await tester.tap(find.text('ABC1D23'));
+    await tester.pumpAndSettle();
+    expect(find.text('Fotos da chegada'), findsNothing);
+    expect(find.text('Comparar coleta'), findsNothing);
+    expect(find.text('Conferir recepção'), findsNothing);
+  });
+  testWidgets('L6-10 revogar acesso oculta também as ações abertas do cartão', (
+    tester,
+  ) async {
+    final backend = _Backend()
+      ..photosAllowed = true
+      ..comparisonAllowed = true;
+    final container = await _open(tester, backend);
+    await tester.tap(find.text('ABC1D23'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    container.updateOverrides([
+      pendingCountForActiveSessionProvider.overrideWith((_) async => 0),
+      yardOperationAccessProvider.overrideWithValue(
+        const YardOperationAccess(),
+      ),
+      yardOperationBackendProvider.overrideWithValue(backend),
+    ]);
+    await tester.pumpAndSettle();
+    expect(find.text('ABC1D23'), findsNothing);
+    expect(find.text('Fotos da chegada'), findsNothing);
+    expect(find.text('Comparar coleta'), findsNothing);
+    expect(find.text('Sem acesso à operação do pátio.'), findsWidgets);
+  });
+  testWidgets('L6-11 Envios conta, menu troca e sai, lista atualiza ao puxar', (
+    tester,
+  ) async {
+    var sync = 0, operation = 0, logout = 0;
+    final backend = _Backend();
+    await _open(
+      tester,
+      backend,
+      pending: 3,
+      onOpenSync: () => sync++,
+      onChooseOperation: () => operation++,
+      onLogout: () => logout++,
+    );
+    await tester.tap(find.text('Envios (3)'));
+    expect(sync, 1);
+    expect(find.byIcon(Icons.refresh), findsNothing);
+    await tester.tap(find.byType(PopupMenuButton<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Trocar operação'));
+    await tester.pumpAndSettle();
+    expect(operation, 1);
+    await tester.tap(find.byType(PopupMenuButton<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sair'));
+    await tester.pumpAndSettle();
+    expect(logout, 1);
+    final before = backend.lists;
+    await tester.drag(find.byType(ListView).first, const Offset(0, 400));
+    await tester.pumpAndSettle();
+    expect(backend.lists, before + 1);
+  });
+  testWidgets(
+    'L6-12 sem motivo na lista mantém conferência e bloqueio do servidor',
+    (tester) async {
+      final backend = _Backend(
+        receiveAllowed: true,
+        item: const YardProcessItem(
+          processId: 'process',
+          vehiclePlate: 'ABC1D23',
+          status: 'RECEPTION',
+          entryInspectionStatus: 'completed',
+        ),
+      )..receptionPermitted = false;
+      await _open(tester, backend);
+      expect(find.text('Faltam documentos'), findsNothing);
+      await tester.tap(find.text('Conferir recepção'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Recepção bloqueada'), findsOneWidget);
+      expect(find.text('Confirmar recepção'), findsNothing);
+      expect(backend.receives, 0);
+    },
+  );
+
+  setUpAll(loadYardCaptureFonts);
   for (final web in [false, true]) {
     testWidgets(
       'T-40 envios do aparelho ${web ? 'ocultos na web' : 'acessíveis no app'}',
@@ -149,9 +383,9 @@ void main() {
         var opened = 0;
         await _open(tester, _Backend(web: web), onOpenSync: () => opened++);
         if (web) {
-          expect(find.byTooltip('Envios do aparelho'), findsNothing);
+          expect(find.text('Envios (0)'), findsNothing);
         } else {
-          await tester.tap(find.byTooltip('Envios do aparelho'));
+          await tester.tap(find.text('Envios (0)'));
           expect(opened, 1);
         }
       },
@@ -264,7 +498,28 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
-      await _open(tester, _Backend(), theme: variant.$2);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            yardOperationAccessProvider.overrideWithValue(
+              const YardOperationAccess(enabled: true),
+            ),
+            pendingCountForActiveSessionProvider.overrideWith((_) async => 0),
+            yardOperationBackendProvider.overrideWithValue(_VisualBackend()),
+          ],
+          child: MaterialApp(
+            theme: variant.$2,
+            builder: (context, child) => yardCaptureFrame(context, child!, 1.5),
+            home: YardOperationHomeScreen(
+              onOpenSync: () {},
+              onChooseOperation: () {},
+              onLogout: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await captureYardScreen(tester, 'inicio-${variant.$1}');
       expect(tester.takeException(), isNull);
       expect(
         tester
@@ -337,7 +592,7 @@ void main() {
   ) async {
     await _open(tester, _Backend(web: true), online: false);
     expect(find.text('Vistoria de chegada'), findsNothing);
-    expect(find.textContaining('nada será salvo'), findsOneWidget);
+    expect(find.text('Sem internet · nada é salvo aqui'), findsOneWidget);
   });
   testWidgets('T-09 erro da lista permite tentar novamente', (tester) async {
     final backend = _Backend()..fail = true;
@@ -351,7 +606,15 @@ void main() {
   testWidgets('T-10 recepção só envia após confirmação explícita', (
     tester,
   ) async {
-    final backend = _Backend(receiveAllowed: true);
+    final backend = _Backend(
+      receiveAllowed: true,
+      item: const YardProcessItem(
+        processId: 'process',
+        vehiclePlate: 'ABC1D23',
+        status: 'RECEPTION',
+        entryInspectionStatus: 'completed',
+      ),
+    );
     await _open(tester, backend);
     await tester.tap(find.text('Conferir recepção'));
     await tester.pumpAndSettle();
@@ -359,12 +622,13 @@ void main() {
     await tester.tap(find.text('Confirmar recepção'));
     await tester.pumpAndSettle();
     expect(backend.receives, 1);
-    expect(find.text('Recepção confirmada pelo servidor.'), findsOneWidget);
+    expect(find.text('Recepção confirmada'), findsOneWidget);
   });
   testWidgets('T-11 revogar acesso oculta dados carregados', (tester) async {
     final backend = _Backend();
     final container = await _open(tester, backend);
     container.updateOverrides([
+      pendingCountForActiveSessionProvider.overrideWith((_) async => 0),
       yardOperationAccessProvider.overrideWithValue(
         const YardOperationAccess(),
       ),
