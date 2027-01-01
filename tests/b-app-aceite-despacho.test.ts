@@ -18,10 +18,21 @@ const LOTE = "/api/v1/mobile/sync/dispatch-actions";
 const DESPACHOS = "/api/v1/operations/dispatches";
 const INTERNOS = ["sync_client_action_id", "sync_actor_user_id", "sync_payload_fingerprint"] as const;
 
+test("P01-T15 · ponte que perde o CAS pede reenvio passageiro no sync da OS", async () => {
+  const { syncMobileWorkOrderActions } = await import("../src/modules/mobile/mobile-work-order-sync.js");
+  const { WorkOrderError } = await import("../src/modules/work-orders/work-order.types.js");
+  const actor = { tenantId: randomUUID(), userId: randomUUID(), roles: ["field_technician"], permissions: ["work_orders:status"] };
+  await assert.rejects(() => syncMobileWorkOrderActions(actor as never, {
+    actions: [{ client_action_id: randomUUID(), type: "work_order.status_change", payload: { work_order_id: randomUUID(), status: "on_route" } }],
+  }, async () => ({ changeStatusWithOutcome: async () => {
+    throw new WorkOrderError(409, "WORK_ORDER_STATUS_INVALID", "dispatch_changed_concurrently", "Changed");
+  } }) as never), (e: any) => e.statusCode === 503 && e.reason === "sync_busy");
+});
+
 test("P01-T12 · perda da atribuição dentro do aceite é conflito, falha de infraestrutura continua retryable", async () => {
   const { syncMobileDispatchActions } = await import("../src/modules/mobile/mobile-dispatch-sync.js");
   const { WorkOrderError } = await import("../src/modules/work-orders/work-order.types.js");
-  for (const error of [new WorkOrderError(409, "WORK_ORDER_STATUS_INVALID", "assignment_changed_pending_review", "Changed"), new Error("offline")]) {
+  for (const error of [new WorkOrderError(409, "WORK_ORDER_STATUS_INVALID", "assignment_changed_pending_review", "Changed"), new WorkOrderError(409, "WORK_ORDER_STATUS_INVALID", "invalid_status_transition", "Terminal"), new Error("offline")]) {
     const result = await syncMobileDispatchActions({ tenantId: randomUUID(), userId: randomUUID(), roles: ["field_technician"], permissions: ["field_dispatch:update"] } as never, {
       actions: [{ client_action_id: randomUUID(), type: "field_dispatch_decision", payload: { dispatch_id: randomUUID(), expected_status: "assigned", decision: "accept" } }],
     }, { findTechnicianDecisionReceipt: async () => undefined, decideAsTechnician: async () => { throw error; } } as never);
@@ -86,10 +97,76 @@ test("P01-T9 · despacho só tenta a trava da OS depois do evento, sem esperar p
         tenantId: "tenant", dispatchId: "dispatch", expected: { status: "assigned", operatorUserId: "next" },
         patch: { ...patch, actorUserId: "next" }, event: { eventType: "field_dispatch_status_changed", message: "Aceite" },
       }, { beforeCommit: async () => { steps.push("hook"); } });
-      if (busy) await assert.rejects(request, (e: any) => e.statusCode === 409 && e.reason === "dispatch_changed_concurrently");
+      if (busy) await assert.rejects(request, (e: any) => e.statusCode === 503 && e.code === "SERVICE_UNAVAILABLE" && e.reason === "sync_busy");
       else assert.equal((await request()).kind, "ok");
       assert.deepEqual(steps, busy ? ["dispatch", "event", "order"] : ["dispatch", "event", "order", "hook"]);
     }
+  }
+});
+
+test("P01-T13 · trava ocupada é passageira no REST e no sync; mesmo id aplica após liberação", async () => {
+  await comApi(async ctx => {
+    const { getMemoryFieldDispatchRepositoryForTests } = await import("../src/modules/field-dispatch/field-dispatch.service.js");
+    const { FieldDispatchError } = await import("../src/modules/field-dispatch/field-dispatch.types.js");
+    const os = await ctx.novaOs();
+    const d = await ctx.despachar(os, ctx.seed.tecnicoA);
+    const before = await ctx.detalhe(d);
+    const id = randomUUID();
+    const repo = getMemoryFieldDispatchRepositoryForTests();
+    const original = repo.transitionWithEvent;
+    repo.transitionWithEvent = async () => { throw new FieldDispatchError(503, "SERVICE_UNAVAILABLE", "sync_busy", "Busy"); };
+    try {
+      const rest = await req(ctx.baseUrl, `${DESPACHOS}/${d}/status`, {
+        method: "PATCH", headers: h(ctx.seed.tenantA, ctx.seed.tecnicoA, "field_technician"), body: { status: "accepted" },
+      });
+      assert.equal(rest.status, 503, JSON.stringify(rest));
+      assert.equal(rest.body.error.reason, "sync_busy");
+      const result = await ctx.decidir(ctx.seed.tecnicoA, { id, dispatchId: d, decision: "accept" });
+      assert.equal(result.item.status, "retryable", JSON.stringify(result));
+      assert.equal(result.item.error.reason, "temporarily_unavailable");
+      assert.equal(result.item.conflict, undefined);
+      assert.deepEqual(await ctx.detalhe(d), before);
+    } finally { repo.transitionWithEvent = original; }
+    assert.equal((await ctx.decidir(ctx.seed.tecnicoA, { id, dispatchId: d, decision: "accept" })).item.status, "applied");
+    assert.equal((await ctx.decidir(ctx.seed.tecnicoA, { id, dispatchId: d, decision: "accept" })).item.status, "already_applied");
+    assert.equal((await ctx.detalhe(d)).timeline.filter((e: any) => e.toStatus === "accepted").length, 1);
+  });
+});
+
+test("P01-T14 · redespacho ao mesmo técnico aceita sem regredir OS on_route, on_site ou in_progress", async (t) => {
+  for (const stage of ["on_route", "on_site", "in_progress"]) {
+    for (const entry of ["sync", "rest"]) await t.test(`${entry}/${stage}`, async () => comApi(async ctx => {
+      const os = await ctx.novaOs();
+      const old = await ctx.despachar(os, ctx.seed.tecnicoA);
+      assert.equal((await ctx.decidir(ctx.seed.tecnicoA, { dispatchId: old, decision: "accept" })).item.status, "applied");
+      for (const next of ["on_route", "on_site", "in_progress"]) {
+        assert.equal((await mobileStatus(ctx, os, next)).body.data.summary.accepted, 1);
+        if (next === stage) break;
+      }
+      const cancelled = await req(ctx.baseUrl, `${DESPACHOS}/${old}/status`, {
+        method: "PATCH", headers: h(ctx.seed.tenantA, ctx.seed.gestorA, "manager"), body: { status: "cancelled", reason: "Redespacho" },
+      });
+      assert.equal(cancelled.status, 200, JSON.stringify(cancelled));
+      const d = await ctx.despachar(os, ctx.seed.tecnicoA);
+      const read = () => req(ctx.baseUrl, `/api/v1/work-orders/${os}`, { headers: h(ctx.seed.tenantA, ctx.seed.gestorA, "manager") });
+      const before = (await read()).body.data;
+      assert.equal(before.status, stage);
+      if (entry === "sync") {
+        const id = randomUUID();
+        assert.equal((await ctx.decidir(ctx.seed.tecnicoA, { id, dispatchId: d, decision: "accept" })).item.status, "applied", `${entry}/${stage}`);
+        assert.equal((await ctx.decidir(ctx.seed.tecnicoA, { id, dispatchId: d, decision: "accept" })).item.status, "already_applied");
+      } else {
+        const rest = await req(ctx.baseUrl, `${DESPACHOS}/${d}/status`, {
+          method: "PATCH", headers: h(ctx.seed.tenantA, ctx.seed.tecnicoA, "field_technician"), body: { status: "accepted" },
+        });
+        assert.equal(rest.status, 200, JSON.stringify(rest));
+      }
+      const after = await ctx.detalhe(d);
+      assert.equal(after.status, "accepted");
+      assert.ok(after.acceptedAt);
+      assert.equal(after.timeline.filter((e: any) => e.toStatus === "accepted").length, 1);
+      assert.deepEqual((await read()).body.data, before, `${entry}/${stage}: OS preservada`);
+    }));
   }
 });
 

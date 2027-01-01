@@ -243,7 +243,7 @@ if (!connectionString) {
     }
   }
 
-  test("P01-DB7 · OS ocupada devolve conflito sem deixar aceite, evento ou recibo parcial", async () => {
+  test("P01-DB7 · OS ocupada devolve retryable e REST 503 sem aceite, evento ou recibo parcial", async () => {
     await comCenario(async (c) => {
       const d = await c.despachar(c.tecnicoA);
       const before = { row: await c.linha(d), events: await c.eventos(d) };
@@ -251,8 +251,12 @@ if (!connectionString) {
       await c.admin.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM work_orders WHERE tenant_id = ${c.tenantId}::uuid AND id = ${before.row.work_order_id}::uuid FOR NO KEY UPDATE`;
         const result = await c.decidir(c.tecnicoA, { id, dispatchId: d, decision: "accept" });
-        assert.equal(result.status, "conflict", JSON.stringify(result));
-        assert.equal(result.error.reason, "assignment_changed_pending_review", JSON.stringify(result));
+        assert.equal(result.status, "retryable", JSON.stringify(result));
+        assert.equal(result.error.reason, "temporarily_unavailable", JSON.stringify(result));
+        assert.equal(result.conflict, undefined);
+        await assert.rejects(() => c.h.despachos.changeStatus({ tenantId: c.tenantId, userId: c.tecnicoA,
+          roles: ["field_technician"], permissions: c.h.resolvePermissionsForRoles(["field_technician"]) } as never,
+        d, { status: "accepted" }), (e: any) => e.statusCode === 503 && e.code === "SERVICE_UNAVAILABLE" && e.reason === "sync_busy");
         assert.deepEqual({ row: await c.linha(d), events: await c.eventos(d) }, before);
         assert.equal(await c.recibos(id), 0);
         const order = await tx.workOrder.findFirstOrThrow({ where: { tenant_id: c.tenantId, id: before.row.work_order_id } });
@@ -260,6 +264,68 @@ if (!connectionString) {
       });
       assert.equal((await c.decidir(c.tecnicoA, { id, dispatchId: d, decision: "accept" })).status, "applied");
       assert.equal(await c.recibos(id), 1);
+      assert.equal((await c.decidir(c.tecnicoA, { id, dispatchId: d, decision: "accept" })).status, "already_applied");
+    });
+  });
+
+  test("P01-DB8 · redespacho ao mesmo técnico preserva OS avançada no sync e no REST", async (t) => {
+    for (const stage of ["on_route", "on_site", "in_progress"]) {
+      for (const entry of ["sync", "rest"]) await t.test(`${entry}/${stage}`, async () => {
+        await comCenario(async c => {
+          const old = await c.despachar(c.tecnicoA);
+          const os = (await c.linha(old)).work_order_id;
+          assert.equal((await c.decidir(c.tecnicoA, { dispatchId: old, decision: "accept" })).status, "applied");
+          for (const next of ["on_route", "on_site", "in_progress"]) {
+            assert.equal((await c.status(os, next)).summary.accepted, 1);
+            if (next === stage) break;
+          }
+          await c.h.despachos.changeStatus(c.gestao, old, { status: "cancelled", reason: "Redespacho" });
+          const d = (await c.h.despachos.create(c.gestao, { workOrderId: os, operatorUserId: c.tecnicoA })).id;
+          const before = await c.admin.workOrder.findUniqueOrThrow({ where: { id: os } });
+          const eventsBefore = await c.admin.workOrderEvent.count({ where: { work_order_id: os } });
+          assert.equal(before.status, stage);
+          if (entry === "sync") {
+            const id = randomUUID();
+            assert.equal((await c.decidir(c.tecnicoA, { id, dispatchId: d, decision: "accept" })).status, "applied");
+            assert.equal((await c.decidir(c.tecnicoA, { id, dispatchId: d, decision: "accept" })).status, "already_applied");
+            assert.equal(await c.recibos(id), 1);
+          } else {
+            await c.h.despachos.changeStatus({ tenantId: c.tenantId, userId: c.tecnicoA,
+              roles: ["field_technician"], permissions: c.h.resolvePermissionsForRoles(["field_technician"]) } as never,
+            d, { status: "accepted" });
+          }
+          const dispatch = await c.linha(d);
+          assert.equal(dispatch.status, "accepted");
+          assert.ok(dispatch.accepted_at);
+          assert.equal(await c.eventos(d), 2, "criação e aceite, sem duplicação");
+          assert.deepEqual(await c.admin.workOrder.findUniqueOrThrow({ where: { id: os } }), before);
+          assert.equal(await c.admin.workOrderEvent.count({ where: { work_order_id: os } }), eventsBefore);
+        });
+      });
+    }
+  });
+
+  test("P01-DB9 · CAS perdido na ponte pede reenvio e desfaz OS e eventos", async () => {
+    await comCenario(async c => {
+      const d = await c.despachar(c.tecnicoA);
+      const os = (await c.linha(d)).work_order_id;
+      assert.equal((await c.decidir(c.tecnicoA, { dispatchId: d, decision: "accept" })).status, "applied");
+      const before = { order: await c.admin.workOrder.findUniqueOrThrow({ where: { id: os } }), dispatch: await c.linha(d), events: await c.eventos(d) };
+      const eventsBefore = await c.admin.workOrderEvent.count({ where: { work_order_id: os } });
+      const id = randomUUID();
+      const name = `p01_bridge_cas_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
+      await runHarnessDdl(c.admin, `CREATE FUNCTION ${name}() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RETURN NULL; END $f$`);
+      let error: unknown;
+      try {
+        await runHarnessDdl(c.admin, `CREATE TRIGGER ${name} BEFORE UPDATE ON field_dispatches FOR EACH ROW WHEN (NEW.id = '${d}'::uuid AND NEW.status = 'on_route') EXECUTE FUNCTION ${name}()`);
+        await assert.rejects(() => c.status(os, "on_route", id), (e: any) => e.statusCode === 503 && e.reason === "sync_busy");
+        assert.deepEqual({ order: await c.admin.workOrder.findUniqueOrThrow({ where: { id: os } }), dispatch: await c.linha(d), events: await c.eventos(d) }, before);
+        assert.equal(await c.admin.workOrderEvent.count({ where: { work_order_id: os } }), eventsBefore);
+      } catch (e) { error = e; }
+      finally { await dropHarnessObjects(c.admin, error, [`DROP TRIGGER IF EXISTS ${name} ON field_dispatches`, `DROP FUNCTION IF EXISTS ${name}()`]); }
+      if (error !== undefined) throw error;
+      assert.equal((await c.status(os, "on_route", id)).summary.accepted, 1);
+      assert.equal((await c.linha(d)).status, "on_route");
     });
   });
 
@@ -397,10 +463,10 @@ if (!connectionString) {
           } }],
         }, async () => h.ordens);
       },
-      async status(workOrderId: string, status: string) {
+      async status(workOrderId: string, status: string, clientActionId = randomUUID()) {
         const { syncMobileWorkOrderActions } = await import("../src/modules/mobile/mobile-work-order-sync.js");
         return syncMobileWorkOrderActions(atorDe(tecnicoA.id, "field_technician") as never, {
-          actions: [{ client_action_id: randomUUID(), type: "work_order.status_change", payload: {
+          actions: [{ client_action_id: clientActionId, type: "work_order.status_change", payload: {
             work_order_id: workOrderId, status, ...(status === "on_site" ? { checkin_confirmation: { last_digits: "23" } } : {}),
           } }],
         }, async () => h.ordens);

@@ -2475,6 +2475,14 @@ A tela de avisos do app usa `GET /api/v1/notifications?limit=100`, `POST /api/v1
 
 ### 3.15 Mobile / Offline-sync
 
+**P01 · falhas passageiras e redespacho (01/01/2027).** Se a linha da OS estiver ocupada no aceite,
+o REST responde `503 SERVICE_UNAVAILABLE / sync_busy`; a decisão móvel sai `retryable / temporarily_unavailable`,
+sem conflito definitivo nem recibo, e pode ser reenviada com o mesmo `client_action_id`.
+O aceite de um novo despacho para o mesmo técnico preserva a OS em `on_route`, `on_site` ou `in_progress`;
+grava `accepted_at` e o evento do despacho, sem regredir a OS nem duplicar seu evento de aceite.
+Perda da atribuição ou estado terminal continuam como conflito definitivo. Se a ponte da OS perder a escrita
+condicional do despacho, o sync responde `503 sync_busy`, desfaz a unidade e permite reenviar a mesma ação.
+
 - **`GET /api/v1/work-orders/vehicle-options`** exige `work_orders:create`, `work_orders:assign` ou `field_dispatch:create`. Lista viaturas ativas da organização, recortadas pelos pátios do ator e incluindo as sem base. Aceita `search`, `limit` e `offset`. Retorna `{ items: [{ id, plate, model, type }], pagination: { limit, offset, total } }`, ordenado por placa.
 - **`POST /api/v1/work-orders/field-vehicle/resolve-qr`** usa a sessão do ERP, papel `technician` ou `field_technician`, `work_orders:read` e `mobile:tow:access`. Recebe `{ code }`. Para OS atribuída ao ator, retorna `{ data: { attendedVehicle } }` com a projeção de placa mascarada, modelo e cor, ou projeção nula. A resposta tem `Cache-Control: no-store`. Código inválido, veículo inacessível ou OS sem atribuição retornam 404 `FIELD_VEHICLE_NOT_FOUND`.
 

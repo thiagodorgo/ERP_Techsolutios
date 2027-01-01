@@ -212,7 +212,8 @@ async function processAction(
       }
     }
   } catch (error) {
-    if (error instanceof WorkOrderError && error.statusCode === 409 && error.reason === ASSIGNMENT_CHANGED_CONFLICT_TYPE) {
+    if (error instanceof WorkOrderError && error.statusCode === 409
+      && (error.reason === ASSIGNMENT_CHANGED_CONFLICT_TYPE || error.reason === "invalid_status_transition")) {
       return assignmentChanged(clientActionId, type);
     }
     if (error instanceof FieldDispatchError && error.statusCode < 500) {

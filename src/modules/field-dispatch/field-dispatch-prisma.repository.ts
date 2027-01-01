@@ -336,7 +336,7 @@ export class PrismaFieldDispatchRepository implements Omit<FieldDispatchReposito
       workOrderId: dispatch.workOrderId,
     });
     // A ponte da OS segura OS → despacho. Aqui o CAS segura primeiro o despacho; nunca esperamos
-    // pela OS mantendo essa linha: NOWAIT devolve conflito e a mãe desfaz CAS/evento por inteiro.
+    // pela OS mantendo essa linha: NOWAIT devolve falha passageira e a mãe desfaz CAS/evento por inteiro.
     // O gancho só lê/revalida/atribui a OS DEPOIS de obter a trava, na mesma transação.
     if (hooks?.beforeCommit || (input.patch.kind === "status" && ["accepted", "arrived", "in_service", "completed"].includes(input.patch.status))) {
       await this.lockWorkOrderForTransition(input.tenantId, dispatch.workOrderId);
@@ -355,7 +355,7 @@ export class PrismaFieldDispatchRepository implements Omit<FieldDispatchReposito
       const record = error as { code?: unknown; meta?: { code?: unknown; driverAdapterError?: { cause?: { code?: unknown; originalCode?: unknown } } }; cause?: { code?: unknown; originalCode?: unknown } } | null;
       const codes = [record?.code, record?.meta?.code, record?.meta?.driverAdapterError?.cause?.code, record?.meta?.driverAdapterError?.cause?.originalCode, record?.cause?.code, record?.cause?.originalCode];
       if (codes.includes("55P03")) {
-        throw new FieldDispatchError(409, "FIELD_DISPATCH_STATUS_CONFLICT", "dispatch_changed_concurrently", "Work order is busy; reload and try again.");
+        throw new FieldDispatchError(503, "SERVICE_UNAVAILABLE", "sync_busy", "O sistema está ocupado. Tente de novo em instantes.");
       }
       throw error;
     }

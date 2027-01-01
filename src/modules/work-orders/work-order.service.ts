@@ -2197,7 +2197,7 @@ export class WorkOrderService {
     if (!current || current.assignedUserId !== actor.userId) {
       throw new WorkOrderError(409, "WORK_ORDER_STATUS_INVALID", "assignment_changed_pending_review", "The work order is no longer assigned to this technician.");
     }
-    if (current.status === "accepted") return;
+    if (["accepted", "on_route", "on_site", "in_progress"].includes(current.status)) return;
     assertStatusTransition(current.status, "accepted");
     const updated = await repository.changeStatus({
       tenantId: actor.tenantId, workOrderId, expectedStatus: current.status, status: "accepted", expectedAssignedUserId: actor.userId,
