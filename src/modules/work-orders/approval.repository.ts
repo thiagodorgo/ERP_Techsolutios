@@ -23,6 +23,7 @@ export interface ApprovalRepository {
   // (2) a falha de gravação propaga o erro — nunca sucesso sem linha; (3) o `id` devolvido é o da linha gravada.
   request(input: RequestOperationalApprovalInput): Promise<OperationalApproval>;
   findById(tenantId: string, approvalId: string): Promise<OperationalApproval | null>;
+  findEntityYard(tenantId: string, entityType: ApprovalEntityType, entityId: string): Promise<{ readonly yardId: string | null } | null>;
   findEntityCreator(tenantId: string, entityType: ApprovalEntityType, entityId: string): Promise<string | null>;
   listPending(input: {
     readonly tenantId: string;
@@ -88,16 +89,28 @@ export function readMemoryApprovalAudit(): readonly ApprovalAuditEvent[] {
 export class InMemoryApprovalRepository implements ApprovalRepository {
   private readonly approvals = new Map<string, OperationalApproval>();
   private readonly purchaseCreators = new Map<string, string>();
+  private readonly purchaseYards = new Map<string, string | null>();
 
   setPurchaseCreator(
     tenantId: string,
     entityType: "purchase_order" | "purchase_quote",
     entityId: string,
     creatorUserId: string | null,
+    yardId: string | null = null,
   ): void {
     const key = JSON.stringify([tenantId, entityType, entityId]);
-    if (creatorUserId === null) this.purchaseCreators.delete(key);
-    else this.purchaseCreators.set(key, creatorUserId);
+    if (creatorUserId === null) {
+      this.purchaseCreators.delete(key);
+      this.purchaseYards.delete(key);
+    } else {
+      this.purchaseCreators.set(key, creatorUserId);
+      this.purchaseYards.set(key, yardId);
+    }
+  }
+
+  async findEntityYard(tenantId: string, entityType: ApprovalEntityType, entityId: string): Promise<{ readonly yardId: string | null } | null> {
+    const key = JSON.stringify([tenantId, entityType, entityId]);
+    return this.purchaseYards.has(key) ? { yardId: this.purchaseYards.get(key)! } : null;
   }
 
   async findEntityCreator(tenantId: string, entityType: ApprovalEntityType, entityId: string): Promise<string | null> {

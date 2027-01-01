@@ -26,10 +26,12 @@ import {
 } from "../src/modules/suppliers/supplier.service.js";
 import { SupplierError, type SupplierActorContext } from "../src/modules/suppliers/supplier.types.js";
 import {
+  ApprovalService,
   createMemoryApprovalService,
   getApprovalAuditEventsForTests,
   resetApprovalRuntimeForTests,
 } from "../src/modules/work-orders/approval.service.js";
+import { getMemoryApprovalRepository } from "../src/modules/work-orders/approval.repository.js";
 import { ApprovalError, type ApprovalActorContext } from "../src/modules/work-orders/approval.types.js";
 import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 
@@ -363,7 +365,7 @@ test("[CA-04a] cotação: quem pediu não decide; outro administrador aprova", a
 
 test("[CA-04b] pedido que gera contas a pagar só se decide por finance ou tenant_admin; autoaprovação recusada (serviço de aprovações, as 2 portas)", async (t) => {
   resetApprovalRuntimeForTests();
-  const approvals = createMemoryApprovalService();
+  const approvals = new ApprovalService(getMemoryApprovalRepository(), undefined, undefined, undefined, { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] });
   const { InMemoryPurchaseOrderRepository } = await import("../src/modules/purchase-orders/purchase-order.repository.js");
   const orders = new InMemoryPurchaseOrderRepository();
   t.after(() => orders.reset());
@@ -427,7 +429,7 @@ test("[CA-04b] pedido que gera contas a pagar só se decide por finance ou tenan
   await assert.rejects(() => approvals.approve(who(["manager"]), p5.id, {}), isFinanceDenied);
 });
 
-test("[CA-08] cotação segue a distribuição nominal de 01/01 e recusa quem não tem a ação", async () => {
+test("[CA-08] cotação segue a distribuição nominal de 01/01 e recusa quem não tem a ação", async (t) => {
   const holders: Record<string, readonly string[]> = {
     "purchase_quotes:read": ["tenant_admin", "manager", "inventory", "finance", "auditor"],
     "purchase_quotes:create": ["tenant_admin", "manager", "inventory"],
@@ -559,10 +561,22 @@ test("[CA-08] cotação segue a distribuição nominal de 01/01 e recusa quem n�
   const approvals = createMemoryApprovalService();
   const tenantId = randomUUID();
   const requesterId = randomUUID();
-  const quoteApproval = await approvals.request({ tenantId, entityType: "purchase_quote", entityId: randomUUID(), requestedByUserId: requesterId, pendingReason: "Cotação" } as never);
-  const orderApproval = await approvals.request({ tenantId, entityType: "purchase_order", entityId: randomUUID(), requestedByUserId: requesterId, pendingReason: "Pedido" } as never);
+  const { InMemoryPurchaseOrderRepository } = await import("../src/modules/purchase-orders/purchase-order.repository.js");
+  const { InMemoryPurchaseQuoteRepository } = await import("../src/modules/purchase-quotes/purchase-quote.repository.js");
+  const orders = new InMemoryPurchaseOrderRepository();
+  const quotes = new InMemoryPurchaseQuoteRepository();
+  t.after(() => { orders.reset(); quotes.reset(); });
+  const input = { tenantId, supplierId: randomUUID(), supplierName: "Fornecedor sintético", vehicleId: null, yardId: null, title: "Compra", notes: null, requestedBy: requesterId, items: [] };
+  const quote = await quotes.create(input);
+  const order = await orders.create(input);
+  const quoteApproval = await approvals.request({ tenantId, entityType: "purchase_quote", entityId: quote.id, requestedByUserId: requesterId, pendingReason: "Cotação" } as never);
+  const orderApproval = await approvals.request({ tenantId, entityType: "purchase_order", entityId: order.id, requestedByUserId: requesterId, pendingReason: "Pedido" } as never);
   const reader = (permissions: string[]) => ({ tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["work_orders:read", ...permissions] }) as unknown as ApprovalActorContext;
-  const ids = async (permissions: string[]) => (await approvals.listPending(reader(permissions))).map((item) => item.id).sort();
+  const ids = async (permissions: string[]) => {
+    const actor = reader(permissions);
+    await getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId: actor.userId, actorUserId: actor.userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
+    return (await approvals.listPending(actor)).map((item) => item.id).sort();
+  };
   assert.deepEqual(await ids([]), [], "sem leitura de compras: nenhuma pendência de compra listada");
   assert.deepEqual(await ids(["purchase_quotes:read"]), [quoteApproval.id]);
   assert.deepEqual(await ids(["purchase_orders:read"]), [orderApproval.id]);
