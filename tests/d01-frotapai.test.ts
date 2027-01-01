@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { register } from "node:module";
 import test from "node:test";
 import { ROLE_PERMISSIONS, type Role } from "../src/modules/core-saas/permissions/catalog.js";
 import { PersistentAuthorizationService } from "../src/modules/core-saas/services/persistent-authorization.service.js";
@@ -12,6 +14,15 @@ const screens = {
   mileage: "screen:telemetry.quilometragem", tracking: "screen:telemetry.rastreamento",
 };
 const all = Object.values(screens);
+// O job do servidor não instala os pacotes da web. Os ícones não entram na prova: só eles viram funções vazias.
+async function stubSidebarIcons(): Promise<void> {
+  const source = await readFile(new URL("../frontend/src/layouts/appSidebarNav.ts", import.meta.url), "utf8");
+  const names = /import \{([^}]*)\} from "lucide-react"/.exec(source)![1]!.split(",")
+    .map((name) => name.trim()).filter((name) => name && !name.startsWith("type ")).map((name) => name.split(" as ")[0]!);
+  const icons = `data:text/javascript,${encodeURIComponent(names.map((name) => `export const ${name} = () => null;`).join(""))}`;
+  register(`data:text/javascript,${encodeURIComponent(`export const resolve = (specifier, context, next) => specifier === "lucide-react"
+    ? { url: ${JSON.stringify(icons)}, format: "module", shortCircuit: true } : next(specifier, context);`)}`);
+}
 async function resolve(role: Role, organizationWide = true, deny?: string, tenantId = "organization-a", allow?: string, stored?: readonly string[]) {
   return new PersistentAuthorizationService(
     { listByUserForTenant: async () => [{ role: { id: "role", key: role } }] },
@@ -92,6 +103,7 @@ test("T-07 menu do servidor oferece as treze telas ao administrador sem concess�
   for (const key of all.filter(key => key !== screens.detail)) assert.ok(ids.has(key.slice(7)), key);
 });
 test("T-08 sidebar de produção: Frota aberta após Visão geral, Veículos e localização juntos", async () => {
+  await stubSidebarIcons();
   const { buildSidebarNav } = await import("../frontend/src/layouts/appSidebarNav.js");
   const { getMenuForCurrentUser } = await import("../src/modules/navigation/navigation.service.js");
   const auth = await resolve("tenant_admin");

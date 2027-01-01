@@ -864,13 +864,6 @@
     },
     {
       "screenId": "fleet.purchase-orders",
-      "method": "GET",
-      "routeTemplate": "/api/v1/purchase-quotes",
-      "sourceFile": "frontend/src/modules/fleet/purchasing/purchase-quotes.service.ts",
-      "reason": "PurchaseOrdersPage.tsx:146,244 só monta a aba Cotações com purchase_quotes:read e a tela screen:fleet.purchase-quotes; o servidor exige a mesma tela em /purchase-quotes (purchase-quote.routes.ts:39)."
-    },
-    {
-      "screenId": "fleet.purchase-orders",
       "method": "POST",
       "routeTemplate": "/api/v1/purchase-quotes",
       "sourceFile": "frontend/src/modules/fleet/purchasing/purchase-quotes.service.ts",

@@ -92,9 +92,9 @@ type Fixture = { readonly alcancaveis: readonly string[]; readonly quarentena: r
 const PAPEL_DE_DEBITO = "legacy_yard_operator";
 // Quem cuida de dinheiro. Cópia escrita à mão da regra de canReadNonDebtMoney, de propósito: se a varredura perguntasse à
 // própria função, afrouxá-la tiraria o perfil da varredura em vez de deixá-la vermelha.
-// Receber no balcão só conta junto do registro do leilão: o Operador do escritório recebe e segue sem ver a venda.
+// Receber no balcão só conta junto de quem conduz o processo: o Operador do escritório recebe e segue sem ver a venda.
 const CUIDA_DE_DINHEIRO = ["charging:create", "audit:read"];
-const RECEBE_A_VENDA = ["charging:settle", "auction:record_result"];
+const RECEBE_A_VENDA = ["charging:settle", "impound:transition"];
 // Dinheiro que não é débito: nunca pode virar entrada de `debitosDaLiberacao`.
 const NAO_E_DEBITO = /sold|hammer|balanceAmount|ownerBalance|saldo|breakdown|declared|revenue|claim|shortfall|cost|allocations|appraisal|bid/i;
 

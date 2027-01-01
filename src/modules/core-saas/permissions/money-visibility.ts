@@ -2,9 +2,9 @@
 // Esta é a ÚNICA decisão desse tipo no servidor: quem a chama não compara permissão por conta própria.
 // Quem só vê débito (`charging:read`, como o Operador de pátio) não vê isto: precisa também cuidar de dinheiro.
 // Receber no balcão (`charging:settle`) sozinho não basta: o Operador do escritório e o Financeiro recebem o débito, e o
-// caixa não abre a eles o valor declarado nem a venda. Junto do registro do leilão, continua abrindo.
+// caixa não abre a eles o valor declarado nem a venda. Junto de quem conduz o processo (`impound:transition`), continua.
 const MONEY_KEYS = ["charging:create", "audit:read"] as const;
-const SALE_RECEIVER_KEYS = ["charging:settle", "auction:record_result"] as const;
+const SALE_RECEIVER_KEYS = ["charging:settle", "impound:transition"] as const;
 
 export function canReadNonDebtMoney(permissions: readonly string[]): boolean {
   return permissions.includes("charging:read") && (MONEY_KEYS.some((key) => permissions.includes(key))

@@ -6,6 +6,7 @@ import type { ChargeActorContext, SettlementUnitContext, SettlementUnitRunner } 
 import { resolveSettlementInstant } from "../charging/charge.validators.js";
 import { applyTitlePaymentInUnit, assertTitlePaymentPeriodInUnit } from "../financial-entries/financial-entry.service.js";
 import type { AuctionAccountingReceipt, AuctionAccountingStore } from "./auction-accounting.types.js";
+import { canReadNonDebtMoney } from "../core-saas/permissions/money-visibility.js";
 import { AuctionError } from "./auction.types.js";
 import { parseRequiredUuid } from "./auction.validators.js";
 
@@ -13,7 +14,7 @@ const readPermissions = ["impound:read", "charging:read", "charging:settle"] as 
 const writePermissions = [...readPermissions, "impound:transition", "charging:settle"] as const;
 function refuse(status: number, reason: string, message: string): never { throw new AuctionError(status, "AUCTION_ACCOUNTING_REFUSED", reason, message); }
 function requirePermissions(actor: ChargeActorContext, write: boolean) {
-  if (!(write ? writePermissions : readPermissions).every((key) => actor.permissions.includes(key))) refuse(403, "permission_required", "Você não tem permissão para consultar ou registrar esta prestação de contas.");
+  if (!(write ? writePermissions : readPermissions).every((key) => actor.permissions.includes(key)) || !canReadNonDebtMoney(actor.permissions)) refuse(403, "permission_required", "Você não tem permissão para consultar ou registrar esta prestação de contas.");
 }
 function storeOf(unit: SettlementUnitContext): AuctionAccountingStore {
   if (!unit.auctionAccounting) refuse(503, "accounting_unavailable", "A prestação de contas está temporariamente indisponível.");
