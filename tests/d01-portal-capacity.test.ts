@@ -1,0 +1,74 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { PasswordWorkBusy, PasswordWorkPool, passwordWork, sendPasswordWorkBusy } from "../src/infra/http/password-work.js";
+import { hashPassword as hashAuthority, verifyPassword as verifyAuthority } from "../src/modules/authority/authority-password.js";
+import { hashPassword as hashErp, verifyPassword as verifyErp } from "../src/modules/auth/services/password.service.js";
+import type { Response } from "express";
+
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+test("D01-CAP-4 both password formats share admission and remain interoperable", async () => {
+  const held = deferred();
+  const jobs = Array.from({ length: 6 }, () => passwordWork.run(() => held.promise));
+  try {
+    await assert.rejects(hashAuthority("fixture-password"), PasswordWorkBusy);
+    await assert.rejects(hashErp("fixture-password"), PasswordWorkBusy);
+  } finally {
+    held.resolve();
+    await Promise.all(jobs);
+  }
+  const authority = await hashAuthority("fixture-password", { N: 1024, r: 8, p: 1, keylen: 32 });
+  assert.equal(await verifyAuthority("fixture-password", authority), true);
+  const erp = await hashErp("fixture-password");
+  assert.equal(await verifyErp("fixture-password", erp.password_hash), true);
+});
+
+test("D01-CAP-1 bounded admission transfers slots and recovers after work failure", async () => {
+  const pool = new PasswordWorkPool(1, 1);
+  const first = deferred();
+  const events: string[] = [];
+  const running = pool.run(() => first.promise);
+  const queued = pool.run(async () => { events.push("queued"); throw new Error("fixture"); });
+  const failure = assert.rejects(queued, /fixture/);
+  await assert.rejects(pool.run(async () => { events.push("overflow"); }), PasswordWorkBusy);
+  assert.deepEqual(events, []);
+  first.resolve();
+  await running;
+  await failure;
+  assert.deepEqual(events, ["queued"]);
+  assert.equal(await pool.run(async () => 42), 42);
+});
+
+test("D01-CAP-2 expired waiting work never starts and capacity remains usable", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const pool = new PasswordWorkPool(1, 1, 20);
+  const first = deferred();
+  const running = pool.run(() => first.promise);
+  let started = false;
+  const queued = pool.run(async () => { started = true; });
+  const expired = assert.rejects(queued, PasswordWorkBusy);
+  t.mock.timers.tick(21);
+  await expired;
+  first.resolve();
+  await running;
+  assert.equal(started, false);
+  assert.equal(await pool.run(async () => "ok"), "ok");
+});
+
+test("D01-CAP-3 capacity has a retryable HTTP response without exception details", () => {
+  const result: { status?: number; body?: unknown; retry?: unknown } = {};
+  const response = {
+    setHeader(_key: string, value: unknown) { result.retry = value; },
+    status(status: number) { result.status = status; return this; },
+    json(body: unknown) { result.body = body; return this; },
+  } as Response;
+  assert.equal(sendPasswordWorkBusy(response, new PasswordWorkBusy()), true);
+  assert.equal(result.status, 503);
+  assert.equal(result.retry, "2");
+  assert.deepEqual(result.body, { error: { code: "SERVICE_UNAVAILABLE", reason: "password_processing_busy", message: "Tente novamente em instantes." } });
+  assert.equal(sendPasswordWorkBusy(response, new Error("private")), false);
+});

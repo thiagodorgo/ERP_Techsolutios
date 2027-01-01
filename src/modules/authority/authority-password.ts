@@ -1,4 +1,5 @@
 import { randomBytes, scrypt, timingSafeEqual, type ScryptOptions } from "node:crypto";
+import { passwordWork } from "../../infra/http/password-work.js";
 
 // Ω5P PR-18a — hashing de senha da AuthorityCredential com **scrypt do node:crypto** (built-in, ZERO dependência
 // nova — PD-Ω5P-AUTH-SCRYPT / D-Ω5P-AUTH-02). bcrypt/argon2 seriam dependência nova (= junta-5); scrypt é o
@@ -17,12 +18,12 @@ import { randomBytes, scrypt, timingSafeEqual, type ScryptOptions } from "node:c
 // Wrapper de promise SOBRE a OVERLOAD com options do scrypt (o `promisify` do node:util só tipa a overload
 // sem-options → não aceitaria `maxmem`, e o maxmem explícito é OBRIGATÓRIO aqui — gotcha PD-Ω5P-AUTH-SCRYPT).
 function scryptAsync(password: string, salt: Buffer, keylen: number, options: ScryptOptions): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
+  return passwordWork.run(() => new Promise<Buffer>((resolve, reject) => {
     scrypt(password, salt, keylen, options, (error, derivedKey) => {
       if (error) reject(error);
       else resolve(derivedKey as Buffer);
     });
-  });
+  }));
 }
 
 export type ScryptParams = {

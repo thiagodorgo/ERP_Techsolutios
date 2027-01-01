@@ -1,3 +1,4 @@
+import { sendPasswordWorkBusy } from "../../../infra/http/password-work.js";
 import { Router, type Request, type Response } from "express";
 
 import {
@@ -702,7 +703,8 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
           ),
         },
       });
-    } catch {
+    } catch (error) {
+      if (sendPasswordWorkBusy(response, error)) return;
       sendLoginServerError(response);
     }
   });
@@ -1595,6 +1597,7 @@ function sendLoginServerError(response: Response): void {
 }
 
 export function sendAccountSecurityError(response: Response, error: unknown): void {
+  if (sendPasswordWorkBusy(response, error)) return;
   if (error instanceof LoginSuccessAuditError) {
     sendLoginServerError(response);
     return;

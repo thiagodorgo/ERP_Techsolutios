@@ -1,4 +1,5 @@
 import { randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
+import { passwordWork } from "../../../infra/http/password-work.js";
 
 import type { PasswordHashResult } from "../types/auth.types.js";
 
@@ -70,7 +71,7 @@ async function deriveScryptHash(
   salt: Buffer,
   params: ScryptParams,
 ): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
+  return passwordWork.run(() => new Promise<Buffer>((resolve, reject) => {
     scryptCallback(
       plainPassword,
       salt,
@@ -90,7 +91,7 @@ async function deriveScryptHash(
         resolve(derivedKey);
       },
     );
-  });
+  }));
 }
 
 function parseScryptHash(passwordHash: string): ParsedScryptHash | undefined {

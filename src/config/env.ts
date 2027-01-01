@@ -391,6 +391,7 @@ export const envSchema = z.object({
   // NENHUM reuso de sessão/cookie/auth do ERP (RN-POR-05). Gates de produção espelham os do core (JWT/CORS) —
   // NÃO afrouxam nada existente; só ADICIONAM exigências para a nova superfície.
   PORTAL_PORT: z.coerce.number().int().positive().default(3100),
+  PORTAL_TRUSTED_PROXY_HOPS: z.preprocess(emptyToUndefined, z.coerce.number().int().min(0).max(3).default(0)),
   // Allowlist de origens do portal (CSV). Vazio = permissivo em dev/test; em produção o gate abaixo exige
   // allowlist explícita sem curinga (espelha CORS_ORIGIN). Independente do CORS do core.
   PORTAL_CORS_ORIGIN: z.string().trim().default(""),

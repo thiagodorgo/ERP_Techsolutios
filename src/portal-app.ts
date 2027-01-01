@@ -5,6 +5,7 @@ import express, { type Express, type RequestHandler, type Router } from "express
 import helmet from "helmet";
 import { createHttpLogger, createLogger } from "./infra/logging/logger.js";
 import { installFinalErrorHandler } from "./infra/http/final-error-handler.js";
+import { webhookClientIp } from "./modules/subscription-billing/webhooks/subscription-billing.webhook.routes.js";
 
 import { env } from "./config/env.js";
 import { createAuthorityMobileRouter, createAuthorityPortalRouter } from "./modules/authority/index.js";
@@ -21,9 +22,8 @@ import { createDefaultAuctioneerLinkRouter } from "./modules/auction/auction-lot
 //   - CORS próprio com gate de produção (env.ts) que rejeita vazio/curinga; sem `credentials:true` (posse, não
 //     cookie).
 //   - X-Robots-Tag: noindex — a superfície pública NÃO é indexável (anti-descoberta).
-//   - trust proxy PERMANECE desligado (default) → req.ip = socket, não X-Forwarded-For spoofável (o rate-limit
-//     por IP não é burlável por header forjado). Em produção, atrás de proxy confiável, configurar a contagem de
-//     saltos exata no deploy (fronteira de ativação humana — D-Ω5P-PORTAL-07).
+//   - IP comes from the same bounded-hop reader as ERP authentication. The portal listener must have
+//     a single ingress chain, enforced by the load balancer (see deployment guide).
 export function createPortalApp(
   options: {
     ownerRouter?: Router;
@@ -35,6 +35,15 @@ export function createPortalApp(
   } = {},
 ): Express {
   const app = express();
+
+  if (env.NODE_ENV === "production" && env.PORTAL_TRUSTED_PROXY_HOPS === 0) {
+    createLogger().warn("Portal proxy hops are zero; keep public ingress closed until configured.");
+  }
+  app.use((request, _response, next) => {
+    const ip = webhookClientIp(request, env.PORTAL_TRUSTED_PROXY_HOPS);
+    Object.defineProperty(request, "ip", { configurable: true, value: ip });
+    next();
+  });
 
   app.use(helmet());
   app.use("/portal/v1/authority", (_request, response, next) => {
