@@ -31,6 +31,7 @@ for (const name of ["cheques pendentes", "extrato do dia"] as const) {
           : await listStatementEntries(context, { accountId: "account", from: "2026-12-01", to: "2026-12-01" }, null);
         assert.equal(result.source, fail ? "fallback" : "api");
         assert.equal(result.items.length, fail ? 0 : 131);
+        assert.equal(result.items.reduce((sum, item) => sum + item.amount, 0), fail ? 0 : 13100);
         assert.deepEqual(offsets, [0, 100]);
       } finally { globalThis.fetch = old; }
     });
@@ -247,6 +248,7 @@ for (const [name, read] of [
       const data = await read();
       assert.equal(data.items.length, 131);
       assert.equal(data.items.at(-1)?.id, "row-130");
+      assert.equal(data.items.reduce((sum, item) => sum + item.amount, 0), 16375);
       assert.deepEqual(mock.offsets, [0, 100]);
     } finally { mock.restore(); }
   });
