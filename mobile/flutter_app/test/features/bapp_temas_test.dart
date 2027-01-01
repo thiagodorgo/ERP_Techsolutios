@@ -20,6 +20,7 @@ import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
 import 'package:erp_techsolutions_mobile/core/theme/theme_mode_notifier.dart';
 import 'package:erp_techsolutions_mobile/core/theme/theme_mode_store.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
+import 'package:erp_techsolutions_mobile/shared/theme/ps_acabamento.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/ps_cores.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/erp_components.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/mobile_kit.dart';
@@ -458,14 +459,22 @@ void main() {
             ),
           ),
         );
-        final fundo = t
-            .widget<Material>(
-              find.descendant(
-                of: find.byType(FilledButton),
-                matching: find.byType(Material),
-              ),
-            )
-            .color!;
+        // k01-acabamento: fora do alto contraste quem pinta o botão é a face
+        // (degradê); mede-se o tom mais fundo dela, o pior caso.
+        final face = find.descendant(
+          of: find.byType(FilledButton),
+          matching: find.byType(PsFaceAcao),
+        );
+        final fundo = face.evaluate().isNotEmpty
+            ? temaDe(mode).extension<PsCores>()!.acaoFunda
+            : t
+                  .widget<Material>(
+                    find.descendant(
+                      of: find.byType(FilledButton),
+                      matching: find.byType(Material),
+                    ),
+                  )
+                  .color!;
         final texto = t
             .renderObject<RenderParagraph>(find.text('Ir'))
             .text
