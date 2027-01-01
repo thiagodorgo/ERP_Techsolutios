@@ -199,6 +199,7 @@ model Tenant {
   teams                                     Team[]
   team_members                              TeamMember[]
   field_operator_locations                  FieldOperatorLocation[]
+  tracking_retention_runs                   TrackingRetentionRun[]
   // B-TRC-01 — relações reversas exigidas pelo Prisma para os dois modelos novos do Traccar (sem coluna em tenants).
   vehicle_tracking_bindings                 VehicleTrackingBinding[]
   traccar_ingress_receipts                  TraccarIngressReceipt[]
@@ -1791,6 +1792,25 @@ model ChecklistReopenAction {
   @@unique([tenant_id, actor_id, client_action_id], map: "checklist_reopen_actions_actor_action_key")
   @@index([tenant_id, source_run_id])
   @@map("checklist_reopen_actions")
+}
+
+// B-TRC-GUARDA-90: UUID-only deletion manifest, committed with the batch.
+model TrackingRetentionRun {
+  id                   String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id            String   @db.Uuid
+  created_at           DateTime @default(now()) @db.Timestamptz(6)
+  cutoff_at            DateTime @db.Timestamptz(6)
+  retention_days       Int      @default(90)
+  batch_size           Int
+  deleted_receipt_ids  String[] @default([]) @db.Uuid
+  deleted_position_ids String[] @default([]) @db.Uuid
+  retained_receipts    BigInt   @default(0)
+  retained_positions   BigInt   @default(0)
+  tenant               Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, created_at])
+  @@map("tracking_retention_runs")
 }
 
 model FieldOperatorLocation {
