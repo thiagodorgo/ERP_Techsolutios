@@ -174,6 +174,54 @@ void main() {
     }
   }
 
+  for (final enabled in [true, false]) {
+    testWidgets('captura L2 GPS 360 navegar $enabled', (tester) async {
+      await tester.runAsync(loadRoboto);
+      await tester.runAsync(loadMaterialIcons);
+      tester.view.physicalSize = const Size(360, 812);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final settings = enabled
+          ? const NavSettings(mode: NavMode.open)
+          : const NavSettings.off();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            navAndroidProvider.overrideWithValue(true),
+            navSettingsProvider.overrideWithValue(settings),
+            bootstrapSessionProvider.overrideWith(
+              (_) async => session(settings: settings),
+            ),
+          ],
+          child: RepaintBoundary(
+            key: capturaKey,
+            child: MaterialApp(
+              theme: ErpMobileTheme.light(),
+              home: Scaffold(
+                body: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: AbrirNoGpsBotao(wo: order()),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Navegar'), enabled ? findsOneWidget : findsNothing);
+      expect(find.text('Abrir no GPS'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await capturar(
+        tester,
+        '${Platform.environment['L2_CAPTURE_PHASE'] ?? 'depois'}-gps-360-navegar-$enabled',
+        pixelRatio: 1,
+      );
+      await unmount(tester);
+    });
+  }
+
   testWidgets('L2-22 aviso recolhe em movimento e volta no recálculo', (
     tester,
   ) async {
