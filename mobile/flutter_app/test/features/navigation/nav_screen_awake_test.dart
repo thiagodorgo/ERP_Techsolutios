@@ -23,7 +23,7 @@ void main() {
     messenger.setMockDecodedMessageHandler(channel, (message) async {
       requests.add(message);
       return <Object?>[null];
-    }, timeout: const Timeout(Duration(seconds: 30)));
+    });
     addTearDown(() => messenger.setMockDecodedMessageHandler(channel, null));
     const screen = WakelockNavScreenAwake();
     await screen.enable();

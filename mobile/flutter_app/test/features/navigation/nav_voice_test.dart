@@ -206,7 +206,7 @@ void main() {
     addTearDown(() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, null);
-    }, timeout: const Timeout(Duration(seconds: 30)));
+    });
     final tts = HostTtsFake();
     final port = FlutterNavSpeechPort(tts);
     expect(await port.initializePortuguese(), isTrue);
@@ -240,7 +240,7 @@ void main() {
     addTearDown(() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, null);
-    }, timeout: const Timeout(Duration(seconds: 30)));
+    });
     final tts = FlutterTts();
     final port = FlutterNavSpeechPort(tts);
     final result = expectLater(port.speak('Siga.'), throwsStateError);
