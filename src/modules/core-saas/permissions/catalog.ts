@@ -2198,7 +2198,13 @@ for (const role of DEFAULT_ROLES) {
     ...screens,
     ...registryScreenGrants.filter(([action]) => permissions.includes(action)).map(([, screen]) => screen),
   ])];
-  rolePermissions[role] = applyFleetProfileDefaults(rolePermissions[role], [role]).filter(isValidPermission);
+  // O índice normalizado é inicializado depois desta montagem. Aqui as chaves são literais e fechadas.
+  rolePermissions[role] = applyFleetProfileDefaults(rolePermissions[role], [role]).map(permission => {
+    if (!(PERMISSION_CATALOG as readonly string[]).includes(permission)) {
+      throw new Error(`Frota: chave fora do catálogo em ${role}: ${permission}`);
+    }
+    return permission as Permission;
+  });
 }
 export const ROLE_PERMISSIONS: Readonly<typeof rolePermissions> = rolePermissions;
 
