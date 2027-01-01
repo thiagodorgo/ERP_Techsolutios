@@ -21,9 +21,10 @@ class CampoTopoOs extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (os.prioridade != null)
+        if (os.prioridade != null) ...[
           CampoChip(os.prioridade!, tom: CampoTom.erro),
-        const SizedBox(height: 6),
+          const SizedBox(height: 6),
+        ],
         Row(
           children: [
             Icon(Icons.build_outlined, size: 16, color: c.textoMudo),

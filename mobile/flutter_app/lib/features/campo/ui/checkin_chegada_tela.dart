@@ -340,7 +340,8 @@ class CheckinChegadaTela extends StatelessWidget {
                 const Divider(height: 24),
                 CampoGradeVeiculo(os.veiculo),
               ],
-              const Divider(height: 24),
+              if (os.janela.isNotEmpty || contato != null)
+                const Divider(height: 24),
               if (os.janela.isNotEmpty)
                 CampoInfoLinha(icone: Icons.schedule, valor: os.janela),
               if (contato != null)
