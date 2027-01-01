@@ -26,7 +26,7 @@ test(
         slug,
         email: `${slug}@example.test`,
         password: "Fixture-padrao-perfil-42!",
-        roleKey: "manager",
+        roleKey: "support",
       });
       tenantIds.push(tenantId);
 
@@ -42,7 +42,7 @@ test(
       const resolveProfile = createPersistentAuthorizationResolver(client, { ignoreIndividualGrants: true });
       const beforeGrant = await resolveNormal(input);
       assert.deepEqual(beforeGrant, {
-        roles: ["manager"],
+        roles: ["support"],
         permissions: [screen],
         deniedPermissions: [],
         source: "persistent_rbac",

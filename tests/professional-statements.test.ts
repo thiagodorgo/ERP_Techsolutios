@@ -507,7 +507,7 @@ test("[RBAC] finance/tenant_admin/super_admin criam (201) e leem (200)", async (
   });
 });
 
-test("[RBAC] manager/auditor/viewer leem (200) mas recebem 403 em POST/PATCH/DELETE", async () => {
+test("[RBAC] auditor/viewer leem (200); manager não lê; todos recebem 403 em POST/PATCH/DELETE", async () => {
   await withStatementApi(async ({ baseUrl, seed, operatorProfileA }) => {
     const created = await requestJson(baseUrl, "/api/v1/professional-statements", {
       method: "POST",
@@ -520,7 +520,7 @@ test("[RBAC] manager/auditor/viewer leem (200) mas recebem 403 em POST/PATCH/DEL
       const ledger = await requestJson(baseUrl, `/api/v1/professional-statements?operatorProfileId=${operatorProfileA}`, {
         headers: authHeaders(seed.tenantA, role),
       });
-      assert.equal(ledger.status, 200, `GET as ${role}`);
+      assert.equal(ledger.status, role === "manager" ? 403 : 200, `GET as ${role}`);
 
       const post = await requestJson(baseUrl, "/api/v1/professional-statements", {
         method: "POST",

@@ -146,7 +146,7 @@ test("B-MAPA F2 — alocação e carro do chamado por HTTP/JWT", { skip: !proces
         const allocator = await h.user(`Perfil ${role}`, role);
         assert.equal((await request("GET", "/operations/vehicle-assignments", undefined, allocator, role)).status, 200, role);
         assert.equal((await request("PUT", `/operations/vehicle-assignments/${carA.id}`, { operatorUserId: a, replace: true }, allocator, role)).status, 200, role);
-        if (role === "operator") assert.equal((await request("GET", "/vehicles", undefined, allocator, role)).status, 403);
+        if (role === "operator") assert.equal((await request("GET", "/vehicles", undefined, allocator, role)).status, 200, "D-DONO-0101: escritório consulta Veículos");
       }
     });
     await t.test("T-12 desativar o técnico ou o carro encerra o vínculo", async () => {

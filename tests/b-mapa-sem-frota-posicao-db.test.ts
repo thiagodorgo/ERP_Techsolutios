@@ -44,9 +44,16 @@ test("B-MAPA F1 — técnico, contrato e posição mínima", { skip: !process.en
       assert.equal((await h.request("GET", "/operations/vehicle-positions")).json.enabled, false);
       await h.db.tenantSubscription.update({ where: { id: subscription.id }, data: { valid_to: new Date(Date.now() - 1_000), status: "ended" } });
     });
-    await t.test("T-06 histórico exige liberação nominal e continua sem Traccar", async () => {
+    await t.test("T-06 histórico respeita negação individual e continua sem Traccar", async () => {
       const url = `/field-locations/history?operatorUserId=${tech}&limit=500`;
+      const permission = await h.db.permission.findUniqueOrThrow({ where: { key: "screen:telemetry.rastreamento" } });
+      const denied = await h.db.userPermissionGrant.create({ data: {
+        tenant_id: h.org.tenantId, user_id: h.org.userId, permission_id: permission.id, effect: "deny",
+        starts_at: new Date("2020-01-01T00:00:00.000Z"), reason: "Recusa individual do cenário",
+        created_by: h.org.userId, updated_by: h.org.userId,
+      } });
       assert.equal((await h.request("GET", url)).status, 403);
+      await h.db.userPermissionGrant.update({ where: { id: denied.id }, data: { revoked_at: new Date() } });
       await h.grant("screen:telemetry.rastreamento");
       const allowed = await h.request("GET", url);
       assert.equal(allowed.status, 200); assert.equal(allowed.json.data.length, 1); assert.equal(allowed.json.data[0].id, mobile.id);

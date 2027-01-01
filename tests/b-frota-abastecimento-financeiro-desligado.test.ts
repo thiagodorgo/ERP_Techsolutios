@@ -98,7 +98,7 @@ async function createFixture(modules: readonly string[]) {
   assert.deepEqual((await core.getTenantForActor(tenant.id, tenant.id)).modules, modules);
   const user = store.saveUser({
     id: randomUUID(), tenantId: tenant.id, name: "Operador de teste", email: "operador-frota@example.invalid",
-    roles: ["operator"], branchIds: [], teams: [], status: "active", createdAt: new Date(),
+    roles: ["manager"], branchIds: [], teams: [], status: "active", createdAt: new Date(),
   });
   const vehicle = await getMemoryVehicleRepositoryForTests().create({
     tenantId: tenant.id, plate: "ABC1D23", model: "Viatura de teste", status: "active",
@@ -138,7 +138,7 @@ async function createFixture(modules: readonly string[]) {
         "content-type": "application/json",
         "x-tenant-id": tenant.id,
         "x-user-id": user.id,
-        "x-role": "operator",
+        "x-role": "manager",
       },
       body,
     });
