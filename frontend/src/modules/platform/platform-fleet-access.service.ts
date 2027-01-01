@@ -11,6 +11,7 @@ export const FLEET_ACCESS_SCREENS = [
   { key: "screen:fleet.fuel", label: "Abastecimento", module: "vehicles" },
   { key: "screen:fleet.maintenance", label: "Manutenção", module: "vehicles" },
   { key: "screen:fleet.purchase-orders", label: "Pedidos de compra", module: "vehicles" },
+  { key: "screen:fleet.purchase-quotes", label: "Cotações", module: "vehicles" },
   { key: "screen:fleet.fines", label: "Multas", module: "vehicles" },
   { key: "screen:fleet.insurance", label: "Seguros", module: "vehicles" },
   { key: "screen:fleet.damages", label: "Danos", module: "vehicles" },

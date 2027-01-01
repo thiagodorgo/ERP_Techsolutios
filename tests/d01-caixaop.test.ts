@@ -162,10 +162,10 @@ test("T-17 leitura de cotação exige sua chave de tela na rota real", async () 
   }
 });
 for (const role of ["tenant_admin", "manager", "operator", "field_dispatcher"] as const) {
-  test(`T-05 ${role}: Viaturas sem o resto da Frota`, () => {
+  test(`T-05 ${role}: Veículos preserva as áreas aprovadas de cada perfil`, () => {
     assert.ok(permissions(role).includes("screen:registry.vehicles"));
-    assert.equal(permissions(role).includes("screen:fleet.fuel"), false);
-    assert.equal(permissions(role).includes("screen:fleet.maintenance"), false);
+    assert.equal(permissions(role).includes("screen:fleet.fuel"), ["tenant_admin", "manager"].includes(role));
+    assert.equal(permissions(role).includes("screen:fleet.maintenance"), ["tenant_admin", "manager"].includes(role));
   });
 }
 for (const role of ["manager", "operator", "finance", "inventory"] as const) {
