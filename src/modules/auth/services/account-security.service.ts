@@ -29,15 +29,13 @@ import {
   type SecondFactorRequirement,
 } from "./second-factor-policy.js";
 import { EmailDeliveryError, type EmailFailureClass } from "../../../infra/email/transactional-email.js";
-import { MAX_LOGIN_CANDIDATES } from "../anonymous-login.constants.js";
+import { LOGIN_LOCKOUT_MAX_FAILED_ATTEMPTS, MAX_LOGIN_CANDIDATES } from "../anonymous-login.constants.js";
 
 export const PASSWORD_RECOVERY_TTL_MS = 30 * 60 * 1000;
 export const INVITATION_TTL_MS = 24 * 60 * 60 * 1000;
 export const MFA_RECOVERY_CODE_COUNT = 10;
 export const MFA_LOGIN_CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const MFA_ISSUER = "Pátio Sul";
-export const MFA_MAX_FAILED_ATTEMPTS = 5;
-export const MFA_LOCK_MS = 15 * 60 * 1000;
 
 export type SecurityUser = {
   readonly tenantId: string;
@@ -692,7 +690,7 @@ export class AccountSecurityService {
       } catch (error) {
         if (!(error instanceof AccountSecurityError) || error.reason !== "invalid_mfa_code") throw error;
         const failure = await repository.registerMfaFailure?.(challenge.tenantId, challenge.userId, this.clock());
-        const locked = failure && failure.failedAttempts >= MFA_MAX_FAILED_ATTEMPTS;
+        const locked = failure && failure.failedAttempts >= LOGIN_LOCKOUT_MAX_FAILED_ATTEMPTS;
         return { error: locked ? new AccountSecurityError("second_factor_locked", 423) : error };
       }
       if (!method) throw new AccountSecurityError("invalid_or_expired_challenge", 401);
