@@ -222,21 +222,41 @@ class EntregaDiferencasCard extends ConsumerWidget {
     );
   }
 
+  /// O mesmo aviso no primeiro passo e no passo das avarias.
+  static Widget _faixaAvarias(int n, bool nenhuma) => _Faixa(
+    switch (n) {
+      0 when !nenhuma => 'Avarias não conferidas',
+      0 => 'Nenhuma avaria nova depois da coleta',
+      1 => '1 avaria nova depois da coleta',
+      _ => '$n avarias novas depois da coleta',
+    },
+    n > 0
+        ? PillTone.danger
+        : nenhuma
+        ? PillTone.done
+        : PillTone.neutral,
+  );
+
   Widget _corpo(BuildContext context, _Comparacao d) {
     final temMapa = _temMapa(schema);
     final n = d.novas.length;
     final nenhuma = d.coletaConcluida && avariasVistas;
     final abrir = onAbrirAvarias;
     if (abrir != null) {
-      return TextButton(
+      return InkWell(
         key: const Key('vistoria-resumo-avarias'),
-        onPressed: abrir,
-        child: Text(
-          !d.comparouAvarias
-              ? 'Avarias: comparação indisponível'
-              : n == 1
-              ? '1 avaria nova'
-              : '$n avarias novas',
+        onTap: abrir,
+        borderRadius: BorderRadius.circular(10),
+        child: Semantics(
+          button: true,
+          child: d.comparouAvarias
+              ? n == 0 && !nenhuma
+                    ? const _Faixa('0 avarias novas', PillTone.neutral)
+                    : _faixaAvarias(n, nenhuma)
+              : const _Faixa(
+                  'Avarias: comparação indisponível',
+                  PillTone.neutral,
+                ),
         ),
       );
     }
@@ -247,20 +267,7 @@ class EntregaDiferencasCard extends ConsumerWidget {
         children: [
           if (!d.comparouRespostas || (temMapa && !d.comparouAvarias))
             const _Faixa('Não foi possível comparar agora', PillTone.neutral),
-          if (temMapa && d.comparouAvarias)
-            _Faixa(
-              switch (n) {
-                0 when !nenhuma => 'Avarias não conferidas',
-                0 => 'Nenhuma avaria nova depois da coleta',
-                1 => '1 avaria nova depois da coleta',
-                _ => '$n avarias novas depois da coleta',
-              },
-              n > 0
-                  ? PillTone.danger
-                  : nenhuma
-                  ? PillTone.done
-                  : PillTone.neutral,
-            ),
+          if (temMapa && d.comparouAvarias) _faixaAvarias(n, nenhuma),
           if (d.coleta.isNotEmpty) ...[
             const _Titulo('Marcadas na coleta'),
             ListaAvarias(marcadores: d.coleta),
@@ -316,6 +323,8 @@ class _Faixa extends StatelessWidget {
   Widget build(BuildContext context) {
     final (fundo, frente) = MobilePill.colorsFor(tom, context.psCores);
     return Container(
+      constraints: const BoxConstraints(minHeight: 48),
+      alignment: Alignment.centerLeft,
       padding: const EdgeInsets.all(PsMedidas.espaco12),
       decoration: BoxDecoration(
         color: fundo,

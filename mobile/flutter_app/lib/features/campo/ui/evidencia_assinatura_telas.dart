@@ -169,7 +169,8 @@ class RegistroEvidenciaTela extends StatelessWidget {
             icone: Icons.attach_file,
             onPressed: onAnexar,
           ),
-        if (arquivos.isEmpty) const Text('Nada anexado'),
+        if (arquivos.isEmpty)
+          const CampoVazio(icone: Icons.attach_file, titulo: 'Nada anexado'),
         if (arquivos.isNotEmpty) ...[
           const SizedBox(height: 12),
           const CampoSecao('Evidências anexadas'),

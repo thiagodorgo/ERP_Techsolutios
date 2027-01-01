@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:geolocator/geolocator.dart';
 
+import '../../../core/navigation/navigation_launcher.dart' as gps;
 import '../../../core/bootstrap/app_entry_provider.dart';
 import '../../../core/bootstrap/bootstrap_repository.dart';
 import '../../../core/bootstrap/bootstrap_session.dart';
@@ -776,7 +777,14 @@ class _WorkOrderExecuteScreenState
               LayoutBuilder(
                 builder: (context, constraints) => MobileScreenHeader(
                   title: 'Atendimento',
-                  subtitle: '${wo.code} · ${wo.customerName}',
+                  subtitle: [
+                    wo.code,
+                    if (wo.title.trim().isNotEmpty &&
+                        wo.title != wo.code &&
+                        wo.title != wo.customerName)
+                      wo.title.trim(),
+                    wo.customerName,
+                  ].join(' · '),
                   onBack: () =>
                       context.go('/work-orders/${widget.workOrderId}'),
                   trailing: ConstrainedBox(
@@ -790,36 +798,11 @@ class _WorkOrderExecuteScreenState
                   ),
                 ),
               ),
-              if (offline ||
-                  wo.syncStatus == SyncStatus.pending ||
-                  data.hasQueuedTowRuns ||
-                  yardArrivalPending)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                  child: InkWell(
-                    onTap: () => context.push('/sync'),
-                    child: offline
-                        ? const NetworkStatusBanner(
-                            key: ValueKey('bsan314-sem-conexao'),
-                            status: NetworkStatus.offline,
-                            offlineMessage: _kSemConexao,
-                          )
-                        : const SyncStatusBanner(
-                            status: SyncStatus.pending,
-                            message: 'Enviando o que falta',
-                          ),
-                  ),
-                ),
               Expanded(
                 child: ListView(
-                  padding: const EdgeInsets.all(16),
                   children: [
-                    if (data.isTow && MobileGates.towIntake.permite(session))
-                      _TowSendBanner(wo: wo),
-                    if (wo.title.trim().isNotEmpty &&
-                        wo.title != wo.code &&
-                        wo.title != wo.customerName)
-                      Text(wo.title),
+                    // Encostada no cabeçalho, de borda a borda, como nas
+                    // telas da rota e da coleta.
                     CampoPassos(
                       nomes: data.isTow
                           ? CampoPassos.guincho
@@ -830,125 +813,165 @@ class _WorkOrderExecuteScreenState
                         towLeg: data.towLeg,
                       ),
                     ),
-                    if (data.towLeg == TowLeg.deliveryRoute &&
-                        !wo.status.isFinal) ...[
-                      const SizedBox(height: 8),
-                      _RotaPatioCard(wo: wo, avarias: data.collectionDamages),
-                    ],
-                    if (data.towLeg != TowLeg.deliveryRoute &&
-                        abrirGpsDaEntrega(
-                          wo,
-                          coletaConcluida: data.isCollectionComplete,
-                        )) ...[
-                      const SizedBox(height: 8),
-                      _EntregaGpsCard(wo: wo),
-                    ],
-                    const SizedBox(height: 8),
-                    if (ref.watch(gpsAvailableProvider).asData?.value == false)
-                      CampoFaixa(
-                        tom: CampoTom.atencao,
-                        icone: Icons.gps_off,
-                        texto: 'Localização desligada',
-                        acao: 'Ativar',
-                        onAcao: _activateLocation,
+                    if (offline ||
+                        wo.syncStatus == SyncStatus.pending ||
+                        data.hasQueuedTowRuns ||
+                        yardArrivalPending)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                        child: InkWell(
+                          onTap: () => context.push('/sync'),
+                          child: offline
+                              ? const NetworkStatusBanner(
+                                  key: ValueKey('bsan314-sem-conexao'),
+                                  status: NetworkStatus.offline,
+                                  offlineMessage: _kSemConexao,
+                                )
+                              : const SyncStatusBanner(
+                                  status: SyncStatus.pending,
+                                  message: 'Enviando o que falta',
+                                ),
+                        ),
                       ),
-                    const SizedBox(height: 8),
-                    if (_safeError != null)
-                      SyncStatusBanner(
-                        status: SyncStatus.failed,
-                        message: _safeError!,
-                      ),
-                    const SizedBox(height: 8),
-                    if (wo.status.isFinal)
-                      Card(
-                        child: ListTile(
-                          leading: const Icon(Icons.check_circle_outline),
-                          title: Text('OS ${wo.status.label.toLowerCase()}'),
-                        ),
-                      )
-                    else if (allTransitions.isEmpty)
-                      const Card(
-                        child: ListTile(
-                          leading: Icon(Icons.block_outlined),
-                          title: Text('Nada a fazer agora'),
-                        ),
-                      )
-                    else ...[
-                      if (canInspect &&
-                          wo.checklistId != null &&
-                          data.isTow) ...[
-                        _TowChecklistSection(
-                          data: data,
-                          offline: offline,
-                          onOpenCollection: () => _openRun(
-                            data.collectionRun?.checklistId ?? wo.checklistId!,
-                            wo.localId,
-                            MobileChecklistRunKind.collection,
+                    Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (data.isTow &&
+                              MobileGates.towIntake.permite(session))
+                            _TowSendBanner(wo: wo),
+                          if (data.towLeg == TowLeg.deliveryRoute &&
+                              !wo.status.isFinal) ...[
+                            const SizedBox(height: 8),
+                            _RotaPatioCard(
+                              wo: wo,
+                              avarias: data.collectionDamages,
+                            ),
+                          ],
+                          if (data.towLeg != TowLeg.deliveryRoute &&
+                              abrirGpsDaEntrega(
+                                wo,
+                                coletaConcluida: data.isCollectionComplete,
+                              )) ...[
+                            const SizedBox(height: 8),
+                            _EntregaGpsCard(wo: wo),
+                          ],
+                          const SizedBox(height: 8),
+                          if (ref.watch(gpsAvailableProvider).asData?.value ==
+                              false)
+                            CampoFaixa(
+                              tom: CampoTom.atencao,
+                              icone: Icons.gps_off,
+                              texto: 'Localização desligada',
+                              acao: 'Ativar',
+                              onAcao: _activateLocation,
+                            ),
+                          const SizedBox(height: 8),
+                          if (_safeError != null)
+                            SyncStatusBanner(
+                              status: SyncStatus.failed,
+                              message: _safeError!,
+                            ),
+                          const SizedBox(height: 8),
+                          if (wo.status.isFinal)
+                            Card(
+                              child: ListTile(
+                                leading: const Icon(Icons.check_circle_outline),
+                                title: Text(
+                                  'OS ${wo.status.label.toLowerCase()}',
+                                ),
+                              ),
+                            )
+                          else if (allTransitions.isEmpty)
+                            const Card(
+                              child: ListTile(
+                                leading: Icon(Icons.block_outlined),
+                                title: Text('Nada a fazer agora'),
+                              ),
+                            )
+                          else ...[
+                            if (canInspect &&
+                                wo.checklistId != null &&
+                                data.isTow) ...[
+                              _TowChecklistSection(
+                                data: data,
+                                offline: offline,
+                                onOpenCollection: () => _openRun(
+                                  data.collectionRun?.checklistId ??
+                                      wo.checklistId!,
+                                  wo.localId,
+                                  MobileChecklistRunKind.collection,
+                                ),
+                                onOpenDelivery: () => _openRun(
+                                  data.confirmedDelivery!.checklistId,
+                                  wo.localId,
+                                  MobileChecklistRunKind.delivery,
+                                ),
+                                onCompare: () => _openComparison(data),
+                                onRefresh: _refreshNow,
+                              ),
+                              // C3-F11 — com a seção, o vão até "Próxima ação" é o
+                              // da opção A (28 px do botão Comparar, 30 do cartão).
+                              const SizedBox(height: 26),
+                            ] else if (canInspect &&
+                                wo.checklistId != null) ...[
+                              Text(
+                                'Checklist',
+                                style: Theme.of(context).textTheme.titleSmall,
+                              ),
+                              const SizedBox(height: 8),
+                              _ChecklistStatusCard(
+                                data: data,
+                                onOpen: () => _openChecklist(wo),
+                              ),
+                              const SizedBox(height: 16),
+                            ],
+                            if (regularTransitions.isNotEmpty) ...[
+                              Text(
+                                'Próxima ação',
+                                style: Theme.of(context).textTheme.titleSmall,
+                              ),
+                              const SizedBox(height: 8),
+                              for (final next in regularTransitions)
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 8),
+                                  child: _TransitionButton(
+                                    workOrder: wo,
+                                    targetStatus: next,
+                                    isLoading: _isLoading,
+                                    onPressed: () =>
+                                        _doTransition(woRepo, wo, next),
+                                  ),
+                                ),
+                              const SizedBox(height: 8),
+                            ],
+                          ],
+                          const SizedBox(height: 16),
+                          const Divider(),
+                          const SizedBox(height: 8),
+                          Text(
+                            'Evidências',
+                            style: Theme.of(context).textTheme.titleSmall,
                           ),
-                          onOpenDelivery: () => _openRun(
-                            data.confirmedDelivery!.checklistId,
-                            wo.localId,
-                            MobileChecklistRunKind.delivery,
-                          ),
-                          onCompare: () => _openComparison(data),
-                          onRefresh: _refreshNow,
-                        ),
-                        // C3-F11 — com a seção, o vão até "Próxima ação" é o
-                        // da opção A (28 px do botão Comparar, 30 do cartão).
-                        const SizedBox(height: 26),
-                      ] else if (canInspect && wo.checklistId != null) ...[
-                        Text(
-                          'Checklist',
-                          style: Theme.of(context).textTheme.titleSmall,
-                        ),
-                        const SizedBox(height: 8),
-                        _ChecklistStatusCard(
-                          data: data,
-                          onOpen: () => _openChecklist(wo),
-                        ),
-                        const SizedBox(height: 16),
-                      ],
-                      if (regularTransitions.isNotEmpty) ...[
-                        Text(
-                          'Próxima ação',
-                          style: Theme.of(context).textTheme.titleSmall,
-                        ),
-                        const SizedBox(height: 8),
-                        for (final next in regularTransitions)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 8),
-                            child: _TransitionButton(
-                              workOrder: wo,
-                              targetStatus: next,
-                              isLoading: _isLoading,
-                              onPressed: () => _doTransition(woRepo, wo, next),
+                          const SizedBox(height: 8),
+                          OutlinedButton.icon(
+                            onPressed: () => Navigator.of(context).push<void>(
+                              MaterialPageRoute(
+                                builder: (_) => WorkOrderEvidenceScreen(
+                                  workOrderId: widget.workOrderId,
+                                  code: data.wo.code,
+                                ),
+                              ),
+                            ),
+                            icon: const Icon(Icons.attach_file),
+                            label: Text(
+                              canUpdateWorkOrder
+                                  ? 'Registrar evidência'
+                                  : 'Ver evidências',
                             ),
                           ),
-                        const SizedBox(height: 8),
-                      ],
-                    ],
-                    const SizedBox(height: 16),
-                    const Divider(),
-                    const SizedBox(height: 8),
-                    Text(
-                      'Evidências',
-                      style: Theme.of(context).textTheme.titleSmall,
-                    ),
-                    const SizedBox(height: 8),
-                    OutlinedButton.icon(
-                      onPressed: () => Navigator.of(context).push<void>(
-                        MaterialPageRoute(
-                          builder: (_) => WorkOrderEvidenceScreen(
-                            workOrderId: widget.workOrderId,
-                            code: data.wo.code,
-                          ),
-                        ),
-                      ),
-                      icon: const Icon(Icons.attach_file),
-                      label: Text(
-                        canUpdateWorkOrder
-                            ? 'Registrar evidência'
-                            : 'Ver evidências',
+                        ],
                       ),
                     ),
                   ],
@@ -989,14 +1012,6 @@ class _WorkOrderExecuteScreenState
                                   : () => _concluir(woRepo, data, session),
                               icon: const Icon(Icons.check_circle_outline),
                               label: const Text('Concluir OS'),
-                              style: FilledButton.styleFrom(
-                                backgroundColor: data.canConclude
-                                    ? context.psCores.sucesso
-                                    : null,
-                                foregroundColor: data.canConclude
-                                    ? context.psCores.superficie
-                                    : null,
-                              ),
                             ),
                     ),
                   ],
@@ -1057,12 +1072,14 @@ class _EntregaGpsCard extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(endereco.isEmpty ? 'Pátio sem endereço informado' : endereco),
-            const SizedBox(height: 8),
-            AbrirNoGpsBotao(
-              key: const Key('abrir-gps-entrega'),
-              wo: wo,
-              entrega: true,
-            ),
+            if (gps.NavigationDestination.entregaDe(wo).temDestino) ...[
+              const SizedBox(height: 8),
+              AbrirNoGpsBotao(
+                key: const Key('abrir-gps-entrega'),
+                wo: wo,
+                entrega: true,
+              ),
+            ],
           ],
         ),
       ),
@@ -1094,8 +1111,10 @@ class _RotaPatioCard extends ConsumerWidget {
             Text('A caminho do pátio', style: titulo),
             const SizedBox(height: 8),
             Text(endereco.isEmpty ? 'Pátio sem endereço informado' : endereco),
-            const SizedBox(height: 8),
-            AbrirNoGpsBotao(wo: wo, entrega: true),
+            if (gps.NavigationDestination.entregaDe(wo).temDestino) ...[
+              const SizedBox(height: 8),
+              AbrirNoGpsBotao(wo: wo, entrega: true),
+            ],
             const SizedBox(height: 12),
             if (veiculo.isNotEmpty) Text('Veículo: $veiculo'),
             Text(
@@ -1318,7 +1337,9 @@ String? _phaseSubtitle(
   final answered = run == null
       ? 0
       : required.where((f) => run.answers[f.id]?.hasValue ?? false).length;
-  return 'faltam ${required.length - answered}';
+  final falta = required.length - answered;
+  if (falta == 0) return null;
+  return falta == 1 ? 'falta 1' : 'faltam $falta';
 }
 
 // C3-F2 — a vistoria com ação ainda na fila do aparelho: "Na fila" quando

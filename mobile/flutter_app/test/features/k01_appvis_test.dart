@@ -28,13 +28,19 @@ import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_step
 import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_vehicle_fields.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/home_screen.dart';
+import 'package:erp_techsolutions_mobile/features/campo/ui/evidencia_assinatura_telas.dart';
+import 'package:erp_techsolutions_mobile/features/commissions/data/commissions_by_patio.dart';
+import 'package:erp_techsolutions_mobile/features/commissions/state/commissions_controller.dart';
+import 'package:erp_techsolutions_mobile/features/commissions/ui/commissions_screen.dart'
+    hide CommissionPatioBlock;
+import 'package:erp_techsolutions_mobile/shared/ui/campo_kit.dart';
+import 'package:erp_techsolutions_mobile/shared/ui/mobile_kit.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
-import '../capturas/captura_helper.dart'
-    show capturaKey, capturar, loadMaterialIcons, loadRoboto;
+import '../capturas/captura_helper.dart';
 import '../support/location_gate_test_support.dart';
 
 class _Auth extends AuthNotifier {
@@ -467,6 +473,7 @@ void main() {
   testWidgets('6 — o calendário do app abre em português', (t) async {
     _tela(t, 390, 1);
     final mundo = GateWorld(accepted: true)..signIn();
+    mundo.bootstrap.complete(gateSession());
     await t.pumpWidget(
       ProviderScope(
         overrides: mundo.overrides,
@@ -493,4 +500,167 @@ void main() {
     await t.pumpWidget(const SizedBox.shrink());
     await t.pump(const Duration(minutes: 1));
   });
+
+  // -- Retoques dos lotes de telas enxutas ---------------------------------
+
+  for (final largura in const [360.0, 390.0]) {
+    for (final letra in const [1.0, 1.3]) {
+      testWidgets('atendimento: faixa de borda a borda sob o cabeçalho, sem '
+          'quebrar palavra — $largura px, letra $letra', (t) async {
+        _tela(t, largura, letra);
+        await t.pumpWidget(await guinchoApp(GuinchoCenario.of('pronta')));
+        await t.pumpAndSettle();
+        expect(t.takeException(), isNull);
+        final faixa = t.getRect(find.byType(CampoPassos));
+        final topo = t.getRect(find.byType(MobileScreenHeader));
+        expect(faixa.left, 0);
+        expect(faixa.width, largura);
+        expect(faixa.top, closeTo(topo.bottom, 1));
+        Size etapa(String nome) => t.getSize(
+          find.descendant(
+            of: find.byType(CampoPassos),
+            matching: find.text(nome),
+          ),
+        );
+        expect(etapa('Conclusão').height, etapa('Início').height);
+        // O serviço foi para o subtítulo.
+        expect(find.text('Reboque leve'), findsNothing);
+        expect(
+          find.text('OS-2891 · Reboque leve · Indústria Alfa Ltda'),
+          findsOneWidget,
+        );
+        // Sem endereço: só a frase, sem botão que não abre nada.
+        expect(find.text('Pátio sem endereço informado'), findsOneWidget);
+        expect(find.text('Abrir no GPS'), findsNothing);
+        expect(find.text('Sem endereço para abrir no GPS'), findsNothing);
+        // Concluir OS com a cor das outras ações principais.
+        final concluir = t.widget<FilledButton>(
+          find.widgetWithText(FilledButton, 'Concluir OS'),
+        );
+        expect(concluir.onPressed, isNotNull);
+        expect(concluir.style?.backgroundColor, isNull);
+        await capturar(t, 'atendimento-pronta-${largura.toInt()}-$letra');
+      });
+    }
+  }
+
+  testWidgets('vistoria com um item por responder diz "falta 1"', (t) async {
+    _tela(t, 390, 1);
+    await t.pumpWidget(await guinchoApp(GuinchoCenario.of('entrega')));
+    await t.pumpAndSettle();
+    await t.scrollUntilVisible(
+      find.text('falta 1'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('faltam 1'), findsNothing);
+    await capturar(t, 'atendimento-falta-1');
+  });
+
+  testWidgets('sem anexo: o estado vazio padrão, longe do botão', (t) async {
+    _tela(t, 390, 1);
+    await t.pumpWidget(
+      RepaintBoundary(
+        key: capturaKey,
+        child: MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: ErpMobileTheme.light(),
+          home: RegistroEvidenciaTela(
+            codigoOs: 'OS-2891',
+            arquivos: const [],
+            onAnexar: () {},
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(find.widgetWithText(CampoVazio, 'Nada anexado'), findsOneWidget);
+    expect(
+      t.getTopLeft(find.text('Nada anexado')).dy -
+          t.getBottomLeft(find.byType(CampoBotaoPrincipal)).dy,
+      greaterThan(40),
+    );
+    await capturar(t, 'anexos-vazio');
+  });
+
+  for (final n in const [1, 2]) {
+    testWidgets('comissões com $n mês(es): rótulo certo e barra só quando há o '
+        'que comparar', (t) async {
+      _tela(t, 390, 1);
+      const patio = CommissionPatio(id: 't1', name: 'Pátio Central');
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [
+            bootstrapSessionProvider.overrideWith((_) async => gateSession()),
+            commissionPatiosProvider.overrideWithValue(const [
+              CommissionPatioEntry(patio: patio, isCurrent: true),
+            ]),
+            commissionsControllerProvider.overrideWith(
+              () => _Comissoes(patio, n),
+            ),
+          ],
+          child: RepaintBoundary(
+            key: capturaKey,
+            child: MaterialApp.router(
+              debugShowCheckedModeBanner: false,
+              theme: ErpMobileTheme.light(),
+              routerConfig: GoRouter(
+                routes: [
+                  GoRoute(
+                    path: '/',
+                    builder: (_, _) => const CommissionsScreen(),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await _passar(t, 10);
+      expect(find.textContaining('1 MESES'), findsNothing);
+      expect(find.text('ESTE MÊS'), n == 1 ? findsOneWidget : findsNothing);
+      expect(
+        find.text('ÚLTIMOS 2 MESES'),
+        n == 2 ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.byWidgetPredicate((w) => '${w.runtimeType}' == '_MonthBars'),
+        n == 1 ? findsNothing : findsOneWidget,
+      );
+      await capturar(t, 'comissoes-$n-mes');
+    });
+  }
+}
+
+class _Comissoes extends CommissionsController {
+  _Comissoes(this.patio, this.n);
+
+  final CommissionPatio patio;
+  final int n;
+
+  @override
+  Map<String, CommissionPatioState> build() => {
+    patio.id: CommissionPatioState(
+      loading: false,
+      loadedAt: DateTime(2027, 1, 1, 14, 32),
+      block: CommissionPatioBlock.loaded(
+        patio,
+        CommissionPatioData(
+          totalCents: 12345,
+          count: 1,
+          calculations: const [],
+          months: [
+            for (final m in CommissionMonth.lastMonths(
+              DateTime(2027),
+              count: n,
+            ))
+              CommissionMonthSummary(month: m, totalCents: 12345, count: 1),
+          ],
+        ),
+      ),
+    ),
+  };
+
+  @override
+  Future<void> open(List<CommissionPatio> patios) async {}
 }

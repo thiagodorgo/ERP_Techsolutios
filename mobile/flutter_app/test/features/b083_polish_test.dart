@@ -581,7 +581,7 @@ void main() {
   // ── 7. ExpenseSubmitScreen — submission checklist ───────────────────────
 
   group('ExpenseSubmitScreen — checklist de submissao', () {
-    testWidgets('20. todos os itens do checklist visiveis', (tester) async {
+    testWidgets('20. revisar mostra só o que falta e o envio', (tester) async {
       await tester.pumpWidget(
         _wrapExp(
           const ExpenseSubmitScreen(reportId: 'sub1'),
@@ -595,11 +595,10 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Relatório preenchido'), findsOneWidget);
-      expect(find.text('Itens adicionados'), findsOneWidget);
-      expect(find.text('Recibos obrigatórios'), findsOneWidget);
-      expect(find.text('Dentro da política'), findsOneWidget);
-      expect(find.text('Status válido para envio'), findsOneWidget);
+      // Só o que falta aparece; a lista de conferência saiu da tela.
+      expect(find.text('Revisar e enviar'), findsOneWidget);
+      expect(find.text('Relatório preenchido'), findsNothing);
+      expect(find.text('Enviar para aprovação'), findsOneWidget);
     });
 
     testWidgets('21. relatorio sem itens bloqueia botao de submissao', (
@@ -619,9 +618,7 @@ void main() {
       expect(submitBtn.onPressed, isNull);
     });
 
-    testWidgets('22. checklist mostra item de 1 item adicionado', (
-      tester,
-    ) async {
+    testWidgets('22. revisar mostra o total do relatório', (tester) async {
       await tester.pumpWidget(
         _wrapExp(
           const ExpenseSubmitScreen(reportId: 'sub3'),
@@ -635,7 +632,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('1 item(ns)'), findsOneWidget);
+      expect(find.text('R\$ 30,00'), findsWidgets);
+      expect(find.text('1 item(ns)'), findsNothing);
     });
   });
 

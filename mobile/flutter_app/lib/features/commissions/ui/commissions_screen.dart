@@ -74,10 +74,10 @@ class _CommissionsScreenState extends ConsumerState<CommissionsScreen> {
         body: _CommissionsFrame(
           onRefresh: null,
           children: [
-            EmptyState(
+            PsEmptyState(
               icon: Icons.cloud_off_outlined,
               title: 'Sem conexão',
-              message: 'Não ficam guardadas no aparelho.',
+              message: null,
               action: OutlinedButton(
                 style: OutlinedButton.styleFrom(
                   minimumSize: const Size(64, 44),
@@ -421,16 +421,21 @@ class _CommissionPatioBlockState extends ConsumerState<CommissionPatioBlock> {
         ),
         if (months.isNotEmpty) ...[
           const SizedBox(height: 12),
-          MobileSectionLabel('Últimos ${months.length} meses'),
-          _MonthBars(
-            patioId: _patioId,
-            months: months,
-            selectedIndex: filter != null && !filter.fromIndicator
-                ? filter.index
-                : null,
-            onTap: _toggleBar,
+          MobileSectionLabel(
+            months.length == 1 ? 'Este mês' : 'Últimos ${months.length} meses',
           ),
-          const SizedBox(height: 4),
+          // Uma barra só não compara nada: o valor já está logo acima.
+          if (months.length > 1) ...[
+            _MonthBars(
+              patioId: _patioId,
+              months: months,
+              selectedIndex: filter != null && !filter.fromIndicator
+                  ? filter.index
+                  : null,
+              onTap: _toggleBar,
+            ),
+            const SizedBox(height: 4),
+          ],
           _MonthCaption(summary: months[captionIndex]),
         ],
         const SizedBox(height: 12),

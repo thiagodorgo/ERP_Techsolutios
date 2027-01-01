@@ -602,7 +602,7 @@ void main() {
         os: true,
       );
 
-      expect(find.text('1 avaria nova'), findsOneWidget);
+      expect(find.text('1 avaria nova depois da coleta'), findsOneWidget);
       expect(find.text('Concluir a entrega'), findsNothing);
       expect(find.text('Marcadas na entrega'), findsNothing);
       await tester.tap(find.byKey(const Key('vistoria-resumo-avarias')));

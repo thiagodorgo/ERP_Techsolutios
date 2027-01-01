@@ -219,8 +219,8 @@ void main() {
         await tester.pumpAndSettle();
         expect(abrir.hitTestable(), findsOneWidget);
         expect(
-          find.text('Vistoria de ${modelo.tipo}\n0 de $total obrigatórios'),
-          findsOneWidget,
+          find.text(total == 1 ? 'falta 1' : 'faltam $total'),
+          findsWidgets,
         );
 
         await tester.tap(abrir);

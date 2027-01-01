@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../../core/navigation/navigation_launcher.dart' as gps;
 import '../../../core/network/connectivity_repository.dart';
 import '../../../core/sync/sync_models.dart';
 import '../../../shared/theme/ps_cores.dart';
@@ -918,14 +919,15 @@ class DetalheOsLocalCard extends StatelessWidget {
                   ? 'Pátio sem endereço informado'
                   : props.wo.destinationAddress!.trim(),
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
-              child: AbrirNoGpsBotao(
-                key: const Key('abrir-gps-entrega'),
-                wo: props.wo,
-                entrega: true,
+            if (gps.NavigationDestination.entregaDe(props.wo).temDestino)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
+                child: AbrirNoGpsBotao(
+                  key: const Key('abrir-gps-entrega'),
+                  wo: props.wo,
+                  entrega: true,
+                ),
               ),
-            ),
           ],
           if (janela != null) ...[
             Divider(height: 1, color: context.psCores.borda),

@@ -510,10 +510,7 @@ void main() {
       await _pump(tester, server, offline: true);
 
       expect(find.text('Sem conexão'), findsOneWidget);
-      expect(
-        find.textContaining('Não ficam guardadas no aparelho.'),
-        findsOneWidget,
-      );
+      expect(find.textContaining('guardadas no aparelho'), findsNothing);
       expect(find.text('Tentar de novo'), findsOneWidget);
       expect(server.requests, 0);
     });
