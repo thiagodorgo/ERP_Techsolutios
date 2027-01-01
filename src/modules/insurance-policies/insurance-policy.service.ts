@@ -2,7 +2,7 @@ import { env } from "../../config/env.js";
 import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import type { ICoreSaasService } from "../core-saas/services/core-saas-service.interface.js";
-import { assertFleetSourceTitleAccess, launchFleetCostScheduleInUnit, removeFleetCostScheduleInUnit } from "../fleet-finance/fleet-cost-link.js";
+import { launchFleetCostScheduleInUnit, removeFleetCostScheduleInUnit } from "../fleet-finance/fleet-cost-link.js";
 import type { FleetCost } from "../fleet-finance/fleet-cost.types.js";
 import { isFleetPayableReviewPending } from "../fleet-finance/fleet-payable-review.js";
 import { canSeeFinancialRow } from "../financial-entries/financial-yard-scope.js";
@@ -147,7 +147,7 @@ export type InsurancePolicyReferenceResolvers = {
  * Alcance do dinheiro da apólice. A parcela nasce sem pátio: vale o que a viatura tinha no início da vigência ou, sem esse
  * registro, o de hoje. Viatura sem base é conta sem pátio: só quem vê a empresa inteira (D-DONO-2212-RODADA-5-FINANCEIRO, item 1).
  */
-function policyMoneyReach(actor: InsuranceActorContext, finance: FinancialUowContext, scope: EffectiveUserAccessScope | undefined, policy: InsurancePolicy) {
+function policyMoneyReach(finance: FinancialUowContext, scope: EffectiveUserAccessScope | undefined, policy: InsurancePolicy) {
   let baseYard: Promise<string | undefined> | undefined;
   const readBaseYard = async () =>
     (await finance.vehicleBaseYardOn?.(policy.vehicleId, policy.vigenciaInicio)) ?? (await finance.vehicleBaseYardOn?.(policy.vehicleId, new Date()));
@@ -157,12 +157,7 @@ function policyMoneyReach(actor: InsuranceActorContext, finance: FinancialUowCon
     /** Fora do alcance, a resposta é a de apólice inexistente. */
     assertTitle: async (title: FinancialTitle) => {
       if (wholeCompany) return;
-      const yardId = title.yardId ?? (await (baseYard ??= readBaseYard()));
-      try {
-        assertFleetSourceTitleAccess({ ...title, yardId }, scope, actor.userId, policy.createdBy);
-      } catch {
-        throw policyNotFound();
-      }
+      if (!canSeeFinancialRow(scope, title.yardId ?? (await (baseYard ??= readBaseYard())))) throw policyNotFound();
     },
   };
 }
@@ -185,7 +180,7 @@ export class InsurancePolicyService {
       for (const policy of page.items) {
         const amountCents = Math.round(policy.valor * 100);
         if (amountCents <= 0 || !await isFleetPayableReviewPending(finance, actor.tenantId, "insurance_policy", policy.id)) continue;
-        if (!await policyMoneyReach(actor, finance, scope, policy).canLaunch()) continue;
+        if (!await policyMoneyReach(finance, scope, policy).canLaunch()) continue;
         needsInstallmentSchedule.push({
           id: policy.id, sourceType: "insurance_policy", partyName: policy.seguradora, amountCents,
           coverageStartsAt: policy.vigenciaInicio.toISOString(), coverageEndsAt: policy.vigenciaFim.toISOString(),
@@ -223,7 +218,7 @@ export class InsurancePolicyService {
     const policyId = parseRequiredUuid(insurancePolicyId, "insurancePolicyId");
     return run(actor, async (policies, finance, scope) => {
       const policy = await policies.findById(actor.tenantId, policyId, actor.userId);
-      if (!policy || !await policyMoneyReach(actor, finance, scope, policy).canLaunch()) throw policyNotFound();
+      if (!policy || !await policyMoneyReach(finance, scope, policy).canLaunch()) throw policyNotFound();
       if (policy.status !== "vigente" || !policy.isActive) {
         throw new InsurancePolicyError(422, "INSURANCE_INVALID", "policy_not_scheduleable", "Só apólice vigente e ativa lança parcelas a pagar.");
       }
@@ -251,7 +246,7 @@ export class InsurancePolicyService {
         tenantId: actor.tenantId, sourceTypes: ["insurance_policy"], sourceId: policyId,
         direction: "payable", includeDeleted: false, limit: 100, offset: 0,
       });
-      const reach = policyMoneyReach(actor, finance, scope, policy);
+      const reach = policyMoneyReach(finance, scope, policy);
       for (const title of page.items) await reach.assertTitle(title);
       const titles = [...page.items].sort(
         (left, right) => (left.sourceInstallment ?? 0) - (right.sourceInstallment ?? 0) || (left.id < right.id ? -1 : 1),
@@ -272,6 +267,17 @@ export class InsurancePolicyService {
     });
   }
 
+  /** Lançamento de conta única: o mesmo alcance do lançamento da agenda; fora dele, a apólice é inexistente. */
+  async assertPayableLaunch(actor: InsuranceActorContext, insurancePolicyId: string): Promise<void> {
+    const run = this.references.payableReviewUnit;
+    if (!run) throw new InsurancePolicyError(403, "INSURANCE_FORBIDDEN", "module_not_enabled", "Financeiro não habilitado.");
+    const policyId = parseRequiredUuid(insurancePolicyId, "insurancePolicyId");
+    await run(actor, async (policies, finance, scope) => {
+      const policy = await policies.findById(actor.tenantId, policyId, actor.userId);
+      if (!policy || !await policyMoneyReach(finance, scope, policy).canLaunch()) throw policyNotFound();
+    });
+  }
+
   /** Conta ativa da apólice para o selo da tela; fora do alcance é igual a não ter conta. */
   async findPayable(actor: InsuranceActorContext, insurancePolicyId: string): Promise<FinancialTitle | undefined> {
     const run = this.references.payableReviewUnit;
@@ -282,7 +288,7 @@ export class InsurancePolicyService {
         const policy = await policies.findById(actor.tenantId, policyId, actor.userId);
         if (!policy) throw policyNotFound();
         const title = await finance.titles.findActiveBySource(actor.tenantId, "insurance_policy", policyId, "payable");
-        if (title) await policyMoneyReach(actor, finance, scope, policy).assertTitle(title);
+        if (title) await policyMoneyReach(finance, scope, policy).assertTitle(title);
         return title;
       });
     } catch (error) {
@@ -304,7 +310,7 @@ export class InsurancePolicyService {
         { tenantId: actor.tenantId, userId: actor.userId },
         "insurance_policy",
         policyId,
-        { requireRemoval: true, assertTitleAccess: policyMoneyReach(actor, finance, scope, policy).assertTitle },
+        { requireRemoval: true, assertTitleAccess: policyMoneyReach(finance, scope, policy).assertTitle },
       );
     }).catch((error: unknown) => {
       // Fora do alcance de quem pede (conferido sob trava, como no lançamento): igual a inexistente.
@@ -472,7 +478,7 @@ export class InsurancePolicyService {
           });
           // A apólice tem de seguir visível na transação financeira; cada parcela passa também pelo alcance do dinheiro.
           if (!await policies.findById(actor.tenantId, current.id, actor.userId)) throw policyNotFound();
-          const assertReach = policyMoneyReach(actor, finance, scope, current).assertTitle;
+          const assertReach = policyMoneyReach(finance, scope, current).assertTitle;
           for (const title of page.items) await assertReach(title);
           if (changesValor) {
             if (page.items.some((title) => title.paidAmount <= 0 && title.abatementAmount <= 0)) {

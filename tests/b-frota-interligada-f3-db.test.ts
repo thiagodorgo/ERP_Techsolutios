@@ -223,7 +223,9 @@ if (!databaseUrl) {
     assert.equal(Number((await o.titleOf(b))?.amount), 1000);
 
     const was = await o.count();
-    assert.equal((await call(north, "POST", "/fuel-logs", o.fuel(north, theirs, "2026-07-10T12:00:00Z"))).status, 404);
+    const fora = await call(north, "POST", "/fuel-logs", o.fuel(north, theirs, "2026-07-10T12:00:00Z"));
+    assert.equal(fora.status, 400);
+    assert.deepEqual(refusal(fora), refusal(await call(north, "POST", "/fuel-logs", o.fuel(north, unknown, "2026-07-10T12:00:00Z"))));
     assert.deepEqual(await o.count(), was);
     ok(await call(north, "POST", "/fuel-logs", o.fuel(north, mine, "2026-07-10T12:00:00Z")), 201);
   });

@@ -95,8 +95,21 @@ if (!connectionString) {
      assert.equal((await request(`${semBase}/payable`, "DELETE")).status, 404);
      assert.equal((await request(semBase, "PATCH", { status: "cancelada" })).status, 404);
      assert.equal((await h.admin.financialTitle.findUniqueOrThrow({ where: { id: lancada.id } })).deleted_at, null);
+     // Ter lançado a conta e cadastrado a apólice não abre a conta sem pátio.
+     await h.admin.financialTitle.update({ where: { id: lancada.id }, data: { created_by: user.userId } });
+     await h.admin.insurancePolicy.update({ where: { id: lancada.source_id! }, data: { created_by: user.userId } });
+     assert.equal((await request(`${semBase}/payable`)).body.data, null);
+     assert.equal((await request(`${semBase}/payable/installments`)).status, 404);
+     assert.equal((await request(`${semBase}/payable`, "DELETE")).status, 404);
+     assert.equal((await request(semBase, "PATCH", { status: "cancelada" })).status, 404);
+     assert.equal((await h.admin.financialTitle.findUniqueOrThrow({ where: { id: lancada.id } })).deleted_at, null);
+     await h.admin.insurancePolicy.update({ where: { id: lancada.source_id! }, data: { created_by: null } });
      await h.admin.financialTitle.delete({ where: { id: lancada.id } });
+     assert.equal((await request(`${semBase}/payable`, "POST", { amount: 100, due_date: "2027-02-01", party_type: "other", party_name: "Seguradora" })).status, 404);
+     assert.equal(await h.admin.financialTitle.count({ where: { tenant_id: tenantId, source_id: lancada.source_id! } }), 0);
      assert.equal((await request(`${semBase}/payable/installments`, "POST", { first_due_date: "2027-02-01", installment_count: 1 })).status, 404);
+     // Vigência anterior ao cadastro da base: vale a base de hoje.
+     if (role === "finance") await h.admin.insurancePolicy.update({ where: { id: rows["insurance-policies"][0]! }, data: { vigencia_inicio: new Date("2026-02-01") } });
      for (const index of [0]) {
       const id = rows["insurance-policies"][index];
       assert.equal((await request(`/insurance-policies/${id}/payable/installments`)).status, 200);
@@ -106,10 +119,13 @@ if (!connectionString) {
       assert.equal(badge.status, 200);
       assert.ok(badge.body.data, "título da apólice visível");
       assert.equal((await request(`/insurance-policies/${id}/payable`, "DELETE")).status, 200);
+      assert.equal((await request(`/insurance-policies/${id}/payable`, "POST", { amount: 100, due_date: "2027-02-01", party_type: "other", party_name: "Seguradora" })).status, 201);
+      assert.equal((await request(`/insurance-policies/${id}/payable`, "DELETE")).status, 200);
      }
      const review = await request("/insurance-policies/payable-review");
      assert.equal(review.status, 200);
-     assert.ok(!review.body.needsInstallmentSchedule.some(item => item.id === outside));
+     const naLista = review.body.needsInstallmentSchedule.map(item => item.id);
+     for (const id of [outside, rows["insurance-policies"][2]]) assert.ok(!naLista.includes(id!));
     });
    }
   } finally {
