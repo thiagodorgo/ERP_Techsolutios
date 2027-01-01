@@ -1,0 +1,363 @@
+import 'dart:convert';
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+import 'package:erp_techsolutions_mobile/core/evidence/evidence_picker.dart';
+import 'package:erp_techsolutions_mobile/core/network/connectivity_repository.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/ui/signature_pad.dart';
+import 'package:erp_techsolutions_mobile/features/yard_operation/yard_online_inspection_screen.dart';
+import 'package:erp_techsolutions_mobile/features/yard_operation/yard_operation_access.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+final _png = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=',
+);
+
+class _Picker extends EvidencePickerService {
+  @override
+  Future<EvidencePickerResult?> pickImage(EvidenceCaptureSource source) async =>
+      EvidencePickerResult(
+        fileName: 'foto.png',
+        mimeType: 'image/png',
+        sizeBytes: _png.length,
+        captureSource: source,
+        bytes: _png,
+      );
+}
+
+class _Api {
+  _Api({this.photo = false, this.signature = false, this.vehicle = false}) {
+    dio.interceptors.add(InterceptorsWrapper(onRequest: _handle));
+  }
+  final dio = Dio();
+  final bool photo;
+  final bool signature;
+  final bool vehicle;
+  bool incompleteReceipt = false;
+  final calls = <RequestOptions>[];
+  bool refusePatch = false;
+  bool refuseUpload = false;
+  Map<String, dynamic>? patch;
+  // O PATCH pode chegar em runAsync; não agende o sinal na zona fake de criação.
+  final patchSeen = Completer<void>.sync();
+  int get writes => calls.where((r) => r.method == 'PATCH').length;
+  void _handle(RequestOptions o, RequestInterceptorHandler handler) {
+    calls.add(o);
+    Object data = <String, dynamic>{};
+    if (o.path.endsWith('/available')) {
+      data = {
+        'process_id': 'process',
+        'template': {
+          'id': 'template',
+          'version': 1,
+          'name': 'Chegada',
+          'status': 'published',
+          'items': [
+            {
+              'id': 'text',
+              'type': 'text',
+              'label': 'Observação',
+              'required': true,
+              'order': 1,
+            },
+            if (photo)
+              {
+                'id': 'photo',
+                'type': 'photo_upload',
+                'label': 'Foto da chegada',
+                'required': true,
+                'order': 2,
+              },
+            if (signature)
+              {
+                'id': 'signature',
+                'type': 'signature',
+                'label': 'Assinatura do vistoriador',
+                'required': true,
+                'order': 3,
+                'metadata': {'signatureRole': 'inspector'},
+              },
+            if (vehicle)
+              {
+                'id': 'vehicle',
+                'type': 'vehicle_selector',
+                'label': 'Tipo do veículo',
+                'required': true,
+                'order': 4,
+              },
+          ],
+        },
+      };
+    } else if (o.path.endsWith('/sync/checklist-actions')) {
+      data = {
+        'accepted': [
+          {'server_run_id': 'run'},
+        ],
+      };
+    } else if (o.path.endsWith('/comparison')) {
+      data = {
+        'run': {'status': 'in_progress'},
+        'answers': [],
+        'attachments': [],
+      };
+    } else if (o.path.endsWith('/attachments')) {
+      if (refuseUpload) {
+        handler.reject(
+          DioException(
+            requestOptions: o,
+            type: DioExceptionType.receiveTimeout,
+          ),
+        );
+        return;
+      }
+      data = incompleteReceipt
+          ? {'id': 'attachment'}
+          : {'id': 'attachment', 'status': 'stored'};
+    } else if (o.method == 'PATCH') {
+      patch = Map<String, dynamic>.from(o.data as Map);
+      if (!patchSeen.isCompleted) patchSeen.complete();
+      if (refusePatch) {
+        handler.reject(
+          DioException(
+            requestOptions: o,
+            type: DioExceptionType.receiveTimeout,
+          ),
+        );
+        return;
+      }
+      data = {
+        'answers': [
+          for (final a in patch!['answers'] as List)
+            {...a as Map, 'updatedAt': '2027-01-01T00:00:00.000Z'},
+        ],
+      };
+    }
+    handler.resolve(
+      Response(requestOptions: o, statusCode: 200, data: {'data': data}),
+    );
+  }
+}
+
+Future<ProviderContainer> _mount(WidgetTester tester, _Api api) async {
+  final container = ProviderContainer(
+    overrides: [
+      yardOperationAccessProvider.overrideWithValue(
+        const YardOperationAccess(enabled: true),
+      ),
+      evidencePickerProvider.overrideWithValue(_Picker()),
+    ],
+  );
+  addTearDown(container.dispose);
+  await tester.pumpWidget(
+    UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp(
+        home: YardOnlineInspectionScreen(
+          client: api.dio,
+          processId: 'process',
+          isOnline: () =>
+              container.read(networkStatusProvider) == NetworkStatus.online,
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return container;
+}
+
+void main() {
+  testWidgets(
+    'T-35 seletor de veículo reutiliza as opções do motor existente',
+    (tester) async {
+      final api = _Api(vehicle: true);
+      await _mount(tester, api);
+      await tester.enterText(find.byType(TextField), 'Veículo conferido');
+      expect(find.text('Sedan'), findsOneWidget);
+      await tester.tap(find.text('Sedan'));
+      await tester.ensureVisible(find.text('Enviar respostas'));
+      await tester.tap(find.text('Enviar respostas'));
+      await tester.pumpAndSettle();
+      expect(
+        (api.patch!['answers'] as List).singleWhere(
+          (a) => a['componentId'] == 'vehicle',
+        )['value'],
+        'sedan',
+      );
+    },
+  );
+  testWidgets('T-36 recibo incompleto não confirma nem libera foto', (
+    tester,
+  ) async {
+    final api = _Api(photo: true)..incompleteReceipt = true;
+    await _mount(tester, api);
+    await tester.enterText(
+      find.byType(TextField),
+      'Foto aguardando confirmação',
+    );
+    await tester.tap(find.text('Adicionar foto'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Enviar respostas'));
+    await tester.tap(find.text('Enviar respostas'));
+    await tester.pumpAndSettle();
+    expect(api.writes, 0);
+    expect(find.textContaining('O envio não foi confirmado.'), findsOneWidget);
+    expect(find.byType(Image), findsOneWidget);
+  });
+  testWidgets(
+    'T-20 web envia a estrutura REST real e só confirma após resposta',
+    (tester) async {
+      final api = _Api();
+      await _mount(tester, api);
+      await tester.enterText(find.byType(TextField), 'Chegada conferida');
+      await tester.tap(find.text('Enviar respostas'));
+      await tester.pumpAndSettle();
+      expect(api.patch!['answers'], [
+        {
+          'componentId': 'text',
+          'value': 'Chegada conferida',
+          'metadata': {},
+          'expectedVersion': null,
+        },
+      ]);
+      expect(find.text('Respostas confirmadas pelo servidor.'), findsOneWidget);
+    },
+  );
+  testWidgets('T-21 timeout preserva resposta e permite reenvio', (
+    tester,
+  ) async {
+    final api = _Api()..refusePatch = true;
+    await _mount(tester, api);
+    await tester.enterText(
+      find.byType(TextField),
+      'Resposta que não pode sumir',
+    );
+    await tester.tap(find.text('Enviar respostas'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('O envio não foi confirmado.'), findsOneWidget);
+    expect(find.text('Respostas confirmadas pelo servidor.'), findsNothing);
+    expect(find.text('Resposta que não pode sumir'), findsOneWidget);
+    api.refusePatch = false;
+    await tester.ensureVisible(find.text('Enviar respostas'));
+    await tester.tap(find.text('Enviar respostas'));
+    await tester.pumpAndSettle();
+    expect(api.writes, 2);
+    expect(
+      (api.patch!['answers'] as List).single['value'],
+      'Resposta que não pode sumir',
+    );
+  });
+  testWidgets('T-22 queda de rede não envia e mantém edição na memória', (
+    tester,
+  ) async {
+    final api = _Api();
+    final container = await _mount(tester, api);
+    await tester.enterText(find.byType(TextField), 'Aguardando conexão');
+    container.read(networkStatusProvider.notifier).setOffline();
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Enviar respostas'));
+    expect(
+      tester
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'Enviar respostas'),
+          )
+          .onPressed,
+      isNull,
+    );
+    expect(api.writes, 0);
+    expect(find.text('Aguardando conexão'), findsOneWidget);
+  });
+  testWidgets(
+    'T-23 foto recusada permanece na faixa e o reenvio conserva os bytes',
+    (tester) async {
+      final api = _Api(photo: true)..refuseUpload = true;
+      await _mount(tester, api);
+      await tester.enterText(find.byType(TextField), 'Com foto');
+      await tester.tap(find.text('Adicionar foto'));
+      await tester.pumpAndSettle();
+      expect(find.byType(Image), findsOneWidget);
+      await tester.ensureVisible(find.text('Enviar respostas'));
+      await tester.tap(find.text('Enviar respostas'));
+      await tester.pumpAndSettle();
+      expect(find.byType(Image), findsOneWidget);
+      expect(api.writes, 0);
+      api.refuseUpload = false;
+      await tester.ensureVisible(find.text('Enviar respostas'));
+      await tester.tap(find.text('Enviar respostas'));
+      await tester.pumpAndSettle();
+      final uploads = api.calls.where((r) => r.path.endsWith('/attachments'));
+      expect(uploads.length, 2);
+      for (final request in uploads) {
+        final data = request.data as FormData;
+        expect(Map.fromEntries(data.fields)['componentId'], 'photo');
+        final actual = await data.files.single.value
+            .finalize()
+            .fold<BytesBuilder>(BytesBuilder(), (b, bytes) => b..add(bytes));
+        expect(actual.takeBytes(), _png);
+      }
+      expect(
+        (api.patch!['answers'] as List)
+            .where((a) => a['componentId'] == 'photo')
+            .single['value'],
+        ['attachment'],
+      );
+    },
+  );
+  testWidgets('T-24 assinatura usa papel do modelo e envia PNG com metadados', (
+    tester,
+  ) async {
+    final api = _Api(signature: true);
+    await _mount(tester, api);
+    await tester.enterText(find.byType(TextField).first, 'Vistoria assinada');
+    await tester.enterText(find.byType(TextField).last, 'Vistoriador de teste');
+    await tester.ensureVisible(find.byType(SignaturePad));
+    await tester.pumpAndSettle();
+    final start = tester.getCenter(find.byType(SignaturePad));
+    final gesture = await tester.startGesture(start);
+    // Ultrapassa o limiar de pan por toque (36 px); 30 x 10 não inicia traço.
+    await gesture.moveBy(const Offset(60, 10));
+    await gesture.up();
+    await tester.pump();
+    expect(
+      tester
+          .widget<SignaturePad>(find.byType(SignaturePad))
+          .controller
+          .isNotEmpty,
+      true,
+    );
+    await tester.ensureVisible(find.text('Enviar respostas'));
+    await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      // Inicia o handler na zona real: PNG e Dio precisam do loop assíncrono,
+      // enquanto o despacho de gestos do binding usa a zona fake do teste.
+      tester
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'Enviar respostas'),
+          )
+          .onPressed!();
+      await api.patchSeen.future.timeout(const Duration(seconds: 10));
+    });
+    await tester.pumpAndSettle();
+    final request = api.calls.singleWhere(
+      (r) => r.path.endsWith('/attachments'),
+    );
+    final form = request.data as FormData;
+    final metadata =
+        jsonDecode(form.fields.singleWhere((f) => f.key == 'metadata').value)
+            as Map;
+    expect(metadata['signatureRole'], 'inspector');
+    expect(metadata['signatureStatus'], 'signed');
+    expect(form.files.single.value.contentType!.mimeType, 'image/png');
+    final png = await form.files.single.value.finalize().fold<BytesBuilder>(
+      BytesBuilder(),
+      (bytes, chunk) => bytes..add(chunk),
+    );
+    expect(png.takeBytes().take(8), [137, 80, 78, 71, 13, 10, 26, 10]);
+    final answer = (api.patch!['answers'] as List).singleWhere(
+      (a) => a['componentId'] == 'signature',
+    );
+    expect((answer['value'] as Map)['role'], 'inspector');
+  });
+}

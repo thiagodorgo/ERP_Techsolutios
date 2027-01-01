@@ -1032,14 +1032,14 @@ class _FieldCard extends StatelessWidget {
           // componentId = id do campo de mapa de danos: o backend exige
           // component_id no marker_create (senão o marcador é rejeitado).
           context.push(
-            '/checklists/$checklistId/run/damage-map'
+            '${kind == MobileChecklistRunKind.yardEntry ? '/yard-operation' : ''}/checklists/$checklistId/run/damage-map'
             '?runId=$runId&vehicleType=$vt&componentId=${field.id}',
           );
         },
       ),
       MobileChecklistFieldType.acknowledgement => OutlinedButton.icon(
         onPressed: () => context.push(
-          '/checklists/$checklistId/run/acknowledgement?runId=$runId',
+          '${kind == MobileChecklistRunKind.yardEntry ? '/yard-operation' : ''}/checklists/$checklistId/run/acknowledgement?runId=$runId',
         ),
         icon: const Icon(Icons.verified_user_outlined),
         label: const Text('Registrar ciência'),

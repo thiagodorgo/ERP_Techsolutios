@@ -1,0 +1,304 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
+import 'dart:typed_data';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:uuid/uuid.dart';
+
+import '../../core/evidence/evidence_picker.dart';
+import '../../core/network/connectivity_repository.dart';
+import '../checklists/domain/yard_entry_photo.dart';
+import 'yard_operation_access.dart';
+import 'yard_operation_backend.dart';
+
+class YardArrivalPhotosScreen extends ConsumerStatefulWidget {
+  const YardArrivalPhotosScreen({
+    required this.processId,
+    required this.backend,
+    super.key,
+  });
+  final String processId;
+  final YardOperationBackend backend;
+  @override
+  ConsumerState<YardArrivalPhotosScreen> createState() =>
+      _YardArrivalPhotosScreenState();
+}
+
+class _YardArrivalPhotosScreenState
+    extends ConsumerState<YardArrivalPhotosScreen> {
+  late Future<YardArrivalPhotos> _photos = _load();
+  final _pending = <String, ({String id, EvidencePickerResult photo})>{};
+  bool _busy = false;
+  String? _error;
+  bool get _online => ref.read(networkStatusProvider) == NetworkStatus.online;
+  bool get _allowed => mounted && ref.read(yardOperationAccessProvider).enabled;
+
+  Future<YardArrivalPhotos> _load() =>
+      widget.backend.arrivalPhotos(widget.processId, online: _online);
+
+  Future<void> _pick(YardPhotoRequirement slot) async {
+    if (!_allowed || _busy || (widget.backend.onlineOnly && !_online)) return;
+    if (_pending.containsKey(slot.position)) {
+      await _send(slot.position);
+      return;
+    }
+    final source = await showEvidenceSourcePicker(context);
+    if (source == null || !_allowed) return;
+    try {
+      final photo = await ref.read(evidencePickerProvider).pickImage(source);
+      if (photo == null || !_allowed) return;
+      setState(
+        () => _pending[slot.position] = (id: const Uuid().v4(), photo: photo),
+      );
+      await _send(slot.position);
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _error = 'Não foi possível capturar a foto. Tente novamente.',
+        );
+      }
+    }
+  }
+
+  Future<void> _send(String position) async {
+    if (!_allowed || _busy || (widget.backend.onlineOnly && !_online)) return;
+    final pending = _pending[position];
+    if (pending == null) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final status = await widget.backend.saveArrivalPhoto(
+        processId: widget.processId,
+        position: position,
+        clientActionId: pending.id,
+        picked: pending.photo,
+      );
+      if (!_allowed) return;
+      if (status != 'stored' && status != 'queued') {
+        throw StateError('Foto não confirmada.');
+      }
+      setState(() {
+        _pending.remove(position);
+        _photos = _load();
+        _photos.ignore();
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _error = widget.backend.onlineOnly
+              ? 'Envio não confirmado. A foto continua nesta tela. Mantenha a página aberta e tente novamente.'
+              : 'Não foi possível guardar a foto na fila. Ela continua nesta tela; tente novamente.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Widget _gallery(YardArrivalPhotos plan) {
+    final photos = <YardArrivalPhoto>[
+      ...plan.photos,
+      for (final entry in _pending.entries)
+        YardArrivalPhoto(
+          position: entry.key,
+          status: 'Envio não confirmado',
+          bytes: entry.value.photo.bytes,
+        ),
+    ];
+    return SizedBox(
+      height: 180,
+      child: ListView.builder(
+        scrollCacheExtent: const ScrollCacheExtent.pixels(0),
+        scrollDirection: Axis.horizontal,
+        itemCount: photos.length,
+        itemBuilder: (context, index) {
+          final photo = photos[index];
+          return SizedBox(
+            width: 160,
+            child: Card(
+              child: Column(
+                children: [
+                  Expanded(
+                    child: photo.bytes != null
+                        ? Image.memory(photo.bytes!, fit: BoxFit.contain)
+                        : photo.serverId != null
+                        ? _StoredArrivalPhoto(
+                            key: ValueKey(
+                              '${widget.processId}:${photo.serverId}',
+                            ),
+                            load: () => widget.backend.loadArrivalPhoto(
+                              widget.processId,
+                              photo.serverId!,
+                            ),
+                          )
+                        : const Icon(Icons.photo_outlined, size: 48),
+                  ),
+                  Text(
+                    plan.requirements
+                            .where((r) => r.position == photo.position)
+                            .firstOrNull
+                            ?.label ??
+                        'Foto da chegada',
+                  ),
+                  Text(photo.status),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final access = ref.watch(yardOperationAccessProvider);
+    final online = ref.watch(networkStatusProvider) == NetworkStatus.online;
+    if (!access.enabled) {
+      return const Scaffold(
+        body: Center(child: Text('Sem acesso à operação do pátio.')),
+      );
+    }
+    return PopScope(
+      canPop: !_busy && _pending.isEmpty,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Há foto sem confirmação. Envie antes de fechar esta tela.',
+              ),
+            ),
+          );
+        }
+      },
+      child: Scaffold(
+        appBar: AppBar(title: const Text('Fotos da chegada')),
+        body: SafeArea(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (!online)
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Text(
+                    widget.backend.onlineOnly
+                        ? 'Sem internet. Nada é salvo no navegador.'
+                        : 'Sem internet. As fotos ficam na fila deste aparelho.',
+                  ),
+                ),
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Text(
+                    _error!,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ),
+              if (_busy) const LinearProgressIndicator(),
+              Expanded(
+                child: FutureBuilder<YardArrivalPhotos>(
+                  future: _photos,
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState != ConnectionState.done) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
+                    if (snapshot.hasError) {
+                      return Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Text(
+                              'Não foi possível carregar as posições das fotos.',
+                            ),
+                            TextButton(
+                              onPressed: () => setState(() {
+                                _photos = _load();
+                                _photos.ignore();
+                              }),
+                              child: const Text('Tentar novamente'),
+                            ),
+                          ],
+                        ),
+                      );
+                    }
+                    final plan = snapshot.requireData;
+                    if (plan.requirements.isEmpty) {
+                      return const Center(
+                        child: Text(
+                          'O modelo não exige fotos por posição. As fotos da vistoria ficam no formulário.',
+                        ),
+                      );
+                    }
+                    return ListView(
+                      padding: const EdgeInsets.all(16),
+                      children: [
+                        _gallery(plan),
+                        for (final slot in plan.requirements)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            child: OutlinedButton.icon(
+                              onPressed:
+                                  _busy ||
+                                      (widget.backend.onlineOnly && !online)
+                                  ? null
+                                  : () => _pick(slot),
+                              style: OutlinedButton.styleFrom(
+                                minimumSize: const Size.fromHeight(48),
+                              ),
+                              icon: const Icon(Icons.add_a_photo_outlined),
+                              label: Text(
+                                _pending.containsKey(slot.position)
+                                    ? 'Tentar enviar · ${slot.label}'
+                                    : '${slot.label}${slot.required ? ' · obrigatória' : ''}\n${slot.howTo}',
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _StoredArrivalPhoto extends StatefulWidget {
+  const _StoredArrivalPhoto({required this.load, super.key});
+  final Future<Uint8List> Function() load;
+  @override
+  State<_StoredArrivalPhoto> createState() => _StoredArrivalPhotoState();
+}
+
+class _StoredArrivalPhotoState extends State<_StoredArrivalPhoto> {
+  late final _image = widget.load();
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Uint8List>(
+    future: _image,
+    builder: (context, snapshot) {
+      if (snapshot.connectionState != ConnectionState.done) {
+        return const Center(child: CircularProgressIndicator(strokeWidth: 2));
+      }
+      if (snapshot.hasError || !snapshot.hasData) {
+        return const Icon(
+          Icons.broken_image_outlined,
+          semanticLabel:
+              'Não foi possível carregar a foto. Atualize para tentar novamente.',
+        );
+      }
+      return Image.memory(
+        snapshot.requireData,
+        fit: BoxFit.contain,
+        errorBuilder: (_, _, _) => const Icon(Icons.broken_image_outlined),
+      );
+    },
+  );
+}

@@ -44,6 +44,9 @@ import '../features/checklists/ui/checklist_damage_map_screen.dart';
 import '../features/checklists/ui/checklist_run_screen.dart';
 import '../features/location/ui/location_consent_screen.dart';
 import '../features/location/ui/location_gate_screen.dart';
+import '../features/yard_operation/yard_operation_access.dart';
+import '../features/yard_operation/yard_operation_home_screen.dart';
+import '../features/yard_operation/field_operation_choice_screen.dart';
 import '../features/notifications/ui/notifications_screen.dart';
 import '../features/prestador/domain/prestador_flow.dart';
 import '../features/prestador/ui/estoque_tecnico_screen.dart';
@@ -129,11 +132,14 @@ GoRouterWidgetBuilder _mobileScreenBuilder(GoRouterWidgetBuilder builder) =>
 
 final appRouterProvider = Provider<GoRouter>((ref) {
   final notifier = ref.watch(routerNotifierProvider);
+  var towSelected = false;
+  ref.listen(sessionKeyProvider, (_, _) => towSelected = false);
 
   final accessChanged = ValueNotifier<int>(0);
   ref.onDispose(accessChanged.dispose);
   ref.listen(mobileScreenAccessProvider, (_, _) => accessChanged.value++);
   ref.listen(appWebOnlyProvider, (_, _) => accessChanged.value++);
+  ref.listen(yardOperationAccessProvider, (_, _) => accessChanged.value++);
 
   return GoRouter(
     refreshListenable: Listenable.merge([notifier, accessChanged]),
@@ -200,18 +206,34 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       // portão de localização (dele não se captura localização).
       String? withEntry() {
         final isWebOnly = loc == '/web-only';
-        if (ref.read(appWebOnlyProvider)) return isWebOnly ? null : '/web-only';
-
         final access = ref.read(mobileScreenAccessProvider);
-        final home = access.allowedHome == MobileScreen.workOrders
-            ? '/'
-            : '/web-only';
+        final yard = ref.read(yardOperationAccessProvider).enabled;
+        if (ref.read(appWebOnlyProvider) && !yard) {
+          return isWebOnly ? null : '/web-only';
+        }
+        final home = fieldOperationHome(
+          tow: access.allowedHome == MobileScreen.workOrders,
+          yard: yard,
+        );
+        final yardRoute =
+            loc == '/yard-operation' || loc.startsWith('/yard-operation/');
+        if ((yardRoute || loc == '/field-operations') && !yard) return home;
+        if (loc == '/field-operations' && !access.towAllowed) return home;
+        if (loc == '/field-operations') towSelected = false;
+        if (loc == '/' && yard && (!access.towAllowed || !towSelected)) {
+          return home;
+        }
         if (isWebOnly) return home == loc ? null : home;
         if (_mobileScreensByRoute.containsKey(state.fullPath) &&
             !_allowsMobileScreen(state, access)) {
           return home;
         }
-        if (!access.towAllowed ||
+        if ((!access.towAllowed &&
+                !yardRoute &&
+                loc != '/field-operations' &&
+                !(yard && loc == '/sync') &&
+                !isLoginRoute &&
+                loc != '/location-gate') ||
             loc == '/authority' ||
             loc.startsWith('/authority/')) {
           return home;
@@ -242,6 +264,59 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       });
     },
     routes: [
+      GoRoute(
+        path: '/field-operations',
+        builder: (context, state) => Consumer(
+          builder: (context, ref, _) => FieldOperationChoiceScreen(
+            tow: ref.watch(mobileScreenAccessProvider).towAllowed,
+            yard: ref.watch(yardOperationAccessProvider).enabled,
+            onTow: () {
+              towSelected = true;
+              context.push('/');
+            },
+            onYard: () => context.go('/yard-operation'),
+          ),
+        ),
+      ),
+      GoRoute(
+        path: '/yard-operation',
+        builder: (context, state) => Consumer(
+          builder: (context, ref, _) => YardOperationHomeScreen(
+            onChooseOperation: ref.watch(mobileScreenAccessProvider).towAllowed
+                ? () => context.go('/field-operations')
+                : null,
+            onLogout: () => ref.read(authStateProvider.notifier).logout(),
+            onOpenSync: () => context.push('/sync'),
+          ),
+        ),
+      ),
+      GoRoute(
+        path: '/yard-operation/checklists/:checklistId/run/damage-map',
+        builder: (context, state) => Consumer(
+          builder: (context, ref, _) =>
+              ref.watch(yardOperationAccessProvider).enabled
+              ? ChecklistDamageMapScreen(
+                  checklistId: state.pathParameters['checklistId']!,
+                  runId: state.uri.queryParameters['runId'] ?? '',
+                  vehicleType:
+                      state.uri.queryParameters['vehicleType'] ?? 'sedan',
+                  componentId: state.uri.queryParameters['componentId'],
+                )
+              : const SizedBox.shrink(),
+        ),
+      ),
+      GoRoute(
+        path: '/yard-operation/checklists/:checklistId/run/acknowledgement',
+        builder: (context, state) => Consumer(
+          builder: (context, ref, _) =>
+              ref.watch(yardOperationAccessProvider).enabled
+              ? ChecklistAcknowledgementScreen(
+                  checklistId: state.pathParameters['checklistId']!,
+                  runId: state.uri.queryParameters['runId'] ?? '',
+                )
+              : const SizedBox.shrink(),
+        ),
+      ),
       GoRoute(
         path: '/splash',
         builder: (context, state) => const SplashScreen(),

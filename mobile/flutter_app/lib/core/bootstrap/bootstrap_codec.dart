@@ -29,6 +29,17 @@ class BootstrapSessionCodec {
       'towAllowed': s.screenAccess.towAllowed,
       'home': s.screenAccess.home?.id,
       'screens': s.screenAccess.screens.map((screen) => screen.id).toList(),
+      if (s.screenAccess.yardEnabled ||
+          s.screenAccess.yardReason != null ||
+          s.screenAccess.yards.isNotEmpty)
+        'yard': {
+          'enabled': s.screenAccess.yardEnabled,
+          'reason': s.screenAccess.yardReason,
+          'yards': [
+            for (final yard in s.screenAccess.yards)
+              {'id': yard.id, 'name': yard.name},
+          ],
+        },
     },
   };
 
@@ -108,6 +119,7 @@ class BootstrapSessionCodec {
           towAllowed: allowed,
           home: home,
           screens: screens,
+          yard: (j['access'] as Map)['yard'],
         ),
       _ => const MobileScreenAccess.closed(),
     },
