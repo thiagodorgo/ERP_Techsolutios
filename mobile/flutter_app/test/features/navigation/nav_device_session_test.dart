@@ -11,6 +11,7 @@ import 'package:erp_techsolutions_mobile/features/navigation/domain/nav_contract
 class VoiceFake implements NavVoice {
   int stopped = 0;
   bool failStop = false;
+  Completer<void>? stopping;
   @override
   bool muted = false;
   @override
@@ -18,6 +19,7 @@ class VoiceFake implements NavVoice {
   @override
   Future<void> stop() async {
     stopped++;
+    await stopping?.future;
     if (failStop) throw StateError('voice');
   }
 }
@@ -171,5 +173,21 @@ void main() {
     await Future.wait([starting, stopping]);
     expect(screen.awake, isFalse);
     expect(fixes.controller.hasListener, isFalse);
+  }, timeout: const Timeout(Duration(seconds: 30)));
+
+  testWidgets('voz lenta não atrasa desligar tela nem cancelar GPS', (t) async {
+    reset();
+    await session.start();
+    voice.stopping = Completer<void>();
+    final stopping = session.stop();
+    await t.pump();
+    try {
+      expect(screen.awake, isFalse);
+      expect(fixes.controller.hasListener, isFalse);
+      expect(voice.stopped, 1);
+    } finally {
+      voice.stopping!.complete();
+      await stopping;
+    }
   }, timeout: const Timeout(Duration(seconds: 30)));
 }

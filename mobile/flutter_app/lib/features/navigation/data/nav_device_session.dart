@@ -75,15 +75,12 @@ class NavDeviceSession with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     final subscription = _subscription;
     _subscription = null;
-    try {
-      await subscription?.cancel();
-    } finally {
-      try {
-        await voice.stop();
-      } finally {
-        await _setAwake(false);
-      }
-    }
+    // Uma porta lenta não impede as outras de receberem a liberação.
+    await Future.wait<void>([
+      _setAwake(false),
+      Future<void>.sync(() => subscription?.cancel()),
+      Future<void>.sync(voice.stop),
+    ]);
   }
 
   @override
