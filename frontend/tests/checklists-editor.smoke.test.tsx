@@ -302,7 +302,7 @@ test("editor: modelo SEM campos mostra o vazio verbatim do protótipo (nada fabr
     /Escolha um campo na coluna da esquerda para começar\. Uma vistoria de coleta costuma ter veículo, mapa de avarias, fotos e assinatura\./,
   );
   // Seção existente, porém vazia — aviso próprio, sem inventar campo nenhum.
-  assert.match(html, /Seção vazia — adicione um campo pela coluna da esquerda/);
+  assert.match(html, /Solte um campo aqui/);
   assert.match(html, /0 campos · 1 seção · versão 3/);
 });
 

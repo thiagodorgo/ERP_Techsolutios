@@ -16,6 +16,7 @@ import {
   entrarPelaTelaComSegundoFator,
   escolherOrganizacaoDemo,
   esquecerSegredoTotp,
+  guardarCorpoDaConfirmacao,
   guardarSegredoTotp,
 } from "./apoio/sessao.js";
 
@@ -271,10 +272,11 @@ test.describe("entrada pela tela", () => {
   const confirmacao = page.waitForResponse(
     (response) => response.url().endsWith("/api/v1/auth/mfa/challenge/confirm") && response.request().method() === "POST",
   );
+  const corpoDaConfirmacao = await guardarCorpoDaConfirmacao(page);
   await page.getByRole("button", { name: "Confirmar", exact: true }).click();
   const confirmado = await confirmacao;
   expect(confirmado.status()).toBe(200);
-  expect((await confirmado.json()).data.recovery_codes).toEqual([]);
+  expect(corpoDaConfirmacao()).toMatchObject({ data: { recovery_codes: [] } });
   await expect(page.getByText("Guarde seus códigos", { exact: true })).toHaveCount(0);
   await expect(page.getByLabel("Guardei meus códigos")).toHaveCount(0);
 
@@ -546,7 +548,9 @@ async function dispatchCountOf(response: { json(): Promise<unknown> }): Promise<
 
 function isUnfilteredWorkOrderList(response: { url(): string; request(): { method(): string } }): boolean {
   const url = new URL(response.url());
-  return response.request().method() === "GET" && url.pathname === "/api/v1/work-orders" && url.searchParams.size === 0;
+  // A lista é lida por inteiro, em páginas de 100: vale a primeira página, sem nenhum filtro.
+  return response.request().method() === "GET" && url.pathname === "/api/v1/work-orders"
+    && url.searchParams.toString() === "limit=100&offset=0";
 }
 
 async function workOrderCodesOf(response: { json(): Promise<unknown> }): Promise<string[]> {

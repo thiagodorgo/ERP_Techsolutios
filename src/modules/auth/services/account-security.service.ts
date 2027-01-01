@@ -544,7 +544,7 @@ export class AccountSecurityService {
       if (!verification.valid || verification.step === undefined
         || !(await repository.consumeTotpStep(input.tenantId, input.userId, verification.step))) {
         const failure = await repository.registerMfaFailure?.(input.tenantId, input.userId, this.clock());
-        return { error: failure && failure.failedAttempts >= MFA_MAX_FAILED_ATTEMPTS
+        return { error: failure && failure.failedAttempts >= LOGIN_LOCKOUT_MAX_FAILED_ATTEMPTS
           ? new AccountSecurityError("second_factor_locked", 423)
           : new AccountSecurityError("invalid_mfa_code", 401) };
       }

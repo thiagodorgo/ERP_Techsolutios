@@ -33,6 +33,18 @@ export function guardarSegredoTotp(email: string, secret: string): void {
   writeFileSync(ARQUIVO_TOTP, JSON.stringify({ ...lerSegredos(), [email]: secret }), "utf8");
 }
 
+// Confirmado o cadastro, a tela troca de documento e o navegador descarta o corpo da resposta. Ele é lido na passagem,
+// antes de chegar à tela, e segue intacto para ela.
+export async function guardarCorpoDaConfirmacao(page: Page): Promise<() => unknown> {
+  let corpo: unknown;
+  await page.route("**/api/v1/auth/mfa/challenge/confirm", async (route) => {
+    const resposta = await route.fetch();
+    corpo = await resposta.json();
+    await route.fulfill({ response: resposta });
+  }, { times: 1 });
+  return () => corpo;
+}
+
 export function esquecerSegredoTotp(email: string): void {
   const segredos = lerSegredos();
 
@@ -103,12 +115,13 @@ export async function entrarPelaTelaComSegundoFator(
       (resposta) => resposta.url().endsWith("/api/v1/auth/mfa/challenge/confirm") && resposta.request().method() === "POST",
     );
 
+    const corpoDaConfirmacao = await guardarCorpoDaConfirmacao(page);
     await page.getByRole("button", { name: "Confirmar", exact: true }).click();
 
     const resposta = await confirmacao;
 
     guardarSegredoTotp(email, secret);
-    expect((await resposta.json()).data.recovery_codes).toEqual([]);
+    expect(corpoDaConfirmacao()).toMatchObject({ data: { recovery_codes: [] } });
     await expect(page).toHaveURL(/\/(?:select-context|platform\/[^?#]+)$/);
     await expect(page.getByLabel("Guardei meus códigos")).toHaveCount(0);
 
