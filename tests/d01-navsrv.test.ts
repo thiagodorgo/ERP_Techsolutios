@@ -171,3 +171,17 @@ test("T-NAV-14: teto zero preserva modo configurado e responde 429 sem consultar
   assert.equal((await settings.bootstrap("org-a")).mode, "open");
   assert.equal((await settings.list(admin)).options.find(option => option.mode === "open")?.enabled, true);
 });
+test("T-NAV-15: replay HTTP positivo usa o normalizador do fornecedor escolhido", async () => {
+  const openFixture = { trip: { status: 0, units: "kilometers", summary: { length: 0.1, time: 10 }, legs: [{ shape: "~zxzj@~vrvvAvj@vj@", maneuvers: [{ type: 1, begin_shape_index: 0, length: 0.1, time: 10 }] }] } };
+  const awsFixture = { Routes: [{ Summary: { Distance: 100, Duration: 10 }, Legs: [{ Geometry: { LineString: [[-46, -23], [-46.0007, -23.0007]] }, VehicleLegDetails: { TravelSteps: [{ Type: "Depart", Distance: 100, Duration: 10, GeometryOffset: 0 }] } }] }] };
+  const calculate = createNavigationProvider(config, (async url => Response.json(new URL(url instanceof Request ? url.url : url).hostname === "routing" ? openFixture : awsFixture)) as typeof fetch);
+  const open = await calculate("open", [-46, -23], [-46.0007, -23.0007]);
+  const aws = await calculate("aws", [-46, -23], [-46.0007, -23.0007]);
+  assert.deepEqual(open.geometry, aws.geometry);
+  assert.deepEqual(open.geometry[0], [-46, -23]);
+  assert.equal(open.distance_meters, aws.distance_meters);
+  assert.equal(open.duration_seconds, aws.duration_seconds);
+  assert.equal(open.steps[0]?.type, "depart");
+  assert.match(open.attribution, /OpenStreetMap/);
+  assert.match(aws.attribution, /Amazon Location/);
+});
