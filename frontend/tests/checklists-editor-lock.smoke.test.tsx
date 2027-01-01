@@ -102,6 +102,7 @@ async function renderEditor(options: {
   readonly block?: "runs" | "versao" | "campos";
   readonly permissions?: readonly string[];
   readonly foreignAppearance?: boolean;
+  readonly emptyCatalog?: boolean;
 } = {}): Promise<string> {
   process.env.VITE_USE_MOCKS = "true";
   storage.clear();
@@ -157,7 +158,7 @@ async function renderEditor(options: {
                   <ChecklistEditorPage
                     initialChecklist={checklist}
                     initialReviewAppearance={options.reviewAppearance}
-                    initialComponents={mockChecklistComponents}
+                    initialComponents={options.emptyCatalog ? [] : mockChecklistComponents}
                     initialSelectedComponentKey={options.selectedKey}
                     initialConflict={initialConflict}
                     initialLockBlock={options.block}
@@ -175,6 +176,29 @@ async function renderEditor(options: {
 function visible(html: string): string {
   return html.replace(/<[^>]*>/g, " ").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ");
 }
+
+test("T-arraste-trava: paleta e campos só arrastam com vistoria livre", async () => {
+  for (const activeRuns of [0, 2, undefined]) {
+    const html = await renderEditor({ checklist: modelo({ activeRuns }) });
+    const sources = [...html.matchAll(/<(?:button|div)\b[^>]*(?:ckb-ed-pal-item|data-campo=)[^>]*>/g)].map(match => match[0]);
+    assert.ok(sources.length > 0);
+    for (const source of sources) {
+      assert.match(source, activeRuns === 0 ? /draggable="true"/ : /draggable="false"/, `activeRuns=${activeRuns}: ${source}`);
+    }
+  }
+});
+
+test("T-arraste-catálogo: sem catálogo não há fonte arrastável", async () => {
+  const html = await renderEditor({ emptyCatalog: true });
+  assert.match(html, /Os campos disponíveis não puderam ser carregados agora/);
+  assert.doesNotMatch(html, /draggable="true"/);
+});
+
+test("T-arraste-permissão: leitura oculta paleta e impede reordenar", async () => {
+  const html = await renderEditor({ permissions: ["tenant_checklists:read"] });
+  assert.doesNotMatch(html, /ckb-ed-pal-item/);
+  assert.doesNotMatch(html, /draggable="true"/);
+});
 
 /** Nome de classe: minúsculas e dígitos com hífen (`b22-faixa`, `ckb-pill--inuse`). */
 const CLASS_TOKEN = /^[a-z][a-z0-9]*(?:--?[a-z0-9]+)+$/;

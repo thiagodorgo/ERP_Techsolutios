@@ -15,11 +15,12 @@ import {
   Smartphone,
   Trash2,
 } from "lucide-react";
-import type { DragEvent as ReactDragEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
+import type { HTMLAttributes, KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 
 import { PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../components/patterns";
+import { AssemblyDragAnnouncement, useAssemblyDrag, type AssemblyPosition } from "../../../components/useAssemblyDrag";
 import { Skeleton } from "../../../components/ui";
 import { ApiError } from "../../../services/api/client";
 import { SingleDesignNotice } from "../../appearance";
@@ -282,9 +283,6 @@ export function ChecklistEditorPage({
   );
   const [tab, setTab] = useState<EditorTab>(initialTab ?? "estrutura");
   const location = useLocation();
-  // Arrastar no formulário: o campo que está na mão e onde ele vai cair (a linha azul).
-  const [dragId, setDragId] = useState<string | null>(null);
-  const [dropAt, setDropAt] = useState<{ readonly section: number; readonly beforeId: string | null } | null>(null);
   const [previewOpen, setPreviewOpen] = useState(
     Boolean(initialPreviewOpen) || Boolean((location.state as Record<string, unknown> | null)?.[CHECKLIST_PREVIEW_HANDOFF_KEY]),
   );
@@ -436,15 +434,15 @@ export function ChecklistEditorPage({
     setDirty(true);
   }
 
-  function handleAddField(item: TenantChecklistComponentCatalogItem) {
-    if (!draft) return;
+  function handleAddField(item: TenantChecklistComponentCatalogItem, position?: AssemblyPosition) {
+    if (!draft || !canUpdate || saving || loading || Boolean(loadError) || !catalog.some(entry => entry.type === item.type)) return;
     // B-SAN3-22: com vistoria em andamento (ou não confirmado) só textos mudam — a ação explica em vez de agir.
     if (lock.kind !== "free") {
       explainLocked(editorLockReason(lock));
       return;
     }
 
-    const targetSection = selectedComponent
+    const targetSection = position ? position.section : selectedComponent
       ? componentSectionIndex(selectedComponent, draft.sections.length)
       : Math.max(0, draft.sections.length - 1);
     // Junta PR-02b (ALTA): o catálogo do backend devolve rótulo SEM acento ("Observacao",
@@ -460,6 +458,7 @@ export function ChecklistEditorPage({
         defaultConfig: resolveChecklistComponentDefaultConfig(item.type, item.defaultConfig),
       },
       targetSection,
+      position?.beforeId ?? null,
     );
     applyDraft(result.draft);
     setSelectedComponentId(result.componentId);
@@ -725,18 +724,24 @@ export function ChecklistEditorPage({
     }
   }
 
-  function endDrag() {
-    setDragId(null);
-    setDropAt(null);
-  }
-
-  function dropField() {
-    if (draft && dragId !== null && dropAt && !lockReason) {
-      const next = moveEditorComponentTo(draft, dragId, dropAt.section, dropAt.beforeId);
-      if (next !== draft) applyDraft(next);
-    }
-    endDrag();
-  }
+  const assembly = useAssemblyDrag({
+    enabled: canUpdate && !saving && !loading && !loadError && lock.kind === "free" && catalog.length > 0,
+    positions: draft?.sections.flatMap((_, section) => [
+      ...componentsInSection(draft, section).map(component => ({ section, beforeId: component.id })),
+      { section, beforeId: null },
+    ]) ?? [],
+    onPlace(source, position) {
+      if (!draft || !canUpdate || saving || loading || Boolean(loadError) || lock.kind !== "free" || catalog.length === 0) return;
+      if (source.kind === "available") {
+        const item = catalog.find(entry => entry.type === source.id);
+        if (item) handleAddField(item, position);
+      } else {
+        const next = moveEditorComponentTo(draft, source.id, position.section, position.beforeId);
+        if (next !== draft) applyDraft(next);
+      }
+    },
+  });
+  const dropAt = assembly.position;
 
   /** Sai do editor para `path` (ou para a lista). O toast só viaja quando o destino é a lista. */
   function leaveEditor(path: string | null, toastMessage?: string) {
@@ -1118,6 +1123,7 @@ export function ChecklistEditorPage({
             <EditorPalette
               catalog={catalog}
               onAdd={handleAddField}
+              sourceProps={(id) => assembly.sourceProps({ kind: "available", id })}
               collapsed={compactPalette}
               frozen={visibility.editingFrozen}
               lockedReason={lockReason}
@@ -1142,7 +1148,8 @@ export function ChecklistEditorPage({
                 </button>
               ) : null}
             </div>
-            <div className="ckb-ed-canvas-body">
+            <div className="ckb-ed-canvas-body" {...(draft.components.length === 0 ? assembly.targetProps({ section: 0, beforeId: null }) : {})}>
+              <AssemblyDragAnnouncement message={assembly.announcement} />
               {draft.components.length === 0 ? (
                 <div className="ckb-ed-empty">
                   <div className="ckb-ed-empty-tile" aria-hidden="true">
@@ -1161,7 +1168,7 @@ export function ChecklistEditorPage({
                 // E3b-10: remover seção reindexa os campos seguintes (mudança de campo) — travado com a trava.
                 const removeSectionReason = editorLockReasonFor(lock, "Remover a seção move os campos seguintes");
                 return (
-                  <div key={`${title}-${sectionIndex}`} className="ckb-ed-section">
+                  <div key={`${title}-${sectionIndex}`} className="ckb-ed-section" {...assembly.targetProps({ section: sectionIndex, beforeId: null })}>
                     <div className="ckb-ed-section-head">
                       <span className="ckb-ed-section-chip">SEÇÃO</span>
                       <input
@@ -1192,42 +1199,21 @@ export function ChecklistEditorPage({
                     </div>
                     <div
                       className="ckb-ed-section-items"
-                      onDragOver={(event) => {
-                        if (dragId === null) return;
-                        event.preventDefault();
-                        // Fora de um cartão (espaço vazio da seção): cai no fim dela.
-                        if (event.target === event.currentTarget) setDropAt({ section: sectionIndex, beforeId: null });
-                      }}
-                      onDrop={(event) => {
-                        event.preventDefault();
-                        dropField();
-                      }}
+                      {...assembly.targetProps({ section: sectionIndex, beforeId: null })}
                     >
                       {items.map((component, position) => (
                         <Fragment key={component.id}>
-                        {dropAt?.section === sectionIndex && dropAt.beforeId === component.id ? <div className="ckl-drop-line" aria-hidden="true" /> : null}
+                        {dropAt?.section === sectionIndex && dropAt.beforeId === component.id ? <div className="ckl-drop-line" aria-hidden="true" {...assembly.targetProps({ section: sectionIndex, beforeId: component.id })} /> : null}
                         <EditorFieldCard
-                          draggable={visibility.fieldActions}
-                          dragging={dragId === component.id}
-                          onDragStart={(event) => {
-                            // Arrastar é mudança de campo: travado, não sai do lugar e a tela explica.
-                            if (lockReason) {
-                              event.preventDefault();
-                              explainLocked(lockReason);
-                              return;
-                            }
-                            event.dataTransfer.effectAllowed = "move";
-                            event.dataTransfer.setData("text/plain", component.id);
-                            setDragId(component.id);
+                          dragProps={{
+                            ...assembly.sourceProps({ kind: "existing", id: component.id }),
+                            ...assembly.targetProps(
+                              { section: sectionIndex, beforeId: component.id },
+                              { section: sectionIndex, beforeId: items[position + 1]?.id ?? null },
+                            ),
+                            onKeyDown: assembly.sourceProps({ kind: "existing", id: component.id }).onKeyDown,
                           }}
-                          onDragOver={(event) => {
-                            if (dragId === null) return;
-                            event.preventDefault();
-                            const box = event.currentTarget.getBoundingClientRect();
-                            const after = event.clientY > box.top + box.height / 2;
-                            setDropAt({ section: sectionIndex, beforeId: after ? (items[position + 1]?.id ?? null) : component.id });
-                          }}
-                          onDragEnd={endDrag}
+                          dragging={assembly.source?.kind === "existing" && assembly.source.id === component.id}
                           component={component}
                           selected={component.id === selectedComponentId}
                           showActions={visibility.fieldActions}
@@ -1241,7 +1227,7 @@ export function ChecklistEditorPage({
                         />
                         </Fragment>
                       ))}
-                      {dropAt?.section === sectionIndex && dropAt.beforeId === null ? <div className="ckl-drop-line" aria-hidden="true" /> : null}
+                      {dropAt?.section === sectionIndex && dropAt.beforeId === null ? <div className="ckl-drop-line" aria-hidden="true" {...assembly.targetProps({ section: sectionIndex, beforeId: null })} /> : null}
                       {items.length === 0 ? (
                         <div className="ckb-ed-section-empty">Seção vazia — adicione um campo pela coluna da esquerda</div>
                       ) : null}
@@ -1399,6 +1385,7 @@ export function ChecklistEditorPage({
 function EditorPalette({
   catalog,
   onAdd,
+  sourceProps,
   collapsed = false,
   frozen = false,
   lockedReason = "",
@@ -1406,6 +1393,7 @@ function EditorPalette({
 }: {
   readonly catalog: readonly TenantChecklistComponentCatalogItem[];
   readonly onAdd: (item: TenantChecklistComponentCatalogItem) => void;
+  readonly sourceProps: (id: string) => HTMLAttributes<HTMLButtonElement>;
   readonly collapsed?: boolean;
   /** B-SAN3-22 — acrescentar campo é mudança de campo: travado, o clique explica (nunca `disabled`). */
   readonly lockedReason?: string;
@@ -1435,6 +1423,7 @@ function EditorPalette({
           return (
             <button
               key={item.type}
+              {...sourceProps(item.type)}
               type="button"
               className={collapsed ? "ckb-ed-pal-item ckb-ed-pal-item--compact" : "ckb-ed-pal-item"}
               title={lockedReason || `${label} — ${description}`}
@@ -1480,17 +1469,11 @@ function EditorFieldCard({
   onMove,
   onDuplicate,
   onRemove,
-  draggable = false,
+  dragProps,
   dragging = false,
-  onDragStart,
-  onDragOver,
-  onDragEnd,
 }: {
-  readonly draggable?: boolean;
+  readonly dragProps?: HTMLAttributes<HTMLDivElement>;
   readonly dragging?: boolean;
-  readonly onDragStart?: (event: ReactDragEvent<HTMLDivElement>) => void;
-  readonly onDragOver?: (event: ReactDragEvent<HTMLDivElement>) => void;
-  readonly onDragEnd?: () => void;
   readonly component: ChecklistEditorComponent;
   readonly selected: boolean;
   readonly showActions: boolean;
@@ -1514,13 +1497,10 @@ function EditorFieldCard({
     <div
       className={`ckb-ed-field${selected ? " ckb-ed-field--selected" : ""}${dragging ? " ckb-ed-field--dragging" : ""}`}
       onClick={onSelect}
-      draggable={draggable}
-      onDragStart={onDragStart}
-      onDragOver={onDragOver}
-      onDragEnd={onDragEnd}
+      {...dragProps}
       data-campo={component.id}
     >
-      {/* Arrastar é o gesto do ponteiro (HTML nativo, sem biblioteca); no teclado, os botões ↑/↓. */}
+      {/* Alt+Espaço no rótulo inicia o arraste pelo teclado; ↑/↓ continuam disponíveis. */}
       <span className="ckb-ed-field-grip" title="Arrastar para reordenar" aria-hidden="true">
         <GripVertical size={15} />
       </span>
@@ -1530,6 +1510,8 @@ function EditorFieldCard({
       <button
         type="button"
         className="ckb-ed-field-main"
+        aria-description={dragProps?.["aria-description"]}
+        aria-keyshortcuts={dragProps?.draggable ? "Alt+Space" : undefined}
         aria-pressed={selected}
         aria-label={`Configurar o campo ${component.label}`}
         onClick={(event) => {

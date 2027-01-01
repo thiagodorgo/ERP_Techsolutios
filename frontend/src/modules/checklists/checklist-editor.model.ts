@@ -150,11 +150,12 @@ export function buildUpdateInputFromEditorDraft(
   };
 }
 
-/** Inserção por CLIQUE (paleta): entra na seção alvo e o chamador seleciona o novo id. */
+/** Clique e arraste usam o mesmo criador. Sem âncora, entra ao final da seção. */
 export function addEditorComponent(
   draft: ChecklistEditorDraft,
   catalogItem: TenantChecklistComponentCatalogItem,
   targetSectionIndex: number,
+  beforeId: string | null = null,
 ): { readonly draft: ChecklistEditorDraft; readonly componentId: string } {
   const uid = editorUid();
   const componentId = `local_${catalogItem.type}_${uid}`;
@@ -169,7 +170,8 @@ export function addEditorComponent(
     validationRules: {},
     visibilityRules: {},
   };
-  return { draft: { ...draft, components: [...draft.components, component] }, componentId };
+  const appended = { ...draft, components: [...draft.components, component] };
+  return { draft: moveEditorComponentTo(appended, componentId, sectionIndex, beforeId), componentId };
 }
 
 /** Mover ↑/↓ — SÓ dentro da mesma seção (como o protótipo); na borda, no-op. */
