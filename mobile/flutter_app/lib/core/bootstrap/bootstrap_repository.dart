@@ -11,6 +11,7 @@ import '../network/api_contracts.dart';
 import '../network/api_error.dart';
 import '../network/http_client.dart';
 import '../permissions/permission_resolver.dart';
+import '../../features/navigation/domain/nav_settings.dart';
 import 'bootstrap_codec.dart';
 import 'bootstrap_expanded_session.dart';
 import 'bootstrap_session.dart';
@@ -244,6 +245,7 @@ BootstrapSession _parseMinimal(Map<String, dynamic> j) {
     ),
     mobileAppAllowed: _mobileAppAllowedFrom(j),
     screenAccess: _screenAccessFrom(j),
+    navigation: NavSettings.fromJson(j['navigation']),
   );
 }
 
@@ -406,6 +408,7 @@ BootstrapSession _parseExpanded(Map<String, dynamic> j) {
     syncCursors: syncCursors,
     mobileAppAllowed: _mobileAppAllowedFrom(j),
     screenAccess: _screenAccessFrom(j),
+    navigation: NavSettings.fromJson(j['navigation']),
   );
 }
 

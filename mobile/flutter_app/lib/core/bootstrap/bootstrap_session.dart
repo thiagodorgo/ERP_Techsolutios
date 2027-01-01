@@ -1,5 +1,7 @@
 import 'package:equatable/equatable.dart';
 
+import '../../features/navigation/domain/nav_settings.dart';
+
 import '../permissions/permission_resolver.dart';
 import 'bootstrap_expanded_session.dart';
 
@@ -190,6 +192,7 @@ class BootstrapSession extends Equatable {
     this.ownerKey,
     this.mobileAppAllowed,
     this.screenAccess = const MobileScreenAccess.closed(),
+    this.navigation = const NavSettings.off(),
   });
 
   final TenantContext activeTenant;
@@ -215,6 +218,7 @@ class BootstrapSession extends Equatable {
   /// `null` = o servidor (ou o cache antigo) não disse: não recusa.
   final bool? mobileAppAllowed;
   final MobileScreenAccess screenAccess;
+  final NavSettings navigation;
 
   /// Uma cópia com o dono [key].
   BootstrapSession withOwnerKey(String key) => BootstrapSession(
@@ -233,6 +237,7 @@ class BootstrapSession extends Equatable {
     ownerKey: key,
     mobileAppAllowed: mobileAppAllowed,
     screenAccess: screenAccess,
+    navigation: navigation,
   );
 
   /// Returns true only when the backend explicitly enabled this flag.
@@ -261,6 +266,7 @@ class BootstrapSession extends Equatable {
     ownerKey,
     mobileAppAllowed,
     screenAccess,
+    navigation,
   ];
 }
 
