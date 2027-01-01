@@ -9,6 +9,7 @@ import { UserFormModal } from "../src/modules/users/components/UserFormModal";
 import { adaptUsersResponse, userRoleLabel } from "../src/modules/users/users.adapter";
 import { assignableRolesFor } from "../../src/modules/core-saas/services/tenant-admin-guard";
 import type { User } from "../src/modules/users/users.types";
+import { enrichRole } from "../src/modules/users/useAccessProfiles";
 
 const user: User = {
   id: "user", name: "Pessoa do pátio", email: "pessoa@example.invalid", roles: ["legacy_unit_manager"],
@@ -41,6 +42,35 @@ test("Novo e Editar usuário oferecem exatamente os perfis concedíveis pelo ser
 test("Sem lista do servidor o formulário não oferece concessão de perfil", () => {
   assert.deepEqual(profileChoices(undefined), []);
   assert.deepEqual(profileChoices([], true), []);
+});
+
+test("Todos os perfis concedíveis têm nomes distintos e iguais nas duas telas", () => {
+  const roles = assignableRolesFor(["tenant_admin"]);
+  const labels = roles.map(userRoleLabel);
+  assert.equal(new Set(labels).size, roles.length, JSON.stringify(roles.map((role) => [role, userRoleLabel(role)])));
+  for (const role of roles) assert.equal(userRoleLabel(role), enrichRole(role, []).label, role);
+  for (const [role, label] of Object.entries({
+    finance: "Financeiro · geral", legacy_finance: "Financeiro · pátio",
+    viewer: "Visualizador", auditor: "Auditor",
+    operator: "Operador Logístico", technician: "Operador Logístico · básico",
+  })) assert.equal(userRoleLabel(role), label);
+});
+
+test("Edição sem perfis concedíveis explica por que não há escolhas e mostra o retido", () => {
+  for (const assignableRoles of [undefined, []]) {
+    const html = renderToStaticMarkup(<UserFormModal user={user} context={{}}
+      assignableRoles={assignableRoles} onClose={() => {}} onSaved={() => {}} />);
+    assert.match(html, /Você não pode mudar os perfis desta pessoa\./);
+    assert.doesNotMatch(html, /Selecione um ou mais perfis de acesso\./);
+    assert.match(html, /<span[^>]*>Gestor de unidade<\/span>/);
+  }
+});
+
+test("Perfil retido é visível junto das escolhas concedíveis", () => {
+  const html = renderToStaticMarkup(<UserFormModal user={user} context={{}}
+    assignableRoles={["legacy_release_operator"]} onClose={() => {}} onSaved={() => {}} />);
+  assert.match(html, /<span[^>]*>Gestor de unidade<\/span>/);
+  assert.deepEqual(profileChoices(["legacy_release_operator"], true), ["Liberação"]);
 });
 
 test("O editor restrito oferece só os vínculos que a sessão pode conceder", () => {

@@ -1,3 +1,4 @@
+import { ACCESS_PROFILE_LABELS } from "./access-profile-labels";
 import { resolveFrontendRoles } from "../auth/auth.adapter";
 import { normalizeDigits } from "../../lib/mascaras-br";
 import { ORGANIZATION_VIEW_MODULE_KEY, ORGANIZATION_VIEW_READ_KEYS, type OrganizationViewModule } from "./organization-view.reach";
@@ -46,47 +47,10 @@ export function getUserStatusTone(status: UserSituation) {
   return USER_STATUS_META[status]?.tone ?? ("default" as const);
 }
 
-// ── Papéis: reutiliza o mapa canônico chave->rótulo PT-BR (auth.adapter, fonte única) ─
-// Nunca inventa rótulo: papel sem mapeamento cai na própria chave (não some da tela).
-// PR-C TELAS PADRONIZADAS — sobreposição de EXIBIÇÃO (§3 + §11.3, PT-BR acentuado):
-//  · inventory → "Estoque" (o mapa do auth.adapter não cobre e caía na chave técnica);
-//  · field_technician → "Técnico de Campo" (rótulo canônico do §3; o token de sessão
-//    "Operador Logistico" segue intocado no auth.adapter — é contrato de navegação);
-//  · operator/technician → "Operador Logístico" (acento correto só na exibição).
-// B-LEG-M11-06 (V6) — support → "Suporte": é o suporte interno (docs/03-atores-papeis.md:22); o "Supervisor" do
-// auth.adapter é token de sessão e segue intocado lá.
-// B-LEG-M11-06 (VOLTA A1) — os perfis fixos do sistema antigo (catálogo do servidor, `legacy-access.catalog.ts`, nomes
-// aprovados no M11) chegam a usuários reais e à definição de GET /roles; sem rótulo, a tela mostraria a chave técnica
-// (§3). Os nomes são os do catálogo do servidor, sem invenção.
-const LEGACY_PROFILE_LABELS: Record<string, string> = {
-  legacy_consultation: "Consulta",
-  legacy_management_consultation: "Consulta gerencial",
-  legacy_yard_operator: "Operador de pátio",
-  legacy_release_operator: "Liberação",
-  legacy_yard_supervisor: "Supervisor de pátio",
-  legacy_unit_manager: "Gestor de unidade",
-  legacy_unit_authority_manager: "Gestor de unidade — autoridade",
-  legacy_finance: "Financeiro",
-  legacy_complement_void_impound: "Anular lançamento",
-  legacy_complement_revert_release: "Estornar liberação",
-  legacy_complement_issue_fiscal_document: "Emitir nota do veículo",
-  legacy_complement_manage_fiscal_documents: "Documentos fiscais — ver e cancelar",
-  legacy_complement_read_fiscal_documents: "Ver documentos fiscais",
-  legacy_complement_manage_financial_titles: "Contas a pagar/receber — lançar títulos",
-  legacy_complement_manage_users: "Gestão de usuários",
-  legacy_complement_notify_presentations: "Notificar e veículos a apresentar",
-  legacy_complement_transport_authorizations: "Veículos autorizados a transportar",
-  legacy_complement_management_reports: "Relatórios gerenciais",
-};
-
-const ROLE_DISPLAY_OVERRIDES: Record<string, string> = {
+// Rótulos de exibição compartilhados com Perfis de acesso; tokens da sessão seguem no auth.adapter.
+const ROLE_DISPLAY_OVERRIDES: Readonly<Record<string, string>> = {
+  ...ACCESS_PROFILE_LABELS,
   organization_view: "Visão da organização",
-  inventory: "Estoque",
-  support: "Suporte",
-  field_technician: "Técnico de Campo",
-  operator: "Operador Logístico",
-  technician: "Operador Logístico",
-  ...LEGACY_PROFILE_LABELS,
 };
 
 export function roleLabel(key: string): string {

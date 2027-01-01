@@ -482,7 +482,7 @@ export function UserFormModal({
                 {fieldErrors.roles}
               </small>
             ) : (
-              <small className="ondas-userformmodal-1" >Selecione um ou mais perfis de acesso.</small>
+              <small className="ondas-userformmodal-1" >{isEdit && roleOptions.length === 0 ? "Você não pode mudar os perfis desta pessoa." : "Selecione um ou mais perfis de acesso."}</small>
             )}
           </fieldset>
 

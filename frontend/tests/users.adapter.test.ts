@@ -75,7 +75,7 @@ test("users adapter: papéis → rótulos PT-BR (mapa reutilizado do auth.adapte
 
   assert.equal(roleLabel("tenant_admin"), "Administrador");
   assert.equal(roleLabel("manager"), "Gestor Operacional");
-  assert.equal(roleLabel("finance"), "Financeiro");
+  assert.equal(roleLabel("finance"), "Financeiro · geral");
   assert.equal(roleLabel("auditor"), "Auditor");
   assert.equal(roleLabel("field_dispatcher"), "Operação de Campo");
   // PR-C TELAS PADRONIZADAS — sobreposição de exibição (§3 + §11.3, PT-BR acentuado):
@@ -105,6 +105,13 @@ test("F-ROTULO — a chave técnica nunca vaza para a interface", async () => {
   assert.equal(roleLabel("organization_view"), "Visão da organização");
 });
 
+test("Rótulos de apresentação preservam os tokens de sessão usados pela sidebar", async () => {
+  const { resolveFrontendRoles } = await import("../src/modules/auth/auth.adapter");
+  for (const role of ["finance", "legacy_finance"]) assert.deepEqual(resolveFrontendRoles([role]), ["Financeiro"]);
+  for (const role of ["viewer", "auditor"]) assert.deepEqual(resolveFrontendRoles([role]), ["Auditor"]);
+  for (const role of ["operator", "technician"]) assert.deepEqual(resolveFrontendRoles([role]), ["Operador Logistico"]);
+});
+
 test("F-PAPEIS-CAMPO — o formulário oferece Técnico de Campo e Estoque", async () => {
   const { USER_ROLE_OPTIONS } = await import("../src/modules/users/users.adapter");
   assert.ok(USER_ROLE_OPTIONS.some((option) => option.value === "field_technician" && option.label === "Técnico de Campo"));
@@ -127,6 +134,7 @@ test("F-FORM-PRESERVA — o administrador edita só o nome de quem tem a visão 
   const cases = [
     { roles: ["field_technician", "organization_view"], expected: ["field_technician", "organization_view"] },
     { roles: ["inventory"], expected: ["inventory"] },
+    { roles: ["legacy_yard_operator", "legacy_complement_manage_users", "field_technician"], expected: ["legacy_yard_operator", "legacy_complement_manage_users", "field_technician"] },
   ];
   for (const { roles, expected } of cases) {
     const apiUser = { data: { id: "u1", name: "Ana", email: "ana@techsolutions.example", roles, status: "active" } };
@@ -145,6 +153,10 @@ test("F-FORM-PRESERVA — o administrador edita só o nome de quem tem a visão 
     });
     try {
       const host = container as unknown as MiniDomElement;
+      if (roles.includes("legacy_yard_operator")) {
+        assert.match(text(host), /Operador de pátio/);
+        assert.match(text(host), /Gestão de usuários/);
+      }
       const optionLabels = elements(host, (el) => el.localName === "label" && elements(el, (child) => child.localName === "input" && propsOf(child).type === "checkbox").length > 0).map((el) => text(el).trim());
       assert.ok(optionLabels.length > 0, "o modal real renderizou as opções de perfil: " + serialize(host).slice(0, 600));
       assert.equal(optionLabels.some((label) => /organization_view|Visão da organização/.test(label)), false, `a concessão não aparece como perfil no formulário: ${optionLabels.join(" | ")}`);
