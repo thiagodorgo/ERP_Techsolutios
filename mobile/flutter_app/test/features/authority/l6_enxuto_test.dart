@@ -85,6 +85,14 @@ void main() {
       find.ancestor(of: missing, matching: find.byType(AuthorityNotice)),
       findsNothing,
     );
+    expect(
+      t
+          .widgetList<Semantics>(
+            find.ancestor(of: missing, matching: find.byType(Semantics)),
+          )
+          .any((widget) => widget.properties.liveRegion == true),
+      isTrue,
+    );
     final send = find.widgetWithText(PsPrimaryButton, 'Pedir remoção');
     expect(t.getRect(send).bottom, lessThanOrEqualTo(812));
     expect(send.hitTestable(), findsOneWidget);

@@ -413,9 +413,12 @@ class _AuthorityRequestRemovalScreenState
         if (missing.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
-            child: Text(
-              'Falta: ${missing.join(', ')}. Pode enviar assim.',
-              style: TextStyle(fontSize: PsLetra.rotulo, color: c.textoMudo),
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                'Falta: ${missing.join(', ')}. Pode enviar assim.',
+                style: TextStyle(fontSize: PsLetra.rotulo, color: c.textoMudo),
+              ),
             ),
           ),
         if (ref.watch(
