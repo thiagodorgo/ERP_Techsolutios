@@ -192,7 +192,7 @@ if (!connectionString) {
     const criado = await chamar(m, m.gestor, rota, "POST", criar(dele, { status: "assigned" }));
     assert.equal(criado.status, 201, JSON.stringify(criado.body).slice(0, 200));
     const id = criado.body.data.id;
-    assert.equal((await chamar(m, m.gestor, `${rota}/${id}/status`, "PATCH", { status: "accepted" })).status, 200);
+    assert.equal((await chamar(m, m.tecnico, `${rota}/${id}/status`, "PATCH", { status: "accepted" })).status, 200);
     const tecnicoDeOutroPatio = await novaPessoa(m, ["field_technician"], { patios: [m.p2] });
     const antesDaRecusa = await fotografia(m);
     const alvoInexistente = await chamar(m, m.gestor, `${rota}/${id}/reassign`, "PATCH", { operatorUserId: randomUUID() });
@@ -201,7 +201,7 @@ if (!connectionString) {
     assert.equal(await fotografia(m), antesDaRecusa, "a recusa de reatribuição não grava nada");
     const reatribuido = await chamar(m, m.gestor, `${rota}/${id}/reassign`, "PATCH", { operatorUserId: m.outroTecnico.userId });
     assert.equal(reatribuido.status, 200, JSON.stringify(reatribuido.body).slice(0, 200));
-    assert.equal((await chamar(m, m.daEmpresa, `${rota}/${m.despacho.semPatio}/status`, "PATCH", { status: "accepted" })).status, 200);
+    assert.equal((await chamar(m, m.daEmpresa, `${rota}/${m.despacho.semPatio}/status`, "PATCH", { status: "cancelled", reason: "Cancelamento pela operação" })).status, 200);
   });
 
   test("E-03 a fila do app não mexe na OS fora do pátio", async () => {
