@@ -4,6 +4,7 @@ import { UUID_PATTERN } from "../auth/services/session-liveness.service.js";
 import type { CutoverPhase } from "./cutover-events.js";
 import type { describeRollback, RollbackPending, RollbackUserAction } from "./rollback-read-model.js";
 import {
+  type buildRollbackReentryPackage,
   foldRollbackState, LegacyRollbackConflict, type AfterOpenAction, type AfterOpenResult, type BeforeOpenReopeningAction, type LegacyRollbackState,
 } from "./rollback.service.js";
 import type { RollbackExecuteContext, RollbackStamp } from "./rollback.repository.js";
@@ -12,6 +13,7 @@ export type LegacyRollbackReadModel = {
   readonly batchId: string;
   readonly rollbackId: string;
   readonly state: LegacyRollbackState;
+  readonly reentryPackage?: ReturnType<typeof buildRollbackReentryPackage>;
 };
 
 type LegacyRollbackCurrent = ReturnType<typeof describeRollback> & {

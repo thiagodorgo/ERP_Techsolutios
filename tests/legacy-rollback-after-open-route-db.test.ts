@@ -257,6 +257,16 @@ test("CA-2912-07 / T-17 · rota congela com o ledger e a repetição não duplic
   assert.deepEqual(capturedState.events.slice(-3).map(({ event_type }) => event_type),
     ["EVENTS_CAPTURED", "REENTRY_PENDING", "REENTRY_PENDING"]);
 
+  const packageResponse = await fetch(url, { headers: { authorization: `Bearer ${token}` } });
+  assert.equal(packageResponse.status, 200);
+  const packet = (await packageResponse.json()).data.reentryPackage;
+  assert.equal(packet.eventCount, 2);
+  assert.equal(packet.confirmedCount, 0);
+  assert.equal(packet.totalCents, 720);
+  assert.deepEqual(packet.facts.map(({ decision }: { decision: string }) => decision),
+    ["KEEP_ERP_CONFIRMED", "KEEP_ERP_CONFIRMED"]);
+  assert.deepEqual(await state(), capturedState, "exportar o pacote não grava transição");
+
   const finalize = () => post("finalize-after-open", "finalize_1");
   const uncovered = await finalize();
   assert.equal(uncovered.status, 409);
@@ -291,4 +301,11 @@ test("CA-2912-07 / T-17 · rota congela com o ledger e a repetição não duplic
   const finalized = await state();
   assert.deepEqual(finalized.policy, frozen.policy);
   assert.deepEqual(finalized.events.slice(-2).map(({ event_type }) => event_type), ["RECONCILED", "FINALIZED"]);
+  const finalPackageResponse = await fetch(url, { headers: { authorization: `Bearer ${token}` } });
+  assert.equal(finalPackageResponse.status, 200);
+  const finalPackage = (await finalPackageResponse.json()).data.reentryPackage;
+  assert.equal(finalPackage.confirmedCount, 2);
+  assert.equal(finalPackage.captureDigest, packet.captureDigest);
+  assert.notEqual(finalPackage.integritySha256, packet.integritySha256);
+  assert.deepEqual(await state(), finalized);
 });

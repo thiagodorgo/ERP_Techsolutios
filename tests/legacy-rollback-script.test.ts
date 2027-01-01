@@ -82,3 +82,36 @@ test("T-11 · operador valida o alvo, faz ensaio e executa somente pela API aute
   assert.equal(unconfirmed.code, 1);
   assert.equal(unconfirmed.stdout, "");
 });
+
+test("F2 operador obtém o pacote por GET, sem executar a volta", async (t) => {
+  const calls: string[] = [];
+  let packet: object | null = { version: "legacy_rollback_reentry@1", integritySha256: "a".repeat(64), facts: [] };
+  const server = createServer((request, response) => {
+    calls.push(`${request.method} ${request.url}`);
+    assert.equal(request.headers.authorization, `Bearer ${session}`);
+    assert.equal(request.headers["x-screen-organization"], tenant);
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify({ data: { reentryPackage: packet } }));
+  });
+  server.listen(0, "127.0.0.1");
+  t.after(() => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())));
+  await once(server, "listening");
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const args = [...target.slice(0, 6), "--package", "--api", origin];
+  const exported = await run(args, session);
+  assert.equal(exported.code, 0, exported.stderr);
+  assert.deepEqual(JSON.parse(exported.stdout), packet);
+  assert.deepEqual(calls, [`GET /api/v1/legacy-import/batches/${batch}/rollback/${rollback}`]);
+  assert.equal((exported.stdout + exported.stderr).includes(session), false);
+  assert.notEqual((await run([...args, "--execute"], session)).code, 0);
+  assert.equal(calls.length, 1);
+  const dry = await run([...args, "--dry-run"], session);
+  assert.equal(dry.code, 0);
+  assert.equal(JSON.parse(dry.stdout).dry_run, true);
+  assert.equal(calls.length, 1);
+  packet = null;
+  const missing = await run(args, session);
+  assert.equal(missing.code, 1);
+  assert.equal(missing.stdout, "");
+  assert.match(missing.stderr, /captura/);
+});

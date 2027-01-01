@@ -9,6 +9,7 @@ import {
   computeRollbackEventIntegrity, stableRollbackEvent, type RollbackExecuteContext, type RollbackStamp,
 } from "./rollback.repository.js";
 import {
+  buildRollbackReentryPackage,
   advanceBeforeOpenReopening, executeAfterOpenRollback, executeBeforeOpenRollback, foldRollbackState, LegacyRollbackConflict,
   assertAfterOpenApprovals, measureAfterOpenReconciliation, canRefreshFinanceAfterFreeze, prepareAfterOpenCapture, prepareAfterOpenFinalization,
   readStoredAfterOpenCapture, readStoredAfterOpenReconciliation,
@@ -500,7 +501,8 @@ export function createPrismaLegacyRollbackService(
       const events = ledgerEvents(rows);
       const capture = phase === "AFTER_OPEN" ? readStoredAfterOpenCapture(scope, events)?.capture : undefined;
       const state = foldRollbackState(phase, events, capture, readStoredAfterOpenReconciliation(scope, capture, events));
-      return { batchId, rollbackId, state };
+      const reentryPackage = buildRollbackReentryPackage(scope, phase, events, rows.at(-1)?.integrity_sha256);
+      return { batchId, rollbackId, state, reentryPackage };
     },
     async executeBeforeOpen(tenantId: string, batchId: string, rollbackId: string, context: RollbackExecuteContext) {
       return runPrismaRollbackBeforeOpen(client, { tenantId, importBatchId: batchId, rollbackId }, context, revalidate);
