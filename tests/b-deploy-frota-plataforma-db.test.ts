@@ -266,7 +266,10 @@ test("T-19 o Admin da Plataforma abre e fecha a Frota de uma pessoa", {
     const currentSession = await session(target);
     assert.equal(await fuelStatus(currentSession), 200, "o perfil legado recebe a tela nominal");
     assert.equal((await call("GET", "/maintenance-orders", currentSession)).status, 403);
-    assert.equal(await fuelStatus(foreignSession), 403);
+    // D-DONO-0101-FROTA-TABELA-APROVADA: administrador do outro pátio
+    // consulta a Frota da própria organização; plataforma não entra nos dados.
+    assert.equal(await fuelStatus(foreignSession), 200);
+    assert.equal(await fuelStatus(operator), 403);
     const grantedList = await call("GET", fleetPath(tenantA), operator);
     assert.equal(grantedList.status, 200, grantedList.text);
     assert.deepEqual(grantedList.json.data.find((p: { userId: string }) => p.userId === target.userId).grantedScreens, [fuel]);

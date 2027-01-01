@@ -232,6 +232,15 @@ if (!connectionString) {
 
     const opBId = await newUser(h, tenantId, `${tag}-op-b`);
     await grantRole(h, tenantId, opBId, "finance", ["field_location:send", "field_location:read", "field_location:history", "screen:telemetry.rastreamento"]);
+    // Financeiro não tem Rastreamento no perfil aprovado: liberação é por pessoa,
+    // não um acréscimo no papel. Preserva o controle do próprio histórico.
+    const trackingScreen = await h.admin.permission.findUniqueOrThrow({ where: { key: "screen:telemetry.rastreamento" } });
+    await h.admin.userPermissionGrant.create({ data: {
+      tenant_id: tenantId, user_id: opBId, permission_id: trackingScreen.id,
+      effect: "allow", starts_at: new Date("2020-01-01T00:00:00Z"),
+      reason: "Consulta individual do próprio histórico na fixture",
+      created_by: gestorId, updated_by: gestorId,
+    } });
     await gravarEscopo(h, tenantId, opBId, "YARD", patio2);
     await novoPerfilConsentido(h, tenantId, opBId);
     await novoPonto(h, tenantId, opBId, "mobile", -22.91, -43.21, "2026-12-01T11:00:00Z");
@@ -401,6 +410,7 @@ if (!connectionString) {
         "DELETE FROM work_orders WHERE tenant_id = $1::uuid",
         "DELETE FROM operator_profiles WHERE tenant_id = $1::uuid",
         "DELETE FROM audit_logs WHERE tenant_id = $1::uuid",
+        "DELETE FROM user_permission_grants WHERE tenant_id = $1::uuid",
         "DELETE FROM user_access_scopes WHERE tenant_id = $1::uuid",
         "DELETE FROM yards WHERE tenant_id = $1::uuid",
         "DELETE FROM branches WHERE tenant_id = $1::uuid",

@@ -119,33 +119,37 @@ test("T-28 / CA-28 -db: sessão real, quatro papéis e concessão por tela", asy
     for (const { path, key } of screens) {
       for (const fleet of [false, true]) {
         for (const tracking of [false, true]) {
-          for (const granted of [false, true]) {
+          for (const access of ["deny", "default", "allow"] as const) {
             await db.tenant.update({ where: { id: org.tenantId }, data: { modules: [...(fleet ? ["vehicles"] : []), ...(tracking ? ["telemetry"] : [])] } });
             await db.userPermissionGrant.deleteMany({ where: { tenant_id: org.tenantId, user_id: org.userId } });
-            if (granted) await db.userPermissionGrant.create({ data: {
-              tenant_id: org.tenantId, user_id: org.userId, permission_id: permissionId(key), effect: "allow",
+            if (access !== "default") await db.userPermissionGrant.create({ data: {
+              tenant_id: org.tenantId, user_id: org.userId, permission_id: permissionId(key), effect: access === "deny" ? "deny" : "allow",
               starts_at: new Date("2026-01-01T00:00:00Z"), expires_at: null, reason: "Liberação sintética F8",
               created_by_platform: platform.userId, updated_by_platform: platform.userId,
             } });
             const query = `?professionalId=${profile.id}&from=2027-01-01T00:00:00Z&to=2027-01-02T00:00:00Z`;
             const response = await fetch(`${base}/api/v1${path}${query}`, { headers });
             const body = await response.json();
-            const opens = fleet && tracking && granted;
-            assert.equal(response.status, opens ? 200 : 403, JSON.stringify({ role, path, fleet, tracking, granted, body }));
+            // Tabela aprovada em 01/01: Rastreamento nos quatro perfis;
+            // Quilometragem não vem para Operação de Campo. Deny sempre vence.
+            const profileHas = (screen: string) => screen === "screen:telemetry.rastreamento" || role !== "field_dispatcher";
+            const opens = fleet && tracking && access !== "deny" && (profileHas(key) || access === "allow");
+            assert.equal(response.status, opens ? 200 : 403, JSON.stringify({ role, path, fleet, tracking, access, body }));
             if (opens) {
               assert.deepEqual(body.data, []);
               const other = screens.find((screen) => screen.key !== key)!;
               const otherResponse = await fetch(`${base}/api/v1${other.path}${query}`, { headers });
               const otherBody = await otherResponse.json();
-              assert.equal(otherResponse.status, 403);
-              assert.equal(otherBody.error.reason, "permission_required");
+              assert.equal(otherResponse.status, profileHas(other.key) ? 200 : 403);
+              if (profileHas(other.key)) assert.deepEqual(otherBody.data, []);
+              else assert.equal(otherBody.error.reason, "permission_required");
             } else assert.equal(body.data, undefined);
           }
         }
       }
     }
     // Com os dois módulos ligados, o plano base não substitui o adicional.
-    // O último cenário acima deixou somente a tela Quilometragem liberada.
+    // O último cenário deixou a tela Quilometragem explicitamente liberada.
     const subscription = await db.tenantSubscription.create({ data: {
       tenant_id: org.tenantId, plan_id: plans[0].id, valid_from: new Date("2020-01-01T00:00:00Z"),
     } });
