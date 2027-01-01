@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:io';
 // B-LEG-M10-03b (R5) — bateria Flutter da pré-entrada do guincheiro.
 //
 // T-R5-01, T-R5-04..T-R5-10 (T-R5-02/03 são testes de servidor em tests/*.ts).
@@ -36,6 +38,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../support/mobile_access_test_support.dart';
+import '../../capturas/captura_helper.dart'
+    show capturaKey, capturar, fixarTela, temaDe, loadRoboto;
 
 const _tenant = 'tenant-m1003';
 const _localId = 'wo-tow';
@@ -205,6 +209,15 @@ Widget _wrapForm({
     ),
   ),
 );
+
+class _SlowDraftStore extends InMemoryTowIntakeDraftStore {
+  final gate = Completer<void>();
+  @override
+  Future<void> save(TowIntakeScope scope, TowIntakeDraft draft) async {
+    await gate.future;
+    await super.save(scope, draft);
+  }
+}
 
 class _FailingDraftStore extends InMemoryTowIntakeDraftStore {
   @override
@@ -378,6 +391,57 @@ void main() {
       }
     },
   );
+
+  for (final theme in AppThemeMode.values) {
+    for (final scale in [1.0, 1.5]) {
+      testWidgets('captura L2 preentrada completa ${theme.name} $scale', (
+        t,
+      ) async {
+        await t.runAsync(loadRoboto);
+        fixarTela(t, const Size(390, 812));
+        final session = _session(permissions: _fullPerms());
+        final repo = _repo(
+          session: session,
+          draftStore: InMemoryTowIntakeDraftStore(),
+        );
+        await t.pumpWidget(
+          RepaintBoundary(
+            key: capturaKey,
+            child: _wrap(repo, session, theme: temaDe(theme), scale: scale),
+          ),
+        );
+        await t.pumpAndSettle();
+        expect(t.takeException(), isNull);
+        await capturar(
+          t,
+          '${Platform.environment['L2_CAPTURE_PHASE'] ?? 'depois'}-preentrada-completa-${theme.name}-$scale',
+          pixelRatio: 1,
+        );
+      });
+    }
+  }
+
+  testWidgets('L2-32 aguarda gravacao antes de sair', (t) async {
+    final session = _session(permissions: _fullPerms());
+    final store = _SlowDraftStore();
+    final repo = _repo(session: session, draftStore: store);
+    await t.pumpWidget(_wrap(repo, session));
+    await t.pumpAndSettle();
+    final plate = find.byWidgetPredicate(
+      (widget) =>
+          widget is TextField && widget.decoration?.labelText == 'Placa *',
+    );
+    await t.enterText(plate, 'ABC1');
+    await t.pump();
+    await t.tap(find.byTooltip('Voltar'));
+    await t.pumpAndSettle();
+    expect(find.text('Atendimento de volta'), findsNothing);
+    expect(find.text('ABC1'), findsOneWidget);
+    store.gate.complete();
+    await t.pumpAndSettle();
+    expect(find.text('Atendimento de volta'), findsOneWidget);
+    expect((await repo.loadTowIntakeDraft(_localId))?.vehicle.plate, 'ABC1');
+  });
 
   testWidgets('L2-32 voltar pelo topo preserva o texto digitado', (t) async {
     final session = _session(permissions: _fullPerms());
