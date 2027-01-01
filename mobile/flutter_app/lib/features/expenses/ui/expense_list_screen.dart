@@ -8,6 +8,7 @@ import '../../../core/sync/sync_providers.dart';
 import '../../../shared/theme/ps_cores.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
+import '../../../shared/ui/ps_componentes.dart';
 import '../../commissions/ui/finance_section_switch.dart';
 import '../data/expense_repository.dart';
 import '../domain/expense_models.dart';
@@ -77,11 +78,11 @@ class _ExpenseListScreenState extends ConsumerState<ExpenseListScreen> {
           );
 
     return ErpScaffold(
-      title: 'Gestão de Despesas',
+      title: 'Finanças',
       floatingActionButton: FloatingActionButton.extended(
         onPressed: canCreate ? () => context.go('/expenses/new') : null,
         icon: const Icon(Icons.add),
-        label: const Text('Nova Prestação de Contas'),
+        label: const Text('Nova prestação'),
       ),
       body: FutureBuilder<void>(
         future: repository.load(),
@@ -103,11 +104,6 @@ class _ExpenseListScreenState extends ConsumerState<ExpenseListScreen> {
           return Column(
             children: [
               const FinanceSectionSwitch(current: FinanceSection.expenses),
-              if (session != null)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                  child: TenantContextBar(session: session),
-                ),
               if (all.isNotEmpty)
                 _SummaryHeader(
                   total: aggTotal,
@@ -120,8 +116,7 @@ class _ExpenseListScreenState extends ConsumerState<ExpenseListScreen> {
                   padding: EdgeInsets.symmetric(horizontal: 16),
                   child: PermissionBlockedState(
                     title: 'Ação não permitida',
-                    message:
-                        'Seu perfil não tem permissão para criar prestações de contas. Fale com o administrador da sua organização.',
+                    message: 'Peça acesso à central.',
                   ),
                 ),
               SingleChildScrollView(
@@ -148,28 +143,24 @@ class _ExpenseListScreenState extends ConsumerState<ExpenseListScreen> {
                 child: filtered.isEmpty
                     ? ListView(
                         children: [
-                          EmptyState(
+                          PsEmptyState(
+                            message: null,
                             icon: Icons.receipt_long_outlined,
                             title: _group == _PcGroup.all
-                                ? 'Nenhuma Prestação de Contas local'
-                                : 'Nenhum relatório nesta categoria',
-                            message: _group == _PcGroup.all
-                                ? 'Crie uma prestação de contas para começar.'
-                                : 'Nenhum relatório corresponde ao filtro selecionado.',
+                                ? 'Nenhuma prestação'
+                                : 'Nenhuma prestação',
                             action: _group == _PcGroup.all && canCreate
                                 ? FilledButton(
                                     onPressed: () =>
                                         context.go('/expenses/new'),
-                                    child: const Text(
-                                      'Nova Prestação de Contas',
-                                    ),
+                                    child: const Text('Nova prestação'),
                                   )
                                 : null,
                           ),
                         ],
                       )
                     : ListView.builder(
-                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
                         itemCount: filtered.length,
                         itemBuilder: (context, i) {
                           final report = filtered[i];
@@ -180,17 +171,37 @@ class _ExpenseListScreenState extends ConsumerState<ExpenseListScreen> {
                                 report: report,
                                 policy: repository.activePolicy,
                               );
-                          return Column(
+                          return Card(
                             key: ValueKey(report.localId),
-                            children: [
-                              ExpenseReportCard(
-                                report: report,
-                                totals: totals,
-                                onTap: () =>
-                                    context.go('/expenses/${report.localId}'),
+                            child: ListTile(
+                              onTap: () =>
+                                  context.go('/expenses/${report.localId}'),
+                              leading: const Icon(Icons.receipt_long_outlined),
+                              title: Text(report.title),
+                              subtitle: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    [
+                                      'Total ${formatCurrency(totals.total)}',
+                                      if (totals.kind ==
+                                          ExpenseSettlementKind.zero)
+                                        settlementLabel(totals)
+                                      else
+                                        '${settlementLabel(totals)} ${formatCurrency(totals.difference)}',
+                                    ].join(' · '),
+                                  ),
+                                  if (violations.isNotEmpty)
+                                    Text(
+                                      '${violations.length} ${violations.length == 1 ? 'pendência' : 'pendências'}',
+                                    ),
+                                ],
                               ),
-                              PolicyViolationBanner(violations: violations),
-                            ],
+                              trailing: OperationalStatusChip(
+                                label: report.status.label,
+                                status: report.status.statusTone,
+                              ),
+                            ),
                           );
                         },
                       ),
@@ -230,17 +241,12 @@ class _SummaryHeader extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Total acumulado', style: theme.textTheme.labelSmall),
+            Text('Total', style: theme.textTheme.labelSmall),
             Text(
               formatCurrency(total),
               style: theme.textTheme.headlineSmall?.copyWith(
                 fontWeight: FontWeight.w800,
               ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'Adiantamento: ${formatCurrency(advance)}',
-              style: theme.textTheme.bodySmall,
             ),
             const Divider(height: 16),
             Row(
