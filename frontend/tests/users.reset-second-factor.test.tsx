@@ -136,6 +136,7 @@ test("T-10 frontend ResetSecondFactorFlow: confirmar->done com contagens, erro e
   assert.match(text(view.container), /O autenticador e os códigos de recuperação atuais deixam de valer/, "T-10-confirmação: diz o que perde a validade");
   assert.match(text(view.container), /as sessões abertas são encerradas/, "T-10-confirmação: avisa que as sessões caem");
   assert.match(text(view.container), /cadastra o autenticador de novo no próximo acesso/, "T-10-confirmação: diz como a pessoa volta a entrar");
+  assert.doesNotMatch(text(view.container), /com os códigos de recuperação novos/, "D01: redefinição não promete códigos na ativação");
   assert.equal(writes().length, 0, "T-10: abrir o fluxo ainda não redefine");
 
   await click(button(view.container, /^Redefinir 2º fator$/));
@@ -145,6 +146,7 @@ test("T-10 frontend ResetSecondFactorFlow: confirmar->done com contagens, erro e
   assert.equal(writes()[0].rawBody, undefined, "T-10-corpo-vazio: a rota recusa corpo não vazio");
 
   const shown = text(view.container);
+  assert.doesNotMatch(shown, /com os códigos de recuperação novos/, "D01: sucesso não promete códigos na ativação");
   assert.match(shown, /2º fator redefinido/, "T-10-done: o painel de sucesso");
   assert.deepEqual(
     elements(view.container, (el) => el.localName === "strong").map((el) => text(el)),

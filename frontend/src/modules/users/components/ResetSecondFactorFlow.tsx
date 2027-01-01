@@ -47,7 +47,7 @@ export function ResetSecondFactorFlow({
             <strong>{state.affectedPatios}</strong>
           </li>
         </ul>
-        <p className="ondas-resetsecondfactorflow-3" >A pessoa cadastra o autenticador de novo no próximo acesso, com os códigos de recuperação novos.</p>
+        <p className="ondas-resetsecondfactorflow-3" >A pessoa cadastra o autenticador de novo no próximo acesso.</p>
         <footer className="ondas-resetsecondfactorflow-4" >
           <Button type="button" onClick={close}>
             Fechar

@@ -77,7 +77,7 @@ const entryPayload = (organization: string, user: string) => ({
     roles: [{ id: "r1", key: "manager", name: "Gestor" }],
     permissions: PERMISSIONS,
     must_change_password: false,
-    recovery_codes: ["AAAA-BBBB"],
+    recovery_codes: [],
   },
 });
 
@@ -208,8 +208,7 @@ const DOORS: readonly Door[] = [
       await fillLogin(root);
       await type(tag(root, "input")[0], "123456");
       await submit(root);
-      await type(tag(root, "input")[0], "on");
-      await press(root, /^Entrar\|/);
+      assert.equal(tag(root, "input").filter((el) => propsOf(el).type === "checkbox").length, 0);
     },
   },
   { name: "senha, mesma organização e outra pessoa", organization: "org-1", user: "u-9", enter: fillLogin },

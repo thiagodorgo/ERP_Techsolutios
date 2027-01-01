@@ -172,6 +172,17 @@ export async function confirmSecondFactor(context: AccountContext, code: string)
   return data.recovery_codes;
 }
 
+export async function createSecondFactorRecoveryCodes(context: AccountContext, currentPassword: string, code: string): Promise<readonly string[]> {
+  await getAccountSecurity(context);
+  const data = await apiData<{ recovery_codes: string[] }>("/auth/mfa/recovery-codes", {
+    tenantId: context.tenantId,
+    method: "POST",
+    body: { currentPassword, code },
+    retryOnUnauthorized: false,
+  });
+  return data.recovery_codes;
+}
+
 export type FaqEntry = { readonly id: string; readonly subject: string; readonly answer: string };
 
 export async function listAccountFaq(context: AccountContext): Promise<readonly FaqEntry[]> {

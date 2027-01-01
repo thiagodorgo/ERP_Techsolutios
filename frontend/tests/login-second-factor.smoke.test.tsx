@@ -17,20 +17,16 @@ test("T-W2 etapa de confirmação oferece código e recuperação sem exibir o p
   assert.doesNotMatch(html, /passe-sentinela/);
 });
 
-test("T-W3 e T-W4 cadastro só libera entrada após guardar os dez códigos", () => {
-  const codes = Array.from({ length: 10 }, (_, index) => `RECOVERY-${index}`);
+test("T-W3 e T-W4 cadastro confirma sem lista nem caixa de marcar", () => {
   const html = renderToStaticMarkup(<SecondFactorEnrollmentStep
     enrollment={{ secret: "ABCDEFGHIJKLMNOP", otpauthUri: "otpauth://totp/test" }}
     busy={false}
     error=""
-    recoveryCodes={codes}
-    onConfirm={async () => {}}
-    onFinish={() => {}}
+        onConfirm={async () => {}}
     onBack={() => {}}
   />);
-  assert.equal((html.match(/RECOVERY-/g) ?? []).length, 10);
-  assert.match(html, /Guardei meus códigos/);
-  assert.match(html, /<button[^>]*disabled=""[^>]*>Entrar/);
+  assert.match(html, /Código de 6 números/);
+  assert.doesNotMatch(html, /Guarde|checkbox|RECOVERY-/);
   assert.doesNotMatch(html, /challenge|passe/i);
 });
 

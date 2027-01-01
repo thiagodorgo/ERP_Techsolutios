@@ -251,14 +251,18 @@ test.describe("entrada pela tela", () => {
   });
 
   // B-LEG-M11-05F (E3-2b) — o percurso do 2º fator PELA INTERFACE: cadastro do autenticador, código e
-  // "Guardei meus códigos". Parte do estado sem cadastro (o reset zera o cadastro do usuário demo).
-  test("segundo fator: cadastro do autenticador pela tela, codigo e guarda dos codigos de recuperacao", async ({ page }) => {
+  // entrada direta, sem códigos de reserva. Parte do estado sem cadastro.
+  test("segundo fator: cadastro do autenticador pela tela e entrada direta sem códigos de reserva", async ({ page }) => {
   await resetDemoAuthState();
 
   const login = await entrarPelaTela(page, DEMO_EMAIL, DEMO_PASSWORD);
   expect(login.status()).toBe(401);
   await expect(page.getByText("Proteja sua conta", { exact: true })).toBeVisible();
 
+  for (const width of [924, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await test.info().attach(`d01-cadastro-${width}`, { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
+  }
   await page.getByRole("button", { name: "Não consigo ler o QR", exact: true }).click();
   const secret = (await page.locator(".ps-login__form code").first().innerText()).replace(/\s+/g, "");
   expect(secret.length).toBeGreaterThan(0);
@@ -268,19 +272,38 @@ test.describe("entrada pela tela", () => {
     (response) => response.url().endsWith("/api/v1/auth/mfa/challenge/confirm") && response.request().method() === "POST",
   );
   await page.getByRole("button", { name: "Confirmar", exact: true }).click();
-  expect((await confirmacao).status()).toBe(200);
-
-  await expect(page.getByText("Guarde seus códigos", { exact: true })).toBeVisible();
-  expect(await page.locator("ul li code").count()).toBe(10);
-
-  const entrar = page.getByRole("button", { name: "Entrar", exact: true });
-  await expect(entrar).toBeDisabled();
-  await page.getByLabel("Guardei meus códigos").check();
-  await expect(entrar).toBeEnabled();
-  await entrar.click();
+  const confirmado = await confirmacao;
+  expect(confirmado.status()).toBe(200);
+  expect((await confirmado.json()).data.recovery_codes).toEqual([]);
+  await expect(page.getByText("Guarde seus códigos", { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel("Guardei meus códigos")).toHaveCount(0);
 
   await expect(page).toHaveURL(/\/select-context$/);
   guardarSegredoTotp(DEMO_EMAIL, secret);
+  await escolherOrganizacaoDemo(page);
+  await page.goto("/minhas-configuracoes");
+  await page.getByRole("button", { name: "Segurança", exact: true }).click();
+  await expect(page.getByText("Nenhum código de reserva", { exact: true })).toBeVisible();
+  for (const width of [924, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await test.info().attach(`d01-seguranca-sem-codigos-${width}`, { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
+  }
+  await page.getByRole("button", { name: "Criar códigos de reserva", exact: true }).click();
+  await page.getByLabel("Senha atual", { exact: true }).fill(DEMO_PASSWORD);
+  await page.getByLabel("Código do aplicativo", { exact: true }).fill(generateTotp(secret).code);
+  const criacao = page.waitForResponse((response) => response.url().endsWith("/api/v1/auth/mfa/recovery-codes") && response.request().method() === "POST");
+  await page.getByRole("button", { name: "Criar códigos", exact: true }).click();
+  expect((await criacao).status()).toBe(200);
+  await expect(page.locator(".cfg-codigos li")).toHaveCount(10);
+  await page.getByRole("checkbox", { name: "Guardei os códigos em um lugar seguro", exact: true }).check();
+  await page.getByRole("button", { name: "Concluir", exact: true }).click();
+  await expect(page.getByText("10 códigos de reserva", { exact: true })).toBeVisible();
+  for (const width of [924, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await test.info().attach(`d01-seguranca-com-codigos-${width}`, { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
+  }
+  // O pedido consumiu este TOTP; o próximo teste começa com um cadastro novo, sem depender dos 30 segundos.
+  await resetDemoAuthState();
   });
 });
 

@@ -1174,6 +1174,37 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
     }
   });
 
+  router.post("/mfa/recovery-codes", attachAuthenticatedActor(), async (request, response) => {
+    response.setHeader("Cache-Control", "no-store");
+    const actor = getAuthenticatedActor(request);
+    if (!actor) {
+      response.status(401).json({ error: { code: "UNAUTHORIZED", reason: "jwt_required", message: "Bearer token required." } });
+      return;
+    }
+    const body = isRecord(request.body) ? request.body : {};
+    const currentPassword = readString(body.currentPassword ?? body.current_password);
+    const code = readString(body.code);
+    if (!currentPassword || !/^\d{6}$/.test(code)) {
+      response.status(400).json({ error: { code: "BAD_REQUEST", reason: "invalid_request", message: "Current password and application code are required." } });
+      return;
+    }
+    const passwordVerifiedAt = Date.now();
+    try {
+      await (await resolveIdentityLinkService()).verifyOwnPassword(actor, currentPassword);
+    } catch (error) {
+      sendRouteError(response, error);
+      return;
+    }
+    try {
+      const result = await (await resolveAccountSecurityService()).createMfaRecoveryCodes({
+        tenantId: actor.tenantId, userId: actor.userId, code, passwordVerifiedAt,
+      });
+      response.status(200).json({ data: { recovery_codes: result.recoveryCodes } });
+    } catch (error) {
+      sendAccountSecurityError(response, error);
+    }
+  });
+
   router.post("/mfa/confirm", attachAuthenticatedActor(), async (request, response) => {
     response.setHeader("Cache-Control", "no-store");
     const actor = getAuthenticatedActor(request);

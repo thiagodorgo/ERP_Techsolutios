@@ -77,7 +77,7 @@ export async function cadastrarSegundoFatorPorApi(
 }
 
 // O ajudante de DUAS ETAPAS: o login de quem é obrigado ao 2º fator devolve 401 com o passe do desafio;
-// a segunda etapa roda PELA INTERFACE (cadastro + código + "Guardei meus códigos", ou só o código) e a
+// a segunda etapa roda PELA INTERFACE (cadastro + código, ou só o código) e a
 // resposta devolvida é a da etapa que CONCLUI o login — por isso o `expect(...).toBe(200)` do caso segue.
 export async function entrarPelaTelaComSegundoFator(
   page: Page,
@@ -108,9 +108,9 @@ export async function entrarPelaTelaComSegundoFator(
     const resposta = await confirmacao;
 
     guardarSegredoTotp(email, secret);
-    await expect(page.getByText("Guarde seus códigos", { exact: true })).toBeVisible();
-    await page.getByLabel("Guardei meus códigos").check();
-    await page.getByRole("button", { name: "Entrar", exact: true }).click();
+    expect((await resposta.json()).data.recovery_codes).toEqual([]);
+    await expect(page).toHaveURL(/\/(?:select-context|platform\/[^?#]+)$/);
+    await expect(page.getByLabel("Guardei meus códigos")).toHaveCount(0);
 
     return resposta;
   }

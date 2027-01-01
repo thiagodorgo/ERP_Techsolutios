@@ -1,5 +1,4 @@
-// B-CONFIGURACOES-USUARIO — ativar o segundo fator: a senha atual, a chave no aplicativo autenticador e os códigos de
-// recuperação, mostrados uma vez. Senha, chave e códigos ficam só na memória desta janela.
+// Ativação: senha atual e confirmação no aplicativo, sem criar códigos de reserva.
 import { useState, type FormEvent } from "react";
 
 import { QrCode } from "../../../components/QrCode";
@@ -7,7 +6,6 @@ import { PasswordInput } from "../../../components/ui";
 import { ApiError } from "../../../services/api/client";
 import { confirmSecondFactor, startSecondFactor, type AccountContext } from "../account.service";
 import { AccountDialog } from "./AccountDialog";
-import { RecoveryCodesStep } from "./RecoveryCodesDialog";
 
 const FAILURES: Readonly<Record<string, string>> = {
   invalid_credentials: "A senha atual não confere.",
@@ -23,7 +21,6 @@ export function SecondFactorDialog({ context, onClose, onEnabled }: { readonly c
   const [password, setPassword] = useState("");
   const [enrollment, setEnrollment] = useState<Awaited<ReturnType<typeof startSecondFactor>> | null>(null);
   const [code, setCode] = useState("");
-  const [recovery, setRecovery] = useState<readonly string[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -47,16 +44,15 @@ export function SecondFactorDialog({ context, onClose, onEnabled }: { readonly c
 
   const alert = error ? <p className="cfg__erro" role="alert">{error}</p> : null;
 
-  if (recovery) return <RecoveryCodesStep codes={recovery} onDone={onEnabled} />;
-
   if (enrollment) {
     return (
       <AccountDialog title="Cadastrar no aplicativo autenticador" onClose={close}>
         <form
           onSubmit={(event) =>
             void run(event, async () => {
-              setRecovery(await confirmSecondFactor(context, code.trim()));
+              await confirmSecondFactor(context, code.trim());
               setEnrollment(null);
+              onEnabled();
             })
           }
         >
@@ -80,13 +76,13 @@ export function SecondFactorDialog({ context, onClose, onEnabled }: { readonly c
             </div>
             <label className="ui-field">
               <span>2. Digite o código que o aplicativo mostrar</span>
-              <input className="ui-input" data-foco="" inputMode="numeric" autoComplete="one-time-code" maxLength={10} value={code} onChange={(event) => setCode(event.target.value)} />
+              <input className="ui-input" data-foco="" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))} />
             </label>
           </div>
           {alert}
           <div className="cfg-janela__acoes">
             <button type="button" className="pat-btn" disabled={busy} onClick={close}>Cancelar</button>
-            <button type="submit" className="pat-btn pat-btn--primary" disabled={busy || !code.trim()}>{busy ? "Confirmando…" : "Confirmar"}</button>
+            <button type="submit" className="pat-btn pat-btn--primary" disabled={busy || code.length !== 6}>{busy ? "Confirmando…" : "Confirmar"}</button>
           </div>
         </form>
       </AccountDialog>
