@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { buildAccrualParams, computeDuePeriods } from "../src/modules/charging/charge.accrual.js";
 import { legacyAccrualFields } from "../src/modules/charging/charge.repository.js";
 import type { AccrualContext } from "../src/modules/charging/charge.types.js";
@@ -38,7 +38,7 @@ function setup() {
   }));
   const proof = () => foldLegacyReceiptProofs(proofRows()).get(context.processId)!;
   const transaction = {
-    $queryRaw: async (sql: TemplateStringsArray) => sql.join("?").includes("conferencia_evidencia")
+    $queryRaw: async (sql: TemplateStringsArray | Prisma.Sql) => ("sql" in sql ? sql.sql : sql.join("?")).includes("conferencia_evidencia")
       ? proofRows()
       : [{ id: context.processId, status: "ACTIVE_CUSTODY", entered_at: context.enteredAt, yard_id: null, profile_id: "profile" }],
     $executeRaw: async (sql: TemplateStringsArray, amount: string) => {
