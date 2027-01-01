@@ -7,9 +7,9 @@
 import 'dart:math' as math;
 
 import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
-import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_stepper.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/ps_cores.dart';
+import 'package:erp_techsolutions_mobile/shared/ui/campo_kit.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/mobile_kit.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -76,35 +76,26 @@ void main() {
   // substituídos por test/features/bapp_temas_source_guard_test.dart:T-06 e
   // test/features/bapp_temas_test.dart:T-04.
   group('regras da vista', () {
-    testWidgets('GX3. passo concluído na cor de sucesso do tema e o título '
-        'dos cartões no texto do tema (P-APP-TEMA-SUCESSO-TERTIARY)', (
-      t,
-    ) async {
+    testWidgets('GX3. passo concluído preenchido com o ícone de feito, e o '
+        'título dos cartões no texto do tema', (t) async {
       await _pump(t, 'rota');
-      final circle = t.widget<Container>(
+      final passos = find.byType(CampoPassos);
+      final feito = find.descendant(
+        of: passos,
+        matching: find.byIcon(Icons.check),
+      );
+      expect(feito, findsWidgets);
+      final circulo = t.widget<AnimatedContainer>(
         find
-            .descendant(
-              of: find.byKey(const Key('wo-step-0')),
-              matching: find.byType(Container),
-            )
+            .ancestor(of: feito.first, matching: find.byType(AnimatedContainer))
             .first,
       );
-      expect(
-        (circle.decoration! as BoxDecoration).color,
-        PsCores.claro.sucesso,
-      );
-      final label = t.widget<Text>(
-        find.descendant(
-          of: find.byKey(const Key('wo-step-0')),
-          matching: find.byType(Text),
-        ),
-      );
-      expect(label.style?.color, PsCores.claro.sucesso);
+      expect((circulo.decoration! as BoxDecoration).color, PsCores.claro.texto);
       final title = t.renderObject<RenderParagraph>(
         find.descendant(of: find.byKey(_keyA), matching: find.text('Entrega')),
       );
       expect(title.text.style?.color, PsCores.claro.texto);
-      expect(find.byType(WorkOrderStepper), findsOneWidget);
+      expect(passos, findsOneWidget);
     });
   });
 
@@ -288,7 +279,7 @@ void main() {
       t,
     ) async {
       await _pump(t, 'rota');
-      final steps = find.byType(WorkOrderStepper);
+      final steps = find.byType(CampoPassos);
       expect(
         find.descendant(of: steps, matching: find.text('Início')),
         findsOneWidget,

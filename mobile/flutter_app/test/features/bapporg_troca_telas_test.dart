@@ -594,7 +594,7 @@ void main() {
   testWidgets('LINGUAGEM — Perfil com 2 organizações: nenhum termo técnico na '
       'tela', (tester) async {
     await _abre(tester, inicio: '/profile');
-    expect(find.text('Conta e organização'), findsOneWidget);
+    expect(find.text('Privacidade'), findsOneWidget);
     _semTermoTecnico(tester, 'Perfil');
   });
 

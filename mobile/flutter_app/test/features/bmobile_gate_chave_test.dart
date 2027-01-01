@@ -27,6 +27,7 @@ import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_lo
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_repository.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/erp_components.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/home_screen.dart';
+import 'package:erp_techsolutions_mobile/shared/ui/mobile_kit.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -341,25 +342,10 @@ void main() {
 
   group('T5 — Diagnóstico na tela inicial só com modoDev', () {
     Finder icone() => find.byTooltip('Diagnóstico');
-    Finder atalho() => find.ancestor(
-      of: find.text('Diagnóstico'),
-      matching: find.byKey(const Key('home-diagnostico')),
-    );
-    // D-DONO-2412 (19:45): o atalho "Sincronizar" saiu do Início (sincronização
-    // automática). A âncora de rolagem vira "Despesas", o atalho fixo do
-    // tenant_admin (que tem expense_report:create).
-    Finder despesas() => find.ancestor(
-      of: find.text('Despesas'),
-      matching: find.byKey(const Key('home-despesas')),
-    );
-
-    // COMUM-APP-VISUAL-2412: os atalhos ficam abaixo de "Seu dia"; no estoque
-    // vazio da fixture eles caem abaixo da dobra — rola até a fileira (o
-    // ícone do cabeçalho é fixo e continua achável). A régua do teste não muda.
-    Future<void> rolarAteAtalhos(WidgetTester tester) async {
-      await tester.scrollUntilVisible(despesas(), 300);
-      await tester.pumpAndSettle();
-    }
+    // O Início enxuto não tem mais a fileira de atalhos: a única entrada é o
+    // ícone do cabeçalho.
+    Finder atalho() => find.byKey(const Key('home-diagnostico'));
+    Finder inicio() => find.byType(MobileNavyHeader);
 
     testWidgets('modoDev: false → sem o ícone e sem o atalho', (tester) async {
       final sessao = _sessaoDoPapel('tenant_admin');
@@ -367,57 +353,54 @@ void main() {
         tester,
         _inicio(sessao, tela: HomeScreen(session: sessao, modoDev: false)),
       );
-      await rolarAteAtalhos(tester);
+      expect(inicio(), findsOneWidget);
       expect(icone(), findsNothing);
       expect(atalho(), findsNothing);
     });
-    testWidgets('modoDev: true → o ícone e o atalho', (tester) async {
+    testWidgets('modoDev: true → só o ícone', (tester) async {
       final sessao = _sessaoDoPapel('tenant_admin');
       await _montar(
         tester,
         _inicio(sessao, tela: HomeScreen(session: sessao, modoDev: true)),
       );
-      await rolarAteAtalhos(tester);
+      expect(inicio(), findsOneWidget);
       expect(icone(), findsOneWidget);
-      expect(atalho(), findsOneWidget);
+      expect(atalho(), findsNothing);
     });
     testWidgets('sem o argumento → acompanha o ambiente do build', (
       tester,
     ) async {
       final sessao = _sessaoDoPapel('tenant_admin');
       await _montar(tester, _inicio(sessao, tela: HomeScreen(session: sessao)));
-      await rolarAteAtalhos(tester);
+      expect(inicio(), findsOneWidget);
       expect(icone(), kIsDevMode ? findsOneWidget : findsNothing);
-      expect(atalho(), kIsDevMode ? findsOneWidget : findsNothing);
+      expect(atalho(), findsNothing);
     });
 
     // J-561, C2B-04: o app de verdade monta `const HomeScreen()` (router.dart), que lê a sessão pelo provider. O
-    // atalho "Despesas" prova que a home do provider foi montada (não é o carregamento nem o erro).
+    // cabeçalho prova que a home do provider foi montada (não é o carregamento nem o erro).
     testWidgets(
       'pelo ramo do provider (const HomeScreen(), o do app) → acompanha o ambiente',
       (tester) async {
         final sessao = _sessaoDoPapel('tenant_admin');
         await _montar(tester, _inicio(sessao, tela: const HomeScreen()));
-        await rolarAteAtalhos(tester);
-        expect(despesas(), findsOneWidget);
+        expect(inicio(), findsOneWidget);
         expect(icone(), kIsDevMode ? findsOneWidget : findsNothing);
-        expect(atalho(), kIsDevMode ? findsOneWidget : findsNothing);
+        expect(atalho(), findsNothing);
       },
     );
-    testWidgets(
-      'pelo ramo do provider com modoDev: true → o ícone e o atalho',
-      (tester) async {
-        final sessao = _sessaoDoPapel('tenant_admin');
-        await _montar(
-          tester,
-          _inicio(sessao, tela: const HomeScreen(modoDev: true)),
-        );
-        await rolarAteAtalhos(tester);
-        expect(despesas(), findsOneWidget);
-        expect(icone(), findsOneWidget);
-        expect(atalho(), findsOneWidget);
-      },
-    );
+    testWidgets('pelo ramo do provider com modoDev: true → só o ícone', (
+      tester,
+    ) async {
+      final sessao = _sessaoDoPapel('tenant_admin');
+      await _montar(
+        tester,
+        _inicio(sessao, tela: const HomeScreen(modoDev: true)),
+      );
+      expect(inicio(), findsOneWidget);
+      expect(icone(), findsOneWidget);
+      expect(atalho(), findsNothing);
+    });
   });
 
   // ── J-561, C2B-02: lista vazia nunca vale "tudo" (MobileGate.permite) ────

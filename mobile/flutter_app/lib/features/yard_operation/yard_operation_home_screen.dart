@@ -3,13 +3,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/network/connectivity_repository.dart';
 import '../../shared/theme/ps_cores.dart';
-import '../../core/sync/pending_count_provider.dart';
 import '../../shared/ui/ps_componentes.dart';
 import '../checklists/domain/yard_process_models.dart';
 import 'yard_operation_access.dart';
 import 'yard_operation_backend.dart';
 import 'yard_arrival_photos_screen.dart';
 import 'yard_fleet_screen.dart';
+import 'yard_pending_count.dart';
 
 /// Mesma operação no app e na página de campo. O backend nativo mantém a fila;
 /// o backend da web só informa sucesso depois da confirmação do servidor.

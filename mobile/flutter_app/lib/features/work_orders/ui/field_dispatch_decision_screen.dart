@@ -548,7 +548,7 @@ class _DecisionBody extends StatelessWidget {
         if (towVehicleLabel?.trim().isNotEmpty == true)
           _Card(
             child: Text(
-              'Viatura · $towVehicleLabel',
+              towVehicleLabel!,
               key: const Key('dispatch-tow-vehicle'),
               style: TextStyle(
                 color: cs.onSurface,
