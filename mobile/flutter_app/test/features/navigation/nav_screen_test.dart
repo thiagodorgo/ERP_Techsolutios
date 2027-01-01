@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:async';
 
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
@@ -20,6 +21,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
 import 'nav_test_doubles.dart';
+import '../../capturas/captura_helper.dart'
+    show capturaKey, capturar, loadRoboto, temaDe, loadMaterialIcons;
 
 WorkOrder order() => WorkOrder(
   localId: 'order-test',
@@ -137,15 +140,121 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp.router(
-          theme: theme ?? ErpMobileTheme.light(),
-          routerConfig: router,
+        child: RepaintBoundary(
+          key: capturaKey,
+          child: MaterialApp.router(
+            theme: theme ?? ErpMobileTheme.light(),
+            routerConfig: router,
+          ),
         ),
       ),
     );
     await tester.pump();
     return container;
   }
+
+  for (final theme in AppThemeMode.values) {
+    for (final scale in [1.0, 1.5]) {
+      testWidgets('captura L2 navegação ${theme.name} $scale', (tester) async {
+        await tester.runAsync(loadRoboto);
+        await tester.runAsync(loadMaterialIcons);
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await mount(tester, theme: temaDe(theme));
+        rig.fixes.stream.add(fix());
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        await capturar(
+          tester,
+          '${Platform.environment['L2_CAPTURE_PHASE'] ?? 'depois'}-navegacao-${theme.name}-$scale',
+          pixelRatio: 1,
+        );
+        await unmount(tester);
+      });
+    }
+  }
+
+  for (final enabled in [true, false]) {
+    testWidgets('captura L2 GPS 360 navegar $enabled', (tester) async {
+      await tester.runAsync(loadRoboto);
+      await tester.runAsync(loadMaterialIcons);
+      tester.view.physicalSize = const Size(360, 812);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final settings = enabled
+          ? const NavSettings(mode: NavMode.open)
+          : const NavSettings.off();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            navAndroidProvider.overrideWithValue(true),
+            navSettingsProvider.overrideWithValue(settings),
+            bootstrapSessionProvider.overrideWith(
+              (_) async => session(settings: settings),
+            ),
+          ],
+          child: RepaintBoundary(
+            key: capturaKey,
+            child: MaterialApp(
+              theme: ErpMobileTheme.light(),
+              home: Scaffold(
+                body: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: AbrirNoGpsBotao(wo: order()),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Navegar'), enabled ? findsOneWidget : findsNothing);
+      expect(find.text('Abrir no GPS'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await capturar(
+        tester,
+        '${Platform.environment['L2_CAPTURE_PHASE'] ?? 'depois'}-gps-360-navegar-$enabled',
+        pixelRatio: 1,
+      );
+      await unmount(tester);
+    });
+  }
+
+  testWidgets('L2-22 aviso recolhe em movimento e volta no recálculo', (
+    tester,
+  ) async {
+    await mount(tester);
+    rig.fixes.stream.add(fix());
+    await tester.pumpAndSettle();
+    expect(find.text(navCarWarning), findsOneWidget);
+    rig.fixes.stream.add(
+      NavFix(
+        point: const NavPoint(-23.001, -46.001),
+        accuracyMeters: 5,
+        speedMps: 10,
+        headingDegrees: 90,
+        at: fix(1).at,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(navCarWarning), findsNothing);
+    expect(find.byTooltip(navCarWarning), findsOneWidget);
+    await tester.tap(find.byTooltip(navCarWarning));
+    await tester.pumpAndSettle();
+    expect(find.text(navCarWarning), findsOneWidget);
+    await tester.tap(find.text('Fechar'));
+    await tester.pumpAndSettle();
+    rig.engine.status = NavStatus.offRoute;
+    rig.routes.pending = Completer<NavRoute>();
+    rig.fixes.stream.add(fix(2));
+    await tester.pump();
+    expect(find.text(navCarWarning), findsOneWidget);
+    rig.routes.pending!.complete(route);
+    await tester.pumpAndSettle();
+    await unmount(tester);
+  });
 
   testWidgets('T-16 aguarda posição e carrega rota; erro não expõe exceção', (
     tester,
@@ -184,7 +293,7 @@ void main() {
           await tester.pump();
           expect(find.text('Siga à direita'), findsOneWidget);
           expect(find.text('100 m'), findsOneWidget);
-          expect(find.textContaining('Chegada prevista'), findsOneWidget);
+          expect(find.textContaining(' · chega '), findsOneWidget);
           expect(find.textContaining('Fornecedor de teste'), findsOneWidget);
           expect(find.text(navCarWarning), findsOneWidget);
           expect(
@@ -203,7 +312,7 @@ void main() {
           container.read(networkStatusProvider.notifier).setOffline();
           await tester.pump();
           expect(
-            find.textContaining('não é possível recalcular'),
+            find.text('Sem internet · seguindo a rota já carregada'),
             findsOneWidget,
           );
           expect(find.byKey(const Key('map-double')), findsOneWidget);
@@ -221,10 +330,13 @@ void main() {
       rig.engine.status = NavStatus.weakSignal;
       rig.fixes.stream.add(fix());
       await tester.pump();
-      expect(find.textContaining('Sinal de localização fraco'), findsOneWidget);
+      expect(find.text('Sinal de GPS fraco'), findsOneWidget);
       maps.last.onFailed();
       await tester.pump();
-      expect(find.textContaining('O mapa não carregou'), findsOneWidget);
+      expect(
+        find.text('Mapa não carregou · siga as orientações'),
+        findsOneWidget,
+      );
       rig.engine.status = NavStatus.arrived;
       rig.fixes.stream.add(fix(1));
       await tester.pump();

@@ -1,10 +1,11 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide NavigationDestination;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/bootstrap/bootstrap_repository.dart';
+import '../../../core/navigation/navigation_launcher.dart';
 import '../../../core/network/connectivity_repository.dart';
 import '../../../shared/theme/ps_letra.dart';
 import '../../../shared/theme/ps_cores.dart';
@@ -109,6 +110,32 @@ class NavJourneyViewState extends ConsumerState<NavJourneyView>
   int _recenter = 0;
   bool _mapFailed = false;
   bool _leaving = false;
+  bool _openingGps = false;
+  bool _showCarWarning = true;
+  NavRoute? _warningRoute;
+  NavPoint? _warningOrigin;
+  int _warningRecalculations = 0;
+
+  Future<void> _openGps() async {
+    if (_openingGps) return;
+    final destination = widget.leg == NavLeg.dropoff
+        ? NavigationDestination.entregaDe(widget.order)
+        : NavigationDestination.coletaDe(widget.order);
+    if (!destination.temDestino) return;
+    setState(() => _openingGps = true);
+    try {
+      final result = await ref
+          .read(navigationLauncherProvider)
+          .open(destination);
+      if (mounted && result == NavigationLaunchResult.noApp) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text(kAbrirGpsSemApp)));
+      }
+    } finally {
+      if (mounted) setState(() => _openingGps = false);
+    }
+  }
 
   @override
   void initState() {
@@ -160,7 +187,7 @@ class NavJourneyViewState extends ConsumerState<NavJourneyView>
     if (!mounted) return;
     if (arrived) {
       context.go(
-        '/work-orders/${Uri.encodeComponent(widget.order.localId)}/execute',
+        '/work-orders/${Uri.encodeComponent(widget.order.localId)}/execute?chegada=${widget.leg == NavLeg.pickup ? '1' : 'entrega'}',
       );
     } else if (context.canPop()) {
       context.pop();
@@ -188,6 +215,18 @@ class NavJourneyViewState extends ConsumerState<NavJourneyView>
       builder: (context, _) {
         final route = _controller.route;
         final progress = _controller.progress;
+        if (route != _warningRoute ||
+            _controller.recalculations != _warningRecalculations) {
+          _warningRoute = route;
+          _warningRecalculations = _controller.recalculations;
+          _warningOrigin = progress?.snapped;
+          _showCarWarning = true;
+        } else if (_warningOrigin != null &&
+            progress != null &&
+            (progress.snapped.latitude != _warningOrigin!.latitude ||
+                progress.snapped.longitude != _warningOrigin!.longitude)) {
+          _showCarWarning = false;
+        }
         final canMap = route != null && progress != null;
         final theme = Theme.of(context);
         final style = widget.settings.mode == NavMode.aws
@@ -223,6 +262,28 @@ class NavJourneyViewState extends ConsumerState<NavJourneyView>
                 icon: const Icon(Icons.close),
               ),
               actions: [
+                if (!_showCarWarning)
+                  IconButton(
+                    tooltip: navCarWarning,
+                    icon: const Icon(Icons.warning_amber_outlined),
+                    onPressed: () => showDialog<void>(
+                      context: context,
+                      builder: (context) => AlertDialog(
+                        content: const Text(navCarWarning),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(context),
+                            child: const Text('Fechar'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                IconButton(
+                  tooltip: 'Abrir no GPS',
+                  onPressed: _openingGps ? null : _openGps,
+                  icon: const Icon(Icons.navigation_outlined),
+                ),
                 IconButton(
                   tooltip: _controller.muted ? 'Ativar voz' : 'Silenciar voz',
                   onPressed: _controller.toggleMuted,
@@ -235,16 +296,17 @@ class NavJourneyViewState extends ConsumerState<NavJourneyView>
             body: SafeArea(
               child: Column(
                 children: [
-                  Padding(
-                    padding: const EdgeInsets.all(8),
-                    child: Text(
-                      navCarWarning,
-                      style: theme.textTheme.bodySmall,
+                  if (_showCarWarning)
+                    Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: Text(
+                        navCarWarning,
+                        style: theme.textTheme.bodySmall,
+                      ),
                     ),
-                  ),
                   if (!_controller.online)
                     const _Notice(
-                      'Sem internet. Siga a rota carregada; não é possível recalcular.',
+                      'Sem internet · seguindo a rota já carregada',
                     ),
                   if (_controller.message != null)
                     _Notice(_controller.message!),
@@ -256,13 +318,9 @@ class NavJourneyViewState extends ConsumerState<NavJourneyView>
                       child: const Text('Retomar localização'),
                     ),
                   if (progress?.status == NavStatus.weakSignal)
-                    const _Notice(
-                      'Sinal de localização fraco. Confira a sinalização.',
-                    ),
+                    const _Notice('Sinal de GPS fraco'),
                   if (_mapFailed)
-                    const _Notice(
-                      'O mapa não carregou. As orientações da rota continuam disponíveis.',
-                    ),
+                    const _Notice('Mapa não carregou · siga as orientações'),
                   Expanded(
                     child: canMap
                         ? LayoutBuilder(
@@ -360,14 +418,15 @@ class NavJourneyViewState extends ConsumerState<NavJourneyView>
                         textAlign: TextAlign.center,
                       ),
                     ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-                    child: AbrirNoGpsBotao(
-                      wo: widget.order,
-                      entrega: widget.leg == NavLeg.dropoff,
-                      mostrarNavegar: false,
+                  if (_mapFailed || _controller.phase == NavPhase.error)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+                      child: AbrirNoGpsBotao(
+                        wo: widget.order,
+                        entrega: widget.leg == NavLeg.dropoff,
+                        mostrarNavegar: false,
+                      ),
                     ),
-                  ),
                 ],
               ),
             ),
@@ -392,6 +451,14 @@ class NavJourneyViewState extends ConsumerState<NavJourneyView>
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
+          if (!arrived)
+            Text(
+              _distance(progress?.metersToNextStep ?? 0),
+              style: const TextStyle(
+                fontSize: PsLetra.tituloTela * 1.5,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
           Row(
             children: [
               Icon(_maneuverIcon(step), size: 48),
@@ -408,17 +475,10 @@ class NavJourneyViewState extends ConsumerState<NavJourneyView>
             ],
           ),
           if (!arrived) ...[
-            Text(
-              _distance(progress?.metersToNextStep ?? 0),
-              style: const TextStyle(fontSize: PsLetra.tituloTela),
-            ),
             if (step?.roadName case final String road) Text(road),
             const SizedBox(height: 12),
             Text(
-              '${_distance(progress?.remainingMeters ?? 0)} · ${((progress?.remainingSeconds ?? 0) / 60).ceil()} min',
-            ),
-            Text(
-              'Chegada prevista ${eta.hour.toString().padLeft(2, '0')}:${eta.minute.toString().padLeft(2, '0')}',
+              '${_distance(progress?.remainingMeters ?? 0)} · ${((progress?.remainingSeconds ?? 0) / 60).ceil()} min · chega ${eta.hour.toString().padLeft(2, '0')}:${eta.minute.toString().padLeft(2, '0')}',
             ),
           ],
           if (arrived) ...[
@@ -429,7 +489,7 @@ class NavJourneyViewState extends ConsumerState<NavJourneyView>
                     ? 'Voltar ao atendimento'
                     : widget.leg == NavLeg.pickup
                     ? 'Cheguei ao local'
-                    : 'Continuar entrega no pátio',
+                    : 'Cheguei no pátio',
               ),
             ),
           ],
