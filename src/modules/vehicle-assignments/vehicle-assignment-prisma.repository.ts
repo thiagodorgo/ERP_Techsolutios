@@ -17,8 +17,8 @@ export class PrismaVehicleAssignmentRepository implements VehicleAssignmentRepos
       await this.lockVehicle(tx, actor, vehicleId, false);
       const fixed = (await tx.$queryRaw<AssignmentRow[]>`SELECT * FROM vehicle_operator_assignments
         WHERE tenant_id = ${actor.tenantId}::uuid AND vehicle_id = ${vehicleId}::uuid ORDER BY started_at ASC, id ASC`).map(map);
-      const { PrismaFieldDispatchRepository } = await import("../field-dispatch/field-dispatch-prisma.repository.js");
-      return { fixed, calls: await new PrismaFieldDispatchRepository(tx).vehicleHistory(actor.tenantId, vehicleId) };
+      const { VehicleCallHistoryReader } = await import("../field-dispatch/field-dispatch-prisma.repository.js");
+      return { fixed, calls: await new VehicleCallHistoryReader(tx).vehicleHistory(actor.tenantId, vehicleId) };
     }, { isolationLevel: "RepeatableRead" });
   }
   constructor(private readonly client: PrismaClient) {}

@@ -13,7 +13,7 @@ import { createMobileRouter } from "../src/modules/mobile/mobile.routes.js";
 import { createModuleGate } from "../src/modules/navigation/module-gate.middleware.js";
 import { createNavigationSettingsRouter } from "../src/modules/mobile-navigation/navigation-settings.routes.js";
 import { MemoryNavigationSettingsStore, NavigationSettingsService } from "../src/modules/mobile-navigation/navigation-settings.js";
-import { loadNavigationDestination, NavigationService } from "../src/modules/mobile-navigation/navigation.service.js";
+import { loadNavigationWorkOrder, loadNavigationDestination, NavigationService } from "../src/modules/mobile-navigation/navigation.service.js";
 import { InMemoryWorkOrderRepository } from "../src/modules/work-orders/work-order.repository.js";
 import { WorkOrderService } from "../src/modules/work-orders/work-order.service.js";
 
@@ -33,6 +33,7 @@ test("T-NAV-HTTP: JWT, bootstrap seguinte, atribuição real da OS, destino, off
   const destinations: unknown[] = [];
   let allowed = true, upstream = true;
   const navigation = new NavigationService(settings, {
+    authorize: (actor, id) => loadNavigationWorkOrder(workOrders, actor, id),
     loadDestination: (actor, id, leg) => loadNavigationDestination(workOrders, actor, id, leg),
     consume: async () => allowed,
     calculate: async (_mode, _origin, destination) => {

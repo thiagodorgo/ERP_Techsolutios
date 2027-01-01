@@ -21,7 +21,7 @@ import {
 } from "../../portal-shared/token-bucket.js";
 import { env } from "../../../config/env.js";
 import { resolveMobileAppChannel } from "../../mobile/mobile-access.js";
-import { readSessionMobileYardAccess } from "../../mobile/mobile-yard-access-reader.js";
+import { readSessionMobileYardAccess, type SessionIdentity } from "../../mobile/mobile-yard-access-reader.js";
 import { webhookClientIp } from "../../subscription-billing/webhooks/subscription-billing.webhook.routes.js";
 import {
   attachAuthenticatedActor,
@@ -77,8 +77,8 @@ function resolveLoginPermissions(roleKeys: readonly string[]): string[] {
 // B-APP-SO-CAMPO (fix d14appxfix) — a decisão de quem entra no app também vai em login/renovação/leitura de sessão,
 // na mesma forma do bootstrap (`access.channel.mobile_app`). O app lê o bootstrap como fonte; estes corpos publicam a
 // decisão para o ciclo inteiro da sessão, com o mesmo resolvedor fail-closed do servidor.
-async function buildMobileAppAccess(permissions: readonly string[], roles: readonly string[], accessToken: string) {
-  const yard = await readSessionMobileYardAccess(accessToken);
+async function buildMobileAppAccess(permissions: readonly string[], roles: readonly string[], identity: SessionIdentity | null) {
+  const yard = await readSessionMobileYardAccess(identity);
   return {
     channel: {
       mobile_app: yard.enabled
@@ -333,7 +333,8 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
         roles: tokenScope.restricted ? [] : pair.roles,
         permissions: tokenScope.restricted ? [] : resolveLoginPermissions(tokenScope.roles),
         access: await buildMobileAppAccess(
-          tokenScope.restricted ? [] : resolveLoginPermissions(tokenScope.roles), tokenScope.roles, accessToken,
+          tokenScope.restricted ? [] : resolveLoginPermissions(tokenScope.roles), tokenScope.roles,
+          tokenScope.restricted ? null : { tenantId: pair.tenant.id, userId: pair.user.id },
         ),
         second_factor: {
           method: input.method,
@@ -697,7 +698,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
           access: await buildMobileAppAccess(
             tokenScope.restricted ? [] : resolveLoginPermissions(tokenScope.roles),
             tokenScope.roles,
-            accessToken,
+            tokenScope.restricted ? null : { tenantId: loginResult.tenant.id, userId: loginResult.user.id },
           ),
         },
       });
@@ -751,7 +752,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
           session_id: refreshResult.sessionId,
           sessionId: refreshResult.sessionId,
           personalData: refreshResult.personalData,
-          access: await buildMobileAppAccess(resolveLoginPermissions(refreshRoles), refreshRoles, refreshResult.accessToken),
+          access: await buildMobileAppAccess(resolveLoginPermissions(refreshRoles), refreshRoles, refreshResult.unrestrictedIdentity ?? null),
         },
       });
     } catch {
@@ -903,7 +904,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
           access: await buildMobileAppAccess(
             tokenScope.restricted ? [] : resolveLoginPermissions(tokenScope.roles),
             tokenScope.roles,
-            accessToken,
+            tokenScope.restricted ? null : { tenantId: match.tenant.id, userId: match.user.id },
           ),
         },
       });

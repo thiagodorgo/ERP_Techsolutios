@@ -8,7 +8,7 @@ const connectionString = process.env.DATABASE_URL;
 if (!connectionString) {
   test("B-J5 requer DATABASE_URL e banco migrado", { skip: true }, () => {});
 } else {
-  test("T-J5-01 · despacho vincula somente viatura Traccar da própria organização", async (t) => {
+  test("T-J5-01 · despacho vincula somente viatura da própria organização, com ou sem rastreador", async (t) => {
     const { createPrismaClient } = await import("../src/database/pg-connection.js");
     const { withTenantRls } = await import("../src/database/rls.js");
     const {
@@ -94,7 +94,7 @@ if (!connectionString) {
           },
           event,
         }),
-        /Tow vehicle was not found or has no active tracking binding/,
+        /Este veículo não está disponível\./,
       );
       assert.equal(await countDispatches(admin, seeded.tenantA), beforeInvalid, "T-J5-01: viatura B deixa zero escrita");
       await assert.rejects(
@@ -123,10 +123,11 @@ if (!connectionString) {
             createdBy: seeded.managerA,
           },
           event,
-        }),
-        /Tow vehicle was not found or has no active tracking binding/,
+        }, { beforeCommit: async () => { throw new Error("carro_sem_rastreador_aceito"); } }),
+        /carro_sem_rastreador_aceito/,
+        "T-J5-01: carro ativo sem rastreador pode ser escolhido",
       );
-      assert.equal(await countDispatches(admin, seeded.tenantA), beforeInvalid, "T-J5-01: viatura sem binding deixa zero escrita");
+      assert.equal(await countDispatches(admin, seeded.tenantA), beforeInvalid, "T-J5-01: a reversão não deixa escrita");
 
       const acceptedAt = new Date(Date.now() + 1_000);
       const fixAt = new Date(acceptedAt.getTime() + 1_000);

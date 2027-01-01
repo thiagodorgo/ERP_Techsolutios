@@ -27,15 +27,15 @@
 
 | | qtde |
 |---|---:|
-| Cabecalhos `## P-` | **1597** |
-| IDs distintos | 1581 |
-| **ABERTAS** | **1235** |
+| Cabecalhos `## P-` | **1599** |
+| IDs distintos | 1583 |
+| **ABERTAS** | **1237** |
 | — das quais **diferidas** (balde C) | 61 |
-| — das quais **ativas nesta rodada** | **1174** |
+| — das quais **ativas nesta rodada** | **1176** |
 | **CONTRADITORIAS** (exigem decisao) | **0** |
 | FECHADAS | 358 |
 
-> O placar conta **cabecalhos**, nao pendencias distintas: **1597 cabecalhos para 1581 IDs**, porque
+> O placar conta **cabecalhos**, nao pendencias distintas: **1599 cabecalhos para 1583 IDs**, porque
 > **11 IDs aparecem mais de uma vez** (emendas apensadas, §A2). Quem citar "N pendencias abertas"
 > deve dizer qual das duas reguas esta usando.
 
@@ -70,7 +70,7 @@
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
 
-## ABERTAS · balde A — material — 481
+## ABERTAS · balde A — material — 483
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -555,6 +555,8 @@
 | `P-CONFIG-USUARIO-CODIGOS-NOVOS` | 19270 | MÉDIA | sim | P-CONFIG-USUARIO-CODIGOS-NOVOS (2026-12-30) — gerar novos códigos de recuperação do segu |
 | `P-CONFIG-USUARIO-PATIO-FINANCEIRO` | 19277 | MÉDIA | sim | P-CONFIG-USUARIO-PATIO-FINANCEIRO (2026-12-30) — pátio padrão em relatórios e listas fin |
 | `P-CONFIG-USUARIO-ALERTA-PERFIS` | 19284 | MÉDIA | sim | P-CONFIG-USUARIO-ALERTA-PERFIS (2026-12-30) — alerta de combinação de perfis na mesma pe |
+| `P-APP-MAPA-AWS-NAVEGADOR` | 19291 | MÉDIA | sim | P-APP-MAPA-AWS-NAVEGADOR (2027-01-01) — mapa da AWS fechado quando o app roda no navegad |
+| `P-APP-ASSINATURA-DEFINITIVA` | 19297 | ALTA | sim | P-APP-ASSINATURA-DEFINITIVA (2027-01-01) — o instalador do app usa a assinatura de teste |
 
 ## ABERTAS · balde B — processo/registro — 693
 

@@ -1,4 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
+import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
 import { withTenantRls } from "../../database/rls.js";
 import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
 import { resolveUsersReach } from "../core-saas/access-scope/user-target-reach.js";
@@ -62,7 +63,7 @@ export class VehiclePositionRepository {
       const hour = new Date(now);
       hour.setUTCMinutes(0, 0, 0);
       // A mesma pessoa, em vários processos da API, ainda produz só uma linha por hora.
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`vehicle-map:${actor.tenantId}:${actor.userId}:${hour.toISOString()}`}, 0))::text`;
+      await acquireNamedLockExclusive(tx, `vehicle-map:${actor.tenantId}:${actor.userId}:${hour.toISOString()}`);
       const viewed = await tx.auditLog.findFirst({ where: {
         tenant_id: actor.tenantId, actor_user_id: actor.userId, action: "vehicle_positions.viewed",
         created_at: { gte: hour, lt: new Date(hour.getTime() + 3_600_000) },

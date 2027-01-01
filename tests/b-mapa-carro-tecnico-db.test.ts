@@ -150,12 +150,13 @@ test("B-MAPA F2 — alocação e carro do chamado por HTTP/JWT", { skip: !proces
       }
     });
     await t.test("T-12 desativar o técnico ou o carro encerra o vínculo", async () => {
-      await fix(carB.id, b);
+      // O T-11 deixa o carro B com o técnico distante: sem a troca explícita o pedido é 409 e não há vínculo a encerrar.
+      assert.equal((await fix(carB.id, b, true)).status, 200);
       await db.user.update({ where: { id: b }, data: { status: "inactive" } });
       const rows = await db.$queryRaw<Array<{ end_reason: string }>>`SELECT end_reason FROM vehicle_operator_assignments WHERE tenant_id=${org.tenantId}::uuid AND vehicle_id=${carB.id}::uuid ORDER BY started_at DESC LIMIT 1`;
       assert.equal(rows[0]?.end_reason, "user_inactive");
       await db.user.update({ where: { id: b }, data: { status: "active" } });
-      await fix(carB.id, b);
+      assert.equal((await fix(carB.id, b)).status, 200);
       await db.vehicle.update({ where: { id: carB.id }, data: { is_active: false } });
       assert.equal((await db.$queryRaw<Array<{ end_reason: string }>>`SELECT end_reason FROM vehicle_operator_assignments WHERE tenant_id=${org.tenantId}::uuid AND vehicle_id=${carB.id}::uuid ORDER BY started_at DESC LIMIT 1`)[0]?.end_reason, "vehicle_inactive");
       await db.vehicle.update({ where: { id: carB.id }, data: { is_active: true } });

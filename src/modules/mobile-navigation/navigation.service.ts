@@ -20,6 +20,7 @@ export function parseNavigationRequest(raw: unknown) {
   return parsed.data;
 }
 type NavigationDeps = {
+  authorize(actor: NavigationActor, id: string): Promise<unknown>;
   loadDestination(actor: NavigationActor, id: string, leg: "pickup" | "dropoff"): Promise<NavPoint>;
   consume(tenantId: string, userId: string, workOrderId: string, limits: NavigationConfig): Promise<boolean>;
   calculate(mode: "open" | "aws", origin: NavPoint, destination: NavPoint): Promise<NavigationRoute>;
@@ -27,8 +28,10 @@ type NavigationDeps = {
 export class NavigationService {
   constructor(readonly settings: NavigationSettingsService, private readonly deps: NavigationDeps) {}
   async route(actor: NavigationActor, workOrderId: string, raw: unknown): Promise<NavigationRoute> {
+    // A porta da OS verifica tenant, atribuição e pátio ANTES de validar o pedido, consultar modo, reservar cota ou
+    // chamar provedor: quem não é o técnico da OS recebe a recusa dela, seja qual for o corpo.
+    await this.deps.authorize(actor, workOrderId);
     const input = parseNavigationRequest(raw);
-    // A porta da OS verifica tenant, atribuição e pátio ANTES de consultar modo, reservar cota ou chamar provedor.
     const destination = point(await this.deps.loadDestination(actor, workOrderId, input.leg));
     const { mode } = await this.settings.bootstrap(actor.tenantId);
     if (mode === "off") throw new NavigationError(409, "navigation_disabled", "A navegação está desligada. Use Abrir no GPS.");
@@ -37,20 +40,28 @@ export class NavigationService {
     catch { throw new NavigationError(503, "navigation_unavailable", "A navegação está indisponível. Use Abrir no GPS."); }
   }
 }
-export async function loadNavigationDestination(
+export async function loadNavigationWorkOrder(
   workOrders: Pick<WorkOrderService, "getForMutation" | "getForAssignedRead">,
-  actor: NavigationActor, workOrderId: string, leg: "pickup" | "dropoff",
-): Promise<NavPoint> {
+  actor: NavigationActor, workOrderId: string,
+) {
   const context = { ...actor, roles: actor.roles.filter(isValidRole), permissions: actor.permissions.filter(isValidPermission) };
   await workOrders.getForMutation(context, workOrderId);
   // A leitura atribuída também vale para papel misto com alcance amplo. Reutiliza o vínculo técnico/operador canônico.
   const workOrder = await workOrders.getForAssignedRead(context, workOrderId);
   if (workOrder.tenantId !== actor.tenantId) throw new NavigationError(404, "work_order_not_found");
+  return workOrder;
+}
+export async function loadNavigationDestination(
+  workOrders: Pick<WorkOrderService, "getForMutation" | "getForAssignedRead">,
+  actor: NavigationActor, workOrderId: string, leg: "pickup" | "dropoff",
+): Promise<NavPoint> {
+  const workOrder = await loadNavigationWorkOrder(workOrders, actor, workOrderId);
   return leg === "pickup" ? point([workOrder.serviceLongitude, workOrder.serviceLatitude]) : point([workOrder.destinationLongitude, workOrder.destinationLatitude]);
 }
 export async function createDefaultNavigationService(): Promise<NavigationService> {
   const settings = await createDefaultNavigationSettings();
   return new NavigationService(settings, {
+    authorize: async (actor, id) => loadNavigationWorkOrder(await createDefaultWorkOrderService(), actor, id),
     loadDestination: async (actor, id, leg) => loadNavigationDestination(await createDefaultWorkOrderService(), actor, id, leg),
     consume: async (tenantId, userId, workOrderId, limits) => {
       try {

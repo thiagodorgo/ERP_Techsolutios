@@ -32,20 +32,19 @@ export const readMobileYardContext: MobileYardContextReader = async (actor) => {
   });
 };
 
-// Login/renovação consultam concessões vigentes, como o bootstrap. A sessão já foi emitida:
+export type SessionIdentity = { readonly tenantId: string; readonly userId: string };
+
+// Login/renovação consultam concessões vigentes, como o bootstrap. Recebe a identidade que a rota acabou de
+// autenticar (`null` = sessão restrita), sem reler o token. A sessão já foi emitida:
 // falha de leitura fecha apenas o canal do pátio, sem devolver erro depois de gravar a sessão.
-export async function readSessionMobileYardAccess(accessToken: string): Promise<MobileYardAccess> {
-  if (env.CORE_SAAS_PERSISTENCE !== "prisma") return disabledMobileYardAccess();
+export async function readSessionMobileYardAccess(identity: SessionIdentity | null): Promise<MobileYardAccess> {
+  if (!identity || env.CORE_SAAS_PERSISTENCE !== "prisma") return disabledMobileYardAccess();
   try {
-    const [{ verifyAccessToken }, { prisma }, { withTenantRls }, { createPersistentAuthorizationResolver }] = await Promise.all([
-      import("../auth/services/jwt.service.js"),
+    const [{ prisma }, { withTenantRls }, { createPersistentAuthorizationResolver }] = await Promise.all([
       import("../../database/prisma.js"),
       import("../../database/rls.js"),
       import("../core-saas/middleware/persistent-rbac-context.middleware.js"),
     ]);
-    const token = await verifyAccessToken(accessToken);
-    if (token.scope) return disabledMobileYardAccess();
-    const identity = { tenantId: token.tenant_id, userId: token.sub };
     const authorization = await createPersistentAuthorizationResolver(prisma)(identity);
     const tenant = await withTenantRls(prisma, identity.tenantId, (tx) => tx.tenant.findFirst({
       where: { id: identity.tenantId }, select: { modules: true },

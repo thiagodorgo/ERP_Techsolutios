@@ -108,7 +108,11 @@ export function createFieldDispatchWithEventInTx(
   return new PrismaFieldDispatchRepository(tx).createWithEvent(input, hooks);
 }
 
-export class PrismaFieldDispatchRepository implements FieldDispatchRepository {
+// Só a leitura do histórico do carro. Quem precisa dela na própria transação usa esta classe: a crua, que grava sem
+// evento, não sai deste arquivo.
+export class VehicleCallHistoryReader {
+  constructor(private readonly client: PrismaExecutor) {}
+
   async vehicleHistory(tenantId: string, vehicleId: string): Promise<import("./field-dispatch.types.js").VehicleCallHistory> {
     const snapshots = await this.client.$queryRaw<Array<Parameters<typeof mapFieldDispatchRecord>[0]>>`
       SELECT d.* FROM field_dispatches d WHERE d.tenant_id = ${tenantId}::uuid AND (d.tow_vehicle_id = ${vehicleId}::uuid OR EXISTS (
@@ -121,6 +125,9 @@ export class PrismaFieldDispatchRepository implements FieldDispatchRepository {
       ORDER BY e.created_at ASC, e.id ASC`;
     return { snapshots: snapshots.map(mapFieldDispatchRecord), events: events.map((row, sequence) => ({ event: mapFieldDispatchEventRecord(row), sequence, atKey: row.atKey })) };
   }
+}
+
+export class PrismaFieldDispatchRepository implements Omit<FieldDispatchRepository, "vehicleHistory"> {
   async vehicleOfWorkOrders(tenantId: string, ids: readonly string[]): Promise<Map<string, { vehicleId: string | null; managed: boolean }>> {
     if (!ids.length) return new Map();
     const rows = await this.client.$queryRaw<Array<{ workOrderId: string; vehicleId: string | null; managed: boolean }>>`
@@ -455,7 +462,7 @@ export class PrismaFieldDispatchRepository implements FieldDispatchRepository {
 
 export class RlsPrismaFieldDispatchRepository implements FieldDispatchRepository {
   vehicleHistory(tenantId: string, vehicleId: string): Promise<import("./field-dispatch.types.js").VehicleCallHistory> {
-    return withTenantRls(this.prismaClient, tenantId, tx => new PrismaFieldDispatchRepository(tx).vehicleHistory(tenantId, vehicleId));
+    return withTenantRls(this.prismaClient, tenantId, tx => new VehicleCallHistoryReader(tx).vehicleHistory(tenantId, vehicleId));
   }
   vehicleOfWorkOrders(tenantId: string, ids: readonly string[]): Promise<Map<string, { vehicleId: string | null; managed: boolean }>> {
     return withTenantRls(this.prismaClient, tenantId, tx => new PrismaFieldDispatchRepository(tx).vehicleOfWorkOrders(tenantId, ids));
