@@ -95,6 +95,7 @@ export function toWorkOrderDto(
     checklistSnapshot: workOrder.checklistSnapshot ?? null,
     customerId: workOrder.customerId ?? null,
     vehicleId: workOrder.vehicleId ?? null,
+    ...(workOrder.operationalVehicle !== undefined ? { vehicle: workOrder.operationalVehicle } : {}),
     teamId: workOrder.teamId ?? null,
     serviceCatalogId: workOrder.serviceCatalogId ?? null,
     scheduledFor: workOrder.scheduledFor?.toISOString() ?? null,
@@ -173,6 +174,7 @@ export function toWorkOrderListDto(
         assignedUserId: workOrder.assignedUserId ?? null,
         // F6 (Mapa real): badges de manutencao/seguro no pin precisam da viatura da OS
         vehicleId: workOrder.vehicleId ?? null,
+        ...(workOrder.operationalVehicle !== undefined ? { vehicle: workOrder.operationalVehicle } : {}),
         scheduledFor: workOrder.scheduledFor?.toISOString() ?? null,
         // M-7 (J-MAPAS-8 · SLA real do mapa) — CHAVE: o Mapa Operacional lê o prazo de SLA da lista para
         // colorir/ordenar a fila (client-side). null quando a OS não tem prazo. Dado funcional, não sensível.

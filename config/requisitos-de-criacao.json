@@ -1477,6 +1477,26 @@
     }
   },
   "internos": {
+    "vehicle_operator_assignments": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "Vínculo entre um carro e um técnico que já existem, com início e fim; guarda quem respondia pelo carro em cada período."
+    },
+    "vehicle_last_positions": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "Último ponto recebido do rastreador de um carro já vinculado; é substituído a cada leitura e apagado pela guarda de 90 dias."
+    },
     "mobileNavigationRoute": {
       "classe": "INTERNO",
       "exige": [

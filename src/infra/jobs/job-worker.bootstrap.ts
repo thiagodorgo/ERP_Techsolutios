@@ -39,6 +39,7 @@ export type JobWorkerBootstrapLogger = {
 export type JobWorkerModules = {
   readonly startWorker: (options?: JobWorkerOptions) => JobWorker;
   readonly enqueueInitialScheduledNotificationScan: () => Promise<unknown>;
+  readonly enqueueInitialVehiclePositionCleanup?: () => Promise<unknown>;
   readonly enqueueInitialImpoundReconcileScan: () => Promise<unknown>;
   readonly enqueueInitialChargingAccrueScan: () => Promise<unknown>;
   readonly enqueueInitialImpoundNotifyDueScan: () => Promise<unknown>;
@@ -115,6 +116,7 @@ async function loadJobWorkerModules(): Promise<JobWorkerModules> {
     { enqueueInitialCloudAllocationImportCatchUp },
     { enqueueInitialCommissionsReconcileScan },
     { createAuctionLotOutboxWorkerJobs },
+    { enqueueInitialVehiclePositionCleanup },
   ] = await Promise.all([
     import("./job.worker.js"),
     import("../../modules/notifications/scheduled-notification.jobs.js"),
@@ -125,11 +127,13 @@ async function loadJobWorkerModules(): Promise<JobWorkerModules> {
     import("../../modules/cloud-cost-allocation/cloud-cost-allocation.jobs.js"),
     import("../../modules/commissions/commission.jobs.js"),
     import("../../modules/auction/auction-lot-outbox.job.js"),
+    import("../../modules/field-location/vehicle-last-position.jobs.js"),
   ]);
 
   return {
     startWorker,
     enqueueInitialScheduledNotificationScan,
+    enqueueInitialVehiclePositionCleanup,
     enqueueInitialImpoundReconcileScan,
     enqueueInitialChargingAccrueScan,
     enqueueInitialImpoundNotifyDueScan,
@@ -391,6 +395,7 @@ export async function startJobWorkerIfEnabled(
   }
 
   await modules.enqueueInitialScheduledNotificationScan();
+  await modules.enqueueInitialVehiclePositionCleanup?.();
   // Ω5P PR-06 — 1º tick do SWEEP de reconciliação OS→custódia (auto-reenfileirante 60s). Gated pela mesma flag.
   await modules.enqueueInitialImpoundReconcileScan();
   // Ω5P PR-07 — 1º tick do SWEEP do motor de diárias I4 (auto-reenfileirante 1h). Gated pela mesma flag.

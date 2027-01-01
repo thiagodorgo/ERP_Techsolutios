@@ -34,7 +34,11 @@ type OperationsMapEventHandlers = {
 // Lista vazia vinda da API é estado vazio LEGÍTIMO (source "api"), não fallback.
 export async function getLatestFieldLocations(context: OperationsMapApiContext): Promise<OperationsMapData> {
   const data = await getLatestTechnicianLocations(context);
-  if (data.locations.length === 0) return data;
+  if (data.source === "mock") return data;
+  if (data.source === "api") {
+    const { locations } = data;
+    return enrichOperationsMapData(context, { locations, source: "api" });
+  }
   return enrichOperationsMapData(context, data);
 }
 
@@ -179,24 +183,25 @@ async function enrichOperationsMapWithFleetBadges(
 ): Promise<OperationsMapData> {
   const hasVehicleLinked = data.locations.some((location) => Boolean(location.currentWorkOrder?.vehicleId));
   if (!hasVehicleLinked) return data;
-
-  let enrichedData = data;
-
-  if (hasMaintenanceRead(context)) {
-    const maintenance = await readAllPages((page) => listMaintenanceOrdersFromApi(context, { status: "em_execucao", isActive: "active", ...page }));
-    if (maintenance.source === "api") {
-      enrichedData = { ...enrichedData, maintenanceVehicleIds: deriveMaintenanceVehicleIds(maintenance.items) };
-    }
-  }
-
-  if (hasInsuranceRead(context)) {
+  const enrichedData = await enrichMaintenanceBadges(context, data);
+  if (hasInsuranceRead(context) && hasFleetScreen(context, "screen:fleet.insurance")) {
     const insurance = await readAllPages((page) => listInsurancePoliciesFromApi(context, { status: "vigente", isActive: "active", ...page }));
     if (insurance.source === "api") {
-      enrichedData = { ...enrichedData, insuredVehicleIds: deriveInsuredVehicleIds(insurance.items) };
+      return { ...enrichedData, insuredVehicleIds: deriveInsuredVehicleIds(insurance.items) };
     }
   }
-
   return enrichedData;
+}
+
+function hasFleetScreen(context: OperationsMapApiContext, screen: string): boolean {
+  return context.permissions?.includes(screen) ?? false;
+}
+
+async function enrichMaintenanceBadges(context: OperationsMapApiContext, data: OperationsMapData): Promise<OperationsMapData> {
+  if (!hasFleetScreen(context, "screen:fleet.maintenance")) return data;
+  if (!hasMaintenanceRead(context)) return data;
+  const maintenance = await readAllPages((page) => listMaintenanceOrdersFromApi(context, { status: "em_execucao", isActive: "active", ...page }));
+  return maintenance.source === "api" ? { ...data, maintenanceVehicleIds: deriveMaintenanceVehicleIds(maintenance.items) } : data;
 }
 
 function hasMaintenanceRead(context: OperationsMapApiContext): boolean {

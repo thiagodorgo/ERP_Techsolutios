@@ -289,7 +289,7 @@ if (!connectionString) {
     assert.deepEqual([rows[0]!.operator_user_id, rows[0]!.source], [w.techA, "traccar"]);
   });
 
-  test("ingestão: `source='traccar'` e o latest devolve o técnico na organização certa (também depois de o rastreador mudar de organização)", { timeout: 120_000 }, async () => {
+  test("ingestão: source=traccar fica gravado, sem aparecer como posição do técnico, mesmo após mudar de organização", { timeout: 120_000 }, async () => {
     const h = await harness();
     const a = await world(h, "lata");
     const fix = await fixNow();
@@ -300,8 +300,8 @@ if (!connectionString) {
     const actor = (tenantId: string, userId: string) => ({ tenantId, userId, roles: [], permissions: [] }) as never;
     const latest = await service.listLatest(actor(a.tenantId, a.techA), {});
     const mine = latest.filter((item) => item.operatorUserId === a.techA);
-    assert.equal(mine.length, 1);
-    assert.deepEqual([mine[0]!.source, mine[0]!.latitude, mine[0]!.longitude], ["traccar", -23.111, -46.222]);
+    assert.deepEqual(mine, [], "CA-01: o rastreador tem camada própria");
+    assert.equal(await locationsOf(h, a.tenantId, a.techA), 1, "o ponto da ingestão não foi apagado");
 
     // O rastreador passa para a organização B: a dica (A) ficou velha; a confirmação manda na B.
     const bTenant = await newTenant(h, "latb");

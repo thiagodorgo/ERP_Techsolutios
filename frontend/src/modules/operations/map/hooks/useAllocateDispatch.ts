@@ -1,8 +1,8 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError } from "../../../../services/api/client";
 import { createDispatch } from "../../dispatches/dispatches.service";
-import type { DispatchCreatePayload, DispatchesApiContext } from "../../dispatches/dispatches.types";
+import type { DispatchCreatePayload, DispatchDetail, DispatchesApiContext } from "../../dispatches/dispatches.types";
 import { useDispatchIntentKey } from "../../dispatches/useDispatchIntentKey";
 
 /**
@@ -17,7 +17,7 @@ import { useDispatchIntentKey } from "../../dispatches/useDispatchIntentKey";
  */
 
 export type AllocationFeedback =
-  | { readonly kind: "success"; readonly operatorUserId: string; readonly message: string }
+  | { readonly kind: "success"; readonly operatorUserId: string; readonly message: string; readonly vehicleLabel?: string }
   | { readonly kind: "error"; readonly operatorUserId: string; readonly message: string };
 
 function messageForError(error: unknown): string {
@@ -36,6 +36,9 @@ export function useAllocateDispatch(context: DispatchesApiContext, onAllocated: 
   const [feedback, setFeedback] = useState<AllocationFeedback | null>(null);
   // B-O6R-09 — a chave de repetição por intenção: a nova tentativa depois de um erro reusa a mesma; o sucesso a troca.
   const intent = useDispatchIntentKey();
+  const currentContext = useRef(context);
+  currentContext.current = context;
+  useEffect(() => { setPendingOperatorUserId(null); setFeedback(null); }, [context]);
 
   const allocate = useCallback(
     async (requested: DispatchCreatePayload, operatorDisplayName: string) => {
@@ -44,18 +47,21 @@ export function useAllocateDispatch(context: DispatchesApiContext, onAllocated: 
       setPendingOperatorUserId(payload.operatorUserId);
       setFeedback(null);
       try {
-        await createDispatch(context, payload);
+        const dispatch = await createDispatch(context, payload);
+        if (currentContext.current !== context) return;
+        const vehicleLabel = allocationVehicleLabel(dispatch);
         intent.succeeded();
         setFeedback({
           kind: "success",
           operatorUserId: payload.operatorUserId,
-          message: `Despacho criado para ${operatorDisplayName}. O mapa atualiza com a nova situação.`,
+          message: `Despacho criado para ${operatorDisplayName}. ${vehicleLabel}. O mapa atualiza com a nova situação.`,
+          vehicleLabel,
         });
         await onAllocated();
       } catch (error) {
-        setFeedback({ kind: "error", operatorUserId: payload.operatorUserId, message: messageForError(error) });
+        if (currentContext.current === context) setFeedback({ kind: "error", operatorUserId: payload.operatorUserId, message: messageForError(error) });
       } finally {
-        setPendingOperatorUserId(null);
+        if (currentContext.current === context) setPendingOperatorUserId(null);
       }
     },
     [context, intent, onAllocated, pendingOperatorUserId],
@@ -64,4 +70,9 @@ export function useAllocateDispatch(context: DispatchesApiContext, onAllocated: 
   const resetFeedback = useCallback(() => setFeedback(null), []);
 
   return { allocate, pendingOperatorUserId, feedback, resetFeedback } as const;
+}
+
+export function allocationVehicleLabel(dispatch: Pick<DispatchDetail, "towVehicle" | "fixedVehicleSkipped">): string {
+  if (dispatch.fixedVehicleSkipped) return "Carro fixo indisponível; escolha outro no chamado";
+  return dispatch.towVehicle ? `Viatura: ${dispatch.towVehicle.plate} · ${dispatch.towVehicle.model}` : "Viatura não informada";
 }

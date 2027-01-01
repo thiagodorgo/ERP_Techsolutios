@@ -1,4 +1,5 @@
 import { TenantSettingError } from "./tenant-setting.types.js";
+import { isVehicleWorkHours } from "../field-location/vehicle-position-name.js";
 
 // Chave: minúsculas + snake_case/pontos, 2–80 chars (primeiro char [a-z], demais [a-z0-9_.]).
 const keyPattern = /^[a-z][a-z0-9_.]{1,79}$/;
@@ -87,6 +88,13 @@ export function parseValue(key: string, value: unknown): string {
   }
   if (value.length > 5000) {
     throw new TenantSettingError(400, "TENANT_SETTING_INVALID", "value_too_long", "value must be at most 5000 characters.");
+  }
+  if (key === "field_operations.work_hours") {
+    let hours: unknown;
+    try { hours = JSON.parse(value); } catch { hours = undefined; }
+    if (hours !== null && !isVehicleWorkHours(hours)) {
+      throw new TenantSettingError(400, "TENANT_SETTING_INVALID", "invalid_value", "Informe os dias e os horários válidos do expediente.");
+    }
   }
   const allowed = KEY_VALUE_RULES[key];
   if (allowed !== undefined && !allowed.includes(value)) {
