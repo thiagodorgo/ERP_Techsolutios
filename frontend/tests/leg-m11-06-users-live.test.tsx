@@ -73,10 +73,10 @@ let usersPayload = USERS_DTO;
 let grantRequests: Array<(response: Response) => void> = [];
 const calls: string[] = [];
 
-function installFetch({ rolesForbidden = false }: { readonly rolesForbidden?: boolean } = {}) {
+function installFetch({ rolesForbidden = false, users = USERS_DTO }: { readonly rolesForbidden?: boolean; readonly users?: typeof USERS_DTO } = {}) {
   calls.length = 0;
   usersMode = "ok";
-  usersPayload = USERS_DTO;
+  usersPayload = users;
   grantRequests = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input).replace(/^.*\/api\/v1/, "");
@@ -87,7 +87,10 @@ function installFetch({ rolesForbidden = false }: { readonly rolesForbidden?: bo
     if (/^\/users(\?|$)/.test(url)) {
       if (usersMode === "fail") return json(500, { error: { code: "INTERNAL", reason: "internal", message: "falha simulada" } });
       if (usersMode === "forbidden") return json(403, { error: { code: "FORBIDDEN", reason: "forbidden", message: "sem permissão" } });
-      return json(200, { items: usersPayload, pagination: { limit: 200, offset: 0, total: usersPayload.length } });
+      const query = new URL(url, "http://localhost").searchParams;
+      const limit = Number(query.get("limit") ?? 20);
+      const offset = Number(query.get("offset") ?? 0);
+      return json(200, { data: usersPayload.slice(offset, offset + limit), pagination: { limit, offset, total: usersPayload.length } });
     }
     if (/^\/roles(\?|$)/.test(url)) {
       return rolesForbidden
@@ -116,9 +119,9 @@ function seed(appearance: "A" | "B" | "C" | null, backendRoles?: string[], permi
   if (appearance) dom.storage.set(`techsol.aparencia.${TENANT_ID}.${mockSession.user.id}`, JSON.stringify({ usuarios: appearance }));
 }
 
-async function mount(appearance: "A" | "B" | "C" | null = null, backendRoles?: string[], rolesForbidden = false, permissionKeys = PERMISSIONS) {
+async function mount(appearance: "A" | "B" | "C" | null = null, backendRoles?: string[], rolesForbidden = false, permissionKeys = PERMISSIONS, users = USERS_DTO) {
   seed(appearance, backendRoles, permissionKeys);
-  installFetch({ rolesForbidden });
+  installFetch({ rolesForbidden, users });
   dom.intervals.length = 0;
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(container as unknown as Element);
@@ -134,6 +137,17 @@ async function mount(appearance: "A" | "B" | "C" | null = null, backendRoles?: s
     },
   };
 }
+
+test("P-USERS: tela carrega as páginas reais antes de filtrar e paginar 105 pessoas", async () => {
+  const users = Array.from({ length: 105 }, (_, i) => ({ ...USERS_DTO[1], id: `p-${i}`, name: `Pessoa ${String(i).padStart(3, "0")}` }));
+  const m = await mount("A", undefined, false, PERMISSIONS, users);
+  try {
+    assert.ok(calls.includes("GET /users?limit=100"));
+    assert.ok(calls.includes("GET /users?limit=100&offset=100"));
+    assert.match(text(m.container), /de 105/);
+    assert.doesNotMatch(text(m.container), /primeiros 100/);
+  } finally { await m.unmount(); }
+});
 
 const rows = (container: MiniDomNode) => elements(container, (el) => el.localName === "tr" && hasClass(el, "pat-ab-row") && el.hasAttribute("aria-expanded"));
 const rowOf = (container: MiniDomNode, name: string) => rows(container).find((el) => text(el).includes(name));

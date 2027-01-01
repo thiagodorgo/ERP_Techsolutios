@@ -50,7 +50,7 @@ const TARIFF = "55555555-5555-4555-8555-555555555555";
 const SERVICE = "66666666-6666-4666-8666-666666666666";
 
 type Call = { readonly method: string; readonly path: string; readonly body: any };
-type Server = { withRemoval?: boolean; optionsFail?: boolean; yards?: { id: string; name: string }[]; profiles?: { id: string; name: string }[]; refuseCreate?: string };
+type Server = { withRemoval?: boolean; optionsFail?: boolean; yards?: { id: string; name: string }[]; profiles?: { id: string; name: string }[]; refuseCreate?: string; uops?: { id: string; name: string }[] };
 let calls: Call[] = [];
 let server: Server = {};
 let role: string = FIVE[0];
@@ -72,7 +72,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (server.optionsFail) return reply(500, { error: { code: "ERRO", reason: "erro", message: "falha" } });
     return reply(200, { data: { yards: server.yards ?? [{ id: YARD, name: "Pátio Sintético" }], profiles: server.profiles ?? [{ id: PROFILE, name: "Convênio Sintético" }], vehicleTypes: [{ id: TYPE, name: "Automóvel" }] } });
   }
-  if (method === "GET" && path === "/impound-processes/branch-options") return reply(200, { data: { sectors: [], uops: [], defaultBranchId: null, defaultUopId: null } });
+  if (method === "GET" && path === "/impound-processes/branch-options") return reply(200, { data: { sectors: [], uops: server.uops ?? [], defaultBranchId: null, defaultUopId: server.uops?.length === 1 ? server.uops[0].id : null } });
   if (method === "GET" && path === "/impound-processes/entry-charge-suggestion") return can("impound:create") ? reply(200, { data: { items } }) : denied();
   if (method === "GET" && path === "/impound-processes/entry-charge-preview") {
     if (!can("charging:read")) return denied();
@@ -94,6 +94,18 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   }
   return denied();
 }) as typeof fetch;
+
+test("P-SELO: UOP única do pátio mostra selo; nenhuma ou várias não mostram", async () => {
+  const unit = { id: "88888888-8888-4888-8888-888888888888", name: "Unidade Norte" };
+  for (const uops of [[unit], [], [unit, { ...unit, id: "99999999-9999-4999-8999-999999999999", name: "Unidade Sul" }]]) {
+    draft({ step: 1 });
+    const m = await mount(FIVE[0], { uops });
+    try {
+      const seals = elements(m.container, (el) => el.localName === "span" && text(el) === "Única do pátio");
+      assert.equal(seals.length, uops.length === 1 ? 1 : 0);
+    } finally { await m.unmount(); }
+  }
+});
 
 type Mounted = { readonly container: MiniDomElement; created: number; unmount(): Promise<void> };
 async function mount(asRole: string, state: Server = {}): Promise<Mounted> {
