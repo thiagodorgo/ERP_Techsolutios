@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
@@ -94,6 +95,61 @@ class _YardArrivalPhotosScreenState
     }
   }
 
+  Widget _gallery(YardArrivalPhotos plan) {
+    final photos = <YardArrivalPhoto>[
+      ...plan.photos,
+      for (final entry in _pending.entries)
+        YardArrivalPhoto(
+          position: entry.key,
+          status: 'Envio não confirmado',
+          bytes: entry.value.photo.bytes,
+        ),
+    ];
+    return SizedBox(
+      height: 180,
+      child: ListView.builder(
+        cacheExtent: 0,
+        scrollDirection: Axis.horizontal,
+        itemCount: photos.length,
+        itemBuilder: (context, index) {
+          final photo = photos[index];
+          return SizedBox(
+            width: 160,
+            child: Card(
+              child: Column(
+                children: [
+                  Expanded(
+                    child: photo.bytes != null
+                        ? Image.memory(photo.bytes!, fit: BoxFit.contain)
+                        : photo.serverId != null
+                        ? _StoredArrivalPhoto(
+                            key: ValueKey(
+                              '${widget.processId}:${photo.serverId}',
+                            ),
+                            load: () => widget.backend.loadArrivalPhoto(
+                              widget.processId,
+                              photo.serverId!,
+                            ),
+                          )
+                        : const Icon(Icons.photo_outlined, size: 48),
+                  ),
+                  Text(
+                    plan.requirements
+                            .where((r) => r.position == photo.position)
+                            .firstOrNull
+                            ?.label ??
+                        'Foto da chegada',
+                  ),
+                  Text(photo.status),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final access = ref.watch(yardOperationAccessProvider);
@@ -179,68 +235,7 @@ class _YardArrivalPhotosScreenState
                     return ListView(
                       padding: const EdgeInsets.all(16),
                       children: [
-                        SizedBox(
-                          height: 180,
-                          child: ListView(
-                            scrollDirection: Axis.horizontal,
-                            children: [
-                              for (final photo in plan.photos)
-                                SizedBox(
-                                  width: 160,
-                                  child: Card(
-                                    child: Column(
-                                      children: [
-                                        if (photo.bytes != null)
-                                          Expanded(
-                                            child: Image.memory(
-                                              photo.bytes!,
-                                              fit: BoxFit.contain,
-                                            ),
-                                          )
-                                        else
-                                          const Expanded(
-                                            child: Icon(
-                                              Icons.photo_outlined,
-                                              size: 48,
-                                            ),
-                                          ),
-                                        Text(
-                                          plan.requirements
-                                                  .where(
-                                                    (r) =>
-                                                        r.position ==
-                                                        photo.position,
-                                                  )
-                                                  .firstOrNull
-                                                  ?.label ??
-                                              'Foto da chegada',
-                                        ),
-                                        Text(photo.status),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              for (final photo in _pending.values)
-                                SizedBox(
-                                  width: 160,
-                                  child: Card(
-                                    child: Column(
-                                      children: [
-                                        if (photo.photo.bytes != null)
-                                          Expanded(
-                                            child: Image.memory(
-                                              photo.photo.bytes!,
-                                              fit: BoxFit.contain,
-                                            ),
-                                          ),
-                                        const Text('Envio não confirmado'),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
+                        _gallery(plan),
                         for (final slot in plan.requirements)
                           Padding(
                             padding: const EdgeInsets.symmetric(vertical: 8),
@@ -273,4 +268,36 @@ class _YardArrivalPhotosScreenState
       ),
     );
   }
+}
+
+class _StoredArrivalPhoto extends StatefulWidget {
+  const _StoredArrivalPhoto({required this.load, super.key});
+  final Future<Uint8List> Function() load;
+  @override
+  State<_StoredArrivalPhoto> createState() => _StoredArrivalPhotoState();
+}
+
+class _StoredArrivalPhotoState extends State<_StoredArrivalPhoto> {
+  late final _image = widget.load();
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Uint8List>(
+    future: _image,
+    builder: (context, snapshot) {
+      if (snapshot.connectionState != ConnectionState.done) {
+        return const Center(child: CircularProgressIndicator(strokeWidth: 2));
+      }
+      if (snapshot.hasError || !snapshot.hasData) {
+        return const Icon(
+          Icons.broken_image_outlined,
+          semanticLabel:
+              'Não foi possível carregar a foto. Atualize para tentar novamente.',
+        );
+      }
+      return Image.memory(
+        snapshot.requireData,
+        fit: BoxFit.contain,
+        errorBuilder: (_, _, _) => const Icon(Icons.broken_image_outlined),
+      );
+    },
+  );
 }

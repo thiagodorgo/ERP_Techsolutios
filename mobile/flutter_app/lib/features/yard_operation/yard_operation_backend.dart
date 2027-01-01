@@ -43,10 +43,12 @@ class YardArrivalPhoto {
     required this.position,
     required this.status,
     this.bytes,
+    this.serverId,
   });
   final String position;
   final String status;
   final Uint8List? bytes;
+  final String? serverId;
 }
 
 class YardArrivalPhotos {
@@ -60,6 +62,8 @@ abstract class YardOperationBackend {
   bool get canReceive => false;
   bool get canCompare => false;
   bool get supportsArrivalPhotos => false;
+  Future<Uint8List> loadArrivalPhoto(String processId, String photoId) =>
+      throw UnimplementedError();
   Future<YardArrivalPhotos> arrivalPhotos(
     String processId, {
     required bool online,

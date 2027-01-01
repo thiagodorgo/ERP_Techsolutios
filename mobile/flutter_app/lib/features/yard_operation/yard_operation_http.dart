@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'dart:typed_data';
 import 'package:flutter/widgets.dart';
 import '../../core/evidence/evidence_picker.dart';
 import '../../core/network/api_contracts.dart';
@@ -68,6 +69,17 @@ class DioYardOperationBackend extends YardOperationBackend {
     final available = await DioChecklistRemoteApi(
       client,
     ).fetchYardAvailability(processId);
+    return YardArrivalPhotos(
+      requirements: available.photoRequirements ?? [],
+      photos: await storedArrivalPhotos(processId),
+    );
+  }
+
+  Future<List<YardArrivalPhoto>> storedArrivalPhotos(String processId) async {
+    requireOnline();
+    if (!permissions.contains('impound:read')) {
+      throw StateError('Sem permissão para ver fotos.');
+    }
     final photos = <YardArrivalPhoto>[];
     try {
       final response = (await client.get(
@@ -83,6 +95,7 @@ class DioYardOperationBackend extends YardOperationBackend {
               YardArrivalPhoto(
                 position: p['position'] as String,
                 status: 'Enviada',
+                serverId: p['id'] is String ? p['id'] as String : null,
               ),
             );
           }
@@ -97,10 +110,24 @@ class DioYardOperationBackend extends YardOperationBackend {
         rethrow;
       }
     }
-    return YardArrivalPhotos(
-      requirements: available.photoRequirements ?? [],
-      photos: photos,
+    return photos;
+  }
+
+  @override
+  Future<Uint8List> loadArrivalPhoto(String processId, String photoId) async {
+    requireOnline();
+    if (!permissions.contains('impound:read')) {
+      throw StateError('Sem permissão para ver fotos.');
+    }
+    final response = await client.get<List<int>>(
+      '${YardEntryPhotoApiEndpoints.photos(processId)}/${Uri.encodeComponent(photoId)}/download',
+      options: Options(responseType: ResponseType.bytes),
     );
+    final bytes = response.data;
+    if (bytes == null || bytes.isEmpty) {
+      throw const FormatException('Foto indisponível.');
+    }
+    return Uint8List.fromList(bytes);
   }
 
   @override

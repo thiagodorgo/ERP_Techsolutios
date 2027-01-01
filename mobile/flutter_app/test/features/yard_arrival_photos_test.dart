@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:erp_techsolutions_mobile/core/evidence/evidence_picker.dart';
@@ -30,6 +31,8 @@ class _Picker extends EvidencePickerService {
 
 class _Photos extends YardOperationBackend {
   bool fail = true;
+  bool stored = false;
+  int previews = 0;
   final ids = <String>[];
   @override
   bool get onlineOnly => true;
@@ -37,11 +40,26 @@ class _Photos extends YardOperationBackend {
   Future<YardArrivalPhotos> arrivalPhotos(
     String processId, {
     required bool online,
-  }) async => const YardArrivalPhotos(
-    requirements: [
+  }) async => YardArrivalPhotos(
+    requirements: const [
       YardPhotoRequirement(position: 'front', label: 'Frente', required: true),
     ],
+    photos: stored
+        ? const [
+            YardArrivalPhoto(
+              position: 'front',
+              status: 'Enviada',
+              serverId: 'photo-id',
+            ),
+          ]
+        : const [],
   );
+  @override
+  Future<Uint8List> loadArrivalPhoto(String processId, String photoId) async {
+    previews++;
+    return _bytes;
+  }
+
   @override
   Future<String> saveArrivalPhoto({
     required String processId,
@@ -72,6 +90,98 @@ class _Photos extends YardOperationBackend {
 }
 
 void main() {
+  testWidgets('T-43 faixa carrega a imagem já enviada quando fica visível', (
+    tester,
+  ) async {
+    final backend = _Photos()..stored = true;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          yardOperationAccessProvider.overrideWithValue(
+            const YardOperationAccess(enabled: true),
+          ),
+        ],
+        child: MaterialApp(
+          home: YardArrivalPhotosScreen(processId: 'process', backend: backend),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(backend.previews, 1);
+    expect(find.byType(Image), findsOneWidget);
+    expect(find.text('Enviada'), findsOneWidget);
+  });
+  test(
+    'T-42 foto guardada é baixada pelo cliente autenticado e por endereço interno',
+    () async {
+      final calls = <RequestOptions>[];
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (o, h) {
+            calls.add(o);
+            h.resolve(
+              Response(
+                requestOptions: o,
+                statusCode: 200,
+                data: o.path.endsWith('/download')
+                    ? _bytes
+                    : {
+                        'photos': [
+                          {
+                            'id': 'photo-id',
+                            'position': 'front',
+                            'stage': 'ENTRY',
+                            'status': 'stored',
+                            'downloadPath': 'https://unused.invalid/foto',
+                          },
+                        ],
+                      },
+              ),
+            );
+          },
+        ),
+      );
+      final backend = DioYardOperationBackend(
+        dio,
+        permissions: {'impound:read', 'impound:record_entry_inspection'},
+        isOnline: () => true,
+      );
+      final photos = await backend.storedArrivalPhotos('process');
+      expect(photos.single.serverId, 'photo-id');
+      expect(
+        await backend.loadArrivalPhoto('process', photos.single.serverId!),
+        _bytes,
+      );
+      expect(
+        calls.last.path,
+        '/api/v1/impound-processes/process/inspection/photos/photo-id/download',
+      );
+      expect(calls.last.responseType, ResponseType.bytes);
+    },
+  );
+  test('T-44 foto guardada não é buscada sem a permissão de leitura', () async {
+    final dio = Dio();
+    var calls = 0;
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (o, h) {
+          calls++;
+          h.reject(DioException(requestOptions: o));
+        },
+      ),
+    );
+    final backend = DioYardOperationBackend(
+      dio,
+      permissions: {'impound:record_entry_inspection'},
+      isOnline: () => true,
+    );
+    await expectLater(
+      backend.loadArrivalPhoto('process', 'photo-id'),
+      throwsStateError,
+    );
+    expect(calls, 0);
+  });
   testWidgets(
     'T-29 foto da recepção só sai da memória com stored e reutiliza a chave',
     (tester) async {

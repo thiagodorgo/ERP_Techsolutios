@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'dart:typed_data';
+import 'package:dio/dio.dart';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -84,22 +86,38 @@ class NativeYardOperationBackend extends YardOperationBackend {
     if (plan == null) {
       throw StateError('Conecte-se para baixar as posições das fotos.');
     }
+    var stored = <YardArrivalPhoto>[];
+    if (online && remote.isOnline()) {
+      try {
+        stored = await remote.storedArrivalPhotos(processId);
+      } on DioException catch (error) {
+        if (error.response != null) rethrow;
+      }
+    }
     return YardArrivalPhotos(
       requirements: plan.requirements,
       photos: [
+        ...stored,
         for (final position in plan.storedPositions)
-          YardArrivalPhoto(position: position, status: 'Enviada'),
+          if (!stored.any((photo) => photo.position == position))
+            YardArrivalPhoto(position: position, status: 'Enviada'),
         for (final draft in await service.loadDrafts(processId))
-          YardArrivalPhoto(
-            position: draft.position,
-            status: draft.status.label,
-            bytes: draft.localBlobRef == null
-                ? null
-                : await blobs?.load(draft.localBlobRef!),
-          ),
+          if (draft.localBlobRef != null ||
+              !stored.any((photo) => photo.position == draft.position))
+            YardArrivalPhoto(
+              position: draft.position,
+              status: draft.status.label,
+              bytes: draft.localBlobRef == null
+                  ? null
+                  : await blobs?.load(draft.localBlobRef!),
+            ),
       ],
     );
   }
+
+  @override
+  Future<Uint8List> loadArrivalPhoto(String processId, String photoId) =>
+      remote.loadArrivalPhoto(processId, photoId);
 
   @override
   Future<String> saveArrivalPhoto({
