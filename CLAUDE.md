@@ -954,6 +954,8 @@ Norma permanente (não só de uma rodada). Substitui, onde aplicável, a aprova�
      guarda de memória da sessão anterior ficou órfão. Os 4 agentes interrompidos foram retomados pelo id sem perda,
      graças a P1/P2.
 
+     **Atualização do dono de 13/12, 11:10 SP (PP-CONTRATO-DOCKER-4):** o teto é de **4 trabalhos Docker simultâneos**, com memória de commit livre de pelo menos **4 GB** antes de cada lote e disco livre de pelo menos **10 GB**. A regra posterior substitui o trecho histórico sem teto fixo; saúde insuficiente continua impedindo novos trabalhos. O teto de **3 agentes Claude simultâneos** foi mantido nessa decisão. Mandato que proíba contêiner continua proibindo seu uso.
+
    **Modelo de mandato (colar no disparo de cada cadeira — verbatim da fonte):**
    ```
    Após CADA item: apense a <cadeira>-evidencia.md → comando · saída resumida · veredito parcial.  [P1]
@@ -1325,6 +1327,15 @@ Norma permanente (não só de uma rodada). Substitui, onde aplicável, a aprova�
    **Por quê:** as voltas são o maior ralo de tempo (36 voltas em 12/12; cada volta custa de uma hora a algumas, e o conserto na hora de 15 a 50 min — estimativa). O risco medido que gerou o 4-bis (17/08: os defeitos nasciam nas correções) fica coberto pela **conferência de outra casa** — releitura não pega; execução por quem não escreveu o conserto pega (item 11, "um faz, o outro verifica").
    **Risco assumido, declarado:** quem acha conhece o defeito e pode escrever o conserto com a mesma confiança que produziu o erro (a patologia do 4-bis). A mitigação é o teste vermelho-sem-conserto, a conferência de outra casa, o escopo travado nos arquivos do achado, a mutação extra no grave e a medição de 48 h, que devolve o tema ao fluxo antigo se reaparecer defeito novo.
    **O que continua inteiro:** o item 4-bis fora das 4 condições; "um faz, o outro verifica" (item 11); a trava automática do nível e a triagem (item 10); **P1 a P8**; as paradas irredutíveis (§C7.5); e o **KPI congelado** (item 8(5)). O Gemini segue só como segundo revisor, e o design segue só no Claude.
+
+20. **POLÍTICA DE MODELOS DO DONO (12/12, com correções de 13 e 14/12).** Este item prevalece sobre nomes, níveis e papéis históricos desta seção onde divergirem. O esforço padrão é médio; o agente não aumenta o esforço por conta própria.
+
+   - GPT: demanda normal em **gpt-5.6-sol**; topo em **gpt-6-sol**. Claude: demanda normal em **Sonnet 4.6**; topo em **Opus 4.8**. Fable, Astra GPT-6.2/6.3, Opus 5.5, Kimi e GLM ficam bloqueados.
+   - Leitura, busca, logs e triagem vão para **Flash** (deepseek-v4.1-flash-1017 ou qwen3.8-flash), inclusive quando pedidos por outro agente. Flash não escreve correção de dinheiro ou de risco.
+   - Backend e SQL: **DeepSeek V4 Pro 0813**, na janela de 11h a 21h de São Paulo. Plano, replano e primeira revisão: **GPT-5.6 Sol**, médio. Crítica de outra casa: **qwen4-max**, **qwen3.8-max** ou **qwen3.7-max**, na mesma janela.
+   - Telas: agente interno em **Claude Opus 4.8**, pela assinatura; a verificação inicial de duas ou três telas cabe ao **Sonnet 4.6**, depois segue o fluxo normal. Claude Opus 4.8 ou Sonnet 4.6 pode exercer qualquer papel; o trabalho é conferido por outra casa. Gemini é o segundo revisor e só aponta.
+   - Dinheiro, permissão e negócio grave exigem revisão final de Claude ou GPT de casa diferente do autor; a primeira passada de Flash/DeepSeek não substitui essa revisão.
+   - O diário declara o modelo real informado pelo executor e o esforço. A casca do CLI não demonstra troca de casa. Uma ordem específica de mandato prevalece sobre a distribuição operacional deste item.
 
 ## 8. GitHub Flow & governança de commits
 
