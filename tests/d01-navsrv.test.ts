@@ -22,8 +22,6 @@ test("T-NAV-01: padrão desligado, sem grupo e sem servidor aberto fecham", asyn
   assert.equal(list.options.find(o => o.mode === "open")?.enabled, false);
   assert.match(list.options.find(o => o.mode === "open")?.reason ?? "", /servidor/i);
   await assert.rejects(settings.change(admin, "group-a", change), { reason: "navigation_not_configured" });
-  const noBudget = fixture({ dailyTenantCap: 0 }).settings;
-  assert.equal((await noBudget.list(admin)).options.find(option => option.mode === "open")?.enabled, false);
 });
 test("T-NAV-02: só administrador da plataforma lista e altera", async () => {
   const { settings, store } = fixture();
@@ -163,4 +161,13 @@ test("T-NAV-13: escolha AWS não chama o fornecedor aberto", async () => {
   await service.route(tech, "wo-a", request);
   assert.equal((calls[0] as { mode: string }).mode, "aws");
   assert.equal((await settings.bootstrap("org-a")).mode, "aws");
+});
+test("T-NAV-14: teto zero preserva modo configurado e responde 429 sem consultar fornecedor", async () => {
+  const { settings, store } = fixture({ dailyTenantCap: 0 });
+  await store.put("group-a", { mode: "open", version: 0, reason: "Grupo já configurado", actorId: "admin" });
+  const { service, calls } = routing(settings);
+  await assert.rejects(service.route(tech, "wo-a", request), { statusCode: 429, reason: "navigation_limit_reached" });
+  assert.equal(calls.length, 0);
+  assert.equal((await settings.bootstrap("org-a")).mode, "open");
+  assert.equal((await settings.list(admin)).options.find(option => option.mode === "open")?.enabled, true);
 });
