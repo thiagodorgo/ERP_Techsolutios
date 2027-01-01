@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { PrismaClient } from "@prisma/client";
 
-import { provisionarModelosDePatio } from "../scripts/b-prov-modelos-patio.js";
+// O import constrói o Prisma global, mas os casos usam somente o cliente em memória abaixo.
+process.env.CORE_SAAS_PERSISTENCE = "memory";
+process.env.DATABASE_URL ??= "postgresql://memory:memory@127.0.0.1:1/d01_preg";
+const { provisionarModelosDePatio } = await import("../scripts/b-prov-modelos-patio.js");
 
 function reportClient() {
   const tx = { $executeRaw: async () => 1 };

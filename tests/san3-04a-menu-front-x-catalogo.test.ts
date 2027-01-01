@@ -189,12 +189,9 @@ function sidebarFor(role: TenantRole, nav: NavByRole = NAV_BY_ROLE, kindFor: typ
   return { labels, kind, visible, negados: visible.filter((v) => !v.ok).map((v) => v.label) };
 }
 
-// Itens visíveis que o guard nega, MANTIDOS com pendência nomeada (resíduo da P-026 → `P-SAN3-04A-MENU-RESIDUAL`,
-// dono `B-SAN3-06a`). Qualquer outro negado → falha; entrada que deixou de ser negada → falha (não apodrece).
-const ALLOWLIST_MENU: Record<string, { negados: string[]; pendencia: string }> = {
-  manager: { negados: ["Sessões"], pendencia: "P-SAN3-04A-MENU-RESIDUAL (manager × sessions:read)" },
-  field_technician: { negados: ["Estoque"], pendencia: "P-SAN3-04A-MENU-RESIDUAL (operator×field_technician fundidos)" },
-};
+// P-SAN3-04A-MENU-RESIDUAL: Sessões e Estoque agora exigem no menu a mesma ação da rota.
+// Nenhum papel conserva exceção de item visível que o guard nega.
+const ALLOWLIST_MENU: Record<string, { negados: string[]; pendencia: string }> = {};
 
 for (const role of CANON_TENANT) {
   test(`[menu × guard] ${role}: todo item visível passa no PermissionGuard — negados só os da allowlist com pendência`, () => {
@@ -255,12 +252,13 @@ test("[mutação] devolver AUDITORIA ao finance → item visível negado pelo gu
 
 test("[mutação] tirar o ramo Estoque de roleKindFor → inventory cai em gestor e encontra itens negados", () => {
   const semEstoque = { ...ROLE_KIND_FOR, rules: ROLE_KIND_FOR.rules.filter((r) => !r.terms.some((and) => and.some((a) => a.atom === "Estoque"))) };
-  const { kind, negados } = sidebarFor("inventory", NAV_BY_ROLE, (roles) => roleKindFor(roles, semEstoque));
+  const { kind, negados, visible } = sidebarFor("inventory", NAV_BY_ROLE, (roles) => roleKindFor(roles, semEstoque));
   assert.equal(kind, "gestor");
   assert.deepEqual(negados.sort(), [
     "Aprovações", "Clientes", "Equipes", "Filiais", "Fornecedores", "Pontos de Interesse",
-    "Profissionais", "Remunerações", "Sessões", "Tabela de Valores", "Tags", "Tipos de Veículo", "Usuários",
+    "Profissionais", "Remunerações", "Tabela de Valores", "Tags", "Tipos de Veículo", "Usuários",
   ]);
+  assert.equal(visible.some((item) => item.path === "/controle/usuarios/sessoes"), false, "Sessões já é ocultada pelo servidor sem sessions:read");
   // Acessos e Auditoria o menu do servidor já não entrega a este papel: nem chegam ao guard.
   assert.equal(negados.includes("Viaturas"), false, "Viaturas sem tela nominal permanece oculta mesmo na mutacao");
 });
