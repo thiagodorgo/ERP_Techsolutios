@@ -229,7 +229,7 @@ void main() {
     await t.tap(sino);
     await settleGate(t, frames: 30);
 
-    expect(find.text('Notificações'), findsOneWidget);
+    expect(find.text('Avisos'), findsOneWidget);
     expect(find.text('OS com impedimento'), findsOneWidget);
     expect(find.text('Hoje'), findsOneWidget);
     expect(find.text('Ontem'), findsOneWidget);
@@ -281,12 +281,12 @@ void main() {
       ..hold = Completer<void>();
     await _abrir(t, world);
     expect(find.bySemanticsLabel('Carregando'), findsOneWidget);
-    expect(find.text('Nenhuma notificação'), findsNothing);
+    expect(find.text('Nenhum aviso'), findsNothing);
 
     world.avisos.hold!.complete();
     await settleGate(t);
     expect(find.bySemanticsLabel('Carregando'), findsNothing);
-    expect(find.text('Nenhuma notificação'), findsOneWidget);
+    expect(find.text('Nenhum aviso'), findsOneWidget);
   });
 
   testWidgets('T-10-5 erro sem nada guardado: "Tentar de novo" recarrega', (
@@ -295,11 +295,8 @@ void main() {
     final world = _World();
     world.avisos.failure = const ApiNetworkError();
     await _abrir(t, world);
-    expect(
-      find.text('Não foi possível carregar as notificações'),
-      findsOneWidget,
-    );
-    expect(find.text('Nenhuma notificação'), findsNothing);
+    expect(find.text('Não foi possível carregar os avisos'), findsOneWidget);
+    expect(find.text('Nenhum aviso'), findsNothing);
 
     world.avisos.failure = null;
     await t.tap(find.text('Tentar de novo'));
@@ -348,7 +345,7 @@ void main() {
   ) async {
     await _abrir(t, _World(offline: true));
     expect(find.text('Sem conexão'), findsOneWidget);
-    expect(find.text('Nenhuma notificação'), findsNothing);
+    expect(find.text('Nenhum aviso'), findsNothing);
   });
 
   testWidgets('T-10-9 marcar todas: some o contador; recusa devolve', (
