@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
 import { getMenuForCurrentUser } from "../src/modules/navigation/navigation.service.js";
-import { deriveScreenPermissions } from "../src/modules/navigation/screen-access.registry.js";
+import { SCREEN_ACCESS_CATALOG, deriveScreenPermissions } from "../src/modules/navigation/screen-access.registry.js";
 
 const sessionsPath = "/controle/usuarios/sessoes";
 
@@ -42,7 +42,10 @@ test("T-PREG-03: Estoque exige inventory_items:read, inclusive para o técnico d
   assert.equal(visible(["inventory_items:create"]), false);
 });
 
-test("T-PREG-06: o módulo Estoque só deriva a tela junto da ação de leitura", () => {
-  assert.equal(deriveScreenPermissions([], ["inventory"]).includes("screen:inventory.items"), false);
+test("T-PREG-06: ocultar o menu preserva os metadados e padrões de tela da base", () => {
+  for (const id of ["inventory.items", "tenant.userSessions"]) {
+    assert.deepEqual(SCREEN_ACCESS_CATALOG.find((entry) => entry.id === id)?.actionPermissions, [], id);
+  }
+  assert.equal(deriveScreenPermissions([], ["inventory"]).includes("screen:inventory.items"), true);
   assert.equal(deriveScreenPermissions(["inventory_items:read"], ["inventory"]).includes("screen:inventory.items"), true);
 });
