@@ -1,7 +1,7 @@
 import type { RequestHandler } from "express";
 import { SCREEN_ACCESS_CATALOG, composeEffectiveScreenPermissions, type ScreenAccessEntry } from "../../navigation/screen-access.registry.js";
 import { NAVIGATION_REGISTRY } from "../../navigation/navigation.registry.js";
-import { CoreSaasError, type AuthenticatedActor, type UpsertUserPermissionGrantInput } from "../types/core-saas.types.js";
+import { CoreSaasError, type AuthenticatedActor, type UpsertUserPermissionGrantInput, type UserPermissionGrant } from "../types/core-saas.types.js";
 import { PERMISSION_CATALOG, isValidPermission, type Permission } from "./catalog.js";
 
 export type ScreenGrantPolicy = {
@@ -117,7 +117,7 @@ export function buildIndividualGrantPolicy(input: UpsertUserPermissionGrantInput
     const read = actions.filter(isReadAction);
     const write = actions.filter((key) => !isReadAction(key));
     if (input.effect === "deny") {
-      for (const key of [screen.permission, ...screen.gatePermissions]) if (isValidPermission(key)) deny.add(key);
+      for (const key of [screen.permission, ...screen.gatePermissions, ...actions]) if (isValidPermission(key)) deny.add(key);
       continue;
     }
     // Uma tela de execução/criação sem leitura não abre em Ver.
@@ -153,4 +153,26 @@ export function readScreenGrantPolicy(value: unknown): ScreenGrantPolicy | null 
     || !policy.deny.every((key) => typeof key === "string" && isValidPermission(key))) return null;
   return { mode: policy.mode, allow: policy.allow as Permission[], deny: policy.deny as Permission[],
     ...(typeof policy.moduleKey === "string" ? { moduleKey: policy.moduleKey } : {}) };
+}
+
+/** Remover uma restrição também pode devolver ações do perfil ou de outro allow. */
+export function restoredGrantPermissions(grant: UserPermissionGrant, profilePermissions: readonly Permission[] | null,
+  grants: readonly UserPermissionGrant[], now = new Date()): Permission[] {
+  const active = (item: UserPermissionGrant) => !item.revokedAt && item.startsAt <= now && (!item.expiresAt || item.expiresAt > now);
+  if (!active(grant)) return [];
+  const policy = readScreenGrantPolicy(grant.accessPolicy);
+  const mask = [...new Set([...(grant.effect === "deny" ? [grant.permission] : []), ...(policy?.deny ?? [])])];
+  // Sem um perfil ativo legível, não presumir que nenhuma ação voltaria.
+  if (profilePermissions === null) return mask;
+  const allowed: Permission[] = [...profilePermissions];
+  const denied: Permission[] = [];
+  for (const other of grants) {
+    if (other.id === grant.id || !active(other)) continue;
+    const otherPolicy = readScreenGrantPolicy(other.accessPolicy);
+    if (other.effect === "allow") allowed.push(other.permission, ...(otherPolicy?.allow ?? []));
+    if (other.effect === "deny") denied.push(other.permission);
+    denied.push(...(otherPolicy?.deny ?? []));
+  }
+  const potential = new Set(composeEffectiveScreenPermissions(allowed, allModules, denied));
+  return mask.filter((key) => potential.has(key));
 }

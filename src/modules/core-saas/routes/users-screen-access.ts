@@ -1,6 +1,6 @@
 import { withTenantRls } from "../../../database/rls.js";
 import { isLiveGroupManager, type UserWriteActor } from "../services/group-manager-guard.js";
-import { assertIndividualGrantActor, assertIndividualPermissionHeld, buildIndividualGrantPolicy, grantRequiresExpiration, readScreenGrantPolicy } from "../permissions/individual-grant-policy.js";
+import { assertIndividualGrantActor, assertIndividualPermissionHeld, buildIndividualGrantPolicy, grantRequiresExpiration, readScreenGrantPolicy, restoredGrantPermissions } from "../permissions/individual-grant-policy.js";
 import { isValidPermission } from "../permissions/catalog.js";
 import { env } from "../../../config/env.js";
 import { canReachWholeOrganization } from "../access-scope/user-target-reach.js";
@@ -119,9 +119,10 @@ export async function readUserScreenAccess(service: ICoreSaasService, target: Us
     const adjustment = adjustable ? adjustments.get(screen.permission) ?? screen.gatePermissions.map((key) => adjustments.get(key)).find(Boolean) : undefined;
     const policy = readScreenGrantPolicy(adjustment?.accessPolicy);
     let canRestore = canChange();
-    if (canRestore && viewer && adjustment?.effect === "deny") {
+    if (canRestore && viewer && adjustment) {
       try {
-        for (const key of [adjustment.permission, ...(policy?.deny ?? [])]) assertIndividualPermissionHeld(viewer, key, groupManager);
+        if (adjustment.effect === "deny") assertIndividualPermissionHeld(viewer, adjustment.permission, groupManager);
+        for (const key of restoredGrantPermissions(adjustment, state === "active" ? standard.permissions : null, currentGrants)) assertIndividualPermissionHeld(viewer, key, groupManager);
       } catch { canRestore = false; }
     }
     const enabled = (snapshot: typeof profile) => snapshot.openGates.has(screen.id) && (listedInMenu

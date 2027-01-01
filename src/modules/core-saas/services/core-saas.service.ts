@@ -11,7 +11,7 @@ import {
   type RoleDefinition,
   validateRole,
 } from "../permissions/catalog.js";
-import { assertIndividualGrantActor, assertIndividualPermissionHeld, buildIndividualGrantPolicy, grantRequiresExpiration } from "../permissions/individual-grant-policy.js";
+import { assertIndividualGrantActor, assertIndividualPermissionHeld, buildIndividualGrantPolicy, grantRequiresExpiration, restoredGrantPermissions } from "../permissions/individual-grant-policy.js";
 import {
   CoreSaasError,
   FINANCIAL_ADJUSTMENT_ACTIONS,
@@ -702,7 +702,12 @@ export class CoreSaasRegistry {
     assertIndividualGrantActor(actor, grant.userId, false);
     if (grant.effect === "deny") {
       assertIndividualPermissionHeld(actor, grant.permission, false);
-      for (const permission of grant.accessPolicy?.deny ?? []) assertIndividualPermissionHeld(actor, permission, false);
+    }
+    if (grant.accessPolicy?.deny.length) {
+      const target = this.getUserForTenant(grant.userId, tenantId);
+      const profile = target.status === "active" ? target.roles.flatMap(getRolePermissions) : null;
+      const restored = restoredGrantPermissions(grant, profile, this.listUserPermissionGrants(grant.userId, tenantId));
+      for (const permission of restored) assertIndividualPermissionHeld(actor, permission, false);
     }
     const revoked = { ...grant, revokedAt: new Date(), updatedAt: new Date() };
     this.permissionGrants.set(key, revoked);

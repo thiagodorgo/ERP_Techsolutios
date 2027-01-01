@@ -10,7 +10,7 @@ import {
   validateRole,
   isValidPermission,
 } from "../permissions/catalog.js";
-import { assertIndividualGrantActor, assertIndividualPermissionHeld, buildIndividualGrantPolicy, grantRequiresExpiration, readScreenGrantPolicy } from "../permissions/individual-grant-policy.js";
+import { assertIndividualGrantActor, assertIndividualPermissionHeld, buildIndividualGrantPolicy, grantRequiresExpiration, readScreenGrantPolicy, restoredGrantPermissions } from "../permissions/individual-grant-policy.js";
 import { createPersistentAuthorizationResolver } from "../middleware/persistent-rbac-context.middleware.js";
 import { assertRoleAssignmentWithinHierarchy, assertTenantAdminAssignmentAllowed, targetNotManageableError } from "./tenant-admin-guard.js";
 import { PrismaCoreSaasStore, mapTenantFromPrisma, mapUserFromPrisma } from "../store/prisma-core-saas.store.js";
@@ -686,7 +686,13 @@ export class PrismaCoreSaasService {
       if (!authority.groupManager) await this.assertManagesGrantTargetInTx(tx, authority.actor, before.user_id);
       if (before.effect === "deny") {
         assertIndividualPermissionHeld(authority.actor, before.permission.key, authority.groupManager);
-        for (const key of readScreenGrantPolicy(before.access_policy)?.deny ?? []) assertIndividualPermissionHeld(authority.actor, key, authority.groupManager);
+      }
+      const policy = readScreenGrantPolicy(before.access_policy);
+      if (policy?.deny.length && !authority.groupManager) {
+        const profile = await createPersistentAuthorizationResolver({ transaction: tx }, { ignoreIndividualGrants: true, includeTargetState: true })({ tenantId, userId });
+        const grants = await new UserPermissionGrantRepository(tx).listByUserForTenant(userId, tenantId);
+        const restored = restoredGrantPermissions(mapPermissionGrant(before), profile.targetState === "active" ? profile.permissions : null, grants.map(mapPermissionGrant));
+        for (const key of restored) assertIndividualPermissionHeld(authority.actor, key, false);
       }
       const writer = {
         tenantId: tenantId,

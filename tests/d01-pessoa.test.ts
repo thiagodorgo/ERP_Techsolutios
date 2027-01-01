@@ -158,6 +158,41 @@ test("T-15 · Ver recebe 403 ao gravar na rota real; Usar grava a mesma entrada"
   }
 });
 
+test("T-16 · bloquear tela retira também leitura e escrita no servidor", async () => {
+  const { service, tenant, target, actor } = fixture();
+  const grant = service.upsertUserPermissionGrant({ tenantId: tenant.id, userId: target.id,
+    permission: "screen:inventory.items", effect: "deny", reason: "Retirar acesso" }, actor);
+  const result = await resolve({ effect: "deny", access_policy: grant.accessPolicy }, ["inventory_items:read", "inventory_items:create"]);
+  assert.deepEqual(result.permissions.filter((key) => key === "inventory_items:read" || key === "inventory_items:create"), [], "bloqueio retira leitura e escrita da API");
+});
+
+for (const source of ["perfil", "outro ajuste"] as const) {
+  test(`${source === "perfil" ? "T-17" : "T-18"} · restaurar Ver não reabre escrita que o autor não possui (${source})`, () => {
+    const { service, tenant, actor } = fixture();
+    const target = service.createUser({ tenantId: tenant.id, name: "Pessoa", email: "restore@example.test", roles: [source === "perfil" ? "inventory" : "viewer"] });
+    if (source === "outro ajuste") service.upsertUserPermissionGrant({ tenantId: tenant.id, userId: target.id,
+      permission: "inventory_items:create", effect: "allow", reason: "Operação anterior", expiresAt: new Date("2028-01-01") },
+      { ...actor, permissions: ["users.manage", "inventory_items:create"] });
+    const reader = { ...actor, permissions: [...actor.permissions, "screen:inventory.items" as const] };
+    const grant = service.upsertUserPermissionGrant({ tenantId: tenant.id, userId: target.id,
+      permission: "screen:inventory.items", effect: "allow", accessMode: "view", reason: "Só consulta", expiresAt: new Date("2028-01-01") }, reader);
+    const audits = service.getAuditEventsForTenant(tenant.id).length;
+    assert.throws(() => service.revokeUserPermissionGrant(grant.id, tenant.id, reader, target.id, "Restaurar"), { reason: "individual_grant_permission_missing" });
+    assert.equal(service.listUserPermissionGrants(target.id, tenant.id).find((item) => item.id === grant.id)?.revokedAt, null);
+    assert.equal(service.getAuditEventsForTenant(tenant.id).length, audits);
+  });
+}
+
+test("T-19 · retirar Ver é permitido quando não restaura nenhuma escrita", () => {
+  const { service, tenant, actor } = fixture();
+  const target = service.createUser({ tenantId: tenant.id, name: "Consulta", email: "read-only@example.test", roles: ["viewer"] });
+  const reader = { ...actor, permissions: [...actor.permissions, "screen:inventory.items" as const] };
+  const grant = service.upsertUserPermissionGrant({ tenantId: tenant.id, userId: target.id,
+    permission: "screen:inventory.items", effect: "allow", accessMode: "view", reason: "Consulta", expiresAt: new Date("2028-01-01") }, reader);
+  service.revokeUserPermissionGrant(grant.id, tenant.id, reader, target.id, "Retirar consulta");
+  assert.ok(service.listUserPermissionGrants(target.id, tenant.id)[0]?.revokedAt);
+});
+
 const simulations: readonly [string, Role, string, string, string][] = [
   ["operador de pátio + financeiro", "legacy_yard_operator", "Gestor Operacional", "financial_entries:read", "/finance"],
   ["operador de pátio + cheques", "legacy_yard_operator", "Gestor Operacional", "cheques:read", "/finance/cheques"],

@@ -121,6 +121,34 @@ test("D01-DB · rota individual, política persistida, gestor vigente e históri
       assert.ok(!(await resolver({ tenantId: tenant.id, userId: target.id })).permissions.includes("inventory_items:read"));
       assert.equal((await snapshot()).audits.length, 3);
     });
+    await t.test("T-DB-6 · restaurar Ver não libera escrita que o autor perdeu", async () => {
+      const operation = await call(target.id, { permission: "inventory_items:create", effect: "allow", reason: "Operação anterior", expiresAt: input.expiresAt });
+      assert.equal(operation.status, 200, JSON.stringify(operation.body));
+      const readOnly = await call(target.id, { ...input, accessMode: "view" });
+      assert.equal(readOnly.status, 200, JSON.stringify(readOnly.body));
+      const permission = await db.permission.findUniqueOrThrow({ where: { key: "inventory_items:create" } });
+      await db.rolePermission.deleteMany({ where: { role_id: role.id, permission_id: permission.id } });
+      try {
+        const before = await snapshot();
+        const denied = await call(target.id, { reason: "Restaurar" }, "DELETE", readOnly.body.data.id);
+        assert.equal(denied.status, 403, JSON.stringify(denied.body));
+        assert.deepEqual(await snapshot(), before);
+      } finally {
+        await db.rolePermission.create({ data: { role_id: role.id, permission_id: permission.id } });
+      }
+      assert.equal((await call(target.id, { reason: "Restaurar com autoridade" }, "DELETE", readOnly.body.data.id)).status, 204);
+      assert.equal((await call(target.id, { reason: "Retirar operação extra" }, "DELETE", operation.body.data.id)).status, 204);
+    });
+    await t.test("T-DB-7 · bloquear e restaurar tela retira e devolve somente ações autorizadas", async () => {
+      assert.equal((await call(target.id, input)).status, 200);
+      const blocked = await call(target.id, { ...input, effect: "deny", reason: "Retirar acesso" });
+      assert.equal(blocked.status, 200, JSON.stringify(blocked.body));
+      const closed = await resolver({ tenantId: tenant.id, userId: target.id });
+      assert.ok(!closed.permissions.includes("inventory_items:read"));
+      assert.ok(!closed.permissions.includes("inventory_items:create"));
+      assert.equal((await call(target.id, { reason: "Restaurar o que possuo" }, "DELETE", blocked.body.data.id)).status, 204);
+      assert.ok((await resolver({ tenantId: tenant.id, userId: target.id })).permissions.includes("inventory_items:create"));
+    });
     await t.test("T-DB-5 · só a marca vigente do gestor libera para si e acima do próprio perfil", async () => {
       const platform = await db.tenant.findUniqueOrThrow({ where: { slug: "platform" } });
       const mark = await db.economicGroupManager.create({ data: { tenant_id: platform.id, group_id: group.id, identity_id: identityId, origin_tenant_id: tenant.id, origin_user_id: actor.id } });
