@@ -13,22 +13,26 @@ import type { PresentationEvent, PresentationItem, PresentationsApiContext, Repa
 type Load<T> = { readonly status: "loading" } | { readonly status: "error" } | { readonly status: "ready"; readonly value: T };
 
 function useLoad<T>(read: () => Promise<T>, onRefused: () => void) {
-  const [load, setLoad] = useState<Load<T>>({ status: "loading" });
+  const [load, setLoad] = useState<Load<T> & { readonly read: () => Promise<T> }>({ status: "loading", read });
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let active = true;
+    setLoad({ status: "loading", read });
     read()
-      .then((value) => { if (active) setLoad({ status: "ready", value }); })
+      .then((value) => { if (active) setLoad({ status: "ready", value, read }); })
       .catch((error: unknown) => {
         if (!active) return;
-        setLoad({ status: "error" });
+        setLoad({ status: "error", read });
         if (isAccessRefusal(error)) onRefused();
       });
     return () => { active = false; };
     // `onRefused` só avisa; a identidade da leitura é a função `read`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [read, attempt]);
-  return { load, retry: () => { setLoad({ status: "loading" }); setAttempt((value) => value + 1); } };
+  return {
+    load: load.read === read ? load : { status: "loading" as const },
+    retry: () => { setLoad({ status: "loading", read }); setAttempt((value) => value + 1); },
+  };
 }
 
 function Failure({ message, onRetry }: { readonly message: string; readonly onRetry: () => void }) {
