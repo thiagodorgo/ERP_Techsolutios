@@ -10,6 +10,7 @@ import '../domain/authority_session.dart';
 import '../state/authority_auth_notifier.dart';
 import '../state/authority_removals_controller.dart';
 import 'authority_layout.dart';
+import 'authority_location_notice.dart';
 import '../../../shared/theme/ps_letra.dart';
 
 /// "Perfil": órgão, aviso de localização (quando exigido), o tema pessoal e
@@ -84,10 +85,9 @@ class AuthorityProfileScreen extends ConsumerWidget {
             if (session.locationNoticeRequired) ...[
               const SizedBox(height: 8),
               const Card(
-                child: ListTile(
-                  leading: Icon(Icons.location_on_outlined),
-                  title: Text('Aviso de localização'),
-                  subtitle: Text('Leia o aviso antes de pedir a remoção.'),
+                child: Padding(
+                  padding: EdgeInsets.all(16),
+                  child: AuthorityLocationNotice(),
                 ),
               ),
             ],

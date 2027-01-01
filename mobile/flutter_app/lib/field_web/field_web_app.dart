@@ -10,6 +10,7 @@ import '../core/network/connectivity_repository.dart';
 import '../shared/brand/patiosul_brand.dart';
 import '../core/theme/theme_mode_notifier.dart';
 import '../shared/ui/pending_work.dart';
+import '../shared/ui/appearance_button.dart';
 import '../shared/theme/erp_mobile_theme.dart';
 import '../features/authority/state/authority_auth_notifier.dart';
 import '../features/authority/ui/authority_home_screen.dart';
@@ -118,6 +119,12 @@ class _FieldPage extends ConsumerWidget {
           appBar: AppBar(
             title: const Text('Operações'),
             actions: [
+              if (access != null && (access.tow || access.yard))
+                IconButton(
+                  tooltip: 'Aparência',
+                  onPressed: () => showAppearance(context, keptOnDevice: false),
+                  icon: const Icon(Icons.contrast),
+                ),
               if (access != null && access.organizations.length > 1)
                 PopupMenuButton<String>(
                   tooltip: 'Trocar organização',

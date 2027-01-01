@@ -14,6 +14,7 @@ import '../data/authority_position_source.dart';
 import '../domain/authority_position.dart';
 import '../state/authority_position_controller.dart';
 import 'authority_layout.dart';
+import 'authority_location_notice.dart';
 import 'authority_map.dart';
 import 'authority_map_style.dart';
 
@@ -268,11 +269,7 @@ class _AuthorityLocationCardState extends ConsumerState<AuthorityLocationCard>
     );
 
     if (position.noticeRequired) {
-      return blocked(
-        'Aviso de localização',
-        'Para ver onde você está, aceite o aviso de localização no portal da '
-            'autoridade. O pedido pode ser feito digitando o endereço.',
-      );
+      return const AuthorityLocationNotice();
     }
     const typing = 'Ou digite o endereço.';
     if (position.problem case final problem?) {

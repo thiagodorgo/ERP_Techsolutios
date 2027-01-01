@@ -28,6 +28,7 @@ sem endereço de servidor configurado, o aplicativo mostra uma mensagem na entra
 | `API_BASE_URL` | desenvolvimento: `http://10.0.2.2:3000`; produção: vazio | Endereço absoluto da API, obrigatório na entrada remota. Em produção exige HTTPS e host não local. |
 | `ERP_WEB_ORIGIN` | desenvolvimento: origem da API | Origem do console ERP que imprime as etiquetas, como `https://app.exemplo.com.br`. O compilador exige o valor em releases de produção. |
 | `PORTAL_BASE_URL` | desenvolvimento: `http://10.0.2.2:3100`; produção: vazio | Endereço do portal público da Autoridade. Em produção exige HTTPS e host não local; sua ausência não bloqueia o técnico. |
+| `AUTHORITY_PORTAL_URL` | vazio | URL da página de entrada do portal da autoridade, que apresenta o aceite pendente após o login. Alimenta “Abrir o portal” no mapa e no Perfil. Sem URL válida, mostra “Portal indisponível”, sem botão. Não usa a URL da API como página. |
 | `ERP_APP_VERSION` | `1.0.0` | Versão informada na telemetria. Mantenha igual ao `version:` do `pubspec.yaml`. |
 
 Exemplo de build ligado a um servidor:
