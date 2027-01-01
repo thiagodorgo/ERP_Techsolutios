@@ -159,7 +159,7 @@ test("T-R4-G0-01 a 04: concessões explícitas nas oito escritas com o mesmo JWT
     restore(grantAct);
     t.diagnostic(`${name} [nenhum, tela Usar, ambos, tela negada, tela revogada] ${JSON.stringify([initial, screenUse, both, blocked, actOnly])}`);
     assert.deepEqual([initial[0], screenUse[0], both[0], blocked[0]], [403, expected, expected, 403]);
-    assert.equal(blocked[1], "screen_permission_required");
+    assert.equal(blocked[1], "permission_required");
     assert.equal(effective.permissions.includes(action), true);
     assert.equal(effective.permissions.includes(screen), false);
     assert.deepEqual(actOnly, [403, "screen_permission_required"], name);
