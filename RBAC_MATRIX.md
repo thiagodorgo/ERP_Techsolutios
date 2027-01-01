@@ -446,8 +446,8 @@ O menu, a busca lateral, a preferência de tela inicial e os endereços das tela
 | Filtros de Remoções | Quem só tem `reports:yard_removals` precisa de Pátios. `reports:read` mantém a leitura comum de filtros. |
 | Auditoria financeira | Exige `audit.read`, inclusive dentro da organização acessada por uma conta da plataforma. |
 
-## Localização — liberação nominal (F8)
-Rastreamento e Quilometragem exigem `telemetry:read`, a concessão pessoal da respectiva tela pelo administrador da plataforma e Frota com rastreamento contratado. Nenhum papel herda as duas telas. Falta de contratação ou falha de leitura fecha as rotas e oculta as entradas do menu. As outras telas de Telemetria preservam suas regras. A migração não revoga concessões pessoais.
+## Localização — perfis aprovados e concessões nominais (F8 / 01/01/2027)
+Rastreamento e Quilometragem exigem `telemetry:read`, a respectiva tela pelo padrão aprovado abaixo ou por concessão pessoal da plataforma e Frota com rastreamento contratado. A decisão de 01/01 supera a ausência de herança dos perfis. Falta de contratação ou falha de leitura fecha as rotas e oculta as entradas do menu. As outras telas de Telemetria preservam suas regras. As concessões pessoais existentes não são revogadas; alcance limitado continua fechado conforme a seção abaixo.
 
 ## Frota por perfil — decisão de 01/01/2027
 
