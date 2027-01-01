@@ -1,0 +1,543 @@
+import 'dart:typed_data';
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:uuid/uuid.dart';
+
+import '../../core/evidence/evidence_picker.dart';
+import '../../core/network/connectivity_repository.dart';
+import '../checklists/data/checklist_remote_api.dart';
+import '../checklists/domain/checklist_models.dart';
+import '../checklists/domain/checklist_template_models.dart';
+import '../checklists/domain/signature_image.dart';
+import '../checklists/ui/checklist_question_renderer.dart';
+import '../checklists/ui/signature_pad.dart';
+import 'yard_operation_access.dart';
+import 'yard_operation_http.dart';
+
+/// Adaptador online do renderizador de vistoria existente. Rascunhos e imagens
+/// vivem só na memória desta tela; nenhuma fila ou storage de navegador.
+class YardOnlineInspectionScreen extends ConsumerStatefulWidget {
+  const YardOnlineInspectionScreen({
+    required this.client,
+    required this.processId,
+    required this.isOnline,
+    super.key,
+  });
+  final Dio client;
+  final String processId;
+  final bool Function() isOnline;
+
+  @override
+  ConsumerState<YardOnlineInspectionScreen> createState() =>
+      _YardOnlineInspectionScreenState();
+}
+
+class _YardOnlineInspectionScreenState
+    extends ConsumerState<YardOnlineInspectionScreen> {
+  late final _load = _prepare();
+  final _answers = <String, ChecklistAnswer>{};
+  final _files =
+      <
+        String,
+        List<({String id, String name, String mime, Uint8List bytes})>
+      >{};
+  final _uploaded = <String, String>{};
+  final _renderer = ChecklistQuestionRendererRegistry();
+  final _signatures = <String, SignaturePadController>{};
+  final _signers = <String, TextEditingController>{};
+  final _storedValues = <String, Object?>{};
+  final _versions = <String, Object?>{};
+  bool _busy = false;
+  bool _dirty = false;
+  bool _completed = false;
+  String? _error;
+  String? _runId;
+  // Repetir a abertura usa a mesma identidade enquanto esta tela existir.
+  final _createId = const Uuid().v4();
+
+  bool get _allowed =>
+      mounted &&
+      ref.read(yardOperationAccessProvider).enabled &&
+      widget.isOnline();
+
+  Future<YardChecklistAvailability> _prepare() async {
+    if (!_allowed) throw StateError('Conecte-se para abrir a vistoria.');
+    final api = DioChecklistRemoteApi(widget.client);
+    final available = await api.fetchYardAvailability(widget.processId);
+    if (!_allowed) throw StateError('Sessão indisponível.');
+    _runId = await api.createYardRun(
+      processId: widget.processId,
+      clientActionId: _createId,
+    );
+    if (!_allowed) throw StateError('Sessão indisponível.');
+    // Recupera as respostas guardadas no servidor antes de permitir edição.
+    final data = yardResponseData(
+      (await widget.client.get(
+        '/api/v1/mobile/checklist-runs/${Uri.encodeComponent(_runId!)}/comparison',
+      )).data,
+    );
+    final run = data['run'];
+    _completed = run is Map && run['status'] != 'in_progress';
+    final saved = data['answers'];
+    if (saved is List) {
+      for (final answer in saved.whereType<Map>()) {
+        final id = answer['componentId'];
+        final field = available.schema.fields
+            .where((f) => f.id == id)
+            .firstOrNull;
+        if (field == null) continue;
+        final q = _question(field);
+        final value = answer['value'];
+        _storedValues[field.id] = value;
+        _versions[field.id] = answer['updatedAt'];
+        _answers[field.id] = ChecklistAnswer(
+          questionId: field.id,
+          questionCode: field.id,
+          type: q.type,
+          answeredAt: DateTime.now().toUtc(),
+          textValue: value is String ? value : null,
+          numberValue: value is num ? value.toDouble() : null,
+          boolValue: value is bool ? value : null,
+          singleChoiceValue:
+              field.type == MobileChecklistFieldType.singleChoice &&
+                  value is String
+              ? value
+              : null,
+          multiChoiceValues: value is List
+              ? value.whereType<String>().toList()
+              : null,
+        );
+      }
+    }
+    return available;
+  }
+
+  ChecklistQuestion _question(MobileChecklistField f) => ChecklistQuestion(
+    id: f.id,
+    code: f.id,
+    label: f.label,
+    helpText: f.description,
+    required: f.required,
+    order: f.order,
+    type: switch (f.type) {
+      MobileChecklistFieldType.number => ChecklistQuestionType.decimal,
+      MobileChecklistFieldType.boolean => ChecklistQuestionType.yesNo,
+      MobileChecklistFieldType.singleChoice ||
+      MobileChecklistFieldType.vehicleSelector =>
+        ChecklistQuestionType.singleChoice,
+      MobileChecklistFieldType.multiChoice => ChecklistQuestionType.multiChoice,
+      MobileChecklistFieldType.observation => ChecklistQuestionType.longText,
+      _ => ChecklistQuestionType.text,
+    },
+    options: f.options
+        ?.map((o) => ChecklistOption(value: o.value, label: o.label))
+        .toList(),
+  );
+
+  Future<void> _photo(MobileChecklistField field) async {
+    if (!_allowed || _busy) return;
+    try {
+      final photo = await ref
+          .read(evidencePickerProvider)
+          .pickImage(EvidenceCaptureSource.gallery);
+      if (!_allowed || photo == null || photo.bytes == null) return;
+      setState(() {
+        (_files[field.id] ??= []).add((
+          id: const Uuid().v4(),
+          name: photo.fileName,
+          mime: photo.mimeType,
+          bytes: photo.bytes!,
+        ));
+        _dirty = true;
+      });
+    } catch (_) {
+      if (mounted)
+        setState(
+          () => _error = 'Não foi possível carregar a foto. Tente novamente.',
+        );
+    }
+  }
+
+  Future<String> _upload(
+    String field,
+    ({String id, String name, String mime, Uint8List bytes}) file, {
+    Map<String, Object?> metadata = const {},
+  }) async {
+    final previous = _uploaded[file.id];
+    if (previous != null) return previous;
+    if (!_allowed) throw StateError('Conecte-se para enviar.');
+    final data = yardResponseData(
+      (await widget.client.post(
+        '/api/v1/mobile/checklist-runs/${Uri.encodeComponent(_runId!)}/attachments',
+        data: FormData.fromMap({
+          'componentId': field,
+          'metadata': jsonEncode({'clientActionId': file.id, ...metadata}),
+          'file': MultipartFile.fromBytes(
+            file.bytes,
+            filename: file.name,
+            contentType: DioMediaType.parse(file.mime),
+          ),
+        }),
+      )).data,
+    );
+    final id = data['id'];
+    if (id is! String ||
+        id.isEmpty ||
+        (data['status'] != null && data['status'] != 'stored'))
+      throw StateError('Foto não confirmada.');
+    _uploaded[file.id] = id;
+    return id;
+  }
+
+  Future<void> _save(
+    YardChecklistAvailability available, {
+    required bool complete,
+  }) async {
+    if (!_allowed || _busy || _completed) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final answers = <String, Object?>{..._storedValues};
+      for (final field in available.schema.fields) {
+        final a = _answers[field.id];
+        if (a != null && field.type != MobileChecklistFieldType.signature)
+          answers[field.id] =
+              a.boolValue ??
+              a.numberValue ??
+              a.singleChoiceValue ??
+              a.multiChoiceValues ??
+              a.textValue;
+        final files = _files[field.id];
+        if (field.type != MobileChecklistFieldType.signature &&
+            files != null &&
+            files.isNotEmpty) {
+          final ids = <String>[];
+          for (final file in files) {
+            ids.add(await _upload(field.id, file));
+          }
+          answers[field.id] = ids;
+        }
+        final signature = _signatures[field.id];
+        final signer = _signers[field.id];
+        if (field.type == MobileChecklistFieldType.signature &&
+            signature != null &&
+            signature.isNotEmpty &&
+            signer != null &&
+            signer.text.trim().isNotEmpty) {
+          final signatureFiles = _files.putIfAbsent(field.id, () => []);
+          if (signatureFiles.isEmpty)
+            signatureFiles.add((
+              id: const Uuid().v4(),
+              name: 'assinatura.png',
+              mime: 'image/png',
+              bytes: await SignatureImage.renderPng(signature.encode()),
+            ));
+          final role = field.metadata?['signatureRole'];
+          if (role == null || role.isEmpty)
+            throw StateError('Papel da assinatura não informado pelo modelo.');
+          final attachmentId = await _upload(
+            field.id,
+            signatureFiles.single,
+            metadata: {
+              'signatureStatus': 'signed',
+              'signatureRole': role,
+              'signerName': signer.text.trim(),
+            },
+          );
+          answers[field.id] = {
+            'status': 'signed',
+            'role': role,
+            'name': signer.text.trim(),
+            'attachmentId': attachmentId,
+          };
+        }
+      }
+      if (complete &&
+          available.schema.requiredFields.any(
+            (f) =>
+                answers[f.id] == null ||
+                answers[f.id] == '' ||
+                (answers[f.id] is List && (answers[f.id] as List).isEmpty),
+          ))
+        throw StateError('Responda todos os campos obrigatórios.');
+      if (!_allowed) throw StateError('Conecte-se para enviar.');
+      final api = DioChecklistRemoteApi(widget.client);
+      // O contrato REST usa a lista de componentId/value, com a versão da
+      // resposta para não sobrescrever silenciosamente trabalho de outra aba.
+      final result = yardResponseData(
+        (await widget.client.patch(
+          '/api/v1/mobile/checklist-runs/${Uri.encodeComponent(_runId!)}',
+          data: {
+            'answers': [
+              for (final entry in answers.entries)
+                if (entry.value != null)
+                  {
+                    'componentId': entry.key,
+                    'value': entry.value,
+                    'metadata': <String, Object?>{},
+                    'expectedVersion': _versions[entry.key],
+                  },
+            ],
+          },
+        )).data,
+      );
+      if (result['answers'] is List)
+        for (final answer in (result['answers'] as List).whereType<Map>()) {
+          if (answer['componentId'] is String)
+            _versions[answer['componentId'] as String] = answer['updatedAt'];
+        }
+      if (complete) {
+        if (!_allowed) throw StateError('Conecte-se para concluir.');
+        await api.completeRun(_runId!);
+      }
+      if (!mounted) return;
+      setState(() {
+        _dirty = false;
+        _completed = complete;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            complete
+                ? 'Vistoria confirmada pelo servidor.'
+                : 'Respostas confirmadas pelo servidor.',
+          ),
+        ),
+      );
+    } catch (_) {
+      if (mounted)
+        setState(
+          () => _error =
+              'O envio não foi confirmado. Respostas e fotos continuam nesta tela. Mantenha a página aberta e tente novamente com internet.',
+        );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final c in _signatures.values) {
+      c.dispose();
+    }
+    for (final c in _signers.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final access = ref.watch(yardOperationAccessProvider);
+    final network = ref.watch(networkStatusProvider);
+    if (!access.enabled)
+      return const Scaffold(
+        body: Center(child: Text('Sem acesso à operação do pátio.')),
+      );
+    return PopScope(
+      canPop: !_busy && !_dirty,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop || _busy) return;
+        final leave = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Há respostas sem confirmação'),
+            content: const Text(
+              'Na web, fechar esta tela descarta o que não foi enviado. Deseja sair?',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Continuar vistoria'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Sair sem enviar'),
+              ),
+            ],
+          ),
+        );
+        if (leave == true && context.mounted) {
+          setState(() => _dirty = false);
+          Navigator.pop(context);
+        }
+      },
+      child: Scaffold(
+        appBar: AppBar(title: const Text('Vistoria de chegada')),
+        body: FutureBuilder<YardChecklistAvailability>(
+          future: _load,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState != ConnectionState.done)
+              return const Center(child: CircularProgressIndicator());
+            if (snapshot.hasError)
+              return const Center(
+                child: Text(
+                  'Não foi possível abrir a vistoria. Volte e tente novamente com internet.',
+                ),
+              );
+            final available = snapshot.requireData;
+            return ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                if (network != NetworkStatus.online)
+                  const Text(
+                    'Sem internet. Nada foi salvo no navegador. Mantenha esta página aberta para enviar quando a conexão voltar.',
+                  ),
+                if (_error != null)
+                  Text(
+                    _error!,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                if (_completed) const Text('Vistoria já concluída.'),
+                Text(
+                  available.schema.title,
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+                AbsorbPointer(
+                  absorbing:
+                      _busy || _completed || network != NetworkStatus.online,
+                  child: Column(
+                    children: [
+                      for (final field in available.schema.fields)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: _field(field, available),
+                        ),
+                    ],
+                  ),
+                ),
+                if (!_completed) ...[
+                  FilledButton(
+                    onPressed: _busy || network != NetworkStatus.online
+                        ? null
+                        : () => _save(available, complete: false),
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size.fromHeight(48),
+                    ),
+                    child: const Text('Enviar respostas'),
+                  ),
+                  const SizedBox(height: 8),
+                  FilledButton(
+                    onPressed: _busy || network != NetworkStatus.online
+                        ? null
+                        : () => _save(available, complete: true),
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size.fromHeight(48),
+                    ),
+                    child: const Text('Concluir vistoria'),
+                  ),
+                ],
+                if (_busy) const LinearProgressIndicator(),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _field(
+    MobileChecklistField field,
+    YardChecklistAvailability available,
+  ) {
+    if (field.type == MobileChecklistFieldType.photoUpload ||
+        field.type == MobileChecklistFieldType.beforeAfter) {
+      final files = _files[field.id] ?? [];
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(field.label),
+          if (files.isNotEmpty)
+            SizedBox(
+              height: 120,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                children: [
+                  for (final f in files)
+                    Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: Image.memory(
+                        f.bytes,
+                        width: 140,
+                        fit: BoxFit.cover,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          OutlinedButton.icon(
+            onPressed: () => _photo(field),
+            style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
+            icon: const Icon(Icons.add_a_photo_outlined),
+            label: const Text('Adicionar foto'),
+          ),
+        ],
+      );
+    }
+    if (field.type == MobileChecklistFieldType.signature) {
+      final signature = _signatures.putIfAbsent(
+        field.id,
+        SignaturePadController.new,
+      );
+      final signer = _signers.putIfAbsent(field.id, TextEditingController.new);
+      return Column(
+        children: [
+          Text(field.label),
+          TextField(
+            controller: signer,
+            decoration: const InputDecoration(labelText: 'Nome de quem assina'),
+            onChanged: (_) => setState(() {
+              _dirty = true;
+              _files.remove(field.id);
+            }),
+          ),
+          SignaturePad(
+            controller: signature,
+            onStrokeEnd: () => setState(() {
+              _dirty = true;
+              _files.remove(field.id);
+            }),
+          ),
+          TextButton(
+            onPressed: () => setState(() {
+              signature.clear();
+              _files.remove(field.id);
+              _dirty = true;
+            }),
+            child: const Text('Limpar assinatura'),
+          ),
+        ],
+      );
+    }
+    if (field.type == MobileChecklistFieldType.damageMap ||
+        field.type == MobileChecklistFieldType.acknowledgement ||
+        field.type == MobileChecklistFieldType.unsupported)
+      return Text(
+        '${field.label}: este campo exige o aplicativo. A conclusão será conferida pelo servidor.',
+      );
+    final question = _question(field);
+    return _renderer.render(
+      question: question,
+      answer: _answers[field.id],
+      onChanged: (answer) => setState(() {
+        _answers[field.id] = answer;
+        _dirty = true;
+      }),
+      context: ChecklistRunContext(
+        runId: _runId!,
+        templateId: available.template.id,
+        templateVersion: int.tryParse(available.template.schemaVersion) ?? 1,
+        tenantId: '',
+        userId: '',
+        workOrderId: widget.processId,
+      ),
+    );
+  }
+}
