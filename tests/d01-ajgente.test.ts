@@ -8,7 +8,7 @@ import { createUsersRouter } from "../src/modules/core-saas/routes/users.routes.
 
 test("AJ-404 · concessão usa resposta uniforme inclusive com UUID em maiúsculas", async () => {
   const registry = new CoreSaasRegistry();
-  const tenant = registry.createTenant({ name: "OrganizaÃ§Ã£o de teste" });
+  const tenant = registry.createTenant({ name: "Organização de teste" });
   const actor = registry.createUser({ tenantId: tenant.id, name: "Administrador", email: "admin@example.test", roles: ["tenant_admin"] });
   const app = express();
   app.use(express.json());
