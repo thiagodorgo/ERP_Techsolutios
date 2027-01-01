@@ -244,7 +244,7 @@ void main() {
       await t.pump(const Duration(milliseconds: 50));
     }
     await depois?.call();
-    await capturar(t, 'cltelaavisos-2712-$nome-${tema.name}');
+    await capturar(t, 'cltelaavisos-2712-$nome-${tema.name}', pixelRatio: 1);
   }
 
   for (final tema in AppThemeMode.values) {
