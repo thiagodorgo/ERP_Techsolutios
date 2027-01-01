@@ -142,6 +142,49 @@ Future<ProviderContainer> _project(
 }
 
 void main() {
+  test(
+    'C01-T2 recepção exige as duas permissões mesmo com veredito positivo',
+    () async {
+      for (final grants in <Set<String>>[
+        {'impound:receive'},
+        {'impound:transition'},
+      ]) {
+        var requests = 0;
+        final dio = Dio();
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (o, handler) {
+              requests++;
+              handler.resolve(
+                Response(
+                  requestOptions: o,
+                  statusCode: 200,
+                  data: {
+                    'data': {
+                      'canReceiveVehicle': true,
+                      'status': 'ACTIVE_CUSTODY',
+                    },
+                  },
+                ),
+              );
+            },
+          ),
+        );
+        final backend = DioYardOperationBackend(
+          dio,
+          permissions: grants,
+          isOnline: () => true,
+        );
+        expect(backend.canReceive, false, reason: '$grants');
+        await expectLater(
+          backend.receive('process'),
+          throwsStateError,
+          reason: '$grants',
+        );
+        expect(requests, 0, reason: '$grants');
+      }
+    },
+  );
   for (final web in [false, true]) {
     testWidgets(
       'T-40 envios do aparelho ${web ? 'ocultos na web' : 'acessíveis no app'}',

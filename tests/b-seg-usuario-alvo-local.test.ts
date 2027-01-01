@@ -276,12 +276,12 @@ test("item 4: envio de posição não muda — titular consentido grava mesmo co
 test("T-USR-42: organização inteira lê o histórico de qualquer pátio", async () => {
   const amplo = randomUUID();
   const opB = randomUUID();
-  const { service, repository } = montar({ [amplo]: { organizationWide: true }, [opB]: { yards: ["y2"] } }, []);
-  await ponto(repository, opB, "2026-12-01T11:00:00Z", { source: "traccar" });
+  const { service, repository } = montar({ [amplo]: { organizationWide: true }, [opB]: { yards: ["y2"] } }, [opB]);
+  await ponto(repository, opB, "2026-12-01T11:00:00Z", { source: "mobile" });
 
   const deB = await service.listHistory(ator(amplo), { operatorUserId: opB });
   assert.equal(deB.length, 1, "controle positivo: ORGANIZATION vê o histórico de B");
-  assert.equal(deB[0]!.source, "traccar");
+  assert.equal(deB[0]!.source, "mobile");
 });
 
 test("T-USR-42: validações da rota de histórico não mudam para pessoa fora do alcance", async () => {

@@ -128,7 +128,7 @@ test("yard-fleet banco e HTTP: acesso, recorte, contrato, rastreador e estados",
         tenant_id: org.tenantId, yard_id: a.yardId, vehicle_id: v.id, code: `PF-${randomUUID()}`, title: "OS sintética",
       } });
       for (const state of ["open", "assigned", "accepted", "on_route", "on_site", "in_progress", "paused", "completed", "cancelled", "rejected"]) {
-        await h.admin.workOrder.update({ where: { id: order.id }, data: { status: state } });
+        await h.admin.workOrder.update({ where: { id: order.id }, data: { status: state, ...(state === "cancelled" ? { financial_cancellation_decision: "keep" } : {}) } });
         assert.equal(await status(), ["completed", "cancelled", "rejected"].includes(state) ? "available" : "in_operation");
       }
       const dispatch = await h.admin.fieldDispatch.create({ data: {

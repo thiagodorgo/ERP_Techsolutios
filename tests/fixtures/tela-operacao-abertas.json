@@ -253,7 +253,6 @@
     ]
   },
   "abremPerfisSomados": [
-    "GET /api/v1/field-locations/history",
     "GET /api/v1/financial-titles/next-document",
     "GET /api/v1/fiscal/documents/report",
     "GET /api/v1/impound-processes/entry-charge-preview",
@@ -369,7 +368,6 @@
     "GET /api/v1/customers/:customerId",
     "GET /api/v1/cycle-counts",
     "GET /api/v1/cycle-counts/:cycleCountId",
-    "GET /api/v1/field-locations/history",
     "GET /api/v1/field-locations/latest",
     "GET /api/v1/financial-institutions",
     "GET /api/v1/financial-institutions/:financialInstitutionId",

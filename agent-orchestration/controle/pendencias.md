@@ -19287,3 +19287,15 @@ Registro diário `B-REG-1112` (redator `reg-1112-cl`, Claude Opus 5.5, nível me
 - **pergunta:** quais combinações de perfis na mesma pessoa devem gerar alerta? Recomendação: só quando a mesma pessoa pode lançar e aprovar o pagamento.
 - **fato:** Usuários mostra a contagem "Com mais de um perfil", clicável, sem cor nem texto de alerta.
 - **critério de encerramento:** lista de combinações respondida pelo dono e aplicada com teste, ou registro de que fica só a contagem.
+
+## P-APP-MAPA-AWS-NAVEGADOR (2027-01-01) — mapa da AWS fechado quando o app roda no navegador — MEDIA
+
+- **status:** ABERTA · **gravidade:** MEDIA · **dono:** trilha do app de campo · **bloqueia:** não (o app Android funciona).
+- **fato:** a chave do mapa da AWS é restrita ao aplicativo Android, pela identificação do pacote e da assinatura. No navegador a AWS não a aceita, e o app mantém o mapa em modo AWS fechado ali, com "Abrir no GPS" à disposição.
+- **critério de encerramento:** chave própria para a web, restrita ao endereço do sistema e guardada fora do repositório, com teste; ou registro do dono de que o app no navegador fica sem esse mapa.
+
+## P-APP-ASSINATURA-DEFINITIVA (2027-01-01) — o instalador do app usa a assinatura de teste — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA · **dono:** publicação do app (exige o dono) · **bloqueia:** sim, publicar o app para os usuários.
+- **fato:** a versão de publicação em `mobile/flutter_app/android/app/build.gradle.kts` é assinada com a chave de teste da máquina que a gera. A assinatura definitiva muda a identificação que a AWS confere: sem ajustar a restrição da chave do mapa, ele para de abrir. Aplicativo já instalado com a assinatura de teste também não aceita atualização por cima.
+- **critério de encerramento:** assinatura definitiva criada e guardada fora do repositório, restrição da chave do mapa ajustada, e instalador assinado testado em aparelho Android real com o mapa aberto.

@@ -59,10 +59,10 @@ function routing(settings: NavigationSettingsService, authorize = true) {
   const calls: unknown[] = [];
   const values = new Map<string, number | string>();
   const service = new NavigationService(settings, {
-    loadDestination: async (actor, id, leg) => {
+    authorize: async (actor, id) => {
       if (!authorize || actor.tenantId !== "org-a" || actor.userId !== "tech-a" || id !== "wo-a") throw Object.assign(new Error("Sem acesso"), { statusCode: 404, reason: "not_found" });
-      return leg === "pickup" ? [-46.1, -23.1] : [-47, -24];
     },
+    loadDestination: async (_actor, _id, leg) => leg === "pickup" ? [-46.1, -23.1] : [-47, -24],
     consume: async (tenant, user, wo, limits) => {
       const key = `${tenant}:${user}:${wo}`;
       if (values.has(key)) return false;
@@ -100,7 +100,7 @@ test("T-NAV-06: teto/intervalo fecham e corpo não aceita destino do cliente", a
 test("T-NAV-07: fornecedor indisponível retorna erro seguro", async () => {
   const { settings } = fixture();
   await settings.change(admin, "group-a", change);
-  const service = new NavigationService(settings, { loadDestination: async () => [-46, -23], consume: async () => true, calculate: async () => { throw new Error(config.awsServerKey); } });
+  const service = new NavigationService(settings, { authorize: async () => undefined, loadDestination: async () => [-46, -23], consume: async () => true, calculate: async () => { throw new Error(config.awsServerKey); } });
   await assert.rejects(service.route(tech, "wo-a", request), (error: Error & { reason?: string }) => error.reason === "navigation_unavailable" && !error.message.includes(config.awsServerKey));
 });
 test("T-NAV-08: normaliza Valhalla público e AWS TurnByTurn no mesmo contrato", () => {

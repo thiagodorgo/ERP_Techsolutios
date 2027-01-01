@@ -8,10 +8,8 @@ if (process.env.TRACCAR_RETENTION_ENABLED !== "true") {
   try {
     const connectionString = process.env.DATABASE_URL;
     if (!connectionString) throw new Error("Database configuration required");
-    const [{ PrismaClient }, { PrismaPg }] = await Promise.all([
-      import("@prisma/client"), import("@prisma/adapter-pg"),
-    ]);
-    const client = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
+    const { createPrismaClient } = await import("../src/database/pg-connection.js");
+    const client = createPrismaClient(connectionString);
     try {
       const result = await runTrackingRetentionBatch(client, {
         tenantId: process.argv[2] ?? "",

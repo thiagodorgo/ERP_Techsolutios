@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { EventEmitter, once } from "node:events";
 import type { Prisma, PrismaClient } from "@prisma/client";
+import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { createMapaDb } from "./helpers/b-mapa-db.js";
 
 test("B-MAPA F2 — alocação e carro do chamado por HTTP/JWT", { skip: !process.env.DATABASE_URL, timeout: 900_000 }, async t => {
@@ -149,15 +150,51 @@ test("B-MAPA F2 — alocação e carro do chamado por HTTP/JWT", { skip: !proces
       }
     });
     await t.test("T-12 desativar o técnico ou o carro encerra o vínculo", async () => {
-      await fix(carB.id, b);
+      // O T-11 deixa o carro B com o técnico distante: sem a troca explícita o pedido é 409 e não há vínculo a encerrar.
+      assert.equal((await fix(carB.id, b, true)).status, 200);
       await db.user.update({ where: { id: b }, data: { status: "inactive" } });
       const rows = await db.$queryRaw<Array<{ end_reason: string }>>`SELECT end_reason FROM vehicle_operator_assignments WHERE tenant_id=${org.tenantId}::uuid AND vehicle_id=${carB.id}::uuid ORDER BY started_at DESC LIMIT 1`;
       assert.equal(rows[0]?.end_reason, "user_inactive");
       await db.user.update({ where: { id: b }, data: { status: "active" } });
-      await fix(carB.id, b);
+      assert.equal((await fix(carB.id, b)).status, 200);
       await db.vehicle.update({ where: { id: carB.id }, data: { is_active: false } });
       assert.equal((await db.$queryRaw<Array<{ end_reason: string }>>`SELECT end_reason FROM vehicle_operator_assignments WHERE tenant_id=${org.tenantId}::uuid AND vehicle_id=${carB.id}::uuid ORDER BY started_at DESC LIMIT 1`)[0]?.end_reason, "vehicle_inactive");
       await db.vehicle.update({ where: { id: carB.id }, data: { is_active: true } });
+    });
+    await t.test("T-12b sem contexto de organização e sem bypass, desativar encerra o vínculo e devolve o contexto vazio", async () => {
+      const role = await createEphemeralRole(db, process.env.DATABASE_URL!);
+      const rollback = new Error("rollback da fixture");
+      try {
+        await fix(carB.id, b);
+        for (const target of ["user", "vehicle"] as const) {
+          await assert.rejects(db.$transaction(async tx => {
+            const deactivate = () => target === "user"
+              ? tx.$executeRaw`UPDATE users SET status='inactive' WHERE id=${b}::uuid`
+              : tx.$executeRaw`UPDATE vehicles SET is_active=false WHERE id=${carB.id}::uuid`;
+            const open = async () => (await tx.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM vehicle_operator_assignments WHERE vehicle_id=${carB.id}::uuid AND ended_at IS NULL`)[0]?.n;
+            const context = async () => (await tx.$queryRaw<Array<{ value: string | null }>>`SELECT current_setting('app.current_tenant_id', true) AS value`)[0]?.value ?? "";
+            assert.equal(await open(), 1);
+            await tx.$executeRawUnsafe(`SET LOCAL ROLE "${role.roleName}"`);
+            assert.deepEqual(await tx.$queryRaw`SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`, [{ rolsuper: false, rolbypassrls: false }]);
+            assert.equal(await context(), "");
+            assert.equal(await deactivate(), 0, "sem contexto, a política da tabela esconde a linha");
+            await tx.$executeRawUnsafe("RESET ROLE");
+            // Porta só para a linha desativada, só deste papel e desfeita no fim; o vínculo segue na política estrita.
+            await tx.$executeRawUnsafe(`CREATE POLICY mapa_t12b ON ${target === "user" ? "users" : "vehicles"} TO "${role.roleName}" USING (true) WITH CHECK (true)`);
+            await tx.$executeRawUnsafe(`SET LOCAL ROLE "${role.roleName}"`);
+            assert.equal(await open(), 0, "o vínculo continua invisível sem contexto");
+            assert.equal(await deactivate(), 1);
+            assert.equal(await context(), "");
+            assert.equal(await open(), 0);
+            await tx.$executeRawUnsafe("RESET ROLE");
+            const rows = await tx.$queryRaw<Array<{ end_reason: string | null }>>`SELECT end_reason FROM vehicle_operator_assignments
+              WHERE tenant_id=${org.tenantId}::uuid AND vehicle_id=${carB.id}::uuid ORDER BY started_at DESC LIMIT 1`;
+            assert.equal(rows[0]?.end_reason, `${target}_inactive`);
+            throw rollback;
+          }), (error: unknown) => { if (error !== rollback) throw error; return true; });
+        }
+        assert.ok((await request("DELETE", `/operations/vehicle-assignments/${carB.id}`)).status < 300);
+      } finally { await role.drop(); }
     });
     await t.test("T-13 trocar o carro no chamado guarda o aceite e o registro", async () => {
       const { dispatch } = await create(a, { towVehicleId: carA.id });

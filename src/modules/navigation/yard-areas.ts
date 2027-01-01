@@ -2159,7 +2159,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     area: "despacho-e-mapa", class: "ABERTA", owner: "B-SEG-OS-PATIO",
     reach: [
       "field_dispatch:cancel", "field_dispatch:create", "field_dispatch:read", "field_dispatch:reassign",
-      "field_dispatch:update", "field_location:history", "field_location:read", "work_orders:read", "work_orders:create", "work_orders:assign",
+      "field_dispatch:update", "field_location:history", "field_location:read", "screen:telemetry.rastreamento", "work_orders:read", "work_orders:create", "work_orders:assign",
     ],
     evidence: null,
   }, [
