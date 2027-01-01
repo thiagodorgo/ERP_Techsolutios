@@ -16,6 +16,7 @@ type Call = { method: string; path: string; body: Record<string, unknown> | null
 let calls: Call[] = [];
 let preferences: Record<string, unknown> = {};
 let factorActive = false;
+let recoveryRemaining = 0;
 let faq: { id: string; subject: string; answer: string }[] = [];
 let failures: Record<string, { status: number; reason: string }> = {};
 let menu: unknown = { data: [] };
@@ -50,7 +51,7 @@ globalThis.fetch = (async (input: unknown, init: RequestInit = {}) => {
     }
     return reply(200, { data: { ...preferences } });
   }
-  if (path === "/me/security") return reply(200, { data: { secondFactorActive: factorActive, secondFactorRequired: true, recoveryCodesRemaining: factorActive ? 7 : 0 } });
+  if (path === "/me/security") return reply(200, { data: { secondFactorActive: factorActive, secondFactorRequired: true, recoveryCodesRemaining: recoveryRemaining } });
   if (path === "/me/sessions") {
     return reply(200, {
       data: {
@@ -62,7 +63,11 @@ globalThis.fetch = (async (input: unknown, init: RequestInit = {}) => {
   if (path === "/auth/mfa/enroll") return reply(201, { data: { secret: "ABCDEFGHIJKLMNOP", otpauth_uri: "otpauth://totp/x" } });
   if (path === "/auth/mfa/confirm") {
     factorActive = true;
-    return reply(200, { data: { enabled: true, recovery_codes: ["AAAA-1111", "BBBB-2222"] } });
+    return reply(200, { data: { enabled: true, recovery_codes: [] } });
+  }
+  if (path === "/auth/mfa/recovery-codes") {
+    recoveryRemaining = 10;
+    return reply(200, { data: { recovery_codes: Array.from({ length: 10 }, (_, i) => `AAAA-111${i}`) } });
   }
   if (path === "/navigation/menu") return reply(200, menu);
   if (path.startsWith("/faq")) return reply(200, { items: faq, pagination: { limit: 100, offset: 0, total: faq.length } });
@@ -100,6 +105,7 @@ function seed(permissions: string[] = ["dashboard:read", "work_orders:read", "fa
   calls = [];
   preferences = {};
   factorActive = false;
+  recoveryRemaining = 0;
   faq = [];
   failures = {};
   window.localStorage.setItem(
@@ -203,40 +209,47 @@ test("Segurança: senha errada não repete o pedido; chave e códigos ficam só 
     await type(inputs(dialog(view.container))[0], "123456");
     await submit(view.container);
     assert.deepEqual(called("/auth/mfa/confirm")[0].body, { code: "123456" });
-    assert.match(text(dialog(view.container)), /AAAA-1111/);
-    assert.equal(propsOf(button(dialog(view.container), "Concluir")).disabled, true, "sai só quem guardou");
-    assert.doesNotMatch(stored(), /ABCDEFGH|AAAA-1111/);
-    await type(inputs(dialog(view.container))[0], "on");
-    await click(button(dialog(view.container), "Concluir"));
     assert.equal(dialog(view.container), undefined);
-    assert.match(text(view.container), /Restam 7 códigos/);
+    assert.match(text(view.container), /Segundo fator ativado/);
+    assert.match(text(view.container), /Nenhum código de reserva/);
+    assert.ok(button(view.container, "Criar códigos de reserva"));
+    assert.doesNotMatch(stored(), /ABCDEFGH|AAAA-1111/);
   } finally {
     await view.unmount();
   }
 });
 
-test("d4: a janela dos códigos diz a situação, não promete gerar novos e não pede nada ao servidor", async () => {
+test("D01-T4 códigos de reserva só aparecem quando pedidos com senha e TOTP", async () => {
   seed();
+  factorActive = true;
   const view = await openSection("Segurança");
   try {
-    await click(button(view.container, "Ativar"));
-    await type(inputs(dialog(view.container))[0], "certa");
+    assert.match(text(view.container), /Nenhum código de reserva/);
+    await click(button(view.container, "Criar códigos de reserva"));
+    assert.equal(called("/auth/mfa/recovery-codes").length, 0);
+    const open = dialog(view.container);
+    assert.equal(inputs(open).length, 2);
+    await type(inputs(open)[0], "certa");
+    await type(inputs(open)[1], "123456");
+    failures = { "/auth/mfa/recovery-codes": { status: 401, reason: "invalid_mfa_code" } };
     await submit(view.container);
-    await type(inputs(dialog(view.container))[0], "123456");
+    assert.equal(called("/auth/mfa/recovery-codes").length, 1);
+    assert.equal(called("/auth/refresh").length, 0, "não repete tentativa sensível");
+    assert.match(text(dialog(view.container)), /código não confere/i);
+    failures = {};
     await submit(view.container);
+    assert.deepEqual(called("/auth/mfa/recovery-codes")[1].body, { currentPassword: "certa", code: "123456" });
+    assert.match(text(dialog(view.container)), /AAAA-1111/);
+    assert.equal(propsOf(button(dialog(view.container), "Concluir")).disabled, true);
+    assert.doesNotMatch(stored(), /AAAA-1111|certa|123456/);
     await type(inputs(dialog(view.container))[0], "on");
     await click(button(dialog(view.container), "Concluir"));
-
-    const before = calls.length;
-    await click(button(view.container, "Códigos de recuperação"));
-    const open = dialog(view.container);
-    assert.match(text(open), /Ainda valem7 códigos/);
-    assert.match(text(open), /Ainda não é possível gerar novos códigos por aqui/);
-    assert.doesNotMatch(text(open), /AAAA-1111/, "código que já foi mostrado não volta à tela");
-    assert.equal(button(open, "Gerar novos códigos"), undefined, "sem botão que não faz nada");
-    await click(button(open, "Fechar"));
     assert.equal(dialog(view.container), undefined);
-    assert.equal(calls.length, before, "abrir e fechar não chama o servidor");
+    assert.match(text(view.container), /10 códigos de reserva/);
+    await click(button(view.container, "Criar novos códigos de reserva"));
+    assert.doesNotMatch(text(dialog(view.container)), /AAAA-1111/);
+    await click(button(dialog(view.container), "Cancelar"));
+    assert.equal(dialog(view.container), undefined);
   } finally {
     await view.unmount();
   }

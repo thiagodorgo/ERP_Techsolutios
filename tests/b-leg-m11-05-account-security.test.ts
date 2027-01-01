@@ -81,6 +81,11 @@ class MemoryRepository implements AccountSecurityRepository {
     input.codeHashes.forEach((hash) => this.recoveryCodes.add(hash));
     return true;
   };
+  replaceMfaRecoveryCodes = async (input: { codeHashes: readonly string[] }) => {
+    this.recoveryCodes = new Set(input.codeHashes);
+    this.usedRecoveryCodes.clear();
+    return true;
+  };
   consumeTotpStep = async (_tenantId: string, _userId: string, step: bigint) => {
     if (this.lastStep !== null && step <= this.lastStep) return false;
     this.lastStep = step;
@@ -181,7 +186,7 @@ test("P-MFA-NOME-NO-APLICATIVO: cadastro identifica Pátio Sul no autenticador",
 });
 
 test("B-LEG-M11-05: MFA obrigatório não pula; TOTP e código de recuperação não aceitam replay", async () => {
-  const { service } = fixture();
+  const { service, repository } = fixture();
   await assert.rejects(
     () => service.verifyLoginSecondFactor({ tenantId: TENANT, userId: USER, permissions: ["users.manage"] }),
     (error: unknown) => error instanceof AccountSecurityError && error.reason === "mfa_enrollment_required",
@@ -190,7 +195,8 @@ test("B-LEG-M11-05: MFA obrigatório não pula; TOTP e código de recuperação 
   const enrollment = await service.startMfaEnrollment({ tenantId: TENANT, userId: USER, email: "usuario@example.test" });
   const code = generateTotp(enrollment.secret, NOW).code;
   const confirmed = await service.confirmMfaEnrollment({ tenantId: TENANT, userId: USER, code });
-  assert.equal(confirmed.recoveryCodes.length, 10);
+  assert.deepEqual(confirmed.recoveryCodes, []);
+  assert.equal(repository.recoveryCodes.size, 0);
 
   await service.verifyLoginSecondFactor({ tenantId: TENANT, userId: USER, permissions: ["users.manage"], code });
   await assert.rejects(
@@ -198,7 +204,8 @@ test("B-LEG-M11-05: MFA obrigatório não pula; TOTP e código de recuperação 
     AccountSecurityError,
   );
 
-  const recoveryCode = confirmed.recoveryCodes[0]!;
+  const recoveryCode = "ABCD-1234-ABCD-1234-ABCD";
+  repository.recoveryCodes.add(hashOpaqueValue(recoveryCode.replaceAll("-", "")));
   await service.verifyLoginSecondFactor({ tenantId: TENANT, userId: USER, permissions: ["users.manage"], code: recoveryCode });
   await assert.rejects(
     () => service.verifyLoginSecondFactor({ tenantId: TENANT, userId: USER, permissions: ["users.manage"], code: recoveryCode }),
@@ -239,4 +246,87 @@ test("B-LEG-M11-05: recuperação pública limita a sexta tentativa sem expor ex
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
+});
+
+
+test("D01-T2 criar códigos exige TOTP e aceita cadastro sem códigos", async () => {
+  const { service, repository } = fixture();
+  const enrollment = await service.startMfaEnrollment({ tenantId: TENANT, userId: USER, email: "usuario@example.test" });
+  await service.confirmMfaEnrollment({ tenantId: TENANT, userId: USER, code: generateTotp(enrollment.secret, NOW).code });
+  const input = { tenantId: TENANT, userId: USER, passwordVerifiedAt: NOW.getTime() };
+  await assert.rejects(() => service.createMfaRecoveryCodes({ ...input, code: "" }), AccountSecurityError);
+  assert.equal(repository.recoveryCodes.size, 0);
+  const result = await service.createMfaRecoveryCodes({ ...input, code: generateTotp(enrollment.secret, NOW).code });
+  assert.equal(result.recoveryCodes.length, 10);
+  assert.equal(repository.recoveryCodes.size, 10);
+  await assert.rejects(() => service.createMfaRecoveryCodes({ ...input, code: generateTotp(enrollment.secret, NOW).code }), AccountSecurityError);
+  const first = result.recoveryCodes[0]!;
+  await assert.rejects(() => service.createMfaRecoveryCodes({ ...input, code: first }), AccountSecurityError);
+  assert.equal(repository.recoveryCodes.size, 10);
+  assert.equal(await service.verifyLoginSecondFactor({ tenantId: TENANT, userId: USER, permissions: [], code: first }), "recovery_code");
+});
+
+
+test("D01-T3 rota exige sessão, senha atual e código do aplicativo", async () => {
+  process.env.JWT_SECRET = ROOT_SECRET;
+  const [{ default: express }, { createAuthRouter }, { signAccessToken }] = await Promise.all([
+    import("express"), import("../src/modules/auth/routes/auth.routes.js"), import("../src/modules/auth/services/jwt.service.js"),
+  ]);
+  const { service } = fixture();
+  const enrollment = await service.startMfaEnrollment({ tenantId: TENANT, userId: USER, email: "usuario@example.test" });
+  await service.confirmMfaEnrollment({ tenantId: TENANT, userId: USER, code: generateTotp(enrollment.secret, NOW).code });
+  let passwordChecks = 0;
+  const app = express();
+  app.use(express.json());
+  app.use("/auth", createAuthRouter({
+    getAccountSecurityService: async () => service,
+    getIdentityLinkService: async () => ({ verifyOwnPassword: async (actor: { tenantId: string; userId: string }, password: string) => {
+      assert.equal(actor.tenantId, TENANT);
+      assert.equal(actor.userId, USER);
+      passwordChecks += 1;
+      if (password !== "senha-atual") throw Object.assign(new Error("Invalid credentials."), { statusCode: 401, code: "UNAUTHORIZED", reason: "invalid_credentials" });
+    } } as never),
+  }));
+  const token = await signAccessToken({ tenant_id: TENANT, user_id: USER, email: "usuario@example.test", roles: ["operator"] });
+  const server = app.listen(0);
+  try {
+    await new Promise<void>((resolve) => server.once("listening", resolve));
+    const port = (server.address() as AddressInfo).port;
+    const call = (body: unknown, authenticated = true) => fetch(`http://127.0.0.1:${port}/auth/mfa/recovery-codes`, {
+      method: "POST", headers: { "content-type": "application/json", ...(authenticated ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body),
+    });
+    assert.equal((await call({}, false)).status, 401);
+    assert.equal((await call({ code: "123456" })).status, 400);
+    assert.equal((await call({ currentPassword: "senha-atual" })).status, 400);
+    assert.equal((await call({ currentPassword: "errada", code: "123456" })).status, 401);
+    const result = await call({ currentPassword: "senha-atual", code: generateTotp(enrollment.secret, NOW).code });
+    assert.equal(result.status, 200);
+    assert.equal(result.headers.get("cache-control"), "no-store");
+    assert.equal((await result.json()).data.recovery_codes.length, 10);
+    assert.equal(passwordChecks, 2);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
+
+test("D01-T5 reiniciar cadastro remove códigos antigos pelo repositório real", async () => {
+  const { PrismaAccountSecurityRepository } = await import("../src/modules/auth/repositories/account-security.repository.js");
+  const hashes = new Set([hashOpaqueValue("ABCD1234ABCD1234ABCD")]);
+  const tx = {
+    $executeRaw: async () => 0,
+    $queryRaw: async () => [],
+    mfaEnrollment: {
+      findUnique: async () => ({ id: "enrollment", status: "revoked" }),
+      upsert: async () => ({}),
+    },
+    mfaRecoveryCode: { deleteMany: async (input: unknown) => {
+      assert.deepEqual(input, { where: { tenant_id: TENANT, enrollment_id: "enrollment" } });
+      hashes.clear();
+      return { count: 1 };
+    } },
+  };
+  const repository = new PrismaAccountSecurityRepository({ $transaction: async (work: (value: unknown) => unknown) => work(tx) } as never);
+  assert.equal(await repository.savePendingEnrollment({ tenantId: TENANT, userId: USER, actorUserId: USER, secret: { encrypted: "x", iv: "y", authTag: "z" } }), true);
+  assert.equal(hashes.size, 0, "nenhum código anterior vale no cadastro novo");
 });

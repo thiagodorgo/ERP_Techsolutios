@@ -251,8 +251,8 @@ test.describe("entrada pela tela", () => {
   });
 
   // B-LEG-M11-05F (E3-2b) — o percurso do 2º fator PELA INTERFACE: cadastro do autenticador, código e
-  // "Guardei meus códigos". Parte do estado sem cadastro (o reset zera o cadastro do usuário demo).
-  test("segundo fator: cadastro do autenticador pela tela, codigo e guarda dos codigos de recuperacao", async ({ page }) => {
+  // entrada direta, sem códigos de reserva. Parte do estado sem cadastro.
+  test("segundo fator: cadastro do autenticador pela tela e entrada direta sem códigos de reserva", async ({ page }) => {
   await resetDemoAuthState();
 
   const login = await entrarPelaTela(page, DEMO_EMAIL, DEMO_PASSWORD);
@@ -268,16 +268,11 @@ test.describe("entrada pela tela", () => {
     (response) => response.url().endsWith("/api/v1/auth/mfa/challenge/confirm") && response.request().method() === "POST",
   );
   await page.getByRole("button", { name: "Confirmar", exact: true }).click();
-  expect((await confirmacao).status()).toBe(200);
-
-  await expect(page.getByText("Guarde seus códigos", { exact: true })).toBeVisible();
-  expect(await page.locator("ul li code").count()).toBe(10);
-
-  const entrar = page.getByRole("button", { name: "Entrar", exact: true });
-  await expect(entrar).toBeDisabled();
-  await page.getByLabel("Guardei meus códigos").check();
-  await expect(entrar).toBeEnabled();
-  await entrar.click();
+  const confirmado = await confirmacao;
+  expect(confirmado.status()).toBe(200);
+  expect((await confirmado.json()).data.recovery_codes).toEqual([]);
+  await expect(page.getByText("Guarde seus códigos", { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel("Guardei meus códigos")).toHaveCount(0);
 
   await expect(page).toHaveURL(/\/select-context$/);
   guardarSegredoTotp(DEMO_EMAIL, secret);

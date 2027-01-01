@@ -107,10 +107,9 @@ export function SecuritySection({ context, scope }: { readonly context: AccountC
         {factor?.secondFactorActive ? (
           <div className="cfg-linha">
             <p className="cfg__texto">
-              Restam <b>{factor.recoveryCodesRemaining} {factor.recoveryCodesRemaining === 1 ? "código" : "códigos"} de recuperação</b>, que servem para entrar se você ficar sem o celular.
-              {factor.secondFactorRequired ? " O segundo fator é obrigatório para o seu perfil." : ""} Se perder o celular e os códigos, peça ajuda a quem administra os usuários.
+              {factor.recoveryCodesRemaining === 0 ? "Nenhum código de reserva" : `${factor.recoveryCodesRemaining} ${factor.recoveryCodesRemaining === 1 ? "código de reserva" : "códigos de reserva"}`}
             </p>
-            <button type="button" className="pat-btn" onClick={() => ask({ kind: "recovery" })}>Códigos de recuperação</button>
+            <button type="button" className="pat-btn" onClick={() => ask({ kind: "recovery" })}>{factor.recoveryCodesRemaining === 0 ? "Criar códigos de reserva" : "Criar novos códigos de reserva"}</button>
           </div>
         ) : null}
         {factor && !factor.secondFactorActive ? (
@@ -255,13 +254,14 @@ export function SecuritySection({ context, scope }: { readonly context: AccountC
         </AccountDialog>
       ) : null}
 
-      {pending?.kind === "recovery" && factor ? <RecoveryCodesDialog remaining={factor.recoveryCodesRemaining} onClose={close} /> : null}
+      {pending?.kind === "recovery" && factor ? <RecoveryCodesDialog context={context} remaining={factor.recoveryCodesRemaining} onClose={close} onCreated={() => { setPending(null); void security.reload(); }} /> : null}
 
       {pending?.kind === "activate" ? (
         <SecondFactorDialog
           context={context}
           onClose={() => setPending(null)}
           onEnabled={() => {
+            setNotice("Segundo fator ativado");
             setPending(null);
             void security.reload();
           }}

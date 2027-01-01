@@ -10,7 +10,7 @@ import { decodeQr, modulesFromPath } from "./helpers/qr-decode";
 //   T-Q3 o campo aceita só números, no máximo 6, e colar "123 456" funciona;
 //   T-Q4 vencida, a tela explica como recomeçar; o aviso do servidor tem o mesmo efeito; envio em andamento não é cortado;
 //   T-Q5 código errado diz o que conferir e limpa o campo;
-//   T-Q6 os códigos de recuperação: Copiar e Baixar em texto, e só entra quem marcou que guardou;
+//   T-Q6 o cadastro não oferece códigos de reserva;
 //   T-Q7 no login inteiro, o prazo e o motivo da recusa chegam à tela do cadastro;
 //   T-Q8 a chave sai também do ESTADO da página ao vencer, ao voltar e ao passar para os códigos de recuperação;
 //   T-Q9 o atalho do celular leva exatamente o endereço do servidor, só enquanto a etapa vale, e a chave não chega à URL
@@ -35,14 +35,14 @@ const settle = async () => {
 
 const SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
 const URI = `otpauth://totp/ERP%20Techsolutions%3Apessoa%40empresa.example?secret=${SECRET}&issuer=ERP%20Techsolutions&digits=6&period=30`;
-const CODES = Array.from({ length: 10 }, (_, index) => `FA15A-${index}0000-FA15A-0000${index}`);
+const assignedDestinations: string[] = [];
 
 const CONFIRMED = {
   authenticated: true, access_token: "a", refresh_token: "b", token_type: "Bearer", session_id: "s", must_change_password: false,
   refresh_expires_at: "2026-12-29T00:00:00Z", expires_in: 900,
   user: { id: "u", tenant_id: "t", email: "pessoa@empresa.example", name: "Pessoa", status: "active" },
   tenant: { id: "t", name: "Org", status: "active" }, roles: [{ id: "r", key: "manager", name: "P" }], permissions: ["dashboard:read"],
-  recovery_codes: CODES,
+  recovery_codes: [],
 };
 
 type StepProps = Parameters<typeof SecondFactorEnrollmentStep>[0];
@@ -65,9 +65,7 @@ const step = (over: Partial<StepProps> = {}) =>
     enrollment: { secret: SECRET, otpauthUri: URI },
     busy: false,
     error: "",
-    recoveryCodes: [],
     onConfirm: async () => {},
-    onFinish: () => {},
     onBack: () => {},
     ...over,
   });
@@ -166,8 +164,6 @@ test("T-Q4 vencida, a tela explica como recomeçar; envio em andamento não é c
   await render(step({ expiresAt: Date.now() + 60_000, failure: "expired", error: "x" }));
   assert.match(text(container), /O tempo acabou/, "o servidor também pode dizer que venceu");
 
-  await render(step({ expiresAt: past, recoveryCodes: CODES }));
-  assert.match(text(container), /Guarde seus códigos/, "cadastro feito não vence");
 });
 
 test("T-Q5 código errado diz o que conferir, em alerta ligado ao campo, e limpa o campo", async () => {
@@ -182,41 +178,11 @@ test("T-Q5 código errado diz o que conferir, em alerta ligado ao campo, e limpa
   assert.equal(text(elements(container, (el) => el.getAttribute("role") === "alert")[0]), "Muitas tentativas.");
 });
 
-test("T-Q6 os códigos de recuperação: Copiar, Baixar em texto, e só entra quem guardou", async () => {
-  const copied = stubClipboard();
-  const blobs: Blob[] = [];
-  const createObjectURL = URL.createObjectURL;
-  URL.createObjectURL = (blob) => { blobs.push(blob as Blob); return "blob:teste"; };
-  const createElement = dom.doc.createElement.bind(dom.doc);
-  const names: unknown[] = [];
-  let finished = 0;
-  try {
-    const { container } = await mount(step({ recoveryCodes: CODES, onFinish: () => { finished += 1; } }));
-    assert.equal(elements(container, (el) => el.tagName.toLowerCase() === "code").length, 10);
-    await click(button(container, "Copiar"));
-    assert.deepEqual(copied[0].split("\r\n"), CODES);
-
-    dom.doc.createElement = ((name: string) => {
-      const el = createElement(name);
-      return Object.assign(el, { click: () => names.push((el as unknown as { download?: string }).download) });
-    }) as typeof dom.doc.createElement;
-    await click(button(container, "Baixar"));
-    dom.doc.createElement = createElement;
-    assert.deepEqual(names, ["codigos-de-recuperacao.txt"]);
-    assert.match(blobs[0].type, /^text\/plain/);
-    const file = await blobs[0].text();
-    for (const code of CODES) assert.ok(file.includes(code));
-
-    assert.equal(propsOf(button(container, "Entrar")).disabled, true);
-    const box = elements(container, (el) => el.localName === "input")[0];
-    await act(async () => { (propsOf(box).onChange as (event: unknown) => void)({ target: { checked: true } }); });
-    assert.equal(propsOf(button(container, "Entrar")).disabled, false);
-    await click(button(container, "Entrar"));
-    assert.equal(finished, 1);
-  } finally {
-    dom.doc.createElement = createElement;
-    URL.createObjectURL = createObjectURL;
-  }
+test("T-Q6 cadastro não oferece lista nem caixa de marcar", async () => {
+  const { container } = await mount(step());
+  assert.ok(byId(container, "enroll-code"));
+  assert.doesNotMatch(text(container), /Guarde|Baixar|códigos de reserva/);
+  assert.equal(elements(container, (el) => el.getAttribute("type") === "checkbox").length, 0);
 });
 
 /** Tudo o que os componentes montados guardam (props e estado), lido da árvore atual do React. */
@@ -250,6 +216,9 @@ async function withLoginAtEnrollment(run: (container: MiniDomElement, server: { 
   const server: { confirmError: string | null } = { confirmError: "invalid_mfa_code" };
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
   const original = globalThis.fetch;
+  const originalAssign = window.location.assign;
+  assignedDestinations.length = 0;
+  window.location.assign = (path) => { assignedDestinations.push(String(path)); };
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const path = String(input);
     if (path.endsWith("/auth/login")) return json(401, { error: { code: "MFA_ENROLLMENT_REQUIRED", challenge_token: "passe-falso", challenge_expires_in: 300, methods: ["totp"] } });
@@ -267,6 +236,7 @@ async function withLoginAtEnrollment(run: (container: MiniDomElement, server: { 
     await run(container, server);
   } finally {
     globalThis.fetch = original;
+    window.location.assign = originalAssign;
   }
 }
 
@@ -306,7 +276,7 @@ test("T-Q8 vencida pelo relógio, a chave sai do estado da página e a explicaç
   });
 });
 
-test("T-Q8 vencida pelo servidor, ao voltar e nos códigos de recuperação, a chave também sai", async () => {
+test("T-Q8 vencida pelo servidor, ao voltar e ao entrar, a chave também sai", async () => {
   await withLoginAtEnrollment(async (container, server) => {
     server.confirmError = "invalid_or_expired_challenge";
     await type(container, "enroll-code", "123456");
@@ -327,9 +297,9 @@ test("T-Q8 vencida pelo servidor, ao voltar e nos códigos de recuperação, a c
     await type(container, "enroll-code", "123456");
     await submit(container);
     await settle();
-    assert.match(text(container), /Guarde seus códigos/);
-    assert.match(retained(container), /FA15A/, "controle: os códigos estão no estado");
-    assert.doesNotMatch(retained(container), /JBSW/, "códigos de recuperação");
+    assert.doesNotMatch(text(container), /Guarde seus códigos/);
+    assert.doesNotMatch(retained(container), /FA15A|JBSW/, "cadastro encerrado");
+    assert.equal(assignedDestinations.at(-1), "/select-context", "entra imediatamente depois dos seis números");
   });
 });
 

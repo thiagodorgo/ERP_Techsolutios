@@ -86,6 +86,7 @@ if (!connectionString) {
       rolePermissions: readonly string[];
     }): Promise<"none" | "verify" | "enroll">;
     startMfaEnrollment(input: { tenantId: string; userId: string; email: string }): Promise<{ secret: string }>;
+    createMfaRecoveryCodes(input: { tenantId: string; userId: string; code: string; passwordVerifiedAt: number }): Promise<{ recoveryCodes: readonly string[] }>;
     confirmMfaEnrollment(input: {
       tenantId: string;
       userId: string;
@@ -204,6 +205,7 @@ if (!connectionString) {
           createAuthRouter({
             getCoreSaasService: async () => coreSaas,
             getIdentityLinkService: async () => service as never,
+            getAccountSecurityService: async () => security as never,
             // O RBAC persistente da rota lê papéis, permissões e as concessões INDIVIDUAIS pelo papel efêmero.
             resolvePersistentAuthorization: createPersistentAuthorizationResolver(client),
           }),
@@ -845,7 +847,7 @@ if (!connectionString) {
       "depois do reset a politica pede enroll",
     );
 
-    // O cadastro forçado conclui: enrollment novo ativo + 10 códigos.
+    // O cadastro forçado conclui sem criar códigos de reserva.
     const started = await h.security.startMfaEnrollment({
       tenantId: org.tenantId,
       userId: org.userId,
@@ -860,7 +862,7 @@ if (!connectionString) {
       code: crypto.generateTotp(started.secret).code,
     });
 
-    assert.equal(confirmed.recoveryCodes.length, 10, "o re-enroll entrega 10 codigos novos");
+    assert.deepEqual(confirmed.recoveryCodes, [], "o re-enroll não entrega códigos que ninguém pediu");
 
     const enrollment = await h.admin.mfaEnrollment.findUniqueOrThrow({
       where: { tenant_id_user_id: { tenant_id: org.tenantId, user_id: org.userId } },
@@ -872,8 +874,8 @@ if (!connectionString) {
       await h.admin.mfaRecoveryCode.count({
         where: { tenant_id: org.tenantId, enrollment_id: enrollment.id, used_at: null },
       }),
-      10,
-      "os 10 codigos novos estao vivos",
+      0,
+      "a ativação não grava códigos de reserva",
     );
     // O re-enroll faz UPSERT na mesma linha (@@unique tenant_id+user_id): os códigos VELHOS somem.
     assert.equal(
@@ -888,7 +890,7 @@ if (!connectionString) {
       "os codigos anteriores ao reset foram apagados pelo re-enroll",
     );
 
-    // O código de recuperação VELHO é recusado pelo produto; um NOVO entra (controle positivo).
+    // O código VELHO é recusado. Os novos só nascem em pedido explícito com TOTP.
     await assert.rejects(
       h.security.verifyLoginSecondFactor({
         tenantId: org.tenantId,
@@ -899,17 +901,63 @@ if (!connectionString) {
       (error: any) => error.reason === "invalid_mfa_code",
       "o codigo anterior ao reset nao entra mais",
     );
+    await assert.rejects(h.security.createMfaRecoveryCodes({
+      tenantId: org.tenantId, userId: org.userId, code: "", passwordVerifiedAt: Date.now(),
+    }), (error: any) => error.reason === "invalid_mfa_code");
+    assert.equal(await h.admin.mfaRecoveryCode.count({ where: { tenant_id: org.tenantId, user_id: org.userId, used_at: null } }), 0);
+    const requested = await h.security.createMfaRecoveryCodes({
+      tenantId: org.tenantId, userId: org.userId, code: crypto.generateTotp(started.secret).code, passwordVerifiedAt: Date.now(),
+    });
+    assert.equal(requested.recoveryCodes.length, 10);
+    assert.equal(await h.admin.mfaRecoveryCode.count({ where: { tenant_id: org.tenantId, user_id: org.userId, used_at: null } }), 10);
     assert.equal(
       await h.security.verifyLoginSecondFactor({
         tenantId: org.tenantId,
         userId: org.userId,
         permissions: [],
-        code: confirmed.recoveryCodes[0]!,
+        code: requested.recoveryCodes[0]!,
       }),
       "recovery_code",
       "o codigo novo entra",
     );
   });
+  test("D01-DB rota cria com zero códigos e falha de auditoria desfaz códigos e TOTP", async () => {
+    const h = await harness();
+    const org = await newOrg(h, "d01-reserva", "reserva@example.test", "Teste-seguro-123!");
+    const started = await h.security.startMfaEnrollment({ tenantId: org.tenantId, userId: org.userId, email: org.email });
+    const code = crypto.generateTotp(started.secret).code;
+    assert.deepEqual((await h.security.confirmMfaEnrollment({ tenantId: org.tenantId, userId: org.userId, code })).recoveryCodes, []);
+    const { signAccessToken } = await import("../src/modules/auth/index.js");
+    const token = await signAccessToken({ tenant_id: org.tenantId, user_id: org.userId, email: org.email, roles: ["operator"] });
+    const input = { headers: { authorization: `Bearer ${token}` }, body: { currentPassword: "Teste-seguro-123!", code } };
+    const read = async () => ({
+      enrollment: await h.admin.mfaEnrollment.findUniqueOrThrow({ where: { tenant_id_user_id: { tenant_id: org.tenantId, user_id: org.userId } } }),
+      codes: await h.admin.mfaRecoveryCode.findMany({ where: { tenant_id: org.tenantId, user_id: org.userId }, orderBy: { id: "asc" } }),
+    });
+    const before = await read();
+    assert.equal(before.codes.length, 0);
+    const { AuditLogRepository } = await import("../src/modules/core-saas/repositories/audit-log.repository.js");
+    const original = AuditLogRepository.prototype.create;
+    AuditLogRepository.prototype.create = async function (entry) {
+      if (entry.action === "auth.mfa.recovery_codes.created") throw new Error("d01_audit_unavailable");
+      return original.call(this, entry);
+    };
+    let failed;
+    try {
+      failed = await call(h, "/api/v1/auth/mfa/recovery-codes", input);
+    } finally {
+      AuditLogRepository.prototype.create = original;
+    }
+    assert.equal(failed.status, 503, failed.text);
+    assert.deepEqual(await read(), before, "resposta de erro não deixa códigos nem TOTP consumido");
+    const created = await call(h, "/api/v1/auth/mfa/recovery-codes", input);
+    assert.equal(created.status, 200, created.text);
+    assert.equal(created.body.data.recovery_codes.length, 10);
+    assert.equal((await read()).codes.length, 10);
+    const audit = await h.admin.auditLog.findFirstOrThrow({ where: { tenant_id: org.tenantId, actor_user_id: org.userId, action: "auth.mfa.recovery_codes.created" } });
+    assert.deepEqual(audit.metadata, { recoveryCodeCount: 10 });
+  });
+
   test("T-05 db recusas fixas: self 409, outra org 404, inativo 409, plataforma 403, religacao 409 — nada muda", async () => {
     const h = await harness();
 
