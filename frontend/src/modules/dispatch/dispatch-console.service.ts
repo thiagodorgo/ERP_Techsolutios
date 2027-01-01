@@ -33,7 +33,7 @@ export const DISPATCH_CONSOLE_SOURCE_PERMISSION = {
   dispatches: "field_dispatch:read",
 } as const;
 
-/** Teto de OS lidas por ciclo — o mesmo do Mapa Operacional (`operations-map.service.ts`, teto da API). */
+/** Tamanho de cada página de OS (teto da API); a leitura percorre todas elas. */
 export const DISPATCH_CONSOLE_WORK_ORDERS_LIMIT = 100;
 
 export type ConsoleSourceResult<T> =
@@ -44,7 +44,7 @@ export type ConsoleSourceResult<T> =
 
 export type ConsoleWorkOrders = {
   readonly items: readonly WorkOrderListItem[];
-  /** Total do servidor (paginação); maior que `items.length` quando há OS além do teto lido. */
+  /** Total do servidor para conferir a extensão da lista carregada. */
   readonly total: number;
 };
 

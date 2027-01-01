@@ -5,7 +5,7 @@ import { useTenantContext } from "../../../providers/TenantProvider";
 import { listCitiesFromApi } from "./cities.service";
 import type { CitiesData, CitiesFilters } from "./cities.types";
 
-// Hook de listagem de Cidades. Carrega a janela (limit) uma vez; busca/tipo/ordenação/
+// Hook de listagem de Cidades. Carrega todas as páginas; busca/tipo/ordenação/
 // paginação são client-side na dense-list (mesmo padrão dos Cadastros irmãos).
 export function useCities(filters: CitiesFilters) {
   const { session } = useAuth();

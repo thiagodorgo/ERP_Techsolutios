@@ -9,12 +9,12 @@ import type { ClosePeriodBody, PeriodDetail, PeriodsApiContext, PeriodsData } fr
 // `ApiError` (a tela precisa do `reason`: `pending_items_block_close`, `period_already_closed`,
 // `period_closing_in_progress`, `reason_required`). R-E2E-JWT: só TypeScript puro.
 
-export async function listPeriods(context: PeriodsApiContext, page: { readonly limit: number; readonly offset?: number } = { limit: 100 }): Promise<PeriodsData> {
+export async function listPeriods(context: PeriodsApiContext, page: { readonly limit: number; readonly offset?: number } = { limit: 100 }, options: { readonly allPages?: boolean } = {}): Promise<PeriodsData> {
   if (isMockMode()) return { items: [], total: 0, source: "mock" };
   const params = new URLSearchParams({ limit: String(Math.min(page.limit, 100)) });
   if (page.offset) params.set("offset", String(page.offset));
   try {
-    return adaptPeriodsList(await readAllApiPages<unknown>(`/financial-periods?${params}`, context));
+    return adaptPeriodsList(await (options.allPages ? readAllApiPages<unknown> : apiRequest<unknown>)(`/financial-periods?${params}`, context));
   } catch (error) {
     const status = (error as { status?: unknown } | null)?.status;
     return { items: [], total: 0, source: "fallback", ...(typeof status === "number" ? { fallbackStatus: status } : {}) };

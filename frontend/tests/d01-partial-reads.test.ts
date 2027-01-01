@@ -74,7 +74,7 @@ const completeLists = [
   ["FAQ", (await import("../src/modules/account/account.service")).listAccountFaq, "items", true],
   ["agendamentos", (await import("../src/modules/notifications/scheduled-notification.service")).listScheduledNotifications, "data", false],
   ["central de agendamentos", (await import("../src/modules/notifications/scheduled-notification.service")).listCentralScheduledNotifications, "data", false],
-  ["fechamentos", (await import("../src/modules/finance/period-closes/period-closes.service")).listPeriods, "items", false],
+  ["fechamentos", (context: Parameters<typeof listCheques>[0]) => import("../src/modules/finance/period-closes/period-closes.service").then((service) => service.listPeriods(context, { limit: 100 }, { allPages: true })), "items", false],
   ["despachos completos", (await import("../src/modules/operations/dispatches/dispatches.service")).listDispatchesFromApi, "items", false],
   ["caixa de notificações", (await import("../src/modules/notifications/notification.service")).listInboxNotifications, "data", true],
 ] as const;
@@ -158,6 +158,29 @@ for (const view of ["mapa", "console"] as const) {
       }
       assert.deepEqual(calls.get("OS"), [0, 100]);
       assert.deepEqual(calls.get("despachos"), [0, 100]);
+    } finally { globalThis.fetch = old; }
+  });
+}
+
+for (const fail of [false, true]) {
+  test(`nomes da configuração fiscal: ${fail ? "não aceita filiais pela metade" : "inclui a 131ª filial"}`, async () => {
+    const old = globalThis.fetch;
+    const offsets: number[] = [];
+    globalThis.fetch = (async (input) => {
+      const url = new URL(String(input), "http://localhost");
+      const offset = Number(url.searchParams.get("offset") ?? 0);
+      const total = url.pathname.endsWith("/branches") ? 131 : 1;
+      if (total === 131) offsets.push(offset);
+      if (offset && fail) return new Response("{}", { status: 503 });
+      return Response.json({ items: Array.from({ length: Math.min(100, total - offset) }, (_, i) => ({ id: `row-${offset + i}`, name: "Filial", kind: "FILIAL" })), pagination: { total, limit: 100, offset } });
+    }) as typeof fetch;
+    try {
+      const { readFiscalReferenceLists } = await import("../src/modules/finance/fiscal-configuration/useFiscalConfiguration");
+      const [branches, yards] = await readFiscalReferenceLists(context);
+      assert.equal(branches.source, fail ? "fallback" : "api");
+      assert.equal(branches.items.length, fail ? 0 : 131);
+      assert.equal(yards.items.length, 1);
+      assert.deepEqual(offsets, [0, 100]);
     } finally { globalThis.fetch = old; }
   });
 }

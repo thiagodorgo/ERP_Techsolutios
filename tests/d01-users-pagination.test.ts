@@ -11,6 +11,19 @@ import { NotificationService } from "../src/modules/notifications/notification.s
 import { NotificationController } from "../src/modules/notifications/notification.controller.js";
 import { PrismaNotificationRepository } from "../src/modules/notifications/notification-prisma.repository.js";
 import { PrismaGeographicCodeRepository } from "../src/modules/registry/geographic-codes/geographic-code-prisma.repository.js";
+import { InMemoryGeographicCodeRepository } from "../src/modules/registry/geographic-codes/geographic-code.repository.js";
+import { getMemoryCommissionRepositoryForTests, resetCommissionRuntimeForTests } from "../src/modules/commissions/commission.service.js";
+
+test("catálogo geográfico em memória: páginas desempata versões fora da ordem de inserção", async () => {
+  const repository = new InMemoryGeographicCodeRepository();
+  for (const version of ["2026", "2025"]) await repository.create({
+    tenantId: "synthetic-org", rlsTenantId: "synthetic-org", kind: "MUNICIPIO", code: "3550308", name: "Cidade exemplo", version,
+  });
+  const first = await repository.list({ tenantId: "synthetic-org", limit: 1, offset: 0 });
+  const second = await repository.list({ tenantId: "synthetic-org", limit: 1, offset: 1 });
+  assert.deepEqual([first.items[0]?.version, second.items[0]?.version], ["2025", "2026"]);
+  assert.notEqual(first.items[0]?.id, second.items[0]?.id);
+});
 
 test("notificações: offset alcança a página seguinte sem mudar os filtros", async () => {
   const repository = new InMemoryNotificationRepository();
@@ -79,7 +92,22 @@ test("/users respeita páginas disjuntas, total visível e valida os limites", a
     for (const query of ["?limit=101", "?limit=0", "?offset=-1", "?offset=1.5", "?limit=abc"]) {
       assert.equal((await fetch(`${base}${query}`, { headers })).status, 400, query);
     }
+    // Confirma o contrato monetário no servidor HTTP real, sem alterar o motor ou qualquer valor.
+    resetCommissionRuntimeForTests();
+    const commissions = getMemoryCommissionRepositoryForTests();
+    for (let i = 0; i < 131; i++) commissions.seedCalculationForTests({ tenantId: tenant.id, payeeId: admin.id, amount: 125 });
+    const amounts: number[] = [];
+    for (const offset of [0, 100]) {
+      const response = await fetch(`${base.replace(/\/users$/, "/commissions/calculations")}?limit=100&offset=${offset}&payee_id=${admin.id}`, { headers });
+      assert.equal(response.status, 200);
+      const body = await response.json() as { items: { amount: number }[]; pagination: { total: number } };
+      assert.equal(body.pagination.total, 131);
+      assert.equal(body.items.length, offset === 0 ? 100 : 31);
+      amounts.push(...body.items.map((row) => row.amount));
+    }
+    assert.equal(amounts.reduce((total, amount) => total + amount, 0), 16375);
   } finally {
+    resetCommissionRuntimeForTests();
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
 });
