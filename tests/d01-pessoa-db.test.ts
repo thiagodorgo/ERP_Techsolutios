@@ -149,6 +149,24 @@ test("D01-DB · rota individual, política persistida, gestor vigente e históri
       assert.equal((await call(target.id, { reason: "Restaurar o que possuo" }, "DELETE", blocked.body.data.id)).status, 204);
       assert.ok((await resolver({ tenantId: tenant.id, userId: target.id })).permissions.includes("inventory_items:create"));
     });
+    await t.test("T-DB-8 · encurtar restrição existente exige posse da escrita que reaparece", async () => {
+      const operation = await call(target.id, { permission: "inventory_items:create", effect: "allow", reason: "Operação", expiresAt: input.expiresAt });
+      assert.equal(operation.status, 200, JSON.stringify(operation.body));
+      const readOnly = await call(target.id, { ...input, accessMode: "view" });
+      assert.equal(readOnly.status, 200, JSON.stringify(readOnly.body));
+      const permission = await db.permission.findUniqueOrThrow({ where: { key: "inventory_items:create" } });
+      await db.rolePermission.deleteMany({ where: { role_id: role.id, permission_id: permission.id } });
+      try {
+        const before = await snapshot();
+        const denied = await call(target.id, { ...input, accessMode: "view", expiresAt: "2030-01-01T00:00:00Z" });
+        assert.equal(denied.status, 403, JSON.stringify(denied.body));
+        assert.deepEqual(await snapshot(), before);
+      } finally {
+        await db.rolePermission.create({ data: { role_id: role.id, permission_id: permission.id } });
+      }
+      assert.equal((await call(target.id, { reason: "Retirar consulta" }, "DELETE", readOnly.body.data.id)).status, 204);
+      assert.equal((await call(target.id, { reason: "Retirar operação" }, "DELETE", operation.body.data.id)).status, 204);
+    });
     await t.test("T-DB-5 · só a marca vigente do gestor libera para si e acima do próprio perfil", async () => {
       const platform = await db.tenant.findUniqueOrThrow({ where: { slug: "platform" } });
       const mark = await db.economicGroupManager.create({ data: { tenant_id: platform.id, group_id: group.id, identity_id: identityId, origin_tenant_id: tenant.id, origin_user_id: actor.id } });
