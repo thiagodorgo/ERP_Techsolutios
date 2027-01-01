@@ -639,13 +639,6 @@
       "reason": "PurchaseDraftModal.tsx:58 lista os fornecedores para escolher na compra, com suppliers:read ou a criação de pedido ou cotação (o servidor devolve só o recorte de escolha). Ligar esta tela abriria a leitura a quem é do sistema antigo e não tem nenhuma das telas já ligadas (rbac.middleware.ts, holdsLinkedScreen)."
     },
     {
-      "screenId": "fleet.purchase-orders",
-      "method": "GET",
-      "routeTemplate": "/api/v1/yards",
-      "sourceFile": "frontend/src/modules/patios/yards/yards.service.ts",
-      "reason": "PurchaseDraftModal.tsx:59 lista os pátios para escolher na compra, com yard:read ou a criação de pedido ou cotação (o servidor devolve só o recorte de escolha). Ligar esta tela abriria a leitura a quem é do sistema antigo e não tem nenhuma das telas já ligadas (rbac.middleware.ts, holdsLinkedScreen)."
-    },
-    {
       "screenId": "operations.dispatches",
       "method": "GET",
       "routeTemplate": "/api/v1/users",
@@ -847,13 +840,6 @@
       "routeTemplate": "/api/v1/suppliers",
       "sourceFile": "frontend/src/modules/registry/suppliers/suppliers.service.ts",
       "reason": "PurchaseDraftModal.tsx:58 lista os fornecedores para escolher na compra, com suppliers:read ou a criação de pedido ou cotação (o servidor devolve só o recorte de escolha). Ligar esta tela abriria a leitura a quem é do sistema antigo e não tem nenhuma das telas já ligadas (rbac.middleware.ts, holdsLinkedScreen)."
-    },
-    {
-      "screenId": "fleet.purchase-quotes",
-      "method": "GET",
-      "routeTemplate": "/api/v1/yards",
-      "sourceFile": "frontend/src/modules/patios/yards/yards.service.ts",
-      "reason": "PurchaseDraftModal.tsx:59 lista os pátios para escolher na compra, com yard:read ou a criação de pedido ou cotação (o servidor devolve só o recorte de escolha). Ligar esta tela abriria a leitura a quem é do sistema antigo e não tem nenhuma das telas já ligadas (rbac.middleware.ts, holdsLinkedScreen)."
     },
     {
       "screenId": "fleet.purchase-quotes",
