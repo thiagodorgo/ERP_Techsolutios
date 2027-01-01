@@ -190,6 +190,71 @@ class Harness {
   }
 }
 
+/// Deterministic server boundary for widget scheduling. Wire behavior is
+/// exercised separately against real FieldTowWebApi + Dio above and below.
+class ControlledTowApi extends FieldTowWebApi {
+  ControlledTowApi(Harness harness, this.current)
+    : super(harness.dio, harness.source, harness.api.session);
+  WorkOrder current;
+  final statusReceipt = Completer<void>();
+  final uploadReceipt = Completer<String>();
+  int statusCalls = 0;
+  int uploadCalls = 0;
+  String? lastMime;
+  FieldTowInspection? currentInspection;
+  @override
+  Future<List<WorkOrder>> orders() async => [current];
+  @override
+  Future<WorkOrder> order(String id) async => current;
+  @override
+  Future<List<FieldDispatchSummary>> dispatches() async => [];
+  @override
+  Future<List<RemoteChecklistRun>> runs(String id) async => [];
+  @override
+  Future<void> changeStatus(
+    WorkOrder before,
+    WorkOrderStatus next, {
+    String? tail,
+  }) {
+    statusCalls++;
+    return statusReceipt.future.then((_) {
+      current = current.copyWith(status: next);
+    });
+  }
+
+  @override
+  Future<FieldTowInspection> inspection(RemoteChecklistRun run) async =>
+      currentInspection!;
+  @override
+  Future<String> upload(
+    FieldTowInspection inspection,
+    String fieldId,
+    Uint8List bytes,
+    String mime, {
+    Map<String, String> metadata = const {},
+    bool acknowledgementSignature = false,
+  }) {
+    uploadCalls++;
+    lastMime = mime;
+    return uploadReceipt.future;
+  }
+
+  @override
+  Future<Map<String, dynamic>> saveAnswer(
+    FieldTowInspection inspection,
+    MobileChecklistField field,
+    Object? value,
+  ) async {
+    inspection.details['answers'] = [
+      {'componentId': field.id, 'value': value},
+    ];
+    inspection.details['attachments'] = [
+      {'id': value, 'componentId': field.id},
+    ];
+    return {'status': 'accepted'};
+  }
+}
+
 Map<String, Object?> orderWire(String status) => {
   'id': 'wo-1',
   'code': 'OS-001',
@@ -702,52 +767,29 @@ void main() {
   testWidgets('T-23 saí só muda após recibo; duplo toque não duplica', (
     tester,
   ) async {
-    var status = 'assigned';
-    final receipt = Completer<Object?>();
-    final sent = Completer<void>();
-    final refreshed = Completer<void>();
-    h.reply = (r) {
-      if (r.method == 'GET') {
-        if (status == 'on_route' && r.path == '/api/v1/mobile/checklist-runs') {
-          refreshed.complete();
-        }
-        return homeGet(r, status);
-      }
-      sent.complete();
-      return receipt.future;
-    };
+    final api = ControlledTowApi(h, order(WorkOrderStatus.dispatched));
     await tester.pumpWidget(
       ProviderScope(
-        child: MaterialApp(home: FieldTowWebHomeScreen(api: h.api)),
+        child: MaterialApp(home: FieldTowWebHomeScreen(api: api)),
       ),
     );
     await tester.pumpAndSettle();
     await tester.tap(find.text('OS-001'));
     await tester.pumpAndSettle();
-    await tester.runAsync(() async {
-      await tester.tap(find.text('Saí para o local'));
-      await sent.future.timeout(const Duration(seconds: 5));
-    });
+    final leave = find.widgetWithText(FilledButton, 'Saí para o local');
+    final point = tester.getCenter(leave);
+    await tester.tapAt(point);
+    await tester.tapAt(point);
     await tester.pump();
     expect(find.byKey(const Key('tow-web-confirmed')), findsNothing);
-    expect(
-      tester
-          .widget<FilledButton>(
-            find.widgetWithText(FilledButton, 'Saí para o local'),
-          )
-          .onPressed,
-      isNull,
-    );
-    expect(h.requests.where((r) => r.method == 'POST').length, 1);
-    await tester.runAsync(() async {
-      status = 'on_route';
-      receipt.complete(Harness.positive(h.requests.last));
-      await refreshed.future.timeout(const Duration(seconds: 5));
-    });
+    expect(tester.widget<FilledButton>(leave).onPressed, isNull);
+    expect(api.statusCalls, 1);
+    api.statusReceipt.complete();
     await tester.pumpAndSettle();
     expect(find.text('Confirmado pelo servidor.'), findsOneWidget);
     expect(find.text('A caminho'), findsOneWidget);
     expect(find.text('Cheguei ao local'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('T-24 aviso de internet aparece ao desconectar e não reenvia', (
@@ -789,76 +831,54 @@ void main() {
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==',
     );
     final picker = TestPhotoPicker(png);
-    final uploadReceipt = Completer<Object?>();
-    final uploadStarted = Completer<void>();
-    final refreshed = Completer<void>();
-    final answers = <Map<String, Object?>>[];
-    final attachments = <Map<String, Object?>>[];
-    h.reply = (r) {
-      if (r.method == 'GET' && r.path.endsWith('/render')) {
-        return {
-          'data': {
-            'id': 'template-1',
-            'version': 1,
-            'name': 'Coleta',
-            'fields': [
-              {
-                'id': 'photo-field',
-                'type': 'photo_upload',
-                'label': 'Fotos do veículo',
-                'required': true,
-                'order': 1,
-              },
-            ],
-          },
-        };
-      }
-      if (r.method == 'GET' && r.path.endsWith('/comparison')) {
-        if (answers.isNotEmpty) refreshed.complete();
-        return {
-          'data': {
-            'run': {'id': run.id, 'status': 'in_progress'},
-            'answers': List.of(answers),
-            'attachments': List.of(attachments),
-          },
-        };
-      }
-      if (r.data is FormData) {
-        uploadStarted.complete();
-        return uploadReceipt.future;
-      }
-      final payload =
-          ((r.data as Map)['actions'] as List).single['payload'] as Map;
-      answers.add({
-        'componentId': payload['component_id'],
-        'value': payload['value'],
-      });
-      attachments.add({'id': 'photo-1', 'componentId': 'photo-field'});
-      return Harness.positive(r);
-    };
+    final api = ControlledTowApi(h, order(WorkOrderStatus.inService));
+    api.currentInspection = FieldTowInspection(
+      run,
+      const MobileChecklistSchema(
+        id: 'template-1',
+        checklistId: 'template-1',
+        version: '1',
+        title: 'Coleta',
+        fields: [
+          MobileChecklistField(
+            id: 'photo-field',
+            type: MobileChecklistFieldType.photoUpload,
+            label: 'Fotos do veículo',
+            required: true,
+            order: 1,
+          ),
+        ],
+      ),
+      {
+        'run': {'status': 'in_progress'},
+        'answers': <Object>[],
+        'attachments': <Object>[],
+      },
+    );
     await tester.pumpWidget(
       MaterialApp(
-        home: FieldTowWebInspectionScreen(api: h.api, run: run, picker: picker),
+        home: FieldTowWebInspectionScreen(
+          api: api,
+          run: run,
+          picker: FieldTowWebPhotoPicker(delegate: picker),
+        ),
       ),
     );
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Escolher arquivo'));
-    await tester.runAsync(() async {
-      await tester.tap(find.text('Escolher arquivo'));
-      await uploadStarted.future.timeout(const Duration(seconds: 5));
-    });
+    await tester.tap(find.text('Escolher arquivo'));
     await tester.pump();
     expect(find.text('Confirmado pelo servidor.'), findsNothing);
     expect(picker.sources, [EvidenceCaptureSource.gallery]);
-    await tester.runAsync(() async {
-      uploadReceipt.complete({
-        'data': {'id': 'photo-1', 'status': 'stored'},
-      });
-      await refreshed.future.timeout(const Duration(seconds: 5));
-    });
+    expect(api.uploadCalls, 1);
+    expect(api.lastMime, 'image/png');
+    api.uploadReceipt.complete('photo-1');
     await tester.pumpAndSettle();
     expect(find.text('Confirmado pelo servidor.'), findsOneWidget);
-    expect(answers.single['value'], 'photo-1');
+    expect(
+      (api.currentInspection!.details['answers'] as List).single['value'],
+      'photo-1',
+    );
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
