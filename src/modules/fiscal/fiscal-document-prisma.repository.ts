@@ -672,6 +672,7 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
       currency: charge.currency, description: charge.description,
       refDate: charge.ref_date?.toISOString().slice(0, 10) ?? null,
       ...await this.readInvoiceSettledAt(tx, input.actor.tenantId, input.processId, charge),
+      grossTotalAmount: canonicalLedgerAmount(charge.total_amount),
       fiscalOrigin: {
         kind: charge.kind as HistoricalCharge["kind"], serviceCatalogId: charge.service_catalog_id,
         billingMode: charge.billing_mode, tariffId: charge.tariff_id,

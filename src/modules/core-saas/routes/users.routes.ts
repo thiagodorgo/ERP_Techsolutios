@@ -42,6 +42,26 @@ import { readUserScreenAccess } from "./users-screen-access.js";
 // para a edição (422 scope_type_not_allowed). Ausente, a exigência de alcance fica com o store (access_scope_required).
 const CREATION_SCOPE_TYPES = new Set(["ORGANIZATION", "BRANCH", "YARD", "YARD_GROUP"]);
 
+function readUsersPage(query: Request["query"]) {
+  const integer = (key: "limit" | "offset", fallback: number, min: number, max: number): number => {
+    const value = query[key];
+    if (value === undefined) return fallback;
+    const parsed = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : NaN;
+    if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max) {
+      throw new CoreSaasError(400, "VALIDATION_ERROR", `invalid_${key}`, `Invalid ${key}.`);
+    }
+    return parsed;
+  };
+  if (query.search !== undefined && typeof query.search !== "string") {
+    throw new CoreSaasError(400, "VALIDATION_ERROR", "invalid_search", "Invalid search.");
+  }
+  return {
+    limit: integer("limit", 20, 1, 100),
+    offset: integer("offset", 0, 0, Number.MAX_SAFE_INTEGER),
+    search: query.search?.trim().toLowerCase() ?? "",
+  };
+}
+
 // B-USUARIOS-POR-PATIO F2 (D-DONO-2312-DADO-PESSOAL-48-HORAS) — CPF obrigatório no cadastro novo. Aceita máscara
 // (a rota normaliza para 11 dígitos) e valida os dígitos verificadores com o mesmo `isValidCpf` canônico das partes.
 // Ausente ou inválido: 422 e a pessoa não nasce; o CPF nunca volta na resposta nem vai ao log.
@@ -169,10 +189,16 @@ export function createUsersRouter(
     requirePermission("users.read"),
     handleAsyncRoute(async (request, response) => {
       const actor = requireTenantContext(request);
+      const { limit, offset, search } = readUsersPage(request.query);
       const everyone = await service.listUsersForTenant(actor.tenantId);
       const reach = await resolveUsersReach({ tenantId: actor.tenantId, actorUserId: actor.userId, userIds: everyone.map((user) => user.id) });
       const wholeCompany = reach.actorScope.organizationWide;
-      const visible = everyone.filter((user) => canReadUserTarget(reach.actorScope, reach.scopeOf(user.id), isSamePerson(user.id, actor.userId))); // USR-PATIO:lista
+      const readable = everyone.filter((user) => canReadUserTarget(reach.actorScope, reach.scopeOf(user.id), isSamePerson(user.id, actor.userId))); // USR-PATIO:lista
+      const readableIds = new Set(readable.map((user) => user.id));
+      // Recorte e busca antes da página: o total só conta quem o ator pode ler.
+      const matching = readable.filter((user) => !search || user.name.toLowerCase().includes(search) || user.email.toLowerCase().includes(search))
+        .sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id));
+      const visible = matching.slice(offset, offset + limit);
       const manageableByReach = (user: User): boolean => canManageUserTarget(reach.actorScope, reach.scopeOf(user.id), isSamePerson(user.id, actor.userId));
       // B-USUARIO-CONVITE-EMAIL (d1) — a lista diz a verdade sobre a proteção do gestor de grupo: quem a MESMA regra da
       // recusa (group-manager-guard) recusaria com 403 `target_not_manageable` não recebe o ato (manageable=false).
@@ -206,7 +232,7 @@ export function createUsersRouter(
         ? await service.listLegacyUserSummariesForTenant(actor.tenantId)
         : undefined;
       // A conta do sistema antigo só aparece a quem não vê a empresa inteira quando é de pessoa que ele vê.
-      const visibleLegacyAccounts = legacyAccounts?.filter((account) => wholeCompany || (account.userId !== null && visibleIds.has(account.userId))); // USR-PATIO:conta-antiga
+      const visibleLegacyAccounts = legacyAccounts?.filter((account) => wholeCompany || (account.userId !== null && readableIds.has(account.userId))); // USR-PATIO:conta-antiga
       const publicLegacyAccounts = visibleLegacyAccounts?.map((account) => ({
         reference: account.reference,
         userId: account.userId,
@@ -219,6 +245,7 @@ export function createUsersRouter(
       }));
 
       response.status(200).json({
+        pagination: { limit, offset, total: matching.length },
         data: users.map((user) => ({
           ...user,
           canAdjustScope: scopeEditors.has(user.id),
