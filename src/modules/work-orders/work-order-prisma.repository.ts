@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import type { PrismaClient } from "@prisma/client";
-import { dispatchStageForWorkOrder, recoveredAcceptanceEvent } from "./work-order-dispatch-stage.js";
+import { dispatchChangesTechnician, dispatchStageForWorkOrder, recoveredAcceptanceEvent } from "./work-order-dispatch-stage.js";
 import type { FieldDispatchStatus } from "../field-dispatch/field-dispatch.types.js";
 
 import { withTenantRls } from "../../database/rls.js";
@@ -1093,14 +1093,17 @@ export class PrismaWorkOrderRepository implements WorkOrderRepository {
           id: input.workOrderId,
         },
         select: {
-          status: true, assigned_user_id: true,
+          status: true, assigned_user_id: true, assigned_operator_id: true,
         },
       });
       if (!current) return undefined;
       // B-SAN3-23 (P-23.4, C23R2-01) — o CAS e a situação de destino saem da situação que o SERVIÇO validou
       // (`event.fromStatus`), nunca desta leitura sem trava: se um cancelamento commitou entre a checagem do serviço e
       // aqui, esta leitura já diz `cancelled`, e um CAS sobre ela casaria e daria técnico a uma OS cancelada.
-      const nextStatus = input.event.fromStatus === "open" || (current.assigned_user_id !== null && current.assigned_user_id !== input.userId) ? "assigned" : input.event.fromStatus;
+      const nextStatus = input.event.fromStatus === "open" || dispatchChangesTechnician(
+        { assignedUserId: current.assigned_user_id ?? undefined, assignedOperatorId: current.assigned_operator_id ?? undefined },
+        { userId: input.userId, operatorProfileId: input.operatorId },
+      ) ? "assigned" : input.event.fromStatus;
       const updated = await tx.workOrder.updateManyAndReturn({
         where: {
           tenant_id: input.tenantId,

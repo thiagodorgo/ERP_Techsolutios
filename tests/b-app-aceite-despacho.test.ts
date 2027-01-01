@@ -685,6 +685,18 @@ test("P01-A2 · técnico não identificado ou mesmo perfil preserva todas as eta
   }
 }));
 
+test("P01-A2-outro · operador diferente identificado sem usuário exige novo aceite", async () => comApi(async ctx => {
+  const { getMemoryWorkOrderRepositoryForTests } = await import("../src/modules/work-orders/work-order.service.js");
+  const wr = getMemoryWorkOrderRepositoryForTests();
+  const orders = (wr as any).workOrders as Map<string, any>;
+  for (const status of ["accepted", "on_route"]) {
+    const os = await ctx.novaOs();
+    orders.set(os, { ...orders.get(os), status, assignedUserId: undefined, assignedOperatorId: ctx.seed.tecnicoA2.id });
+    await ctx.despachar(os, ctx.seed.tecnicoA);
+    assert.equal((await wr.findById(ctx.seed.tenantA.id, os))?.status, "assigned");
+  }
+}));
+
 for (const entry of ["rest", "sync"]) test(`P01-A3 · ${entry}: atribuição só por operador aceita e ponte acompanha`, async () => comApi(async ctx => {
   const { getMemoryWorkOrderRepositoryForTests } = await import("../src/modules/work-orders/work-order.service.js");
   const { getMemoryFieldDispatchRepositoryForTests } = await import("../src/modules/field-dispatch/field-dispatch.service.js");
@@ -750,6 +762,25 @@ for (const entry of ["rest", "sync"]) test(`P01-A3-perfil · ${entry}: perfil re
   const wr = getMemoryWorkOrderRepositoryForTests();
   assert.ok(await wr.changeStatus({ tenantId: ctx.seed.tenantA.id, workOrderId: os, expectedStatus: "accepted", status: "on_route", actorUserId: ctx.seed.tecnicoA.id, message: "Ponte por perfil", statusEvent: { tenantId: ctx.seed.tenantA.id, workOrderId: os, eventType: "work_order_status_changed", fromStatus: "accepted", toStatus: "on_route", actorUserId: ctx.seed.tecnicoA.id, message: "Ponte por perfil" } }));
   assert.equal((await getMemoryFieldDispatchRepositoryForTests().findById(ctx.seed.tenantA.id, d))?.status, "on_route");
+}));
+
+test("P01-A2-perfil · trava reconhece o mesmo perfil e mantém recusa de outro técnico", async () => comApi(async ctx => {
+  const { WorkOrderService, getMemoryWorkOrderRepositoryForTests } = await import("../src/modules/work-orders/work-order.service.js");
+  const wr = getMemoryWorkOrderRepositoryForTests();
+  const profileId = randomUUID();
+  const service = new WorkOrderService(wr, {
+    resolveActorOperatorProfileId: async actor => actor.userId === ctx.seed.tecnicoA.id ? profileId : undefined,
+    hasActiveDispatchAtSite: async () => true,
+  });
+  const os = await ctx.novaOs();
+  const base = (await wr.findById(ctx.seed.tenantA.id, os))!;
+  for (const status of ["on_site", "in_progress", "paused"] as const) {
+    const order = { ...base, status, assignedUserId: undefined, assignedOperatorId: profileId };
+    const actor = { tenantId: ctx.seed.tenantA.id, userId: ctx.seed.gestorA.id, roles: ["manager"], permissions: [] } as never;
+    await service.assertTechnicianChangeAllowed(actor, order, { userId: ctx.seed.tecnicoA.id, operatorId: ctx.seed.tecnicoA.id });
+    await assert.rejects(service.assertTechnicianChangeAllowed(actor, order, { userId: ctx.seed.tecnicoA2.id, operatorId: ctx.seed.tecnicoA2.id }),
+      (e: any) => e.reason === "technician_change_requires_authorization");
+  }
 }));
 
 // ── arnês ────────────────────────────────────────────────────────────────────────────────────────────────────

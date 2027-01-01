@@ -2949,6 +2949,8 @@ export class WorkOrderService {
     const currentTechnician = current.assignedUserId ?? current.assignedOperatorId;
     if (!currentTechnician) return;
     if (currentTechnician === target.userId || currentTechnician === target.operatorId) return;
+    // Preflight dispatch callers know the user; resolve that user's own profile before classifying a change.
+    if (target.userId && currentTechnician === await this.resolveDispatchOperatorId(_actor, target.userId)) return;
 
     const resolver = this.references.hasActiveDispatchAtSite;
     const started =

@@ -340,13 +340,25 @@ if (!connectionString) {
   }
 
   test("P01-A2-DB · sem usuário identificado preserva etapas na atribuição", async () => {
-    for (const stage of ["accepted", "on_route", "on_site", "in_progress", "paused"]) for (const identified of [false, true]) await comCenario(async c => {
+    for (const stage of ["accepted", "on_route", "on_site", "in_progress", "paused"]) for (const identified of ["none", "user", "profile"]) await comCenario(async c => {
       const order = await c.h.ordens.create(c.gestao, { title: "Etapa preservada", serviceDetails: { is_vehicle: false, plate: "ABC1D23" } });
-      await c.admin.workOrder.update({ where: { id: order.id }, data: { status: stage, assigned_user_id: null, assigned_operator_id: identified ? c.tecnicoA : null } });
+      const operatorId = identified === "profile" ? (await c.admin.operatorProfile.create({ data: { tenant_id: c.tenantId, user_id: c.tecnicoA } })).id
+        : identified === "user" ? c.tecnicoA : null;
+      await c.admin.workOrder.update({ where: { id: order.id }, data: { status: stage, assigned_user_id: null, assigned_operator_id: operatorId } });
       await c.h.despachos.create(c.gestao, { workOrderId: order.id, operatorUserId: c.tecnicoA });
       const after = await c.admin.workOrder.findUniqueOrThrow({ where: { id: order.id } });
       assert.equal(after.status, stage);
       assert.equal(after.assigned_user_id, c.tecnicoA);
+    });
+  });
+
+  test("P01-A2-outro-DB · perfil diferente identificado sem usuário exige novo aceite", async () => {
+    for (const status of ["accepted", "on_route"]) await comCenario(async c => {
+      const order = await c.h.ordens.create(c.gestao, { title: "Troca identificada", serviceDetails: { is_vehicle: false, plate: "ABC1D23" } });
+      const profile = await c.admin.operatorProfile.create({ data: { tenant_id: c.tenantId, user_id: c.tecnicoB } });
+      await c.admin.workOrder.update({ where: { id: order.id }, data: { status, assigned_user_id: null, assigned_operator_id: profile.id } });
+      await c.h.despachos.create(c.gestao, { workOrderId: order.id, operatorUserId: c.tecnicoA });
+      assert.equal((await c.admin.workOrder.findUniqueOrThrow({ where: { id: order.id } })).status, "assigned");
     });
   });
 

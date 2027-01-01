@@ -1,5 +1,5 @@
 import type { FieldDispatchStatus } from "../field-dispatch/field-dispatch.types.js";
-import type { WorkOrderStatus } from "./work-order.types.js";
+import { matchesAssignedToActor, type WorkOrder, type WorkOrderAssignedToActorScope, type WorkOrderStatus } from "./work-order.types.js";
 import type { CreateWorkOrderEventInput } from "./work-order.repository.js";
 
 const stages: Partial<Record<WorkOrderStatus, FieldDispatchStatus>> = {
@@ -22,4 +22,14 @@ export function recoveredAcceptanceEvent(tenantId: string, workOrderId: string, 
     fromStatus: "assigned", toStatus: "accepted", message: "Aceite do despacho reconhecido na ordem de serviço.",
     metadata: { source: "accepted_dispatch_recovery" },
   };
+}
+
+/** A missing user is not a change; an identified operator may still name a different technician. */
+export function dispatchChangesTechnician(
+  current: Pick<WorkOrder, "assignedUserId" | "assignedOperatorId">,
+  target: WorkOrderAssignedToActorScope,
+): boolean {
+  return current.assignedUserId !== undefined
+    ? current.assignedUserId !== target.userId
+    : current.assignedOperatorId !== undefined && !matchesAssignedToActor(current, target);
 }

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { recoveredAcceptanceEvent } from "./work-order-dispatch-stage.js";
+import { dispatchChangesTechnician, recoveredAcceptanceEvent } from "./work-order-dispatch-stage.js";
 
 import {
   assertApprovalRequestOnlyOnCompletion,
@@ -789,7 +789,7 @@ export class InMemoryWorkOrderRepository implements WorkOrderRepository {
     // sobre a OS viva, no mesmo tique da gravação.
     if (current.status !== input.event.fromStatus) return undefined;
     const now = new Date();
-    const nextStatus: WorkOrderStatus = current.status === "open" || (current.assignedUserId !== undefined && current.assignedUserId !== input.userId) ? "assigned" : current.status;
+    const nextStatus: WorkOrderStatus = current.status === "open" || dispatchChangesTechnician(current, { userId: input.userId, operatorProfileId: input.operatorId }) ? "assigned" : current.status;
     const workOrder: WorkOrder = {
       ...current,
       assignedOperatorId: input.operatorId,
