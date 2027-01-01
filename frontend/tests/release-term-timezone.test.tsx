@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { TermoLiberacaoFolha } from "../src/modules/patios/release/components/TermoLiberacaoFolha";
 import { adaptReleaseTerm } from "../src/modules/patios/release/release.adapter";
 import type { ReleaseTerm } from "../src/modules/patios/release/release.types";
-import { toJudicialReleaseTerm, type JudicialTermSource } from "../src/modules/patios/processes/judicial-release-term";
+import { adaptJudicialTerm, toJudicialReleaseTerm, type JudicialTermSource } from "../src/modules/patios/processes/judicial-release-term";
 
 process.env.TZ = "UTC";
 const fixture = JSON.parse(readFileSync(new URL("./fixtures/impressos/release.json", import.meta.url), "utf8"));
@@ -65,6 +65,21 @@ test("T-FUSO-6: o termo judicial leva o fuso à folha e à entrada", () => {
     process: null, letterhead: null,
     yard: { timezone: "America/Manaus", addressCity: "Cidade fictícia" } as JudicialTermSource["yard"],
   });
+  assert.equal(judicial.vehicle.enteredDate, "31/12/2026");
+  assert.equal(judicial.vehicle.enteredTime, "22:20");
+  const html = renderToStaticMarkup(createElement(TermoLiberacaoFolha, { term: judicial, judicial: true, judicialBalance: "0.00" }));
+  assert.match(html, /Data da Saída: 31\/12\/2026/);
+});
+
+test("T-FUSO-7: retrato judicial mantém seu fuso mesmo sem acesso ao cadastro do pátio", () => {
+  const snapshot = adaptJudicialTerm({ data: { documentId: "documento", documentType: "JUDICIAL_RELEASE_TERM", payload: {
+    vehiclePlate: "ABC1D23", vehicleBrand: "Marca", vehicleModel: "Modelo", enteredAt: "2027-01-01T02:20:00.000Z",
+    officerName: "Oficial fictício", officerFunctionalId: "TESTE", yardName: "Pátio fictício",
+    courtCaseNumber: "TESTE", courtName: "Vara fictícia", orderReference: "TESTE", debtOpenAmount: "0.00",
+    exitAt: "2027-01-01T02:20:00.000Z", timeZone: "America/Manaus",
+  } } }, "documento");
+  assert.ok(snapshot);
+  const judicial = toJudicialReleaseTerm({ snapshot, process: null, letterhead: null, yard: null });
   assert.equal(judicial.vehicle.enteredDate, "31/12/2026");
   assert.equal(judicial.vehicle.enteredTime, "22:20");
   const html = renderToStaticMarkup(createElement(TermoLiberacaoFolha, { term: judicial, judicial: true, judicialBalance: "0.00" }));
