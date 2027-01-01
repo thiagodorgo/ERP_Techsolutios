@@ -44,7 +44,7 @@ function fixture() {
   const tenant = service.createTenant({ name: "Organização de teste" });
   const user = service.createUser({ tenantId: tenant.id, name: "Administrador", email: "admin@example.test", roles: ["tenant_admin"] });
   const target = service.createUser({ tenantId: tenant.id, name: "Operador", email: "operator@example.test", roles: ["operator"] });
-  const actor: AuthenticatedActor = { tenantId: tenant.id, userId: user.id, roles: ["tenant_admin"], permissions: ["users.manage", "inventory_items:read"], explicitPermissions: true };
+  const actor: AuthenticatedActor = { tenantId: tenant.id, userId: user.id, roles: ["tenant_admin"], permissions: ["users.manage", "users.read", "inventory_items:read"], explicitPermissions: true };
   return { service, tenant, user, target, actor };
 }
 test("T-04 · administrador não concede a si mesmo", () => {
@@ -58,7 +58,7 @@ test("T-05 · administrador não concede o que não tem", () => {
 });
 test("T-06 · acesso sem dinheiro dispensa prazo", () => {
   const { service, tenant, target, actor } = fixture();
-  const grant = service.upsertUserPermissionGrant({ tenantId: tenant.id, userId: target.id, permission: "inventory_items:read", effect: "allow", reason: "Teste" }, actor);
+  const grant = service.upsertUserPermissionGrant({ tenantId: tenant.id, userId: target.id, permission: "users.read", effect: "allow", reason: "Teste" }, actor);
   assert.equal(grant.expiresAt, null);
 });
 test("T-07 · dinheiro sem prazo não deixa registro nem histórico de concessão", () => {
@@ -104,6 +104,25 @@ test("T-12 · Usar captura somente ações que o autor possui", () => {
   assert.deepEqual(service.getUserForTenant(target.id, tenant.id).roles, ["operator"]);
 });
 
+for (const permission of ["inventory_items:read", "service_quotes:read"] as const) {
+  test(`T-13 · valores de ${permission} também exigem prazo`, () => {
+    const { service, tenant, target, actor } = fixture();
+    assert.throws(() => service.upsertUserPermissionGrant({ tenantId: tenant.id, userId: target.id,
+      permission, effect: "allow", reason: "Acesso a valores" }, { ...actor, permissions: ["users.manage", permission] }),
+    { reason: "allow_expiration_required" });
+    assert.equal(service.listUserPermissionGrants(target.id, tenant.id).length, 0);
+  });
+}
+
+test("T-14 · gestor de unidade concede o acesso que possui sem mudar o perfil", () => {
+  const { service, tenant, target, actor } = fixture();
+  const grant = service.upsertUserPermissionGrant({ tenantId: tenant.id, userId: target.id,
+    permission: "users.read", effect: "allow", reason: "Consulta de equipe" }, { ...actor, roles: ["legacy_unit_manager"] });
+  assert.equal(grant.permission, "users.read");
+  assert.equal(grant.expiresAt, null);
+  assert.deepEqual(service.getUserForTenant(target.id, tenant.id).roles, ["operator"]);
+});
+
 const simulations: readonly [string, Role, string, string, string][] = [
   ["operador de pátio + financeiro", "legacy_yard_operator", "Gestor Operacional", "financial_entries:read", "/finance"],
   ["operador de pátio + cheques", "legacy_yard_operator", "Gestor Operacional", "cheques:read", "/finance/cheques"],
@@ -125,4 +144,3 @@ for (const [label, role, uiRole, action, path] of simulations) {
 
 // O mesmo comando vermelho mede o provedor real da web; sem navegador ou banco.
 await import("../frontend/tests/d01-pessoa-permissions.test.js");
-

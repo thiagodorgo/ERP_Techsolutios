@@ -1,5 +1,5 @@
 import { fixtureMenuMetadata as individualGrantFixtureMetadata } from "./helpers/fixture-menu";
-import { getMockNavigationMenu } from "../src/modules/navigation/navigation.mock";
+import { fixtureNavigationMenu as getMockNavigationMenu } from "./helpers/fixture-menu";
 // B-LEG-M01-06b (EM-M0106-UMA-APARENCIA-2112) — T-31 e T-32: cartões que levam ao que resolver e linhas que abrem o
 // detalhe, lendo a mesma conta. Painel REAL com os provedores; só o fetch é dublê.
 import assert from "node:assert/strict";

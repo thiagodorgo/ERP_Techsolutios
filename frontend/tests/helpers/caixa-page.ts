@@ -1,5 +1,5 @@
 import { fixtureMenuMetadata as individualGrantFixtureMetadata } from "./fixture-menu";
-import { getMockNavigationMenu } from "../../src/modules/navigation/navigation.mock";
+import { fixtureNavigationMenu as getMockNavigationMenu } from "./fixture-menu";
 import assert from "node:assert/strict";
 import { after } from "node:test";
 

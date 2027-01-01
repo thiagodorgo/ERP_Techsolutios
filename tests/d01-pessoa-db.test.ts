@@ -77,7 +77,7 @@ test("D01-DB · rota individual, política persistida, gestor vigente e históri
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body) });
       return { status: response.status, body: response.status === 204 ? null : await response.json() };
     };
-    const input = { permission: "screen:inventory.items", effect: "allow", accessMode: "use", reason: "Acesso para trabalho" };
+    const input = { permission: "screen:inventory.items", effect: "allow", accessMode: "use", reason: "Acesso para trabalho", expiresAt: "2090-01-01T00:00:00Z" };
     const snapshot = async () => ({ grants: await db.userPermissionGrant.findMany({ where: { tenant_id: { in: tenantIds } }, orderBy: { id: "asc" } }),
       audits: await db.auditLog.findMany({ where: { tenant_id: { in: tenantIds }, action: { startsWith: "user_permission_grant." } }, orderBy: { id: "asc" } }),
       sessions: await db.authSession.findMany({ where: { tenant_id: { in: tenantIds } }, orderBy: { id: "asc" } }) });

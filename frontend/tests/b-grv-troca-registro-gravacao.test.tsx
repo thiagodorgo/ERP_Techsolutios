@@ -29,7 +29,7 @@ const { createRoot } = await import("react-dom/client");
 const { MemoryRouter, useLocation, useNavigate } = await import("react-router-dom");
 const { App } = await import("../src/App");
 const { mockSession } = await import("../src/mocks/auth/context");
-const { getMockNavigationMenu } = await import("../src/modules/navigation/navigation.mock");
+const { fixtureNavigationMenu: getMockNavigationMenu } = await import("./helpers/fixture-menu");
 
 type Json = Record<string, any>;
 type ActFn = (callback: () => Promise<void> | void) => Promise<void>;

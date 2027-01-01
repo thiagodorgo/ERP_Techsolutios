@@ -1289,7 +1289,7 @@ test("PATCH /users/:id ignora tenantId do body", async () => {
   });
 });
 
-test("permission grants: só tenant_admin concede, allow expira, usa tenant do ator e revoga logicamente", async () => {
+test("permission grants: confere autoridade, prazo financeiro, tenant do ator e revogação lógica", async () => {
   await withApi(async ({ baseUrl, seed, service }) => {
     const path = `/api/v1/users/${seed.viewerA.id}/permission-grants`;
     const denied = await requestJson(baseUrl, path, {
@@ -1373,7 +1373,7 @@ test("T-03A-10P/R: mobile:tow:intake allow permanente vale até a revogação (r
 
     const created = await requestJson(baseUrl, path, {
       method: "POST",
-      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin"),
+      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["users.manage", "mobile:tow:intake"]),
       body: {
         permission: "mobile:tow:intake",
         effect: "allow",
@@ -1388,7 +1388,7 @@ test("T-03A-10P/R: mobile:tow:intake allow permanente vale até a revogação (r
     const grantId = created.body.data.id;
 
     const listed = await requestJson(baseUrl, path, {
-      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin"),
+      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["users.manage", "mobile:tow:intake"]),
     });
     assert.equal(listed.status, 200);
     assert.equal(listed.body.data.length, 1);
@@ -1397,13 +1397,13 @@ test("T-03A-10P/R: mobile:tow:intake allow permanente vale até a revogação (r
 
     const revoked = await requestJson(baseUrl, `${path}/${grantId}`, {
       method: "DELETE",
-      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin"),
+      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["users.manage", "mobile:tow:intake"]),
       body: { reason: "revogação da liberação nominal do guincho" },
     });
     assert.equal(revoked.status, 204);
 
     const afterRevoke = await requestJson(baseUrl, path, {
-      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin"),
+      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["users.manage", "mobile:tow:intake"]),
     });
     assert.equal(afterRevoke.status, 200);
     // Revogação é lógica: o item é preservado, mas marcado como revogado (a permissão deixa de valer).

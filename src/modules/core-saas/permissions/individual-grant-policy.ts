@@ -89,7 +89,7 @@ function selectedScreens(input: UpsertUserPermissionGrantInput): ScreenAccessEnt
 }
 
 function moneyPermission(permission: string): boolean {
-  return /^(?:financial_|finance[.:]|charging:|cheques:|payouts:|billing:|invoices:|payments:|commissions:|expense_|fiscal_|fuel_logs:|maintenance_orders:|fines:|insurance_policies:|damages:|professional_statements:|purchase_orders:|purchase_quotes:|price_tables:|tariffs:|cost_centers:|reports:(?:money:|billing|receipts|services_by_vehicle)|legacy_archive:read_financial|work_order_financials:)/.test(permission)
+  return /^(?:financial_|finance[.:]|inventory_items:|stock_movements:|cycle_counts:|inventory[.:]|service_quotes:|charging:|cheques:|payouts:|billing:|invoices:|payments:|commissions:|expense_|fiscal_|fuel_logs:|maintenance_orders:|fines:|insurance_policies:|damages:|professional_statements:|purchase_orders:|purchase_quotes:|price_tables:|tariffs:|cost_centers:|reports:(?:money:|billing|receipts|services_by_vehicle)|legacy_archive:read_financial|work_order_financials:)/.test(permission)
     || /^screen:(?:finance\.|fleet\.(?:fuel|maintenance|fines|insurance|damages|statement|purchase-orders)|impound_(?:settlement|charges|online_payment)|owner_portal_payment|financial_receipt_detail)/.test(permission);
 }
 

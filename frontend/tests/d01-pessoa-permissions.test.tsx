@@ -51,8 +51,8 @@ test("T-WEB-2 · diálogo existente envia Ver/Usar e módulo, sem prazo fora de 
   globalThis.fetch = async (_input, init) => {
     if (init?.method === "POST") posts.push(JSON.parse(String(init.body)));
     return new Response(JSON.stringify({ data: { target: { state: "active" },
-      modules: [{ key: "inventory", label: "Estoque", canGrantView: true, canGrantUse: true, requiresExpiration: false }],
-      screens: [{ screenId: "inventory.items", label: "Estoque", moduleLabel: "Estoque", moduleKeys: ["inventory"],
+      modules: [{ key: "telemetry", label: "Telemetria", canGrantView: true, canGrantUse: true, requiresExpiration: false }],
+      screens: [{ screenId: "telemetry.rastreamento", label: "Telemetria", moduleLabel: "Telemetria", moduleKeys: ["telemetry"],
         adjustable: true, default: "closed", adjustment: "none", adjustmentId: null, adjustmentExpiresAt: null,
         result: "closed", blockedByAction: false, canGrantView: true, canGrantUse: true, canBlock: true,
         canRestore: true, requiresExpiration: false }],
@@ -66,15 +66,15 @@ test("T-WEB-2 · diálogo existente envia Ver/Usar e módulo, sem prazo fora de 
       context: { tenantId: "organization" }, canAdjust: true, onClose: () => undefined,
     })));
     const find = (predicate: (el: MiniDomElement) => boolean) => elements(container, predicate)[0];
-    const row = find((el) => el.localName === "tr" && el.getAttribute("aria-label")?.startsWith("Estoque ·") === true);
+    const row = find((el) => el.localName === "tr" && el.getAttribute("aria-label")?.startsWith("Telemetria ·") === true);
     assert.ok(row);
     await React.act(async () => row.click());
     const mode = find((el) => el.localName === "select" && elements(el, (option) => option.localName === "option" && propsOf(option).value === "use").length > 0);
     assert.ok(mode, "escolha Ver/Usar");
     await React.act(async () => (propsOf(mode).onChange as (event: unknown) => void)({ target: { value: "use" } }));
-    const scope = find((el) => el.localName === "select" && elements(el, (option) => option.localName === "option" && propsOf(option).value === "inventory").length > 0);
+    const scope = find((el) => el.localName === "select" && elements(el, (option) => option.localName === "option" && propsOf(option).value === "telemetry").length > 0);
     assert.ok(scope, "módulo inteiro na tela existente");
-    await React.act(async () => (propsOf(scope).onChange as (event: unknown) => void)({ target: { value: "inventory" } }));
+    await React.act(async () => (propsOf(scope).onChange as (event: unknown) => void)({ target: { value: "telemetry" } }));
     const reason = find((el) => el.localName === "input" && (propsOf(el).type ?? "text") === "text");
     assert.ok(reason);
     await React.act(async () => (propsOf(reason).onChange as (event: unknown) => void)({ target: { value: "Acesso para trabalho" } }));
@@ -86,7 +86,7 @@ test("T-WEB-2 · diálogo existente envia Ver/Usar e módulo, sem prazo fora de 
     await React.act(async () => confirm.click());
     assert.equal(posts.length, 1);
     assert.equal(posts[0].accessMode, "use");
-    assert.equal(posts[0].moduleKey, "inventory");
+    assert.equal(posts[0].moduleKey, "telemetry");
     assert.equal(posts[0].expiresAt, null);
   } finally {
     await React.act(async () => root.unmount());

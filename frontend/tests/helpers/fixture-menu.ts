@@ -13,3 +13,10 @@ export function fixtureMenuResponse(input: unknown, method = "GET") {
   if (method !== "GET" || url.pathname !== "/api/v1/navigation/menu") return undefined;
   return Response.json({ data: getMockNavigationMenu().data, metadata: fixtureMenuMetadata() });
 }
+
+export function fixtureNavigationMenu(...args: Parameters<typeof getMockNavigationMenu>) {
+  const menu = getMockNavigationMenu(...args);
+  return { ...menu, metadata: { ...menu.metadata, ...fixtureMenuMetadata(),
+    get effectivePermissions() { return getStoredAuthSession()?.user.permissions ?? []; },
+  } };
+}

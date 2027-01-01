@@ -50,7 +50,7 @@ const { mockSession } = await import("../src/mocks/auth/context");
 const nav = await import("../src/layouts/appSidebarNav");
 const { openableNav } = await import("../src/components/command-palette/logic");
 const { adaptBackendNavigationMenu } = await import("../src/modules/navigation/navigation.adapter");
-const { getMockNavigationMenu } = await import("../src/modules/navigation/navigation.mock");
+const { fixtureNavigationMenu: getMockNavigationMenu } = await import("./helpers/fixture-menu");
 
 const h = React.createElement;
 type ActFn = (callback: () => Promise<void> | void) => Promise<void>;

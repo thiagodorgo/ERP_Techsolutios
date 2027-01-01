@@ -120,7 +120,7 @@ async function renderShell(): Promise<string> {
   const { PermissionSnapshotProvider } = await import("../src/providers/PermissionProvider");
   const { AppShell } = await import("../src/layouts/AppShell");
   const { adaptNavigationAccess } = await import("../src/modules/navigation/navigation.adapter");
-  const { getMockNavigationMenu } = await import("../src/modules/navigation/navigation.mock");
+  const { fixtureNavigationMenu: getMockNavigationMenu } = await import("./helpers/fixture-menu");
   const { fixtureMenuMetadata } = await import("./helpers/fixture-menu");
 
   // Papel de administração: era o item de menu com badge estático "4" (P-011).
