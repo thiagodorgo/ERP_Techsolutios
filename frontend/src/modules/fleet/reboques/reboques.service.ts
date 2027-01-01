@@ -1,5 +1,5 @@
 import { isMockMode } from "../../../config/env";
-import { apiRequest, type ApiReadOptions } from "../../../services/api/client";
+import { ApiError, apiRequest, type ApiReadOptions } from "../../../services/api/client";
 import { adaptReboqueResponse, adaptReboquesResponse, adaptTransportadores } from "./reboques.adapter";
 import type {
   ReboqueAuthorizationFilter,
@@ -32,12 +32,13 @@ export async function listReboquesFromApi(context: ReboquesApiContext, params: P
 
   try {
     return await readReboquesCatalog(context, params);
-  } catch {
+  } catch (cause) {
     return {
       items: [],
       pagination: { ...EMPTY_PAGINATION },
       source: "fallback",
       fallbackReason: "Não foi possível consultar os Reboques.",
+      retryable: !(cause instanceof ApiError) || cause.status >= 500,
     };
   }
 }

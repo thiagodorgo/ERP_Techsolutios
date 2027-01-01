@@ -22,7 +22,7 @@ export function useReboques(filters: ReboquesFilters, options: { readonly enable
   const [loadingFlag, setLoading] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const gate = useRef(createLatestRequestGate()).current;
-  const identity = `${activeContext?.tenantId ?? ""}|${JSON.stringify(filters)}`;
+  const identity = JSON.stringify([session?.user.id, session?.user.permissions, activeContext, filters]);
   const current = result !== null && result.identity === identity ? result : null;
 
   const context = useMemo(
@@ -53,7 +53,9 @@ export function useReboques(filters: ReboquesFilters, options: { readonly enable
       if (!gate.isLatest(ticket)) return;
       setResult((previous) => ({
         identity,
-        data: nextData,
+        data: nextData.source === "fallback" && nextData.retryable === true && previous?.identity === identity
+          ? { ...previous.data, source: nextData.source, fallbackReason: nextData.fallbackReason }
+          : nextData,
         error: nextData.source === "fallback" ? (nextData.fallbackReason ?? "Fallback local ativo.") : null,
         lastUpdatedAt: nextData.source === "fallback" ? (previous !== null && previous.identity === identity ? previous.lastUpdatedAt : null) : new Date().toISOString(),
       }));
