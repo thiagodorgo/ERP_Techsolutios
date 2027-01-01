@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { ensurePermission } from "./helpers/db-permissions.js";
 import { TODOS_OS_MODULOS } from "./helpers/san3-18-modulos.js";
 import { montarSessaoReal, desmontarSessaoReal, novaOrganizacao, novoUsuario, entrar, portador } from "./helpers/users-seg-desativado-sessao.js";
 
@@ -31,6 +32,14 @@ if (!connectionString) {
    }
    for (const role of ["tenant_admin", "manager", "finance"] as const) {
     const user = await novoUsuario(h, tenantId, `cert-${role}`, role);
+    if (role !== "manager") {
+     // As portas do dinheiro são medidas pelo alcance: as chaves financeiras do perfil real entram na fixture.
+     const { id: role_id } = (await h.admin.role.findFirstOrThrow({ where: { tenant_id: tenantId, key: role } }));
+     for (const key of ["financial_titles:read", "financial_titles:create", "financial_titles:update"]) {
+      const permission_id = (await ensurePermission(h.admin, key)).id;
+      await h.admin.rolePermission.upsert({ where: { role_id_permission_id: { role_id, permission_id } }, update: {}, create: { role_id, permission_id } });
+     }
+    }
     await h.admin.userAccessScope.create({ data: { tenant_id: tenantId, user_id: user.userId, scope_type: "YARD", yard_id: yards[0]!.id, created_by: user.userId, updated_by: user.userId } });
     const session = await entrar(h, { tenantId, email: user.email, password: user.password });
     const headers = { ...portador(session.accessToken), "content-type": "application/json" };
@@ -74,14 +83,28 @@ if (!connectionString) {
       ["POST", "/payable/installments", { first_due_date: "2027-02-01", installment_count: 1 }],
      ] as const) assert.equal((await request(`/insurance-policies/${outside}${suffix}`, method, body)).status, 404, `${method} ${suffix}`);
      assert.deepEqual(await h.admin.financialTitle.findMany({ where: { tenant_id: tenantId } }), before);
-     for (const index of [0, 2]) {
+     // Viatura sem base: a apólice aparece, mas a conta dela não tem pátio e é só de quem vê a empresa inteira.
+     const semBase = `/insurance-policies/${rows["insurance-policies"][2]}`;
+     const lancada = await h.admin.financialTitle.create({ data: {
+      tenant_id: tenantId, direction: "payable", party_type: "other", party_name: "Seguradora", description: "Seguro", amount: 100,
+      issue_date: now, due_date: now, status: "open", competencia: "2027-01", source_type: "insurance_policy",
+      source_id: rows["insurance-policies"][2], source_installment: 1,
+     } });
+     assert.equal((await request(`${semBase}/payable`)).body.data, null);
+     assert.equal((await request(`${semBase}/payable/installments`)).status, 404);
+     assert.equal((await request(`${semBase}/payable`, "DELETE")).status, 404);
+     assert.equal((await request(semBase, "PATCH", { status: "cancelada" })).status, 404);
+     assert.equal((await h.admin.financialTitle.findUniqueOrThrow({ where: { id: lancada.id } })).deleted_at, null);
+     await h.admin.financialTitle.delete({ where: { id: lancada.id } });
+     assert.equal((await request(`${semBase}/payable/installments`, "POST", { first_due_date: "2027-02-01", installment_count: 1 })).status, 404);
+     for (const index of [0]) {
       const id = rows["insurance-policies"][index];
       assert.equal((await request(`/insurance-policies/${id}/payable/installments`)).status, 200);
       assert.equal((await request(`/insurance-policies/${id}/payable/installments/preview?first_due_date=2027-02-01&installment_count=1`)).status, 200);
       assert.equal((await request(`/insurance-policies/${id}/payable/installments`, "POST", { first_due_date: "2027-02-01", installment_count: 1 })).status, 201);
       const badge = await request(`/insurance-policies/${id}/payable`);
       assert.equal(badge.status, 200);
-      assert.ok(badge.body.data, "título da apólice visível inclusive sem base");
+      assert.ok(badge.body.data, "título da apólice visível");
       assert.equal((await request(`/insurance-policies/${id}/payable`, "DELETE")).status, 200);
      }
      const review = await request("/insurance-policies/payable-review");
