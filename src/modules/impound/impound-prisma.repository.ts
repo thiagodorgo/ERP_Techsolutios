@@ -3303,11 +3303,12 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       select: { vehicle_plate: true, vehicle_brand: true, vehicle_model: true, entered_at: true, yard_id: true },
     });
     const yardRow = processRow?.yard_id
-      ? await this.client.yard.findFirst({ where: { tenant_id: input.tenantId, id: processRow.yard_id }, select: { name: true } })
+      ? await this.client.yard.findFirst({ where: { tenant_id: input.tenantId, id: processRow.yard_id }, select: { name: true, timezone: true } })
       : null;
     const { buildJudicialReleaseTermPayload } = await import("./impound.document.service.js");
     const termPayload = assertSafeDocumentPayload(buildJudicialReleaseTermPayload({
       yardName: yardRow?.name ?? undefined,
+      timeZone: yardRow?.timezone ?? undefined,
       vehiclePlate: processRow?.vehicle_plate ?? undefined,
       vehicleBrand: processRow?.vehicle_brand ?? undefined,
       vehicleModel: processRow?.vehicle_model ?? undefined,

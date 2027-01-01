@@ -66,6 +66,7 @@ export function buildJudicialReleaseTermPayload(subject: JudicialReleaseDocument
     vehicleBrand: subject.vehicleBrand ?? null,
     vehicleModel: subject.vehicleModel ?? null,
     enteredAt: subject.enteredAt ? subject.enteredAt.toISOString() : null,
+    ...(subject.timeZone ? { timeZone: subject.timeZone } : {}),
     ...(subject.entryNotice ? { entryNotice: subject.entryNotice } : {}),
     officerName: subject.officerName,
     officerFunctionalId: subject.officerFunctionalId ?? null,

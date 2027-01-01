@@ -83,16 +83,17 @@ function toDate(value: string | Date | null | undefined): Date | null {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-/** dd/mm/aaaa no fuso do navegador (o termo não traz o fuso do pátio). */
-function formatShortDate(value: string | null): string {
+/** dd/mm/aaaa no fuso informado pelo termo; respostas antigas mantêm a compatibilidade. */
+function formatShortDate(value: string | null, timeZone?: string): string {
   const date = toDate(value);
   if (!date) return "";
-  return `${String(date.getDate()).padStart(2, "0")}/${String(date.getMonth() + 1).padStart(2, "0")}/${date.getFullYear()}`;
+  return new Intl.DateTimeFormat("pt-BR", { timeZone, day: "2-digit", month: "2-digit", year: "numeric" }).format(date);
 }
 
 /** "<cidade>, dd de Mês de aaaa" (mês por extenso, inicial maiúscula). */
-function formatPlaceDate(city: string, date: Date): string {
-  return `${city}, ${String(date.getDate()).padStart(2, "0")} de ${MONTHS[date.getMonth()]} de ${date.getFullYear()}`;
+function formatPlaceDate(city: string, date: Date, timeZone?: string): string {
+  const parts = new Map(new Intl.DateTimeFormat("pt-BR", { timeZone, day: "2-digit", month: "2-digit", year: "numeric" }).formatToParts(date).map((part) => [part.type, part.value]));
+  return `${city}, ${parts.get("day")} de ${MONTHS[Number(parts.get("month")) - 1]} de ${parts.get("year")}`;
 }
 
 function Text({
@@ -232,17 +233,18 @@ export function TermoLiberacaoFolha({ term, logoUrl = null, judicial = false, ju
   const plateLabelX = 43;
   const isForeign = term.recipient.documentKind === "FOREIGN";
 
+  const timeZone = term.yard.timeZone;
   const releasedAt = term.amount.releasedAt;
   let dateLine: string | null;
   if (term.kind === "FOR_REPAIR") {
     const exit = toDate(releasedAt);
-    const time = exit ? [exit.getHours(), exit.getMinutes(), exit.getSeconds()].map((part) => String(part).padStart(2, "0")).join(":") : "";
-    dateLine = `Data da Saída: ${formatShortDate(releasedAt)}${time ? ` às ${time}` : ""}`;
+    const time = exit ? new Intl.DateTimeFormat("pt-BR", { timeZone, hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).format(exit) : "";
+    dateLine = `Data da Saída: ${formatShortDate(releasedAt, timeZone)}${time ? ` às ${time}` : ""}`;
   }
-  else if (isJudicial) dateLine = releasedAt ? `Data da Saída: ${formatShortDate(releasedAt)}` : null;
-  else if (amountCents === null || amountCents === 0) dateLine = `Data da Saída: ${formatShortDate(releasedAt)}`;
-  else dateLine = `Data do Recebimento: ${formatShortDate(term.amount.paidAt)}`;
-  const placeDate = formatPlaceDate(term.yard.city, toDate(releasedAt) ?? today ?? new Date());
+  else if (isJudicial) dateLine = releasedAt ? `Data da Saída: ${formatShortDate(releasedAt, timeZone)}` : null;
+  else if (amountCents === null || amountCents === 0) dateLine = `Data da Saída: ${formatShortDate(releasedAt, timeZone)}`;
+  else dateLine = `Data do Recebimento: ${formatShortDate(term.amount.paidAt, timeZone)}`;
+  const placeDate = formatPlaceDate(term.yard.city, toDate(releasedAt) ?? today ?? new Date(), timeZone);
 
   const vehicle: readonly FieldRow[] = [
     { key: "enteredDate", label: "Entrada:", x: 36, y: 180, valueX: 70, value: term.vehicle.enteredDate },
