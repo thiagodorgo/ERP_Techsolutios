@@ -112,7 +112,7 @@ test("Checkout reconfirma a sessão e consulta o PaymentIntent separadamente", a
 async function world(paidAt = created, dueCents = 1000, tenantId = randomUUID()) {
   const impound = getMemoryImpoundRepositoryForTests();
   const actor = { userId: randomUUID(), tenantId, roles: ["tenant_admin" as const], permissions: [] };
-  const process = await impound.openFromRemovalAtomic({
+  const process = await impound.openFromRemovalAtomic({ ownerName: "Pessoa proprietaria", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintetico", vehicleColor: "Prata",
     tenantId, actorId: actor.userId, serviceOrderId: randomUUID(), profileId: randomUUID(), completedAt: paidAt,
     originAuthority: "Autoridade", unidentifiedReason: "Aguardando vistoria",
   });

@@ -38,8 +38,8 @@ async function seedPayment(db: Client, amount: number, document: string) {
     } });
     const [process] = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO impound_processes
-        (tenant_id, profile_id, service_order_id, yard_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, frozen_at)
-      VALUES (${tenantId}::uuid, ${profile.id}::uuid, ${order.id}::uuid, ${yard.id}::uuid, 'Autoridade sintética', true,
+        (tenant_id, profile_id, service_order_id, yard_id, owner_name, vehicle_plate, vehicle_model, vehicle_color, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, frozen_at)
+      VALUES (${tenantId}::uuid, ${profile.id}::uuid, ${order.id}::uuid, ${yard.id}::uuid, 'Pessoa proprietaria', 'ABC1D23', 'Modelo sintetico', 'Prata', 'Autoridade sintética', true,
         'Placa ilegível', 'RELEASE_IN_PROGRESS', now() - interval '3 days', now()) RETURNING id
     `;
     await tx.$executeRaw`INSERT INTO impound_releases (tenant_id, process_id) VALUES (${tenantId}::uuid, ${process.id}::uuid)`;

@@ -30,7 +30,7 @@ const registeredAt = new Date("2027-02-20T12:00:00.000Z");
 async function world(tenantId: string = randomUUID(), dueCents = 1000, captureAt = paidAt) {
   const impound = getMemoryImpoundRepositoryForTests();
   const actor = { userId: randomUUID(), tenantId, roles: ["tenant_admin" as const], permissions: [] };
-  const process = await impound.openFromRemovalAtomic({
+  const process = await impound.openFromRemovalAtomic({ ownerName: "Pessoa proprietaria", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintetico", vehicleColor: "Prata",
     tenantId, actorId: actor.userId, serviceOrderId: randomUUID(), profileId: randomUUID(), completedAt: paidAt,
     originAuthority: "Autoridade", unidentifiedReason: "Aguardando vistoria",
   });
