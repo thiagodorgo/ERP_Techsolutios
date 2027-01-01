@@ -21,7 +21,7 @@ export const FLEET_PROFILE_SCREENS = {
   damages: { screen: "screen:fleet.damages", path: "/fleet/damages", read: "damages:read", write: ["damages:create", "damages:update"], organizationOnly: false, vehicleOptions: true },
   statement: { screen: "screen:fleet.statement", path: "/fleet/statement", read: "professional_statements:read", write: ["professional_statements:create", "professional_statements:update"], organizationOnly: true, vehicleOptions: false },
   statementDetail: { screen: "screen:fleet.statementDetail", path: "/fleet/statement/:operatorProfileId", read: "professional_statements:read", write: ["professional_statements:create", "professional_statements:update"], organizationOnly: true, vehicleOptions: false },
-  mileage: { screen: "screen:telemetry.quilometragem", path: "/telemetria/quilometragem", read: "telemetry:read", write: [], organizationOnly: true, vehicleOptions: false },
+  mileage: { screen: "screen:telemetry.quilometragem", path: "/telemetria/quilometragem", read: "telemetry:read", write: [], organizationOnly: false, vehicleOptions: false },
   tracking: { screen: "screen:telemetry.rastreamento", path: "/telemetria/rastreamento", read: "telemetry:read", write: [], organizationOnly: false, vehicleOptions: false },
 } as const satisfies Readonly<Record<string, FleetScreen>>;
 

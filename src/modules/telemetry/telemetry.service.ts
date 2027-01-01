@@ -153,14 +153,7 @@ export class TelemetryService {
   async getKm(actor: TelemetryActorContext, query: RawRecord): Promise<readonly TelemetryKmView[]> {
     const professionalId = parseProfessionalId(query.professionalId ?? query.professional_id);
     const window = this.resolveWindow(query);
-    const professionalLabel = await this.resolveLabel(actor, professionalId);
-
-    const points = await this.repository.listPoints({
-      tenantId: actor.tenantId,
-      operatorProfileId: professionalId,
-      from: window.from,
-      to: window.to,
-    });
+    const { points, professionalLabel } = await this.readProfessionalPoints(actor, professionalId, window);
 
     const byDay = new Map<string, KmPoint[]>();
     for (const point of points) {

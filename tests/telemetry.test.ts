@@ -306,12 +306,12 @@ test("RBAC/HTTP — telemetry:read gate + ingestão reusa field_location:send (b
     assert.equal(techConsole.status, 403);
     assert.equal(techConsole.body.error.reason, "permission_required");
 
-    // F8: telemetry:read sozinho não concede a tela de Quilometragem.
+    // A tabela de Frota concede Quilometragem ao gestor, mas a contratação continua obrigatória.
     const managerConsole = await requestJson(baseUrl, `/api/v1/telemetry/km?professionalId=${professionalId}`, {
       headers: authHeaders(seed.tenant, seed.manager, "manager"),
     });
     assert.equal(managerConsole.status, 403);
-    assert.equal(managerConsole.body.error.reason, "permission_required");
+    assert.equal(managerConsole.body.error.reason, "tracking_not_contracted");
 
     // Ingestão: a rota /mobile/telemetry está montada e REUSA field_location:send. viewer NÃO tem essa
     // permissão → 403 permission_required (não 404 route_not_found — prova a rota montada + o gate).

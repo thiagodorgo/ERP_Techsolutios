@@ -77,7 +77,7 @@ test("CERT-6 tabela: dez perfis, cada célula de ver e operar", () => {
  // 0 ausente; 1 consulta; 2 opera. Compras vem da decisão específica do caixa.
  const matrix = [
   ["grupo", "tenant_admin", true, [2,2,2,2,2,2,2,2,2,2,2,1,1]],
-  ["administrador do pátio", "tenant_admin", false, [2,2,2,2,2,2,2,2,2,2,0,0,1]],
+  ["administrador do pátio", "tenant_admin", false, [2,2,2,2,2,2,2,2,2,2,0,1,1]],
   ["gestor", "manager", true, [2,2,2,2,2,2,2,0,0,2,0,1,1]],
   ["escritório", "operator", true, [1,1,1,0,0,2,0,0,0,0,0,0,1]],
   ["campo", "field_dispatcher", true, [1,0,1,0,0,0,0,0,0,0,0,0,1]],
@@ -130,8 +130,8 @@ test("CERT-8 resolvedor sem leitor de alcance preserva áreas recortadas e fecha
   { listByUserForTenant: async () => [] },
  );
  const result = await auth.resolveForActor({ tenantId: "organization-a", userId: "person" });
- for (const key of ["screen:fleet.fuel", "screen:fleet.maintenance", "screen:fleet.insurance", "screen:fleet.fines", "screen:fleet.damages", "purchase_quotes:create", "screen:telemetry.rastreamento"])
+ for (const key of ["screen:fleet.fuel", "screen:fleet.maintenance", "screen:fleet.insurance", "screen:fleet.fines", "screen:fleet.damages", "purchase_quotes:create", "screen:telemetry.rastreamento", "screen:telemetry.quilometragem"])
   assert.ok(result.permissions.includes(key as never), key);
- for (const key of ["screen:fleet.statement", "screen:telemetry.quilometragem"])
+ for (const key of ["screen:fleet.statement"])
   assert.ok(!result.permissions.includes(key as never), key);
 });
