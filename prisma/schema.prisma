@@ -9652,8 +9652,22 @@ model EconomicGroup {
   fiscal_tax_rules FiscalTaxRule[]
   fiscal_settings  TenantFiscalSetting[]
   fiscal_source    EconomicGroupFiscalSource?
+  navigation      EconomicGroupNavigationSetting?
 
   @@map("economic_groups")
+}
+
+// D-DONO-0101: configuração global por grupo; leitura móvel pela associação vigente sob RLS.
+model EconomicGroupNavigationSetting {
+  group_id   String        @id @db.Uuid
+  mode       String        @default("off")
+  version    Int           @default(1)
+  updated_by String        @db.Uuid
+  updated_at DateTime      @default(now()) @db.Timestamptz(6)
+  reason     String
+  group      EconomicGroup @relation(fields: [group_id], references: [id], onDelete: Restrict)
+
+  @@map("economic_group_navigation_settings")
 }
 
 // B-LEG-M07-01/A03 — endereço canônico GLOBAL da configuração fiscal de grupo.
