@@ -39,8 +39,8 @@ const ACTIVE_TABS: readonly { value: OperatorProfileActiveFilter; label: string 
 
 const CONSENT_TABS: readonly { value: OperatorProfileConsentFilter; label: string }[] = [
   { value: "all", label: "Todos" },
-  { value: "with", label: "Consentiram" },
-  { value: "without", label: "Sem consentimento" },
+  { value: "with", label: "Ciência registrada" },
+  { value: "without", label: "Sem ciência registrada" },
 ];
 
 // Filtro ligado por um indicador ou por uma barra do gráfico: um de cada vez, com o mesmo chip.
@@ -187,7 +187,7 @@ export function ProfissionaisPage() {
         // A data do consentimento fica no detalhe; na linha só o estado, sem cortar o texto.
         return (
           <span title={status.label}>
-            <StatusPill sm label={profile.trackingConsent ? "Consentido" : status.label} {...PILL_TONES[status.tone]} />
+            <StatusPill sm label={profile.trackingConsent ? "Ciente" : status.label} {...PILL_TONES[status.tone]} />
           </span>
         );
       },
@@ -239,7 +239,7 @@ export function ProfissionaisPage() {
     { kind: "active", label: "Ativos", hint: "em uso no cadastro", icon: CheckCircle2, iconBg: "var(--ps-ok-fundo)", iconColor: "var(--ps-ok)", value: items.filter((profile) => profile.isActive).length },
     { kind: "no-cnh", label: "Sem habilitação", hint: "nenhuma informada", icon: IdCard, iconBg: "var(--ps-superficie-2)", iconColor: "var(--text-secondary)", value: items.filter((profile) => !profile.hasCnh).length },
     { kind: "expired", label: "Habilitação vencida", hint: "validade anterior a hoje", icon: AlertTriangle, iconBg: "var(--ps-aviso-fundo)", iconColor: "var(--ps-aviso)", value: items.filter((profile) => isCnhExpired(profile, today)).length },
-    { kind: "no-consent", label: "Sem consentimento de rastreamento", hint: "o profissional liga pelo app", icon: MapPinOff, iconBg: "var(--surface-panel-muted)", iconColor: "var(--color-status-info)", value: items.filter((profile) => !profile.trackingConsent).length },
+    { kind: "no-consent", label: "Sem ciência registrada", hint: "registro feito pelo profissional no app", icon: MapPinOff, iconBg: "var(--surface-panel-muted)", iconColor: "var(--color-status-info)", value: items.filter((profile) => !profile.trackingConsent).length },
   ] as const;
 
   const categoryCounts = new Map<string, number>();
@@ -256,7 +256,7 @@ export function ProfissionaisPage() {
     <PageHeader
       kicker="Cadastros"
       title="Profissionais"
-      subtitle="Perfis profissionais da organização — nome, CNH e consentimento de rastreamento (registro do próprio operador)."
+      subtitle="Perfis profissionais da organização — nome, CNH e ciência do aviso de localização."
       actions={
         canRead ? (
           <>
@@ -355,7 +355,7 @@ export function ProfissionaisPage() {
           </span>
           <span className="pat-tag-label">
           <span className="pat-operator-profiles-filter-label">Rastreamento</span>
-          <div className="pat-os-tabs" role="tablist" aria-label="Filtrar profissionais por consentimento de rastreamento">
+          <div className="pat-os-tabs" role="tablist" aria-label="Filtrar profissionais por ciência do aviso de localização">
             {CONSENT_TABS.map((tab) => (
               <button
                 key={tab.value}

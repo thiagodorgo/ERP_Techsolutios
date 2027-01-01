@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isTransientDbError } from "../../database/transient-db-error.js";
 
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
 import { publicErrorMessage } from "../../infra/logging/public-error.js";
@@ -620,6 +621,9 @@ function actionErrorResult(
   action: MobileWorkOrderAction,
   error: unknown,
 ): MobileWorkOrderActionResult {
+  if (isTransientDbError(error)) {
+    throw routeError(503, "SERVICE_UNAVAILABLE", "sync_busy", "O sistema está ocupado. Tente de novo em instantes.");
+  }
   // B-SAN3-26 (C26-02) — a recusa do check-in é CONFLITO resolvível pelo guincheiro ("Confirmar a placa de novo"),
   // nunca `rejected`: `rejected` vira `failed` no app, que reenvia a mesma recusa 5 vezes e aposenta a ação.
   if (isCheckinRefusal(error)) return refusalConflictResult(action, error, "redo_checkin");

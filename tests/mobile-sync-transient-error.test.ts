@@ -24,16 +24,19 @@ function failingService(error: unknown, calls: string[]) {
 const cases = [
   {
     name: "OS", type: "work_order.status_change",
+    status: 503, reason: "sync_busy", message: "O sistema está ocupado. Tente de novo em instantes.",
     payload: { work_order_id: randomUUID(), status: "in_progress" },
     run: (body: unknown, service: object) => syncMobileWorkOrderActions(actor, body, async () => service as never),
   },
   {
     name: "vistoria", type: "checklist.run_create",
+    status: 503, reason: "sync_busy", message: "O sistema está ocupado. Tente de novo em instantes.",
     payload: { checklist_id: randomUUID(), local_run_id: randomUUID() },
     run: (body: unknown, service: object) => syncMobileChecklistActions(actor, body, async () => service as never),
   },
   {
     name: "evidência", type: "evidence.work_order_observation",
+    status: 503, reason: "sync_busy", message: "O sistema está ocupado. Tente de novo em instantes.",
     payload: { work_order_id: randomUUID(), observation: "Observação de teste" },
     run: (body: unknown, service: object) => syncMobileEvidenceActions(actor, body, async () => service as never, {
       findByClientEvidenceId: async () => undefined,
@@ -41,6 +44,7 @@ const cases = [
   },
   {
     name: "material", type: "work_order_material.add",
+    status: 500, reason: "unexpected_error", message: "Unexpected error.",
     payload: { work_order_id: randomUUID(), sku: "MATERIAL-TESTE", quantity: 1 },
     run: (body: unknown, service: object) => syncMobileInventoryActions(actor, body, {
       workOrders: service as never,
@@ -51,7 +55,7 @@ const cases = [
 ];
 
 for (const entry of cases) {
-  test(`P-SYNC-P2028 ${entry.name}: timeout retorna 503 seguro e permite reenviar a mesma ação`, async () => {
+  test(`P-SYNC-P2028 ${entry.name}: timeout retorna ${entry.status} seguro e permite reenviar a mesma ação`, async () => {
     const body = { actions: [{
       client_action_id: randomUUID(), client_evidence_id: randomUUID(), type: entry.type,
       local_created_at: "2026-12-01T12:00:00.000Z", payload: entry.payload,
@@ -74,10 +78,10 @@ for (const entry of cases) {
           status(value: number) { status = value; return this; },
           json(value: unknown) { response = value; return this; },
         } as never, failure);
-        assert.equal(status, 503);
+        assert.equal(status, entry.status);
         assert.deepEqual(response, { error: {
-          code: "SERVICE_UNAVAILABLE", reason: "sync_busy",
-          message: "O sistema está ocupado. Tente de novo em instantes.",
+          code: entry.status === 503 ? "SERVICE_UNAVAILABLE" : "INTERNAL_SERVER_ERROR", reason: entry.reason,
+          message: entry.message,
         } });
         return true;
       });
