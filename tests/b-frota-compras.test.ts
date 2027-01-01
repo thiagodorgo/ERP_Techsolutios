@@ -479,7 +479,7 @@ test("[CA-08] cotação segue a distribuição nominal de 01/01 e recusa quem n�
         const expected = holders[key]!.includes(role) ? allowedStatus : 403;
         assert.equal(response.status, expected, `${role} ${method} ${path}`);
         const payload = (await response.json()) as { error?: { reason?: string } };
-        if (expected === 403) assert.equal(payload.error?.reason, "permission_required", `${role} ${method} ${path}: o 403 é da chave, não do contexto`);
+        if (expected === 403) assert.equal(payload.error?.reason, platformRole ? "screen_permission_required" : "permission_required", `${role} ${method} ${path}: o 403 é da chave, não do contexto`);
       }
     }
 
