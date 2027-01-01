@@ -137,13 +137,16 @@ void main() {
           ? 'C01-06 confirmar segundo fator termina após desmontar os campos'
           : 'C01-05 login pelo formulário termina após desmontar os campos',
       (tester) async {
-        final transport = PausedBootstrap();
-        transport.delegate.mfa = mfa;
-        final session = FieldWebSession(
-          config: const ApiConfig(baseUrl: 'https://api.example.invalid'),
-          isOnline: () => true,
-          adapter: transport,
-        );
+        final (transport, session) = (await tester.runAsync(() async {
+          final transport = PausedBootstrap();
+          transport.delegate.mfa = mfa;
+          final session = FieldWebSession(
+            config: const ApiConfig(baseUrl: 'https://api.example.invalid'),
+            isOnline: () => true,
+            adapter: transport,
+          );
+          return (transport, session);
+        }))!;
         addTearDown(session.dispose);
         if (mfa) {
           await tester.runAsync(
@@ -200,7 +203,9 @@ void main() {
           find.byKey(Key(mfa ? 'field-mfa' : 'field-password')),
           findsNothing,
         );
-        final completed = Completer<void>();
+        final completed = (await tester.runAsync(
+          () async => Completer<void>(),
+        ))!;
         void listener() {
           if (!session.busy && !completed.isCompleted) completed.complete();
         }

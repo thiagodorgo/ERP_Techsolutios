@@ -64,7 +64,9 @@ class _FieldWebLoginScreenState extends State<FieldWebLoginScreen> {
         );
       }
     } finally {
-      _code.clear();
+      if (mounted) {
+        _code.clear();
+      }
     }
   }
 
