@@ -220,9 +220,6 @@ class _TowHomeState extends State<_TowHome> {
           child: ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              const Text(
-                'Operação online. Os dados só estão salvos após a confirmação do servidor.',
-              ),
               if (_loading) const LinearProgressIndicator(),
               if (_error != null)
                 Padding(

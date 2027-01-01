@@ -304,6 +304,27 @@ void main() {
   setUp(() => h = Harness());
   tearDown(() => h.dispose());
 
+  testWidgets('T-C03 Minhas OS não exibe explicação permanente da tela', (
+    tester,
+  ) async {
+    h.reply = (request) => homeGet(request, 'assigned');
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(home: FieldTowWebHomeScreen(api: h.api)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Minhas OS'), findsOneWidget);
+    expect(find.text('OS-001'), findsOneWidget);
+    expect(
+      find.text(
+        'Operação online. Os dados só estão salvos após a confirmação do servidor.',
+      ),
+      findsNothing,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   for (final scenario in [
     (operator: 'employee-1', writable: true, visible: true),
     (operator: 'employee-other', writable: true, visible: false),
