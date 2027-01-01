@@ -133,13 +133,13 @@ test("P01-T13 · trava ocupada é passageira no REST e no sync; mesmo id aplica 
   });
 });
 
-test("P01-T14 · redespacho ao mesmo técnico aceita sem regredir OS on_route, on_site ou in_progress", async (t) => {
-  for (const stage of ["on_route", "on_site", "in_progress"]) {
+test("P01-T14 · redespacho ao mesmo técnico aceita sem regredir OS on_route, on_site, in_progress ou paused", async (t) => {
+  for (const stage of ["on_route", "on_site", "in_progress", "paused"]) {
     for (const entry of ["sync", "rest"]) await t.test(`${entry}/${stage}`, async () => comApi(async ctx => {
       const os = await ctx.novaOs();
       const old = await ctx.despachar(os, ctx.seed.tecnicoA);
       assert.equal((await ctx.decidir(ctx.seed.tecnicoA, { dispatchId: old, decision: "accept" })).item.status, "applied");
-      for (const next of ["on_route", "on_site", "in_progress"]) {
+      for (const next of ["on_route", "on_site", "in_progress", "paused"]) {
         assert.equal((await mobileStatus(ctx, os, next)).body.data.summary.accepted, 1);
         if (next === stage) break;
       }
@@ -168,6 +168,57 @@ test("P01-T14 · redespacho ao mesmo técnico aceita sem regredir OS on_route, o
       assert.deepEqual((await read()).body.data, before, `${entry}/${stage}: OS preservada`);
     }));
   }
+});
+
+test("P01-T16 · cada status de OS tem decisão explícita no sync e no REST", async (t) => {
+  const { WORK_ORDER_STATUSES } = await import("../src/modules/work-orders/work-order.types.js");
+  const { getMemoryWorkOrderRepositoryForTests } = await import("../src/modules/work-orders/work-order.service.js");
+  for (const stage of WORK_ORDER_STATUSES) for (const entry of ["sync", "rest"]) {
+    await t.test(`${entry}/${stage}`, async () => comApi(async ctx => {
+      const os = await ctx.novaOs();
+      const d = await ctx.despachar(os, ctx.seed.tecnicoA);
+      // Fixture de cada estado persistido; não exercita as portas de criação/transição.
+      const order = await getMemoryWorkOrderRepositoryForTests().findById(ctx.seed.tenantA.id, os);
+      (order as { status: typeof stage }).status = stage;
+      const before = structuredClone(order);
+      const dispatchBefore = await ctx.detalhe(d);
+      const refused = ["open", "completed", "cancelled", "rejected"].includes(stage);
+      if (entry === "sync") {
+        const id = randomUUID();
+        const result = await ctx.decidir(ctx.seed.tecnicoA, { id, dispatchId: d, decision: "accept" });
+        assert.equal(result.item.status, refused ? "conflict" : "applied", JSON.stringify(result));
+        if (!refused) assert.equal((await ctx.decidir(ctx.seed.tecnicoA, { id, dispatchId: d, decision: "accept" })).item.status, "already_applied");
+      } else {
+        const result = await req(ctx.baseUrl, `${DESPACHOS}/${d}/status`, {
+          method: "PATCH", headers: h(ctx.seed.tenantA, ctx.seed.tecnicoA, "field_technician"), body: { status: "accepted" },
+        });
+        assert.equal(result.status, refused ? 409 : 200, JSON.stringify(result));
+      }
+      const after = await getMemoryWorkOrderRepositoryForTests().findById(ctx.seed.tenantA.id, os);
+      const dispatchAfter = await ctx.detalhe(d);
+      if (refused) assert.deepEqual(dispatchAfter, dispatchBefore, "recusa não grava despacho/evento/aceite");
+      else { assert.equal(dispatchAfter.status, "accepted"); assert.ok(dispatchAfter.acceptedAt); }
+      if (stage === "assigned") assert.equal(after?.status, "accepted");
+      else assert.deepEqual(after, before, "OS preservada integralmente");
+    }));
+  }
+});
+
+test("P01-T17 · etapa móvel ocupada pede reenvio e o mesmo id aplica após liberar", async () => {
+  const { syncMobileWorkOrderActions } = await import("../src/modules/mobile/mobile-work-order-sync.js");
+  const { FieldDispatchError } = await import("../src/modules/field-dispatch/field-dispatch.types.js");
+  const actor = { tenantId: randomUUID(), userId: randomUUID(), roles: ["field_technician"], permissions: ["field_dispatch:update"] };
+  const action = { client_action_id: randomUUID(), type: "field_dispatch.status_change", payload: { dispatch_id: randomUUID(), status: "arrived" } };
+  let busy = true;
+  const run = () => syncMobileWorkOrderActions(actor as never, { actions: [action] }, async () => ({}) as never, {
+    dispatches: async () => ({ changeStageFromMobile: async () => {
+      if (busy) throw new FieldDispatchError(503, "SERVICE_UNAVAILABLE", "sync_busy", "Busy");
+      return { kind: "accepted", workOrderId: "order" };
+    } }) as never,
+  });
+  await assert.rejects(run, (e: any) => e.statusCode === 503 && e.reason === "sync_busy");
+  busy = false;
+  assert.equal((await run()).summary.accepted, 1);
 });
 
 type Seed = {

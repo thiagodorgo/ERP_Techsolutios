@@ -335,6 +335,20 @@ type ServiceCatalogTypeInfo = {
   readonly isVehicleService?: boolean;
 } | null;
 
+// Every work-order status must explicitly define the effect of a dispatch acceptance.
+const DISPATCH_ACCEPTANCE_BY_STATUS: Readonly<Record<WorkOrderStatus, "advance" | "preserve" | "refuse">> = {
+  open: "refuse",
+  assigned: "advance",
+  accepted: "preserve",
+  on_route: "preserve",
+  on_site: "preserve",
+  in_progress: "preserve",
+  paused: "preserve",
+  completed: "refuse",
+  cancelled: "refuse",
+  rejected: "refuse",
+};
+
 export class WorkOrderService {
   constructor(
     private readonly repository: WorkOrderRepository,
@@ -2197,7 +2211,11 @@ export class WorkOrderService {
     if (!current || current.assignedUserId !== actor.userId) {
       throw new WorkOrderError(409, "WORK_ORDER_STATUS_INVALID", "assignment_changed_pending_review", "The work order is no longer assigned to this technician.");
     }
-    if (["accepted", "on_route", "on_site", "in_progress"].includes(current.status)) return;
+    const acceptance = DISPATCH_ACCEPTANCE_BY_STATUS[current.status];
+    if (acceptance === "refuse") {
+      throw new WorkOrderError(409, "WORK_ORDER_STATUS_INVALID", "invalid_status_transition", `Cannot transition work order from ${current.status} to accepted.`);
+    }
+    if (acceptance === "preserve") return;
     assertStatusTransition(current.status, "accepted");
     const updated = await repository.changeStatus({
       tenantId: actor.tenantId, workOrderId, expectedStatus: current.status, status: "accepted", expectedAssignedUserId: actor.userId,

@@ -269,13 +269,13 @@ if (!connectionString) {
   });
 
   test("P01-DB8 · redespacho ao mesmo técnico preserva OS avançada no sync e no REST", async (t) => {
-    for (const stage of ["on_route", "on_site", "in_progress"]) {
+    for (const stage of ["on_route", "on_site", "in_progress", "paused"]) {
       for (const entry of ["sync", "rest"]) await t.test(`${entry}/${stage}`, async () => {
         await comCenario(async c => {
           const old = await c.despachar(c.tecnicoA);
           const os = (await c.linha(old)).work_order_id;
           assert.equal((await c.decidir(c.tecnicoA, { dispatchId: old, decision: "accept" })).status, "applied");
-          for (const next of ["on_route", "on_site", "in_progress"]) {
+          for (const next of ["on_route", "on_site", "in_progress", "paused"]) {
             assert.equal((await c.status(os, next)).summary.accepted, 1);
             if (next === stage) break;
           }
@@ -302,6 +302,45 @@ if (!connectionString) {
           assert.equal(await c.admin.workOrderEvent.count({ where: { work_order_id: os } }), eventsBefore);
         });
       });
+    }
+  });
+
+  test("P01-DB10 · todos os status de OS no sync e no REST preservam o contrato do aceite", async (t) => {
+    const { WORK_ORDER_STATUSES } = await import("../src/modules/work-orders/work-order.types.js");
+    for (const stage of WORK_ORDER_STATUSES) for (const entry of ["sync", "rest"]) {
+      await t.test(`${entry}/${stage}`, async () => comCenario(async c => {
+        const d = await c.despachar(c.tecnicoA);
+        const os = (await c.linha(d)).work_order_id;
+        // Estado persistido preparado independentemente da porta de aceite.
+        await c.admin.workOrder.update({ where: { id: os }, data: {
+          status: stage, ...(stage === "cancelled" ? { financial_cancellation_decision: "zero" } : {}),
+        } });
+        const before = await c.admin.workOrder.findUniqueOrThrow({ where: { id: os } });
+        const dispatchBefore = await c.linha(d);
+        const eventsBefore = await c.admin.workOrderEvent.count({ where: { work_order_id: os } });
+        const refused = ["open", "completed", "cancelled", "rejected"].includes(stage);
+        const id = randomUUID();
+        if (entry === "sync") {
+          const result = await c.decidir(c.tecnicoA, { id, dispatchId: d, decision: "accept" });
+          assert.equal(result.status, refused ? "conflict" : "applied", JSON.stringify(result));
+          assert.equal(await c.recibos(id), refused ? 0 : 1);
+          if (!refused) assert.equal((await c.decidir(c.tecnicoA, { id, dispatchId: d, decision: "accept" })).status, "already_applied");
+        } else {
+          const run = () => c.h.despachos.changeStatus({ tenantId: c.tenantId, userId: c.tecnicoA,
+            roles: ["field_technician"], permissions: c.h.resolvePermissionsForRoles(["field_technician"]) } as never,
+          d, { status: "accepted" });
+          if (refused) await assert.rejects(run, (e: any) => e.statusCode === 409 && e.reason === "invalid_status_transition");
+          else await run();
+        }
+        const after = await c.admin.workOrder.findUniqueOrThrow({ where: { id: os } });
+        const dispatchAfter = await c.linha(d);
+        if (refused) assert.deepEqual(dispatchAfter, dispatchBefore);
+        else { assert.equal(dispatchAfter.status, "accepted"); assert.ok(dispatchAfter.accepted_at); }
+        assert.equal(await c.eventos(d), refused ? 1 : 2);
+        if (stage === "assigned") assert.equal(after.status, "accepted");
+        else assert.deepEqual(after, before);
+        assert.equal(await c.admin.workOrderEvent.count({ where: { work_order_id: os } }), eventsBefore + (stage === "assigned" ? 1 : 0));
+      }));
     }
   });
 

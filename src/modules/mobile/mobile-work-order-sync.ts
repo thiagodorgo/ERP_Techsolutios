@@ -622,7 +622,8 @@ function actionErrorResult(
   error: unknown,
 ): MobileWorkOrderActionResult {
   if (isTransientDbError(error) || (isRouteLikeError(error)
-    && error.statusCode === 409 && error.reason === "dispatch_changed_concurrently")) {
+    && ((error.statusCode === 409 && error.reason === "dispatch_changed_concurrently")
+      || (error.statusCode === 503 && error.reason === "sync_busy")))) {
     throw routeError(503, "SERVICE_UNAVAILABLE", "sync_busy", "O sistema está ocupado. Tente de novo em instantes.");
   }
   // B-SAN3-26 (C26-02) — a recusa do check-in é CONFLITO resolvível pelo guincheiro ("Confirmar a placa de novo"),
