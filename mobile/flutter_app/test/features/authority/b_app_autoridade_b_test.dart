@@ -420,6 +420,52 @@ void main() {
       return servidor;
     }
 
+    for (final offline in [true, false]) {
+      for (final waiting in [0, 1]) {
+        testWidgets('L6-01 início: offline=$offline, pendentes=$waiting', (
+          tester,
+        ) async {
+          final store = InMemoryAuthorityRemovalStore();
+          if (waiting > 0) {
+            await AuthorityRemovalQueue(
+              store,
+              blobStore: InMemoryEvidenceBlobStore(),
+            ).enqueue('a', _pedido);
+          }
+          await monta(
+            tester,
+            AuthorityHomeScreen(session: _sessao('a', caps: const {'profile'})),
+            store: store,
+            offline: offline,
+            falha: AuthoritySendFailure.transient,
+          );
+          expect(find.text('Online'), findsNothing);
+          expect(
+            find.text('Sem conexão'),
+            offline ? findsOneWidget : findsNothing,
+          );
+          expect(find.text('0 a enviar'), findsNothing);
+          expect(
+            find.text('1 a enviar'),
+            waiting == 1 ? findsOneWidget : findsNothing,
+          );
+          expect(await store.loadQueue(), hasLength(waiting));
+        });
+      }
+    }
+
+    testWidgets('L6-09 perfil mostra o órgão como título no app', (
+      tester,
+    ) async {
+      await monta(
+        tester,
+        AuthorityProfileScreen(session: _sessao('a'), onLogout: () {}),
+      );
+      expect(find.widgetWithText(ListTile, 'Órgão a'), findsOneWidget);
+      expect(find.text('Autoridade'), findsNothing);
+      expect(find.textContaining('outras pessoas'), findsNothing);
+    });
+
     testWidgets('G3 perfil exige capacidade e mantém saída', (tester) async {
       var saiu = false;
       final sem = _sessao('a', caps: const {'my_requests'});
@@ -446,7 +492,7 @@ void main() {
     });
     testWidgets('vazio', (tester) async {
       await monta(tester, AuthorityHomeScreen(session: _sessao('a')));
-      expect(find.textContaining('ainda não pediu'), findsOneWidget);
+      expect(find.text('Nenhum pedido'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -466,7 +512,10 @@ void main() {
         AuthorityHomeScreen(session: _sessao('a')),
         offline: true,
       );
-      expect(find.textContaining('Sem conexão.'), findsOneWidget);
+      expect(
+        find.textContaining('Sem conexão · atualizado há '),
+        findsOneWidget,
+      );
     });
 
     testWidgets('sessão encerrada', (tester) async {
@@ -521,7 +570,7 @@ void main() {
       final ponto = tester.getCenter(botao);
       await tester.tapAt(ponto);
       await tester.pumpAndSettle();
-      final confirmado = find.text('Aguardando sincronizar').evaluate().length;
+      final confirmado = find.text('A enviar').evaluate().length;
       await tester.tapAt(ponto);
       await tester.pumpAndSettle();
       expect(await store.loadQueue(), hasLength(1));
@@ -548,7 +597,10 @@ void main() {
       await tester.ensureVisible(botao);
       await tester.tap(botao);
       await tester.pumpAndSettle();
-      expect(find.textContaining('Já havia um pedido seu'), findsOneWidget);
+      expect(
+        find.textContaining('Dados juntados ao pedido em andamento'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('pedido aceito diz que aguarda o guincho', (tester) async {

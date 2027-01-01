@@ -287,11 +287,11 @@ void main() {
       find.text('Não foi possível atualizar os seus pedidos'),
       findsOneWidget,
     );
-    expect(find.text('Você ainda não pediu remoção'), findsNothing);
+    expect(find.text('Nenhum pedido'), findsNothing);
     await tester.tap(find.text('Tentar de novo'));
     await page.settle();
     expect(reads, 2);
-    expect(find.text('Você ainda não pediu remoção'), findsOneWidget);
+    expect(find.text('Nenhum pedido'), findsOneWidget);
     await page.close();
   });
 

@@ -68,8 +68,11 @@ void main() {
         check('$path $status');
       }
     }
-    expect(find.textContaining('até sair ou fechar esta aba'), findsOneWidget);
     await page.address('/authority');
+    expect(
+      find.text('O acesso vale até você sair ou fechar esta aba.'),
+      findsOneWidget,
+    );
     expect(
       find.textContaining('Sem conexão. Última atualização: hoje '),
       findsOneWidget,
@@ -208,7 +211,9 @@ void main() {
     });
   }
 
-  testWidgets('no app os textos não mudam', (tester) async {
+  testWidgets('app preserva os dados e diferencia os avisos da web', (
+    tester,
+  ) async {
     const session = AuthoritySession(
       token: 'token',
       authorityName: 'Órgão de Teste',
@@ -259,15 +264,14 @@ void main() {
         NetworkStatus.offline,
       ),
       containsAll([
-        '0 pedidos a sincronizar',
-        'Sem conexão. O que está guardado vai quando a internet voltar.',
+        'Sem conexão',
+        'Sem conexão · pedidos guardados no aparelho',
       ]),
     );
     expect(
       await show(const AuthorityRequestRemovalScreen(), NetworkStatus.offline),
       containsAll([
-        'Sem conexão. Pode pedir: o pedido fica no aparelho e vai quando a '
-            'internet voltar.',
+        'Sem conexão · seu pedido fica no aparelho',
         'Pedir remoção',
       ]),
     );
@@ -277,11 +281,9 @@ void main() {
     );
     expect(
       profile,
-      containsAll([
-        'Tema do app',
-        'Escolha pessoal: vale só para você, neste aparelho, no app inteiro.',
-      ]),
+      containsAll(['Tema do app', 'Claro', 'Escuro', 'Alto contraste']),
     );
+    expect(profile, contains('Órgão de Teste'));
     expect(profile, isNot(contains(contains('outras pessoas'))));
   });
 }

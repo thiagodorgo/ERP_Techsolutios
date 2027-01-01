@@ -127,7 +127,7 @@ void main() {
     await ui.go('/authority');
     await ui.go('/authority/request-removal');
     expect(find.byType(PsPhotoThumb), findsNothing);
-    expect(find.text('Nenhuma foto. Até 4 fotos.'), findsOneWidget);
+    expect(find.text('0 de 4 fotos'), findsOneWidget);
 
     await ui.addPhoto();
     await ui.send();
@@ -404,7 +404,7 @@ void main() {
             }
           : await base(request);
       await ui.go('/authority/my-requests');
-      await ui.tap(find.byTooltip('Atualizar'));
+      await ui.tap(find.widgetWithText(TextButton, 'Atualizar'));
       await ui.settle();
       await ui.tap(find.text('ABC1D23'));
       expect(find.byType(PsPhotoGallery), findsOneWidget);
