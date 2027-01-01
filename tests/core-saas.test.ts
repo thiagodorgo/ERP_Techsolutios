@@ -1414,7 +1414,7 @@ test("T-03A-10P/R: mobile:tow:intake allow permanente vale até a revogação (r
     const actions = service.getAuditEventsForTenant(seed.tenantA.id).map((event) => event.action);
     assert.ok(actions.includes("user_permission_grant.upserted"));
     assert.ok(actions.includes("user_permission_grant.revoked"));
-  });
+  }, ["mobile:tow:intake"]);
 });
 
 type SeedData = {
@@ -1433,6 +1433,7 @@ type ApiContext = {
 
 async function withApi(
   callback: (context: ApiContext) => Promise<void>,
+  authorIndividualPermissions: readonly (typeof PERMISSION_CATALOG)[number][] = [],
 ): Promise<void> {
   process.env.LOG_LEVEL = "silent";
 
@@ -1443,7 +1444,25 @@ async function withApi(
 
   coreSaasService.reset();
   const seed = seedCoreSaas(coreSaasService);
-  const server = app.listen(0);
+  let testApp = app;
+  if (authorIndividualPermissions.length) {
+    // Dado de autenticação da fixture: o autor já recebeu a ação nominal.
+    // Cabeçalho legado não representa concessões individuais persistidas.
+    const [{ default: express }, { tenantContextMiddleware }, { createUsersRouter }, { MemoryCoreSaasAdapter }] = await Promise.all([
+      import("express"), import("../src/modules/core-saas/middleware/tenant-context.middleware.js"),
+      import("../src/modules/core-saas/routes/users.routes.js"), import("../src/modules/core-saas/services/memory-core-saas.adapter.js"),
+    ]);
+    testApp = express();
+    testApp.use(express.json(), tenantContextMiddleware);
+    testApp.use((request, _response, next) => {
+      if (request.tenantContext?.tenantId === seed.tenantA.id && request.tenantContext.userId === seed.adminA.id) {
+        request.tenantContext = { ...request.tenantContext, permissions: [...new Set([...request.tenantContext.permissions, ...authorIndividualPermissions])] };
+      }
+      next();
+    });
+    testApp.use("/api/v1/users", createUsersRouter(new MemoryCoreSaasAdapter(coreSaasService)));
+  }
+  const server = testApp.listen(0, "127.0.0.1");
   const baseUrl = await getBaseUrl(server);
 
   try {

@@ -464,7 +464,7 @@ test("T-11 troca de organização: Cheques some no carregamento e permanece ocul
   const dashboard = { ...menuItem, id: "dashboard", label: "Dashboard", path: "/dashboard", group: "main" };
   const menuResponse = (hasCheques: boolean) => Response.json({
     data: hasCheques ? [dashboard, menuItem] : [dashboard],
-    metadata: { governedPaths: [path] },
+    metadata: { governedPaths: [path], ...individualGrantFixtureMetadata() },
   });
   seed({ roles: ["Financeiro"], permissions: ["dashboard:view", "work_orders:read", "field_location:read", "cheques:read", "financial_receivables:read", "screen:finance.receivables"] });
   const session = JSON.parse(dom.storage.get(authSessionStorageKey)! as string) as typeof mockSession;

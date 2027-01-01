@@ -68,9 +68,6 @@ for (const permission of LEGACY_RECONCILIATION_PERMISSIONS) permissions.add(perm
 const redirects = numbered.filter((route) => new RegExp(`path="${route}"[^/]*?<PermissionGuard[^>]*>\\s*<\\w*Redirect\\b`).test(APP));
 for (const route of redirects) numbered.splice(numbered.indexOf(route), 1);
 
-// Rotas com número guardadas por chave de tela (`screen:`): o PermissionGuard delas fecha enquanto o menu é relido.
-const SCREEN_KEY_ROUTES = new Set(numbered.filter((route) => APP.split(`path="${route}"`)[1]!.split("<Route")[0]!.includes('"screen:')));
-
 const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
 const addressOf = (route: string, id: string) => route.replace(/:\w+/g, id);
@@ -129,7 +126,7 @@ async function withApp(address: string, platform: boolean, run: (page: () => Min
       assert.ok(node, `a casca ficou sem tela em ${location}: ${serialize(container).slice(0, 300)}`);
       assert.doesNotMatch(node.textContent, /Acesso não autorizado/, "a tela aberta é a da rota, não a recusa");
       return node;
-    }, () => find() === null);
+    }, () => find() === null || !!find()?.textContent.includes("Acesso não autorizado"));
   } finally {
     await act(async () => root.unmount());
     dom.doc.body.removeChild(container);
@@ -159,8 +156,8 @@ test("T-02 de A para B e da organização 1 para a 2, toda rota com número reco
           const before = page();
           await otherTab(SESSION_KEY, JSON.stringify(sessionOf("org-2", route.startsWith("/platform/"))));
           // Rota guardada também por chave de tela espera o menu novo sem desenhar nada; as outras ficam como estavam.
-          if (SCREEN_KEY_ROUTES.has(route)) assert.equal(waiting(), true, "a chave de tela é relida antes de desenhar");
-          else assert.equal(page() === before, true, "só a sessão mudou: quem manda é a organização da tela");
+          if (!route.startsWith("/platform/")) assert.equal(waiting(), true, "ações e telas são relidas antes de desenhar");
+          else assert.equal(page() === before, true, "o console da plataforma conserva seu contexto");
           await otherTab(CONTEXT_KEY, JSON.stringify(contextOf("org-2")));
           // A tela da organização 2 só desenha quando o menu dela responde.
           for (let turns = 0; governed && turns < 20; turns += 1) await turn();

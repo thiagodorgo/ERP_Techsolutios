@@ -11,6 +11,9 @@ export function addIndividualGrantWriterFixture(
     ...await findUser(...args), status: "active", local_auth_credentials: [],
   });
   tx.userRoleAssignment.findMany = async () => [{ role: { id: "writer-role", key: "tenant_admin" } }];
-  tx.rolePermission = { findMany: async () => permissions.map((key) => ({ permission: { key } })) };
-  tx.userPermissionGrant.findMany = async () => [];
+  const inherited = new Set<string>(ROLE_PERMISSIONS.tenant_admin);
+  tx.rolePermission = { findMany: async () => permissions.filter((key) => inherited.has(key)).map((key) => ({ permission: { key } })) };
+  tx.userPermissionGrant.findMany = async () => permissions.filter((key) => !inherited.has(key)).map((permission) => ({
+    permission: { key: permission }, effect: "allow", starts_at: new Date("2000-01-01T00:00:00Z"), expires_at: null, revoked_at: null,
+  }));
 }

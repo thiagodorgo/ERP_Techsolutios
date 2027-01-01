@@ -103,6 +103,7 @@ function seed(permissions: string[] = ["dashboard:read", "work_orders:read", "fa
   factorActive = false;
   faq = [];
   failures = {};
+  menu = { data: [], metadata: { effectivePermissions: permissions, allowedScreenPermissions: permissions.filter((key) => key.startsWith("screen:")) } };
   window.localStorage.setItem(
     "erp-techsolutions.active-context",
     JSON.stringify({ tenantId: "org-1", tenantName: "Organização Exemplo", role: "manager", permissions }),

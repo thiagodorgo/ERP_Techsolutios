@@ -309,7 +309,7 @@ const { useEntriesAggregate } = await import("../src/modules/finance/entries/use
 const { PermissionGuard } = await import("../src/guards/PermissionGuard");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
-const { PermissionProvider } = await import("../src/providers/PermissionProvider");
+const { PermissionSnapshotProvider } = await import("../src/providers/PermissionProvider");
 const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
 const { mockSession } = await import("../src/mocks/auth/context");
 const { DEFAULT_AUTO_REFRESH_MS } = await import("../src/hooks/useAutoRefresh");
@@ -637,7 +637,8 @@ async function mount(options: { permissions?: readonly string[]; role?: string; 
   const context = { reportSession: { menu, permissions: options.permissions ?? FINANCE }, navigationLoading: false };
   const route = options.reportMenu ? h(Routes, null, h(Route, { element: h(Outlet, { context }) }, h(Route, { path: "*", element: page }))) : page;
   await act(async () => {
-    root.render(h(MemoryRouter, { initialEntries: [options.url ?? "/finance"] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, route)))));
+    const permissions = [...(options.permissions ?? FINANCE)];
+    root.render(h(MemoryRouter, { initialEntries: [options.url ?? "/finance"] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionSnapshotProvider, { navigation: { effectivePermissions: permissions, allowedScreenPermissions: permissions.filter((key) => key.startsWith("screen:")), ...menu, loading: false, error: null, refetch: async () => {} } }, route)))));
   });
   await settle();
   return {

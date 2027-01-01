@@ -67,7 +67,7 @@ async function renderNotifications(permissions: readonly string[]): Promise<stri
   const { setStoredSessionPermissions } = await import("./helpers/session-permissions");
   const { AuthProvider } = await import("../src/providers/AuthProvider");
   const { TenantProvider } = await import("../src/providers/TenantProvider");
-  const { PermissionProvider } = await import("../src/providers/PermissionProvider");
+  const { PermissionSnapshotProvider } = await import("../src/providers/PermissionProvider");
   const { NotificationsPage } = await import("../src/modules/notifications/pages/NotificationsPage");
 
   setStoredSessionPermissions(mockSessionForEmail("gestor.web@techsolutions.example"), permissions);
@@ -77,9 +77,9 @@ async function renderNotifications(permissions: readonly string[]): Promise<stri
     <MemoryRouter initialEntries={["/notifications"]}>
       <AuthProvider>
         <TenantProvider>
-          <PermissionProvider>
+          <PermissionSnapshotProvider navigation={{ effectivePermissions: [...permissions], allowedScreenPermissions: permissions.filter((key) => key.startsWith("screen:")), loading: false, error: null, refetch: async () => {} }}>
             <NotificationsPage />
-          </PermissionProvider>
+          </PermissionSnapshotProvider>
         </TenantProvider>
       </AuthProvider>
     </MemoryRouter>,

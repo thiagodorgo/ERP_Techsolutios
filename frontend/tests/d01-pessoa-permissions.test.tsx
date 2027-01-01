@@ -10,7 +10,7 @@ const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
-const { PermissionSnapshotProvider, usePermissions } = await import("../src/providers/PermissionProvider");
+const { PermissionProvider, PermissionSnapshotProvider, usePermissions } = await import("../src/providers/PermissionProvider");
 const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
 const { mockSession } = await import("../src/mocks/auth/context");
 
@@ -19,9 +19,53 @@ function Decision() {
   return React.createElement("span", null, `${can("inventory_items:read") ? "VER" : "SEM LEITURA"} / ${can("inventory_items:create") ? "GRAVAR" : "SEM ESCRITA"}`);
 }
 
+test("T-WEB-3 · mudança de ações na mesma credencial relê o menu efetivo", async () => {
+  dom.storage.clear();
+  const session = { ...mockSession, tenant: { id: "organization", name: "Organização" }, user: { ...mockSession.user,
+    roles: ["Operador Logistico" as const], backendRoles: ["operator"], permissions: ["inventory_items:create"] } };
+  dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: "organization", tenantName: "Organização", role: "Operador Logistico" }));
+  setStoredAuthSession(session);
+  let calls = 0;
+  let effectivePermissions = ["inventory_items:read"];
+  globalThis.fetch = async () => {
+    calls += 1;
+    return Response.json({ data: [], metadata: { effectivePermissions, allowedScreenPermissions: [] } });
+  };
+  const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+  const root = createRoot(container as unknown as Element);
+  try {
+    await React.act(async () => root.render(React.createElement(AuthProvider, null,
+      React.createElement(TenantProvider, null, React.createElement(PermissionProvider, null, React.createElement(Decision))))));
+    assert.equal(calls, 1);
+    assert.equal(text(container), "VER / SEM ESCRITA");
+    effectivePermissions = [];
+    await React.act(async () => setStoredAuthSession({ ...session, user: { ...session.user, permissions: [] } }));
+    assert.equal(calls, 2);
+    assert.equal(text(container), "SEM LEITURA / SEM ESCRITA");
+  } finally {
+    await React.act(async () => root.unmount());
+    dom.doc.body.removeChild(container);
+  }
+});
+
+test("T-WEB-4 · plataforma mantém ação nominal do login sem contexto organizacional", async () => {
+  dom.storage.clear();
+  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["Super Admin"], backendRoles: ["platform_admin"], permissions: ["inventory_items:read"] } });
+  const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+  const root = createRoot(container as unknown as Element);
+  try {
+    await React.act(async () => root.render(React.createElement(AuthProvider, null,
+      React.createElement(TenantProvider, null, React.createElement(PermissionProvider, null, React.createElement(Decision))))));
+    assert.equal(text(container), "VER / SEM ESCRITA");
+  } finally {
+    await React.act(async () => root.unmount());
+    dom.doc.body.removeChild(container);
+  }
+});
+
 test("T-WEB-1 · ações efetivas da navegação substituem ações antigas do login", async () => {
   dom.storage.clear();
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, permissions: ["inventory_items:create"] } });
+  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["Operador Logistico"], backendRoles: ["operator"], permissions: ["inventory_items:create"] } });
   globalThis.fetch = async () => new Response(JSON.stringify({ data: [] }), { status: 200, headers: { "content-type": "application/json" } });
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(container as unknown as Element);
