@@ -189,13 +189,16 @@ test("T-arraste-trava: paleta e campos só arrastam com vistoria livre", async (
 });
 
 test("T-arraste-catálogo: sem catálogo não há fonte arrastável", async () => {
-  const html = await renderEditor({ emptyCatalog: true });
+  const html = await renderEditor({ checklist: modelo({ activeRuns: 0 }), emptyCatalog: true });
   assert.match(html, /Os campos disponíveis não puderam ser carregados agora/);
   assert.doesNotMatch(html, /draggable="true"/);
 });
 
 test("T-arraste-permissão: leitura oculta paleta e impede reordenar", async () => {
-  const html = await renderEditor({ permissions: ["tenant_checklists:read"] });
+  const checklist = modelo({ activeRuns: 0 });
+  const writable = await renderEditor({ checklist });
+  assert.match(writable, /draggable="true"/, "controle: modelo livre permite arrastar com escrita");
+  const html = await renderEditor({ checklist, permissions: ["tenant_checklists:read"] });
   assert.doesNotMatch(html, /ckb-ed-pal-item/);
   assert.doesNotMatch(html, /draggable="true"/);
 });
