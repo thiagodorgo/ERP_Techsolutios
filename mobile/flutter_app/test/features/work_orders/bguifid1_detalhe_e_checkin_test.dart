@@ -14,6 +14,7 @@
 import 'dart:async';
 
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
+import 'package:erp_techsolutions_mobile/core/bootstrap/app_entry_provider.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/location/gps_service.dart';
 import 'package:erp_techsolutions_mobile/core/network/connectivity_repository.dart';
@@ -149,6 +150,17 @@ class _Offline extends NetworkStatusNotifier {
   NetworkStatus build() => NetworkStatus.offline;
 }
 
+class _FailStartStore extends InMemoryWorkOrderLocalStore {
+  _FailStartStore(super.orders);
+  @override
+  Future<void> saveWorkOrder(WorkOrder order) async {
+    if (order.status == WorkOrderStatus.inService) {
+      throw StateError('Não foi possível iniciar · tente novamente');
+    }
+    return super.saveWorkOrder(order);
+  }
+}
+
 class _Mundo {
   _Mundo(
     this.wo, {
@@ -158,9 +170,13 @@ class _Mundo {
     this.stale = false,
     this.missing = false,
     this.sessionLoading = false,
+    this.inspect = true,
+    this.failStart = false,
     List<SyncAction> fila = const [],
   }) : queue = InMemorySyncQueueRepository(),
-       store = InMemoryWorkOrderLocalStore(missing ? const [] : [wo]) {
+       store = failStart
+           ? _FailStartStore([wo])
+           : InMemoryWorkOrderLocalStore(missing ? const [] : [wo]) {
     final session = _session(perms);
     repo = stale
         ? _StaleRepo(
@@ -190,6 +206,8 @@ class _Mundo {
   final bool stale;
   final bool missing;
   final bool sessionLoading;
+  final bool inspect;
+  final bool failStart;
   final InMemorySyncQueueRepository queue;
   final InMemoryWorkOrderLocalStore store;
   late final WorkOrderRepository repo;
@@ -253,7 +271,12 @@ class _Mundo {
     );
     return ProviderScope(
       overrides: [
-        towMobileScreenOverride,
+        if (inspect)
+          towMobileScreenOverride
+        else
+          mobileScreenAccessProvider.overrideWithValue(
+            const MobileScreenAccess.closed(),
+          ),
         bootstrapSessionProvider.overrideWith(
           (_) => sessionLoading
               ? Completer<BootstrapSession>().future
@@ -310,6 +333,8 @@ final _semAcento = RegExp(
 
 /// O detalhe pela vista, com o dado que o B-GUI-D1 traz (veículo e prazo).
 Widget _vista({
+  ThemeData? theme,
+  double scale = 1,
   DetalheOsVeiculo? vehicle,
   DateTime? sla,
   String? phone = '(31) 90000-0000',
@@ -325,7 +350,7 @@ Widget _vista({
     ),
     now: now,
     onBack: () {},
-    onMap: () {},
+
     acao: DetalheOsAcao.iniciar,
     onAcao: () {},
     historico: const [],
@@ -333,17 +358,29 @@ Widget _vista({
     vehicle: vehicle,
     slaDueAt: sla,
   );
-  return MaterialApp.router(
-    debugShowCheckedModeBanner: false,
-    theme: ErpMobileTheme.light(),
-    routerConfig: GoRouter(
-      initialLocation: '/work-orders/$_wo',
-      routes: [
-        GoRoute(
-          path: '/work-orders/:id',
-          builder: (_, _) => DetalheOsView(props: p),
-        ),
-      ],
+  return ProviderScope(
+    overrides: [
+      towMobileScreenOverride,
+      bootstrapSessionProvider.overrideWith((_) async => _session(_todas)),
+    ],
+    child: MaterialApp.router(
+      debugShowCheckedModeBanner: false,
+      theme: theme ?? ErpMobileTheme.light(),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(
+          context,
+        ).copyWith(textScaler: TextScaler.linear(scale)),
+        child: child!,
+      ),
+      routerConfig: GoRouter(
+        initialLocation: '/work-orders/$_wo',
+        routes: [
+          GoRoute(
+            path: '/work-orders/:id',
+            builder: (_, _) => DetalheOsView(props: p),
+          ),
+        ],
+      ),
     ),
   );
 }
@@ -362,6 +399,34 @@ void main() {
   // F1 — a ordem da A e a placa sem o fim
   // -------------------------------------------------------------------------
   group('F1 a ordem da A', () {
+    testWidgets('L1-18/21 código único e histórico vazio oculto', (t) async {
+      _telaAlta(t);
+      await t.pumpWidget(_vista());
+      await t.pumpAndSettle();
+      expect(
+        find.text(_order(WorkOrderStatus.dispatched).code),
+        findsOneWidget,
+      );
+      expect(find.text('Somente leitura'), findsNothing);
+      expect(find.text('Normal'), findsNothing);
+      expect(find.byKey(const Key('detalhe-os-linha-historico')), findsNothing);
+      expect(find.text('Localização'), findsOneWidget);
+    });
+    testWidgets('L1-25 arrived continua sem mudar situação ao abrir', (
+      t,
+    ) async {
+      _telaAlta(t);
+      final m = _Mundo(
+        _order(WorkOrderStatus.arrived, arrivedAt: DateTime(2026, 11, 17, 10)),
+      );
+      await t.pumpWidget(m.app());
+      await t.pumpAndSettle();
+      expect(find.text('Continuar atendimento'), findsOneWidget);
+      await _tocar(t, find.byKey(const Key('checkin-continue')));
+      expect(m.visited.last, '/work-orders/$_wo/execute');
+      expect(await m.acoes(), isEmpty);
+    });
+
     testWidgets(
       'topo com o selo do serviço → etapas → Local (onde e quando) → prazo → Contato → Veículo → barra',
       (t) async {
@@ -375,7 +440,6 @@ void main() {
           'detalhe-os-etapas',
           'detalhe-os-local',
           'detalhe-os-prazo',
-          'detalhe-os-contato',
           'detalhe-os-veiculo',
           'detalhe-os-barra',
         ].map((k) => _topo(t, k)).toList();
@@ -391,8 +455,9 @@ void main() {
           ),
           findsNothing,
         );
-        expect(find.text('Janela até 12:00 · 1h48 restante'), findsOneWidget);
-        expect(find.text('17/11 · 10:00–12:00'), findsOneWidget);
+        expect(find.text('Prazo 10:00–12:00 · falta 1h48'), findsOneWidget);
+        expect(find.text('17/11 · 10:00–12:00'), findsNothing);
+        expect(find.text('SLA'), findsNothing);
       },
     );
 
@@ -446,7 +511,8 @@ void main() {
       expect(find.byKey(const Key('detalhe-os')), findsOneWidget);
       expect(find.byKey(const Key('detalhe-os-veiculo')), findsNothing);
       expect(find.byKey(const Key('detalhe-os-prazo')), findsNothing);
-      expect(find.byKey(const Key('detalhe-os-contato')), findsOneWidget);
+      expect(find.byKey(const Key('detalhe-os-contato')), findsNothing);
+      expect(find.byKey(const Key('detalhe-os-telefone')), findsOneWidget);
       _semInvencao(t);
     });
 
@@ -580,7 +646,7 @@ void main() {
         isNull,
       );
       expect(
-        find.text('Os dígitos não conferem com a placa do veículo.'),
+        find.text('Placa não confere · confira os caracteres'),
         findsOneWidget,
       );
       expect(await m.acoes(), isEmpty);
@@ -691,6 +757,136 @@ void main() {
   // -------------------------------------------------------------------------
   // F5 — continuam alcançáveis
   // -------------------------------------------------------------------------
+  for (final inspect in [true, false]) {
+    testWidgets('L2-10 coleta abre vistoria: permissão $inspect', (t) async {
+      _telaAlta(t);
+      final m = _Mundo(
+        _order(WorkOrderStatus.arrived, checklistId: _modelo),
+        inspect: inspect,
+      );
+      await t.pumpWidget(m.app(initial: '/work-orders/$_wo/execute'));
+      await t.pumpAndSettle();
+      await _tocar(t, find.byKey(const Key('checkin-start-service')));
+      expect(await m.acoes(), [
+        _statusAcao('arrived', 'inService', 'Mobile started work order.'),
+      ]);
+      if (inspect) {
+        expect(find.text('Vistoria'), findsOneWidget);
+        expect(m.visited.any((uri) => uri.contains('kind=collection')), isTrue);
+      } else {
+        expect(find.text('Atendimento'), findsOneWidget);
+      }
+    });
+  }
+
+  testWidgets('L2-10 erro ao iniciar não abre a vistoria', (t) async {
+    _telaAlta(t);
+    final m = _Mundo(
+      _order(WorkOrderStatus.arrived, checklistId: _modelo),
+      failStart: true,
+    );
+    await t.pumpWidget(m.app(initial: '/work-orders/$_wo/execute'));
+    await t.pumpAndSettle();
+    await _tocar(t, find.byKey(const Key('checkin-start-service')));
+    expect(find.text('Vistoria'), findsNothing);
+    expect(
+      find.text('Não foi possível iniciar · tente novamente'),
+      findsOneWidget,
+    );
+    expect(m.visited.last, '/work-orders/$_wo/execute');
+  });
+
+  for (final state in [
+    (false, SyncStatus.synced),
+    (false, SyncStatus.pending),
+    (true, SyncStatus.pending),
+  ]) {
+    testWidgets('L2-12 faixa única rede ${state.$1} envio ${state.$2.name}', (
+      t,
+    ) async {
+      _telaAlta(t);
+      final m = _Mundo(
+        _order(WorkOrderStatus.inService, sync: state.$2),
+        offline: state.$1,
+      );
+      await t.pumpWidget(m.app(initial: '/work-orders/$_wo/execute'));
+      await t.pumpAndSettle();
+      expect(
+        find.text('Sem conexão · fica guardado no aparelho'),
+        state.$1 ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.text('Enviando o que falta'),
+        !state.$1 && state.$2 == SyncStatus.pending
+            ? findsOneWidget
+            : findsNothing,
+      );
+      expect(
+        find.text('Alterações locais aguardando sincronização com o servidor.'),
+        findsNothing,
+      );
+    });
+  }
+
+  for (final locked in [true, false]) {
+    testWidgets('L2-19 conclusão fixa sem rolar bloqueada $locked', (t) async {
+      fixarTela(t, const Size(390, 812));
+      final m = _Mundo(
+        _order(WorkOrderStatus.inService, checklistId: locked ? _modelo : null),
+      );
+      await t.pumpWidget(m.app(initial: '/work-orders/$_wo/execute'));
+      await t.pumpAndSettle();
+      final button = find.widgetWithText(FilledButton, 'Concluir OS');
+      expect(button, findsOneWidget);
+      final rect = t.getRect(button);
+      expect(rect.top, greaterThanOrEqualTo(0));
+      expect(rect.bottom, lessThanOrEqualTo(812));
+      expect(
+        t.widget<FilledButton>(button).onPressed,
+        locked ? isNull : isNotNull,
+      );
+      if (locked) {
+        expect(find.text('Vistoria de coleta pendente'), findsOneWidget);
+      }
+      expect(await m.acoes(), isEmpty);
+    });
+  }
+
+  testWidgets('L2-16 pausar e retomar mantém a execução e a ação na fila', (
+    t,
+  ) async {
+    _telaAlta(t);
+    final m = _Mundo(_order(WorkOrderStatus.inService));
+    await t.pumpWidget(m.app(initial: '/work-orders/$_wo/execute'));
+    await t.pumpAndSettle();
+    await _tocar(t, find.text('Pausar atendimento'));
+    expect(find.text('Atendimento'), findsOneWidget);
+    expect(
+      m.visited.every((uri) => uri == '/work-orders/$_wo/execute'),
+      isTrue,
+    );
+    expect((await m.acoes()).single['new_status'], 'paused');
+    await _tocar(t, find.text('Retomar atendimento'));
+    expect(find.text('Atendimento'), findsOneWidget);
+    expect((await m.acoes()).last['new_status'], 'inService');
+  });
+
+  testWidgets(
+    'L2-26 intenção de chegada abre placa só uma vez sem registrar antes',
+    (t) async {
+      _telaAlta(t);
+      final m = _Mundo(_order(WorkOrderStatus.enRoute));
+      await t.pumpWidget(m.app(initial: '/work-orders/$_wo/execute?chegada=1'));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('plate-input')), findsOneWidget);
+      expect(await m.acoes(), isEmpty);
+      await t.tap(find.byKey(const Key('plate-cancel')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('plate-input')), findsNothing);
+      expect(await m.acoes(), isEmpty);
+    },
+  );
+
   group('F5 continuam alcançáveis', () {
     Future<void> naoFoiPossivel(
       WidgetTester t,
@@ -698,9 +894,7 @@ void main() {
       String motivo = 'Cliente ausente no local',
       String? rotulo,
     }) async {
-      // Na chegada a ação rara mora em "Mais ações"; no detalhe, na tela.
-      final mais = find.byKey(const Key('checkin-mais-acoes'));
-      if (mais.evaluate().isNotEmpty) await _tocar(t, mais);
+      expect(find.byKey(const Key('checkin-mais-acoes')), findsNothing);
       final entrada = find.byKey(const Key('checkin-block'));
       expect(entrada, findsOneWidget, reason: '"Não foi possível iniciar"');
       await _tocar(t, entrada);
@@ -756,11 +950,15 @@ void main() {
       await naoFoiPossivel(t, m);
     });
 
-    testWidgets('"Não foi possível iniciar" no detalhe', (t) async {
+    testWidgets('L1-24 ação fica no atendimento aberto pelo detalhe', (
+      t,
+    ) async {
       _telaAlta(t);
       final m = _Mundo(_order(WorkOrderStatus.enRoute));
       await t.pumpWidget(m.app());
       await t.pumpAndSettle();
+      expect(find.byKey(const Key('checkin-block')), findsNothing);
+      await _tocar(t, find.byKey(const Key('checkin-continue')));
       await naoFoiPossivel(t, m);
     });
 
@@ -1023,16 +1221,18 @@ void main() {
       expect(find.byKey(const Key('detalhe-os-local')), findsOneWidget);
     });
 
-    testWidgets('a OS que não muda mais: só "Ver histórico"', (t) async {
+    testWidgets('L1-21 OS terminal sem histórico não mostra ação vazia', (
+      t,
+    ) async {
       _telaAlta(t);
       final m = _Mundo(_order(WorkOrderStatus.completed));
       await t.pumpWidget(m.app());
       await t.pumpAndSettle();
-      expect(find.byKey(const Key('detalhe-os-ver-historico')), findsOneWidget);
+      expect(find.byKey(const Key('detalhe-os-ver-historico')), findsNothing);
       expect(find.byKey(const Key('detalhe-os-iniciar')), findsNothing);
       expect(find.byKey(const Key('checkin-continue')), findsNothing);
-      await _tocar(t, find.byKey(const Key('detalhe-os-ver-historico')));
-      expect(find.text('Nenhum registro ainda.'), findsOneWidget);
+      expect(find.text('Nenhum registro ainda.'), findsNothing);
+      expect(await m.acoes(), isEmpty);
     });
 
     testWidgets('em atendimento: "Continuar atendimento" abre a execução', (
@@ -1061,14 +1261,14 @@ void main() {
         slaDueAt: sla,
         now: DateTime(2026, 11, 17, 11, 8),
       )!;
-      expect(a.texto, 'Janela até 12:00 · 52 min restantes');
+      expect(a.texto, 'Prazo 10:00–12:00 · falta 52 min');
       expect(a.tone, PillTone.warning);
       final b = detalheOsPrazo(
         wo,
         slaDueAt: sla,
         now: DateTime(2026, 11, 17, 12, 25),
       )!;
-      expect(b.texto, 'Janela até 12:00 · vencida há 25 min');
+      expect(b.texto, 'Prazo vencido há 25 min');
       expect(b.vencido, isTrue);
       expect(detalheOsPrazo(wo, slaDueAt: null, now: DateTime(2026)), isNull);
     });
@@ -1087,6 +1287,38 @@ void main() {
       await loadRoboto();
       await loadMaterialIcons();
     });
+
+    for (final entry in {
+      'claro': ErpMobileTheme.light(),
+      'escuro': ErpMobileTheme.dark(),
+      'contraste': ErpMobileTheme.highContrast(),
+    }.entries) {
+      for (final scale in [1.0, 1.5]) {
+        testWidgets('L1 captura detalhe ${entry.key} $scale', skip: skip, (
+          t,
+        ) async {
+          fixarTela(t, const Size(390, 812));
+          await t.pumpWidget(
+            RepaintBoundary(
+              key: capturaKey,
+              child: _vista(
+                vehicle: _nivus,
+                sla: DateTime(2026, 11, 17, 12),
+                theme: entry.value,
+                scale: scale,
+              ),
+            ),
+          );
+          await t.pumpAndSettle();
+          expect(t.takeException(), isNull);
+          await capturar(
+            t,
+            'detalhe-${entry.key}-390-${(scale * 100).round()}',
+            pixelRatio: 1,
+          );
+        });
+      }
+    }
 
     testWidgets('detalhe-os (o app de hoje)', skip: skip, (t) async {
       fixarTela(t, aparelho);

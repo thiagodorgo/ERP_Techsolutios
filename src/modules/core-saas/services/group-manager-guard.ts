@@ -65,6 +65,14 @@ async function holdsLiveManagerMark(
   });
 }
 
+// A exceção individual depende da marca vigente, nunca do nome do perfil ou de um campo do pedido.
+export async function isLiveGroupManager(tx: Prisma.TransactionClient, writer: UserWriteActor): Promise<boolean> {
+  const actor = writer.authenticatedActor;
+  if (actor?.authType !== "jwt" || actor.tenantId !== writer.tenantId || !isSamePerson(actor.userId, writer.userId)) return false;
+  const groupId = await liveGroupIdOf(tx, writer.tenantId);
+  return groupId !== null && await holdsLiveManagerMark(tx, actor, actor.userId, groupId);
+}
+
 export async function assertNotLiveGroupManager(
   tx: Prisma.TransactionClient,
   writer: GroupManagerWriter,

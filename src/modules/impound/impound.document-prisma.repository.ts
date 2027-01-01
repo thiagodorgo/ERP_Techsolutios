@@ -207,10 +207,11 @@ export class PrismaImpoundDocumentRepository implements ImpoundDocumentRepositor
       select: { vehicle_plate: true, vehicle_brand: true, vehicle_model: true, entered_at: true, billing_entry_locked_at: true, billing_entered_at: true, yard_id: true },
     });
     const yard = process?.yard_id
-      ? await this.client.yard.findFirst({ where: { tenant_id: tenantId, id: process.yard_id }, select: { name: true } })
+      ? await this.client.yard.findFirst({ where: { tenant_id: tenantId, id: process.yard_id }, select: { name: true, timezone: true } })
       : null;
     return {
       yardName: yard?.name ?? undefined,
+      timeZone: yard?.timezone ?? undefined,
       vehiclePlate: process?.vehicle_plate ?? undefined,
       vehicleBrand: process?.vehicle_brand ?? undefined,
       vehicleModel: process?.vehicle_model ?? undefined,

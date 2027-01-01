@@ -68,6 +68,7 @@ const ACESSO_LIBERADO = {
   home: "mobile.workOrders",
   screens: ["mobile.workOrders", "mobile.towExecution", "mobile.towInspection"],
   tow: null,
+  yard: { enabled: false, reason: "profile_without_yard_operation", yards: [] },
 };
 const ACESSO_NEGADO = {
   version: VERSAO_ACCESS,
@@ -78,6 +79,7 @@ const ACESSO_NEGADO = {
   home: null,
   screens: [],
   tow: null,
+  yard: { enabled: false, reason: "profile_without_yard_operation", yards: [] },
 };
 
 // Chaves de topo do bootstrap na main (T-A1f): o bloco novo é ADITIVO (L-2).
@@ -92,6 +94,7 @@ const CHAVES_DE_TOPO_DO_BOOTSTRAP = [
   "permissions",
   "modules",
   "feature_flags",
+  "navigation",
   "mobile_policy",
   "catalogs",
   "expenseCategories",
@@ -137,7 +140,10 @@ test("T-A1b — papel sem canal recebe 200 com allowed:false, reason estável, h
     const resposta = await bootstrap(papel);
 
     assert.equal(resposta.status, 200, `${papel}: o canal é informativo no 01a (L-1) → ${resposta.status} ${resposta.reason}`);
-    assert.deepEqual(resposta.data.access, ACESSO_NEGADO, `${papel}: bloco access divergente`);
+    const expected = ["manager", "legacy_yard_operator"].includes(papel)
+      ? { ...ACESSO_NEGADO, yard: { enabled: false, reason: "yard_not_linked", yards: [] } }
+      : ACESSO_NEGADO;
+    assert.deepEqual(resposta.data.access, expected, `${papel}: bloco access divergente`);
   }
 });
 
@@ -169,14 +175,15 @@ test("T-A1d — sem a tela inicial não há home, mas as outras telas continuam 
   assert.deepEqual(access.screens, ["mobile.towExecution"]);
 });
 
-test("T-A1e — §2.8: allowlist de chaves do bloco access (version, channel, home, screens, tow e nada mais)", async () => {
+test("T-A1e — §2.8: allowlist de chaves do bloco access (version, channel, home, screens, tow, yard)", async () => {
   const resposta = await bootstrap("field_technician");
 
   assert.equal(resposta.status, 200);
   const access = resposta.data.access;
 
   assert.notEqual(access, undefined, "o bloco access existe");
-  assert.deepEqual(Object.keys(access).sort(), ["channel", "home", "screens", "tow", "version"]);
+  assert.deepEqual(Object.keys(access).sort(), ["channel", "home", "screens", "tow", "version", "yard"]);
+  assert.deepEqual(Object.keys(access.yard).sort(), ["enabled", "reason", "yards"]);
   assert.deepEqual(Object.keys(access.channel), ["tow_app", "mobile_app"]);
   assert.deepEqual(Object.keys(access.channel.mobile_app).sort(), ["allowed", "reason"]);
   assert.deepEqual(Object.keys(access.channel.tow_app).sort(), ["allowed", "reason"]);

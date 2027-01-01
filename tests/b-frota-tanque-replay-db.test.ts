@@ -93,6 +93,9 @@ test("[FI-02-tanque-db] mesma chave com outro tanque recusa sem alterar o estoqu
   const token = await signAccessToken({ user_id: user.id, tenant_id: tenantId, email: user.email, roles: ["operator"] });
 
   const yard = await admin.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(admin, tenantId), name: "Pátio da Frota", address: "Rua de teste" } });
+  await admin.userAccessScope.create({ data: {
+    tenant_id: tenantId, user_id: user.id, scope_type: "YARD", yard_id: yard.id, created_by: user.id, updated_by: user.id,
+  } });
   const vehicle = await admin.vehicle.create({ data: {
     tenant_id: tenantId, plate: randomUUID().slice(0, 7).toUpperCase(), model: "Guincho", base_yard_id: yard.id,
   } });

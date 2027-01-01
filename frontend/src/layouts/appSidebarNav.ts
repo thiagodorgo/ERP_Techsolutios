@@ -1,4 +1,5 @@
 import { FINANCE_TITLE_SCREENS, hasFinanceTitleScreen } from "../modules/finance/screen-access";
+import { FLEET_PROFILE_SCREENS } from "../../../src/modules/core-saas/permissions/fleet-profile-policy";
 import { canAccessGovernedMenuPath, BILLING_REPORT_NAVIGATION, NOTICE_EDICT_NAVIGATION, STOCK_CUSTODY_NAVIGATION, isReportNavigationVisible, reportNavigationItem, type ReportNavigationSession } from "../modules/navigation/report-navigation.access";
 import { PlugZap,
   UserCheck,
@@ -88,13 +89,14 @@ const CHECKLISTS: NavItem = { label: "Checklists", path: "/operations/checklists
 const CHECKLIST_BUILD_PATH = "/administrator/checklists";
 const ORCAMENTOS: NavItem = { label: "Orçamentos", path: "/operations/quotes", icon: Calculator };
 
-const VIATURAS: NavItem = { label: "Viaturas", path: "/cadastros/viaturas", icon: Truck };
+const VIATURAS: NavItem = { label: "Veículos", path: "/cadastros/viaturas", icon: Truck };
 const REBOQUES: NavItem = { label: "Reboques", path: "/cadastros/reboques", icon: Truck };
 // B-CADASTROS-COMPLETOS (F9) — Guincheiros (motoristas terceirizados). Gate real = tow_drivers:read (rota + esconde-fino).
 const GUINCHEIROS: NavItem = { label: "Guincheiros", path: "/cadastros/guincheiros", icon: IdCard };
 const ABASTECIMENTO: NavItem = { label: "Abastecimento", path: "/fleet/fuel", icon: Fuel };
 const MANUTENCAO: NavItem = { label: "Manutenção", path: "/fleet/maintenance", icon: Wrench };
 const PEDIDOS_COMPRA: NavItem = { label: "Pedidos de compra", path: "/fleet/purchase-orders", icon: ShoppingCart };
+const COTACOES_COMPRA: NavItem = { label: "Cotações", path: "/fleet/purchase-quotes", icon: ShoppingCart };
 const MULTAS: NavItem = { label: "Multas", path: "/fleet/fines", icon: Gavel };
 const SEGUROS: NavItem = { label: "Seguros", path: "/fleet/insurance", icon: ShieldCheck };
 const DANOS: NavItem = { label: "Danos", path: "/fleet/damages", icon: AlertTriangle };
@@ -228,13 +230,13 @@ const G_VISAO_GERAL_GRUPO: NavGroup = { label: "VISÃO GERAL", items: [DASHBOARD
 const G_OPERACAO_FULL: NavGroup = { label: "OPERAÇÃO", items: [OS, DESPACHOS, MAPA, ORCAMENTOS, APROVACOES, CHECKLISTS] };
 const G_FROTA_FULL: NavGroup = {
   label: "FROTA",
-  items: [VIATURAS, REBOQUES, GUINCHEIROS, ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS, EXTRATO_PROFISSIONAL],
+  items: [VIATURAS, REBOQUES, GUINCHEIROS, ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, COTACOES_COMPRA, MULTAS, SEGUROS, DANOS, EXTRATO_PROFISSIONAL],
 };
 // FROTA operacional (dispatcher/operador de campo): SEM "Extrato do Profissional" — a folha do profissional
 // é sensível e o operador não tem professional_statements:read (D-Ω4C-EXTRATO-RBAC). O backend é a autoridade.
 const G_FROTA_OPERACIONAL: NavGroup = {
   label: "FROTA",
-  items: [VIATURAS, REBOQUES, GUINCHEIROS, ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS],
+  items: [VIATURAS, REBOQUES, GUINCHEIROS, ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, COTACOES_COMPRA, MULTAS, SEGUROS, DANOS],
 };
 const G_GESTAO_FULL: NavGroup = {
   label: "GESTÃO",
@@ -260,12 +262,14 @@ const G_RELATORIOS: NavGroup = { label: "RELATÓRIOS", items: [ENTRADAS_SAIDAS, 
 // um módulo concedido a um usuário insere os itens correspondentes na sidebar (via buildSidebarNav).
 // A autoridade de acesso é sempre o backend (route guards + tenantNavigation RBAC).
 export const MODULE_NAV: Readonly<Record<string, readonly NavItem[]>> = {
+  // As entradas existentes também podem ser individuais, sempre sob as guardas do servidor e da rota.
+  get outros() { return Object.values(NAV_BY_ROLE).flatMap((groups) => groups.flatMap((group) => group.items)); },
   painel: [DASHBOARD],
   os: [OS, APROVACOES],
   despacho: [DESPACHOS, MAPA],
   orcamentos: [ORCAMENTOS],
   vistorias: [CHECKLISTS],
-  frota: [VIATURAS, REBOQUES, GUINCHEIROS, ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS],
+  frota: [VIATURAS, REBOQUES, GUINCHEIROS, ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, COTACOES_COMPRA, MULTAS, SEGUROS, DANOS],
   cadastros: [CLIENTES, PESSOAS, FILIAIS, FORNECEDORES, EQUIPES, PROFISSIONAIS, SERVICOS, TABELAS_VALORES, TARIFAS, TAGS, CLASSIFICACOES_FINANCEIRAS, TIPOS_VEICULO, PONTOS_INTERESSE, CIDADES],
   estoque: [ESTOQUE],
   financeiro: [FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, REPASSE, ESTOQUE_CUSTODIA],
@@ -310,8 +314,9 @@ export const NAV_BY_ROLE: Record<RoleKind, readonly NavGroup[]> = {
     // AUDITORIA sai: o guard da rota é audit:read, que a matriz (l.56, "scoped") não concede sem recorte — o item só
     // levava ao 403. O backend é a autoridade; esta camada só molda o menu.
     { label: "OPERAÇÃO", items: [OS, ORCAMENTOS, APROVACOES, CHECKLISTS] },
-    { label: "FROTA", items: [ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS, EXTRATO_PROFISSIONAL] },
-    { label: "GESTÃO", items: [PESSOAS, CLIENTES, SERVICOS, CLASSIFICACOES_FINANCEIRAS, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, REPASSE, DOCUMENTOS_FISCAIS, ESTOQUE_CUSTODIA, FATURAMENTO, CONTAS_RELATORIO, RECEBIMENTOS, MARGEM_VEICULOS, PRESTACAO_MENSAL] },
+    { label: "PÁTIOS", items: [PROCESSOS_CUSTODIA] },
+    { label: "FROTA", items: [ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, COTACOES_COMPRA, MULTAS, SEGUROS, DANOS, EXTRATO_PROFISSIONAL] },
+    { label: "GESTÃO", items: [PESSOAS, CLIENTES, SERVICOS, CLASSIFICACOES_FINANCEIRAS, ESTOQUE, REMUNERACOES, FINANCEIRO, CAIXA_PATIO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, REPASSE, DOCUMENTOS_FISCAIS, ESTOQUE_CUSTODIA, FATURAMENTO, CONTAS_RELATORIO, RECEBIMENTOS, MARGEM_VEICULOS, PRESTACAO_MENSAL] },
     { label: "ADMINISTRAÇÃO", items: [NOTIFICACOES, CONFIGURACAO_FISCAL, INTEGRACOES, VOLTA_LEGADO, MINHA_ASSINATURA] },
   ],
   // B-SAN3-04a (item 38, P-026) — Estoque (inventory): menu PRÓPRIO. Antes o papel não tinha rótulo, caía em "gestor"
@@ -323,6 +328,7 @@ export const NAV_BY_ROLE: Record<RoleKind, readonly NavGroup[]> = {
     G_VISAO_GERAL,
     { label: "OPERAÇÃO", items: [CHECKLISTS] },
     { label: "GESTÃO", items: [ESTOQUE] },
+    { label: "COMPRAS", items: [PEDIDOS_COMPRA, COTACOES_COMPRA] },
     { label: "ADMINISTRAÇÃO", items: [NOTIFICACOES] },
   ],
   // support — apenas administração limitada (nunca Frota/Cadastros/Operação).
@@ -393,6 +399,7 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/fleet/fuel",
   "/fleet/maintenance",
   "/fleet/purchase-orders",
+  "/fleet/purchase-quotes",
   "/fleet/fines",
   "/fleet/insurance",
   "/fleet/damages",
@@ -489,8 +496,24 @@ export function buildSidebarNav(
   // O papel de apresentação escolhe o grupo dos relatórios. A sessão decide o acesso.
   const reportPathsInRole = new Set(roleGroups.flatMap((group) => group.items.map((item) => item.path)));
   const otherReports = [ESTOQUE_CUSTODIA, FATURAMENTO, EDITAL_NOTIFICACAO].filter((item) => !reportPathsInRole.has(item.path));
-  const groups = [...roleGroups, { label: G_RELATORIOS.label, items: otherReports }];
+  const fleetItems = [...G_FROTA_FULL.items, TELE_QUILOMETRAGEM, TELE_RASTREAMENTO];
+  const fleetPaths = new Set(fleetItems.map(item => item.path));
+  const groups = [
+    ...roleGroups.filter(group => group.label !== "FROTA")
+      .map(group => ({ ...group, items: group.items.filter(item => !fleetPaths.has(item.path)) })),
+    { label: G_RELATORIOS.label, items: otherReports },
+  ];
+  const fleetFirst = reportSession?.backendRoles?.includes("tenant_admin") || roleKindFor(roles) === "admin";
+  const formerFleetIndex = roleGroups.findIndex(group => group.label === "FROTA");
+  groups.splice(fleetFirst ? 1 : Math.max(2, formerFleetIndex), 0, { label: "FROTA", items: fleetItems });
   const isVisible = (item: NavItem) => {
+    const fleetScreen = Object.values(FLEET_PROFILE_SCREENS).find(entry => entry.path === item.path);
+    if (fleetScreen) {
+      return !hidden.has(item.path) && reportSession !== undefined
+        && canAccessGovernedMenuPath(reportSession.menu, item.path)
+        && reportSession.permissions.includes(fleetScreen.screen)
+        && reportSession.permissions.includes(fleetScreen.read);
+    }
     if (item === DOCUMENTOS_FISCAIS && reportSession) {
       return !hidden.has(item.path)
         && reportSession.permissions.includes("fiscal_documents:read")
@@ -703,6 +726,7 @@ export function computeHiddenNavPaths(
   if (permissions && !canAccessFinancialClassifications(permissions)) {
     hidden.add(CLASSIFICACOES_FINANCEIRAS.path);
   }
+  if (permissions && !["purchase_quotes:read", "screen:fleet.purchase-quotes"].every((key) => permissions.includes(key))) hidden.add(COTACOES_COMPRA.path);
   if (permissions && !canAccessYardCash(permissions)) {
     hidden.add(YARD_CASH_PATH);
   }

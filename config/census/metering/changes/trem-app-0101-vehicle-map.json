@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-app-0101-vehicle-map",
+  "reason": "Mapa de veículos: carro fixo do técnico e último ponto por carro, dados da organização sob FORCE RLS.",
+  "decisionRef": "prisma/migrations/20270120360100_vehicle_operator_assignments/migration.sql",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "vehicle_last_positions"
+    },
+    {
+      "kind": "include",
+      "table": "vehicle_operator_assignments"
+    }
+  ]
+}

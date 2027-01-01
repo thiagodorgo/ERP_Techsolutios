@@ -10,6 +10,19 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 // Competência "YYYY-MM" (mês civil 01–12). Round-trip via Date.UTC descarta rolagem silenciosa do JS.
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 
+export function parseFinancialResultFilters(query: Record<string, unknown>): import("./report.types.js").FinancialResultFilters {
+  const keys = new Set(["competencia", "competence", "currency", "branch_id", "branchId", "yard_id", "yardId"]);
+  if (Object.keys(query).some((key) => !keys.has(key))) invalid("unexpected_filter");
+  for (const [canonical, alias] of [["competencia", "competence"], ["branch_id", "branchId"], ["yard_id", "yardId"]]) {
+    if (query[canonical] !== undefined && query[alias] !== undefined && query[canonical] !== query[alias]) invalid("conflicting_filter");
+  }
+  const competence = query.competencia ?? query.competence;
+  if (typeof competence !== "string" || !MONTH.test(competence) || competence < "1000-01") invalid("competence_invalid");
+  const currency = query.currency ?? "BRL";
+  if (typeof currency !== "string" || !/^[A-Z]{3}$/.test(currency)) invalid("currency_invalid");
+  return { competence, currency, ...optionalUuid(query.branch_id ?? query.branchId, "branch_id_invalid", "branchId"), ...optionalUuid(query.yard_id ?? query.yardId, "yard_id_invalid", "yardId") };
+}
+
 
 export function parseCashFlowProjectionFilters(query: Record<string, unknown>): CashFlowProjectionFilters {
   const civil = (value: unknown, reason: string): string => {

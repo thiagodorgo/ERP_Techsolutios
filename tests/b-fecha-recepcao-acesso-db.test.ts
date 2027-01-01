@@ -294,7 +294,9 @@ if (!connectionString) {
           data: { items: [{ tariffId: orgA.removalTariffId, serviceCatalogId: orgA.removalCatalogId, serviceCatalogName: "Remoção", kind: "REMOVAL", kindLabel: "Remoção", quantity: "1" }] },
         });
       }
-      cell(`${roleKey} entry-charge-preview`, await preview(actor, orgA, yard.id), has("impound:read") && has("charging:read") ? 200 : 403);
+      // O Financeiro lê só a ficha do processo; a prévia da entrada continua fechada para ele.
+      const recordOnly = ["finance", "legacy_finance"].includes(roleKey);
+      cell(`${roleKey} entry-charge-preview`, await preview(actor, orgA, yard.id), !recordOnly && has("impound:read") && has("charging:read") ? 200 : 403);
       cell(`${roleKey} GET /yards`, await call(actor, "GET", "/yards", screenFor("GET /yards", "yard:read")), has("yard:read") ? 200 : 403);
       cell(`${roleKey} GET /jurisdiction-profiles`, await call(actor, "GET", "/jurisdiction-profiles", screenFor("GET /jurisdiction-profiles", "jurisdiction:read")), has("jurisdiction:read") ? 200 : 403);
 

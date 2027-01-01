@@ -444,14 +444,14 @@ void main() {
       'ph12-localizacao-indisponivel': (
         '/field-map?workOrderId=wo-1',
         [_os('wo-1', WorkOrderStatus.inService)],
-        'Enviar localizacao agora',
+        null,
       ),
     };
 
     for (final caso in casos.entries) {
       testWidgets('captura ${caso.key}', skip: skip != null, (t) async {
         final (initial, orders, tap) = caso.value;
-        final mapa = tap == 'Enviar localizacao agora';
+        final mapa = initial.startsWith('/field-map');
         // as telas do mapa são longas; a captura mostra o que mudou nelas
         fixarTela(t, Size(390, mapa || tap == 'Mapa' ? 1300 : 812));
         await t.pumpWidget(_app(initial: initial, orders: orders));

@@ -21,9 +21,9 @@ test("T-F6-AVISOS-CAIXA: lista pessoal inclui silenciadas e permite filtrá-las 
   await listNotifications(contexto);
   assert.deepEqual(await getUnreadNotificationCount(contexto), { count: 0 });
   assert.deepEqual(pedidos, [
-    "/api/v1/notifications?muted=include",
-    "/api/v1/notifications?status=unread&muted=only",
-    "/api/v1/notifications",
+    "/api/v1/notifications?muted=include&limit=100&offset=0",
+    "/api/v1/notifications?status=unread&muted=only&limit=100&offset=0",
+    "/api/v1/notifications?limit=100&offset=0",
     "/api/v1/notifications/unread-count",
   ]);
 });

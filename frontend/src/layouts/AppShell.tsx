@@ -16,7 +16,7 @@ import { listAllPendingApprovals } from "../modules/work-orders/approval.service
 import { useAuth } from "../providers/AuthProvider";
 import { usePermissions } from "../providers/PermissionProvider";
 import { useTenantContext } from "../providers/TenantProvider";
-import { buildSidebarNav, computeHiddenNavPaths, roleSubtitleFor } from "./appSidebarNav";
+import { MODULE_NAV, buildSidebarNav, computeHiddenNavPaths, roleSubtitleFor } from "./appSidebarNav";
 
 // B-MARCA-LOGIN-SIDEBAR (fatia S1) — o shell da organização com a sidebar da marca Pátio Sul ERP (components/shell/Sidebar),
 // no modelo aprovado (docs/claude-code-handoff/screen-refs/sidebar-patiosul.reference.html). Sem barra de cima (sb-04): a busca
@@ -72,7 +72,7 @@ export function AppShell() {
     // B-LEG-M06-01 01c-R — Leilões usa o predicado único alimentado pelos papéis técnicos da sessão.
     const hidden = computeHiddenNavPaths(reportSession.menu.items, reportSession.menu.governedPaths, permissions, session?.user?.backendRoles);
     // Quem não abre a rota não vê o item: a mesma decisão da busca (`route-access.ts`).
-    return openableNav(buildSidebarNav(session?.user?.roles ?? [], hidden, groupPanelOrganizations, [], reportSession), can, reportSession);
+    return openableNav(buildSidebarNav(session?.user?.roles ?? [], hidden, groupPanelOrganizations, Object.keys(MODULE_NAV), reportSession), can, reportSession);
   }, [session?.user?.roles, session?.user?.backendRoles, menu.loading, menu.error, permissions, can, groupPanelOrganizations, reportSession]);
 
   const notificationContext = useMemo(() => {

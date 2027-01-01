@@ -417,11 +417,11 @@ test("[isolamento] vehicle_id de outra organizacao retorna 400 invalid_vehicle_r
   });
 });
 
-test("[rbac] operador lanca (fuel_logs:create); papel sem create e anonimo retornam 403", async () => {
+test("[rbac] Frota por perfil: operador sem Abastecimento; viewer e anônimo recusados", async () => {
   await withFuelLogApi(async ({ baseUrl, seed }) => {
     const vehicleId = await createVehicle(baseUrl, seed.tenantA, seed.managerA, "KKK1K11");
 
-    // operator HAS fuel_logs:create per RBAC (they log fuel).
+    // D-DONO-0101-FROTA-TABELA-APROVADA: operador não recebe Abastecimento.
     const asOperator = await requestJson(baseUrl, "/api/v1/fuel-logs", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.operatorA, "operator"),
@@ -438,7 +438,7 @@ test("[rbac] operador lanca (fuel_logs:create); papel sem create e anonimo retor
       body: { vehicle_id: vehicleId, liters: 10, total_value: 50, odometer: 120 },
     });
 
-    assert.equal(asOperator.status, 201);
+    assert.equal(asOperator.status, 403);
     assert.equal(asViewer.status, 403);
     assert.equal(unauthenticated.status, 403);
   });

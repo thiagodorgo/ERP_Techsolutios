@@ -228,10 +228,10 @@ export function IntegrationsPage() {
   }
   async function propose(change: ProviderChangeInput) {
     const receipt = await proposeProviderChange(context, change);
-    await done(receipt.status === "applied" ? "Mudança aplicada." : "Pedido registrado. Vale quando outra pessoa confirmar, em até 24 horas.");
+    await done(receipt.status === "applied" ? "Mudança aplicada." : "Pedido registrado. Vale quando o gestor do grupo confirmar, em até 24 horas.");
   }
   const actionId = () => crypto.randomUUID();
-  const askNote = "Pagamento em produção: o pedido só vale com a confirmação de outra pessoa em até 24 horas (o gestor do grupo aplica na hora).";
+  const askNote = "Pagamento em produção: o pedido depende da confirmação do gestor do grupo em até 24 horas. O próprio gestor aplica na hora.";
 
   function newConnection(): ModalSpec {
     return {
@@ -500,7 +500,7 @@ export function IntegrationsPage() {
                     {item.decisionReason ? <DetailProp label="Motivo da decisão">{item.decisionReason}</DetailProp> : null}
                   </div>
                 </div>
-                {item.status === "pending" && item.confirmationAvailability === "no_confirmer" ? <p className="pat-form-nota">Sem confirmador designado. O gestor do grupo pode confirmar.</p> : null}
+                {item.status === "pending" && item.confirmationAvailability === "no_confirmer" ? <p className="pat-form-nota">Aguardando confirmação do gestor do grupo.</p> : null}
                 {item.status === "pending" && (item.canConfirm === true || canCancel(item)) ? (
                   <div className="pat-ab-detail-actions">
                     {item.canConfirm === true ? <Button type="button" size="sm" onClick={() => setModal(decide(item, "confirm"))}>Confirmar</Button> : null}

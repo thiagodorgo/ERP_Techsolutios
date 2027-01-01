@@ -193,6 +193,7 @@ Future<ProviderContainer> _pump(
   WidgetTester tester,
   _Server server, {
   bool offline = false,
+  bool single = false,
 }) async {
   tester.view.physicalSize = const Size(390, 2400);
   tester.view.devicePixelRatio = 1;
@@ -202,9 +203,9 @@ Future<ProviderContainer> _pump(
   );
   final container = ProviderContainer(
     overrides: [
-      commissionPatiosProvider.overrideWithValue(const [
-        CommissionPatioEntry(patio: _x, isCurrent: true),
-        CommissionPatioEntry(patio: _y, isCurrent: false),
+      commissionPatiosProvider.overrideWithValue([
+        const CommissionPatioEntry(patio: _x, isCurrent: true),
+        if (!single) const CommissionPatioEntry(patio: _y, isCurrent: false),
       ]),
       commissionRepositoryProvider.overrideWithValue(repository),
       commissionClockProvider.overrideWithValue(() => _now),
@@ -248,6 +249,13 @@ Finder _row(String patioId, String id) =>
     find.byKey(ValueKey('commission-row-$patioId/$id'));
 
 void main() {
+  testWidgets('L4-11 um pátio não repete Pátio atual', (tester) async {
+    await _pump(tester, _Server({'x': _patioX()}), single: true);
+    expect(find.text('Pátio atual'), findsNothing);
+    expect(find.textContaining('Atualizado às'), findsOneWidget);
+    expect(find.text('Sua comissão em cada pátio'), findsNothing);
+  });
+
   group('B-APP-ORG-2 A3 — tela Comissões', () {
     testWidgets(
       'CM2: cada pátio mostra o total dele, e em lugar nenhum a soma',
@@ -452,7 +460,7 @@ void main() {
         expect(_inBlock('y', find.text(r'R$ 415,00')), findsOneWidget);
 
         y.failure = (503, 'unavailable');
-        await tester.tap(find.byTooltip('Atualizar as comissões'));
+        await tester.tap(find.bySemanticsLabel('Atualizar as comissões'));
         await tester.pumpAndSettle();
 
         expect(
@@ -502,10 +510,7 @@ void main() {
       await _pump(tester, server, offline: true);
 
       expect(find.text('Sem conexão'), findsOneWidget);
-      expect(
-        find.textContaining('Elas não ficam guardadas no aparelho.'),
-        findsOneWidget,
-      );
+      expect(find.textContaining('guardadas no aparelho'), findsNothing);
       expect(find.text('Tentar de novo'), findsOneWidget);
       expect(server.requests, 0);
     });
@@ -553,7 +558,9 @@ void main() {
         expect(_row('x', 'x5'), findsOneWidget);
         expect(_row('x', 'x1'), findsNothing);
 
-        await tester.tap(_inBlock('x', find.byTooltip('Tirar o filtro')).first);
+        await tester.tap(
+          _inBlock('x', find.bySemanticsLabel('Tirar o filtro')).first,
+        );
         await tester.pumpAndSettle();
         expect(_row('x', 'x1'), findsOneWidget);
         expect(_row('x', 'x5'), findsNothing);

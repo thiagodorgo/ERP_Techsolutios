@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { env } from "../../config/env.js";
 import {
   canAccessScopedResource,
-  resolveActorAccessScope,
+  resolveEffectiveActorAccessScope,
   type EffectiveUserAccessScope,
   type UserAccessScopeReader,
 } from "../core-saas/access-scope/user-access-scope.js";
@@ -58,6 +58,8 @@ export type PurchaseQuoteDependencies = {
   readonly resolveApprovals: () => Promise<ApprovalService>;
   /** Quem vê o valor da compra; o padrão é a mesma função da resposta (`costsVisible`). */
   readonly resolveCostsVisible?: (actor: PurchaseQuoteActorContext) => Promise<boolean>;
+  /** A viatura está no alcance do ator? O padrão é o recorte por pátio de base do cadastro. */
+  readonly resolveVehicle?: (actor: PurchaseQuoteActorContext, vehicleId: string) => Promise<boolean>;
 };
 
 const PENDING_REASON = "Cotação de compra enviada para aprovação.";
@@ -106,6 +108,7 @@ export class PurchaseQuoteService {
     if (!canAccessScopedResource(scope, { yardId })) throw purchaseQuoteReferenceNotFound("yard_id");
     const supplier = await this.deps.resolveSupplier(actor, supplierId);
     if (!supplier) throw purchaseQuoteReferenceNotFound("supplier_id");
+    if (vehicleId) await this.assertVehicleReach(actor, vehicleId);
     return withReferenceErrors(() =>
       this.repository.withTenant(actor.tenantId, (store) =>
         store.create({
@@ -137,6 +140,7 @@ export class PurchaseQuoteService {
 
   async mayDecide(actor: PurchaseQuoteActorContext, quote: PurchaseQuote): Promise<boolean | undefined> {
     if (!actor.permissions.includes(PURCHASE_QUOTE_PERMISSIONS.approve)) return undefined;
+    if (!actor.roles.includes("tenant_admin")) return false;
     if (quote.status !== "submitted" || !quote.approval_id || actor.userId === quote.requested_by) return false;
     try {
       const approval = await (await this.deps.resolveApprovals()).get(actor, quote.approval_id);
@@ -282,6 +286,11 @@ export class PurchaseQuoteService {
       patch.supplierId = supplier.id;
       patch.supplierName = supplier.name;
     }
+    if (patch.vehicleId) {
+      // A viatura já gravada não é julgada de novo: quem muda só o resto do rascunho segue podendo.
+      const current = await this.repository.withTenant(actor.tenantId, (store) => findScoped(store, actor, scope, id));
+      if (current.vehicle_id !== patch.vehicleId) await this.assertVehicleReach(actor, patch.vehicleId);
+    }
     return withReferenceErrors(() =>
       this.repository.withTenant(actor.tenantId, async (store) => {
         const quote = await findScoped(store, actor, scope, id);
@@ -292,8 +301,13 @@ export class PurchaseQuoteService {
     );
   }
 
+  private async assertVehicleReach(actor: PurchaseQuoteActorContext, vehicleId: string): Promise<void> {
+    const withinReach = this.deps.resolveVehicle ?? (await import("../vehicles/vehicle.service.js")).isVehicleWithinReach;
+    if (!(await withinReach(actor, vehicleId))) throw purchaseQuoteReferenceNotFound("vehicle_id");
+  }
+
   private scopeOf(actor: PurchaseQuoteActorContext): Promise<EffectiveUserAccessScope> {
-    return resolveActorAccessScope(this.deps.accessScopes, actor);
+    return resolveEffectiveActorAccessScope(this.deps.accessScopes, actor);
   }
 }
 

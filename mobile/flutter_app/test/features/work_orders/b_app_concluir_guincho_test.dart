@@ -311,13 +311,6 @@ const _conclusao = '/work-orders/$_wo/conclusion';
 const _execucao = '/work-orders/$_wo/execute';
 final _formulario = find.byKey(const ValueKey('tow-intake-single-layout'));
 
-FilledButton _botaoConcluir(WidgetTester t) => t.widget<FilledButton>(
-  find.ancestor(
-    of: find.text('Concluir OS').last,
-    matching: find.byWidgetPredicate((w) => w is FilledButton),
-  ),
-);
-
 /// Razão de contraste (WCAG) entre duas cores opacas.
 double _contraste(Color a, Color b) {
   final x = a.computeLuminance(), y = b.computeLuminance();
@@ -424,10 +417,10 @@ void main() {
     await abrir(t, inicio: _conclusao);
     expect(find.byKey(const Key('tow-intake-sent')), findsNothing);
     expect(find.text('ABC1D23'), findsWidgets);
-    expect(find.textContaining('versão do gestor'), findsWidgets);
+    expect(find.textContaining('Versão do gestor'), findsWidgets);
     await abrir(t);
     expect(find.text('Pré-entrada enviada'), findsNothing);
-    expect(find.textContaining('versão do gestor'), findsOneWidget);
+    expect(find.textContaining('Versão do gestor'), findsOneWidget);
   });
 
   for (final status in [SyncStatus.failed, SyncStatus.conflict]) {
@@ -462,7 +455,7 @@ void main() {
       action.copyWith(clientActionId: 'nova', createdAt: DateTime.utc(2026, 2)),
     );
     await abrir(t, inicio: _conclusao);
-    expect(find.textContaining('Pré-entrada na fila'), findsOneWidget);
+    expect(find.textContaining('Pré-entrada a enviar'), findsOneWidget);
     expect(find.textContaining('não foi enviada'), findsNothing);
   });
 
@@ -506,9 +499,9 @@ void main() {
     );
     await abrir(t, inicio: _conclusao);
     expect(find.byKey(const Key('tow-intake-sent')), findsNothing);
-    expect(find.textContaining('Pré-entrada na fila'), findsNothing);
+    expect(find.textContaining('Pré-entrada a enviar'), findsNothing);
     await abrir(t);
-    expect(find.textContaining('Pré-entrada na fila'), findsNothing);
+    expect(find.textContaining('Pré-entrada a enviar'), findsNothing);
   });
 
   testWidgets('N1 toque duplo enfileira uma ação', (t) async {
@@ -578,7 +571,7 @@ void main() {
     await t.pumpAndSettle();
     expect(find.byKey(const Key('tow-intake-sent')), findsNothing);
     expect(find.text('ABC1D23'), findsWidgets);
-    expect(find.textContaining('versão do gestor'), findsWidgets);
+    expect(find.textContaining('Versão do gestor'), findsWidgets);
   });
 
   testWidgets('N3 avarias vêm da coleta confirmada e não da local', (t) async {
@@ -641,7 +634,7 @@ void main() {
     await repo.completeTowWorkOrderWithIntake(_wo, _rascunho);
     await abrir(t, inicio: _conclusao);
     travados(t, true);
-    expect(find.textContaining('não podem ser alterados'), findsOneWidget);
+    expect(find.textContaining('aguarde para editar'), findsOneWidget);
     final action = (await fila()).single.copyWith(
       status: SyncStatus.failed,
       retryCount: kSyncMaxRetry,
@@ -650,7 +643,7 @@ void main() {
     await t.pumpAndSettle();
     travados(t, false);
     expect(find.text('ABC1D23'), findsWidgets);
-    expect(find.textContaining('não podem ser alterados'), findsNothing);
+    expect(find.textContaining('aguarde para editar'), findsNothing);
   });
 
   for (final caso in [
@@ -716,8 +709,8 @@ void main() {
   ) async {
     await abrir(t);
 
-    expect(find.text('Conferir'), findsOneWidget);
-    expect(find.text('Vistoria de coleta: concluída'), findsOneWidget);
+    expect(find.text('Conferir'), findsNothing);
+    expect(find.text('Vistoria de coleta · concluída'), findsOneWidget);
     await t.tap(find.text('Concluir OS').last);
     await t.pumpAndSettle();
 
@@ -749,9 +742,8 @@ void main() {
       ],
     );
 
-    expect(find.text('Vistoria de entrega: pendente'), findsOneWidget);
-    expect(_botaoConcluir(t).onPressed, isNull);
-    await t.tap(find.text('Concluir OS').last, warnIfMissed: false);
+    expect(find.text('Concluir OS'), findsNothing);
+    expect(find.text('Cheguei no pátio'), findsOneWidget);
     await t.pumpAndSettle();
     expect(await fila(), isEmpty);
     expect(_formulario, findsNothing);
@@ -787,14 +779,14 @@ void main() {
     await repo.completeTowWorkOrderWithIntake(_wo, _rascunho);
     await abrir(t, inicio: _conclusao, semRede: true);
 
-    expect(find.textContaining('Pré-entrada na fila'), findsOneWidget);
+    expect(find.textContaining('Pré-entrada a enviar'), findsOneWidget);
     // "Ela será enviada" é a promessa da fila; o que não pode é dizer que já foi.
     expect(find.byKey(const Key('tow-intake-sent')), findsNothing);
     expect(find.textContaining('já chegou'), findsNothing);
 
     // Na tela de atendimento, o mesmo estado.
     await abrir(t, semRede: true);
-    expect(find.textContaining('Pré-entrada na fila'), findsOneWidget);
+    expect(find.textContaining('Pré-entrada a enviar'), findsOneWidget);
     expect(find.text('Pré-entrada enviada'), findsNothing);
 
     // Aceita pelo servidor (a ação fica "synced"), a tela diz enviada.
@@ -818,36 +810,28 @@ void main() {
         tema: ErpMobileTheme.light(),
       );
 
-      final titulo = find.textContaining('${_towOrder().code} · ');
-      final cartoes = <Finder>[
-        find.ancestor(of: titulo, matching: find.byType(Card)).first,
-        find.byKey(const ValueKey('bsan314-fase-coleta')),
-        find.byKey(const ValueKey('bsan314-fase-entrega')),
-      ];
-      for (final cartao in cartoes) {
-        final bloco = find.descendant(
-          of: cartao,
-          matching: find.byType(ListTile),
-        );
-        final selo = t.getRect(
-          find.descendant(
-            of: cartao,
-            matching: find.byType(OperationalStatusChip),
-          ),
-        );
-        final textos = find.descendant(of: bloco, matching: find.byType(Text));
-        final primeiro = t.getRect(textos.first);
-        expect(
-          selo.top,
-          greaterThanOrEqualTo(primeiro.bottom),
-          reason: 'o selo fica abaixo do texto',
-        );
-        // Sem o selo ao lado, o texto tem a largura do cartão.
-        expect(
-          t.renderObject<RenderParagraph>(textos.first).constraints.maxWidth,
-          greaterThan(220),
-        );
-      }
+      expect(find.textContaining('${_towOrder().code} · '), findsOneWidget);
+      expect(find.text('Vistoria de coleta · concluída'), findsOneWidget);
+      expect(find.byKey(const ValueKey('conferir-linhas')), findsNothing);
+      expect(find.text('Concluir OS'), findsOneWidget);
+      final coleta = find.descendant(
+        of: find.byKey(const ValueKey('bsan314-fase-coleta')),
+        matching: find.byType(ListTile),
+      );
+      expect(t.widget<ListTile>(coleta).onTap, isNotNull);
+      final entrega = find.byKey(const ValueKey('bsan314-fase-entrega'));
+      final selo = t.getRect(
+        find.descendant(
+          of: entrega,
+          matching: find.byType(OperationalStatusChip),
+        ),
+      );
+      final textos = find.descendant(of: entrega, matching: find.byType(Text));
+      expect(selo.top, greaterThanOrEqualTo(t.getRect(textos.first).bottom));
+      expect(
+        t.renderObject<RenderParagraph>(textos.first).constraints.maxWidth,
+        greaterThan(220),
+      );
       expect(t.takeException(), isNull);
     });
   }
@@ -860,11 +844,14 @@ void main() {
       ErpMobileTheme.highContrast(),
     ]) {
       await abrir(t, tema: tema);
-      final rotulo = find.text(WorkOrderStatus.paused.label);
+      final rotulo = find.text('Pausar atendimento');
       final botao = find
           .ancestor(of: rotulo, matching: find.byType(Material))
           .first;
-      final fundo = t.widget<Material>(botao).color!;
+      final fundo = Color.alphaBlend(
+        t.widget<Material>(botao).color!,
+        Theme.of(t.element(rotulo)).scaffoldBackgroundColor,
+      );
       final letra = DefaultTextStyle.of(t.element(rotulo)).style.color!;
       expect(
         _contraste(letra, fundo),

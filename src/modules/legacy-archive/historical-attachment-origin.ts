@@ -71,7 +71,8 @@ function historicalAttachmentRoleMismatch(input: { readonly sourceTable: string;
 /**
  * Papel da peça (função pura). `legacy_base64` nunca é papel.
  * 1) coluna de assinatura → `signature` (kind ∈ {legacy_base64, signature, photo}; outro kind = mismatch);
- * 2) `ms_mensagem` → `message_body`; 3) kind diferente de `legacy_base64` → o próprio kind; 4) o resto falha fechado.
+ * 2) `ms_mensagem` ou o texto legado de `duvidas.dv_obs` → `message_body`;
+ * 3) kind diferente de `legacy_base64` → o próprio kind; 4) o resto falha fechado.
  */
 export function legacyAttachmentPieceRole(input: {
   readonly sourceTable: string;
@@ -81,6 +82,7 @@ export function legacyAttachmentPieceRole(input: {
   if (isLegacySignatureColumn(input.sourceColumn) && !SIGNATURE_FINAL_KINDS.has(input.kind)) throw historicalAttachmentRoleMismatch(input);
   if (isLegacySignatureColumn(input.sourceColumn)) return "signature";
   if (input.sourceColumn === "ms_mensagem") return "message_body";
+  if (input.sourceTable === "duvidas" && input.sourceColumn === "dv_obs" && input.kind === "legacy_base64") return "message_body";
   if (input.kind !== "legacy_base64" && PIECE_ROLES.has(input.kind)) return input.kind as HistoricalAttachmentPieceRole;
   throw historicalAttachmentRoleUnknown(input);
 }

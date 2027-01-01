@@ -76,7 +76,7 @@ const REASONS: Readonly<Record<string, string>> = {
   default_conflict: "O padrão do grupo mudou. Atualize e tente de novo.",
   second_confirmation_required: "Pagamento em produção precisa de pedido com segunda confirmação.",
   same_actor: "Quem pediu não pode confirmar o próprio pedido.",
-  confirmer_not_independent: "A confirmação precisa vir de outra pessoa, independente de quem pediu.",
+  confirmer_not_independent: "Só o gestor do grupo pode confirmar pedidos de outra pessoa.",
   request_expired: "O pedido venceu. Faça um novo.",
   request_not_pending: "O pedido já foi decidido.",
   state_changed: "O alvo do pedido mudou desde que ele foi aberto. Faça um novo pedido.",

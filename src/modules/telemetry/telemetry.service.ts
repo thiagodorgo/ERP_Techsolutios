@@ -1,4 +1,6 @@
 import { env } from "../../config/env.js";
+import { canReadUserTarget, isSamePerson } from "../core-saas/access-scope/user-access-scope.js";
+import { resolveUsersReach } from "../core-saas/access-scope/user-target-reach.js";
 import {
   createDefaultOperatorProfileService,
   type OperatorProfileService,
@@ -60,10 +62,23 @@ export type TelemetryIngestSummary = {
 
 type ResolvedWindow = { readonly from: Date; readonly to: Date };
 
+export function resolveTelemetryWindow(query: RawRecord, now = new Date()): ResolvedWindow {
+  const from = parseDateFilter(query.from, "from");
+  const to = parseDateFilter(query.to ?? query.until, "to");
+  const resolvedTo = to ?? now;
+  const resolvedFrom = from ?? new Date(resolvedTo.getTime() - TELEMETRY_WINDOW_DEFAULT_HOURS * 3_600_000);
+  if (resolvedFrom.getTime() > resolvedTo.getTime()) throw new TelemetryError(422, "TELEMETRY_VALIDATION", "invalid_window", "from must be before to.");
+  if ((resolvedTo.getTime() - resolvedFrom.getTime()) / 3_600_000 > TELEMETRY_WINDOW_MAX_HOURS) {
+    throw new TelemetryError(422, "TELEMETRY_VALIDATION", "window_too_large", `The window must not exceed ${TELEMETRY_WINDOW_MAX_HOURS} hours.`);
+  }
+  return { from: resolvedFrom, to: resolvedTo };
+}
+
 export class TelemetryService {
   constructor(
     private readonly repository: TelemetryRepository,
     private readonly resolveOperatorProfileService: () => Promise<OperatorProfileService> = createDefaultOperatorProfileService,
+    private readonly readReach: typeof resolveUsersReach = resolveUsersReach,
   ) {}
 
   // Ingestão em lote (D-Ω4C-TELE-CONSENT + D-Ω4C-TELE-IDEMP). O operator_profile é derivado do ATOR
@@ -138,14 +153,7 @@ export class TelemetryService {
   async getKm(actor: TelemetryActorContext, query: RawRecord): Promise<readonly TelemetryKmView[]> {
     const professionalId = parseProfessionalId(query.professionalId ?? query.professional_id);
     const window = this.resolveWindow(query);
-    const professionalLabel = await this.resolveLabel(actor, professionalId);
-
-    const points = await this.repository.listPoints({
-      tenantId: actor.tenantId,
-      operatorProfileId: professionalId,
-      from: window.from,
-      to: window.to,
-    });
+    const { points, professionalLabel } = await this.readProfessionalPoints(actor, professionalId, window);
 
     const byDay = new Map<string, KmPoint[]>();
     for (const point of points) {
@@ -169,15 +177,33 @@ export class TelemetryService {
   async getTrack(actor: TelemetryActorContext, query: RawRecord): Promise<readonly TrackView[]> {
     const professionalId = parseProfessionalId(query.professionalId ?? query.professional_id);
     const window = this.resolveWindow(query);
-    await this.resolveLabel(actor, professionalId);
-
-    const points = await this.repository.listPoints({
-      tenantId: actor.tenantId,
-      operatorProfileId: professionalId,
-      from: window.from,
-      to: window.to,
-    });
+    const { points } = await this.readProfessionalPoints(actor, professionalId, window);
     return points.map(toTrackView);
+  }
+
+  // Alcance da pessoa e pontos usam o mesmo executor sob o contexto da organização.
+  // O predicado é o de field-location; não se infere o pátio pela posição ou pelo perfil.
+  private async readProfessionalPoints(actor: TelemetryActorContext, professionalId: string, window: ResolvedWindow) {
+    return this.repository.inReadTransaction(actor.tenantId, async (repository, transaction) => {
+      const notFound = () => new TelemetryError(404, "TELEMETRY_NOT_FOUND", "professional_not_found", "Professional was not found.");
+      let professional: { userId: string; fullName?: string | null };
+      if (transaction) {
+        const row = await transaction.operatorProfile.findFirst({
+          where: { tenant_id: actor.tenantId, id: professionalId },
+          select: { user_id: true, full_name: true },
+        });
+        if (!row) throw notFound();
+        professional = { userId: row.user_id, fullName: row.full_name };
+      } else {
+        const profiles = await this.resolveOperatorProfileService();
+        try { professional = await profiles.get(actor, professionalId); }
+        catch { throw notFound(); }
+      }
+      const reach = await this.readReach({ tenantId: actor.tenantId, actorUserId: actor.userId, userIds: [professional.userId] }, transaction);
+      if (!canReadUserTarget(reach.actorScope, reach.scopeOf(professional.userId), isSamePerson(actor.userId, professional.userId))) throw notFound();
+      const points = await repository.listPoints({ tenantId: actor.tenantId, operatorProfileId: professionalId, from: window.from, to: window.to });
+      return { points, professionalLabel: professional.fullName?.trim() || "Profissional" };
+    });
   }
 
   async getRefusals(actor: TelemetryActorContext, query: RawRecord): Promise<readonly RefusalView[]> {
@@ -245,22 +271,7 @@ export class TelemetryService {
   }
 
   private resolveWindow(query: RawRecord): ResolvedWindow {
-    const from = parseDateFilter(query.from, "from");
-    const to = parseDateFilter(query.to ?? query.until, "to");
-
-    const resolvedTo = to ?? new Date();
-    const resolvedFrom = from ?? new Date(resolvedTo.getTime() - TELEMETRY_WINDOW_DEFAULT_HOURS * 3_600_000);
-
-    if (resolvedFrom.getTime() > resolvedTo.getTime()) {
-      throw new TelemetryError(422, "TELEMETRY_VALIDATION", "invalid_window", "from must be before to.");
-    }
-
-    const spanHours = (resolvedTo.getTime() - resolvedFrom.getTime()) / 3_600_000;
-    if (spanHours > TELEMETRY_WINDOW_MAX_HOURS) {
-      throw new TelemetryError(422, "TELEMETRY_VALIDATION", "window_too_large", `The window must not exceed ${TELEMETRY_WINDOW_MAX_HOURS} hours.`);
-    }
-
-    return { from: resolvedFrom, to: resolvedTo };
+    return resolveTelemetryWindow(query);
   }
 }
 

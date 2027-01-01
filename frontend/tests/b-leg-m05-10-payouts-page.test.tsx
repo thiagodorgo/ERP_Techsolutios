@@ -234,7 +234,7 @@ test("J1-BUSCA: a paleta consulta placa no servidor e aplica os mesmos filtros c
     const mountPage = async (permissions: string[]) => {
       await act(async () => root.render(React.createElement(MemoryRouter, { initialEntries: [`/finance/repasses?patio=${YARD}&mes=2026-06&ver=a-repassar&pagina=2`] },
         React.createElement(AuthProvider, null, React.createElement(TenantProvider, null,
-          React.createElement(PermissionSnapshotProvider, { navigation: { allowedScreenPermissions: permissions.filter((key) => key.startsWith("screen:")), loading: false, error: null, refetch: async () => {} } }, React.createElement(PayoutsPage)))))));
+          React.createElement(PermissionSnapshotProvider, { navigation: { effectivePermissions: [...permissions], allowedScreenPermissions: permissions.filter((key) => key.startsWith("screen:")), loading: false, error: null, refetch: async () => {} } }, React.createElement(PayoutsPage)))))));
     };
     await mountPage(FULL);
     const [match] = await findPaletteItems("tst-1a");

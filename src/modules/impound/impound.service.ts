@@ -18,6 +18,7 @@ import type { EntryUnitReader } from "../authority/authority-unit.repository.js"
 import type { BranchRepository } from "../branches/branch.repository.js";
 import type { Branch } from "../branches/branch.types.js";
 import {
+  assertEntryChargeDecimal12_2,
   multiplyMoney,
   parseCurrency,
   parseManualChargeKind,
@@ -516,6 +517,7 @@ function parseEntryChargeItems(value: unknown): ParsedEntryChargeItem[] {
     if (optionalString(rawTariffId) === undefined || optionalString(rawServiceCatalogId) === undefined) throw chargeItemRequired();
     const echoUnit = record.unit_amount ?? record.unitAmount;
     const echoCurrency = record.currency;
+    assertEntryChargeDecimal12_2(record.quantity ?? "1", "0", "quantity");
     items.push({
       kind,
       tariffId: parseRequiredUuid(rawTariffId, "tariffId"),
@@ -1370,6 +1372,7 @@ export class ImpoundService {
       if (!applicable || applicable.id !== tariff.id) {
         throw new ImpoundError(422, "CHARGE_INVALID", "entry_charge_tariff_not_applicable", "A tarifa do item não vale para este processo.");
       }
+      assertEntryChargeDecimal12_2(item.quantity, unitAmount, "quantity");
       drafts.push({
         kind: item.kind,
         tariffId: tariff.id,

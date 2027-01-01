@@ -12,6 +12,34 @@ import { buildSidebarNav } from "../src/layouts/appSidebarNav";
 import { adaptTrack } from "../src/modules/telemetry/telemetry.adapter";
 import { buildTelemetryQuery, getTelemetryTrack } from "../src/modules/telemetry/telemetry.service";
 import { classifyTrackDisplay, TRACK_EMPTY_MESSAGE } from "../src/modules/telemetry/pages/RastreamentoPage";
+import { getTelemetryVehicleTrack, listTelemetryVehicles } from "../src/modules/telemetry/telemetry.service";
+import { fleetSession } from "./helpers/fleet-session";
+
+test("CA-18 trajeto do veículo usa o endpoint próprio, projeta os campos e fecha no 403", async () => {
+  process.env.VITE_USE_MOCKS = "false";
+  const original = globalThis.fetch;
+  const calls: string[] = [];
+  let denied = false;
+  globalThis.fetch = (async (url: string | URL | Request) => {
+    calls.push(String(url));
+    const data = String(url).includes("vehicle-options") ? [{ id: "car", plate: "AAA1A11", model: "Guincho", speed: 80 }]
+      : [{ capturedAt: "2027-01-01T00:00:00Z", lat: -23, lng: -46, accuracyM: 5, deviceId: "hidden", speedKmh: 80 }];
+    return new Response(JSON.stringify(denied ? { error: { reason: "tracking_not_contracted" } } : { data }), { status: denied ? 403 : 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  try {
+    const query = { vehicleId: "car", period: { from: "2027-01-01T00:00:00Z", to: "2027-01-01T01:00:00Z" } };
+    const context = { token: "test", permissions: ["telemetry:read", "screen:telemetry.rastreamento"] };
+    const result = await getTelemetryVehicleTrack(context, query);
+    assert.equal(result.source, "api"); assert.equal(result.items.length, 1);
+    assert.deepEqual(Object.keys(result.items[0]!).sort(), ["accuracyM", "capturedAt", "lat", "lng"]);
+    assert.match(calls[0]!, /\/telemetry\/vehicle-track\?vehicleId=car/); assert.doesNotMatch(calls[0]!, /professionalId/);
+    const options = await listTelemetryVehicles(context, new AbortController().signal);
+    assert.deepEqual(options.items, [{ id: "car", plate: "AAA1A11", model: "Guincho", type: null }]);
+    denied = true;
+    const closed = await getTelemetryVehicleTrack(context, query);
+    assert.equal(closed.source, "forbidden"); assert.deepEqual(closed.items, []);
+  } finally { globalThis.fetch = original; }
+});
 
 // Ω4C PR-15 (Junta de Mapas J-MAPAS-9) — Rastreamento (mapa do trajeto, GET /telemetry/track). Prova:
 // (a) §2.8/LGPD — a coordenada crua é exibida SÓ no mapa; o adapter projeta o allowlist {capturedAt,lat,lng,
@@ -156,20 +184,21 @@ test("classifyTrackDisplay: count 0 → empty honesto; count>0 → track; nunca 
 });
 
 // ── (d) gating telemetry:read — sidebar + paleta de comandos ───────────────────────────────────────────────
-test("nav: o grupo TELEMETRIA inclui Rastreamento como 5º item (para o gestor)", () => {
-  const group = buildSidebarNav(["Gestor Operacional"]).find((g) => g.label === "TELEMETRIA");
-  assert.ok(group);
-  const rastreamento = group?.items.find((i) => i.path === "/telemetria/rastreamento");
-  assert.ok(rastreamento, "Rastreamento presente no grupo TELEMETRIA");
+test("nav: Rastreamento fica no grupo FROTA do gestor, e não mais em TELEMETRIA", () => {
+  const groups = buildSidebarNav(["Gestor Operacional"], undefined, null, [], fleetSession("manager"));
+  const rastreamento = groups.find((g) => g.label === "FROTA")?.items.find((i) => i.path === "/telemetria/rastreamento");
   assert.equal(rastreamento?.label, "Rastreamento");
+  assert.equal(groups.find((g) => g.label === "TELEMETRIA")?.items.some((i) => i.path === "/telemetria/rastreamento"), false);
 });
 
-test("gating: a paleta só oferece Rastreamento a quem tem telemetry:read", () => {
-  const withPerm = buildCommandDestinations(["Gestor Operacional"], (permission) => permission === "telemetry:read");
-  assert.ok(withPerm.some((d) => d.path === "/telemetria/rastreamento"));
-
-  const withoutPerm = buildCommandDestinations(["Gestor Operacional"], () => false);
-  assert.ok(!withoutPerm.some((d) => d.path === "/telemetria/rastreamento"));
+test("gating: a paleta só oferece Rastreamento a quem tem a leitura e a tela na sessão", () => {
+  const offers = (can: (permission: string) => boolean, session = fleetSession("manager")) =>
+    buildCommandDestinations(["Gestor Operacional"], can, session).some((d) => d.path === "/telemetria/rastreamento");
+  const session = fleetSession("manager");
+  assert.equal(offers((permission) => session.permissions.includes(permission)), true);
+  assert.equal(offers(() => false), false);
+  const withoutRead = { ...session, permissions: session.permissions.filter((permission) => permission !== "telemetry:read") };
+  assert.equal(offers((permission) => withoutRead.permissions.includes(permission), withoutRead), false);
 });
 
 // ── (e) reuso de MapLibre US$ 0 — style OpenFreeMap keyless + canvas SSR-safe (sem WebGL) ───────────────────
@@ -252,19 +281,20 @@ async function renderRastreamento(permissions: readonly string[]): Promise<strin
   const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
   const { AuthProvider } = await import("../src/providers/AuthProvider");
   const { TenantProvider } = await import("../src/providers/TenantProvider");
-  const { PermissionProvider } = await import("../src/providers/PermissionProvider");
+  const { PermissionSnapshotProvider } = await import("../src/providers/PermissionProvider");
   const { RastreamentoPage } = await import("../src/modules/telemetry/pages/RastreamentoPage");
 
-  setStoredAuthSession(mockSessionForEmail("gestor.web@techsolutions.example"));
+  const session = mockSessionForEmail("gestor.web@techsolutions.example");
+  setStoredAuthSession({ ...session, user: { ...session.user, permissions: [...permissions] } });
   seedContext(permissions);
 
   const html = renderToString(
     <MemoryRouter initialEntries={["/telemetria/rastreamento"]}>
       <AuthProvider>
         <TenantProvider>
-          <PermissionProvider>
+          <PermissionSnapshotProvider navigation={{ allowedScreenPermissions: permissions.filter(permission => permission.startsWith("screen:")), loading: false, error: null, refetch: async () => {} }}>
             <RastreamentoPage />
-          </PermissionProvider>
+          </PermissionSnapshotProvider>
         </TenantProvider>
       </AuthProvider>
     </MemoryRouter>,
@@ -274,7 +304,7 @@ async function renderRastreamento(permissions: readonly string[]): Promise<strin
 }
 
 test("rastreamento (render): PT-BR, breadcrumb Telemetria, seletor obrigatório, sem coordenada no DOM", async () => {
-  const html = await renderRastreamento(["telemetry:read"]);
+  const html = await renderRastreamento(["telemetry:read", "screen:telemetry.rastreamento"]);
   assert.match(html, /Rastreamento/);
   assert.match(html, /Controle/);
   assert.match(html, /Telemetria/);
@@ -287,4 +317,10 @@ test("rastreamento (render): PT-BR, breadcrumb Telemetria, seletor obrigatório,
   assert.doesNotMatch(html, /\btenant_id\b/i);
   // Sem seleção o mapa NÃO é montado (needs_professional) → nem trajeto nem "Sem pontos".
   assert.doesNotMatch(html, /Sem pontos de localização/);
+});
+
+test("CA-18 sem tela nominal não monta seletor, período nem mapa, mesmo com leitura", async () => {
+  const html = await renderRastreamento(["telemetry:read"]);
+  assert.match(html, /Acesso não permitido/);
+  assert.doesNotMatch(html, /<select|Filtrar|telemetry-track-map__canvas/);
 });

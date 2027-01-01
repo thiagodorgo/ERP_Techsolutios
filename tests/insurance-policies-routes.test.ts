@@ -18,7 +18,7 @@ test("POST /insurance-policies cria apolice e retorna 201 com status derivado vi
 
     const created = await requestJson(baseUrl, "/api/v1/insurance-policies", {
       method: "POST",
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.managerA, "tenant_admin"),
       body: {
         vehicle_id: vehicleId,
         seguradora: "Porto Seguro",
@@ -54,10 +54,10 @@ test("GET /insurance-policies filtra por viatura e status derivado", async () =>
     await createPolicy(baseUrl, seed.tenantA, seed.managerA, { vehicle_id: vehicleW, numero_apolice: "P-W1" });
 
     const byVehicle = await requestJson(baseUrl, `/api/v1/insurance-policies?vehicle_id=${vehicleV}`, {
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.managerA, "tenant_admin"),
     });
     const byStatus = await requestJson(baseUrl, "/api/v1/insurance-policies?status=vigente", {
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.managerA, "tenant_admin"),
     });
 
     assert.equal(byVehicle.body.pagination.total, 2);
@@ -73,10 +73,10 @@ test("GET /insurance-policies/:id retorna a apolice; busca cross-tenant retorna 
     const created = await createPolicy(baseUrl, seed.tenantA, seed.managerA, { vehicle_id: vehicleId, numero_apolice: "P-DET", seguradora: "Allianz" });
 
     const detailed = await requestJson(baseUrl, `/api/v1/insurance-policies/${created.id}`, {
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.managerA, "tenant_admin"),
     });
     const crossTenant = await requestJson(baseUrl, `/api/v1/insurance-policies/${created.id}`, {
-      headers: authHeaders(seed.tenantB, seed.managerB, "manager"),
+      headers: authHeaders(seed.tenantB, seed.managerB, "tenant_admin"),
     });
 
     assert.equal(detailed.status, 200);
@@ -94,19 +94,19 @@ test("PATCH /insurance-policies/:id atualiza campos e desativa logicamente", asy
 
     const updated = await requestJson(baseUrl, `/api/v1/insurance-policies/${created.id}`, {
       method: "PATCH",
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.managerA, "tenant_admin"),
       body: { seguradora: "HDI", cobertura: "Total", valor: 999 },
     });
     const deactivated = await requestJson(baseUrl, `/api/v1/insurance-policies/${created.id}`, {
       method: "PATCH",
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.managerA, "tenant_admin"),
       body: { is_active: false },
     });
     const inactiveList = await requestJson(baseUrl, "/api/v1/insurance-policies?is_active=false", {
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.managerA, "tenant_admin"),
     });
     const activeList = await requestJson(baseUrl, "/api/v1/insurance-policies?is_active=true", {
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.managerA, "tenant_admin"),
     });
 
     assert.equal(updated.status, 200);
@@ -126,7 +126,7 @@ test("[R4.1] PATCH status=vencida retorna 422 cannot_set_derived_status", async 
 
     const attempt = await requestJson(baseUrl, `/api/v1/insurance-policies/${created.id}`, {
       method: "PATCH",
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.managerA, "tenant_admin"),
       body: { status: "vencida" },
     });
 
@@ -141,8 +141,8 @@ test("[R4.1] cancelar e reativar: vigente -> cancelada -> vigente", async () => 
     const vehicleId = await createVehicle(baseUrl, seed.tenantA, seed.managerA, "FFF6F66");
     const created = await createPolicy(baseUrl, seed.tenantA, seed.managerA, { vehicle_id: vehicleId, numero_apolice: "P-CANCEL" });
 
-    const cancelled = await patch(baseUrl, seed.tenantA, seed.managerA, "manager", created.id, { status: "cancelada" });
-    const reactivated = await patch(baseUrl, seed.tenantA, seed.managerA, "manager", created.id, { status: "vigente" });
+    const cancelled = await patch(baseUrl, seed.tenantA, seed.managerA, "tenant_admin", created.id, { status: "cancelada" });
+    const reactivated = await patch(baseUrl, seed.tenantA, seed.managerA, "tenant_admin", created.id, { status: "vigente" });
 
     assert.equal(cancelled.status, 200, JSON.stringify(cancelled.body));
     assert.equal(cancelled.body.data.status, "cancelada");
@@ -158,17 +158,17 @@ test("[P6] numero_apolice duplicado no mesmo tenant retorna 409; mesmo numero em
 
     const first = await requestJson(baseUrl, "/api/v1/insurance-policies", {
       method: "POST",
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.managerA, "tenant_admin"),
       body: policyBody({ vehicle_id: vehicleA, numero_apolice: "DUP-001" }),
     });
     const duplicate = await requestJson(baseUrl, "/api/v1/insurance-policies", {
       method: "POST",
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.managerA, "tenant_admin"),
       body: policyBody({ vehicle_id: vehicleA, numero_apolice: "DUP-001" }),
     });
     const otherTenant = await requestJson(baseUrl, "/api/v1/insurance-policies", {
       method: "POST",
-      headers: authHeaders(seed.tenantB, seed.managerB, "manager"),
+      headers: authHeaders(seed.tenantB, seed.managerB, "tenant_admin"),
       body: policyBody({ vehicle_id: vehicleB, numero_apolice: "DUP-001" }),
     });
 
@@ -185,7 +185,7 @@ test("[validacao] vigencia_fim <= vigencia_inicio retorna 400 invalid_vigencia",
 
     const invalid = await requestJson(baseUrl, "/api/v1/insurance-policies", {
       method: "POST",
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.managerA, "tenant_admin"),
       body: policyBody({
         vehicle_id: vehicleId,
         numero_apolice: "P-BADRANGE",
@@ -210,22 +210,22 @@ test("[isolamento] lista de B nunca contem itens de A; tenant_id forjado ignorad
     // POST forjando tenant_id no corpo -> pertence ao claim, some da org B.
     const forged = await requestJson(baseUrl, "/api/v1/insurance-policies", {
       method: "POST",
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.managerA, "tenant_admin"),
       body: policyBody({ vehicle_id: vehicleA, numero_apolice: "FORGE-1", tenant_id: seed.tenantB.id, tenantId: seed.tenantB.id }),
     });
     const fromForged = await requestJson(baseUrl, `/api/v1/insurance-policies/${forged.body.data.id}`, {
-      headers: authHeaders(seed.tenantB, seed.managerB, "manager"),
+      headers: authHeaders(seed.tenantB, seed.managerB, "tenant_admin"),
     });
 
     // Viatura de outra organizacao -> 400 invalid_vehicle_reference.
     const crossVehicle = await requestJson(baseUrl, "/api/v1/insurance-policies", {
       method: "POST",
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.managerA, "tenant_admin"),
       body: policyBody({ vehicle_id: vehicleB, numero_apolice: "XV-1" }),
     });
 
-    const listA = await requestJson(baseUrl, "/api/v1/insurance-policies", { headers: authHeaders(seed.tenantA, seed.managerA, "manager") });
-    const listB = await requestJson(baseUrl, "/api/v1/insurance-policies", { headers: authHeaders(seed.tenantB, seed.managerB, "manager") });
+    const listA = await requestJson(baseUrl, "/api/v1/insurance-policies", { headers: authHeaders(seed.tenantA, seed.managerA, "tenant_admin") });
+    const listB = await requestJson(baseUrl, "/api/v1/insurance-policies", { headers: authHeaders(seed.tenantB, seed.managerB, "tenant_admin") });
 
     assert.equal(listA.body.pagination.total, 3, JSON.stringify(listA.body)); // ISO-A1 + ISO-A2 + FORGE-1
     assert.equal(listB.body.pagination.total, 1);
@@ -237,13 +237,13 @@ test("[isolamento] lista de B nunca contem itens de A; tenant_id forjado ignorad
   });
 });
 
-test("[rbac] manager e finance criam (201); operator e auditor 403 mas leem 200; viewer/anonimo 403", async () => {
+test("[rbac] administrador e financeiro criam; auditor só consulta; operador não acessa seguros", async () => {
   await withInsuranceApi(async ({ baseUrl, seed }) => {
     const vehicleId = await createVehicle(baseUrl, seed.tenantA, seed.managerA, "OOO1O11");
 
     const asManager = await requestJson(baseUrl, "/api/v1/insurance-policies", {
       method: "POST",
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.managerA, "tenant_admin"),
       body: policyBody({ vehicle_id: vehicleId, numero_apolice: "RBAC-M" }),
     });
     const asFinance = await requestJson(baseUrl, "/api/v1/insurance-policies", {
@@ -284,7 +284,7 @@ test("[rbac] manager e finance criam (201); operator e auditor 403 mas leem 200;
     assert.equal(asAuditor.status, 403);
     assert.equal(asViewer.status, 403);
     assert.equal(anonymous.status, 403);
-    assert.equal(operatorRead.status, 200);
+    assert.equal(operatorRead.status, 403);
     assert.equal(auditorRead.status, 200);
   });
 });
@@ -309,10 +309,10 @@ test("[R4.1] filtro status=vencida retorna apolices vencidas (derivado); status=
     });
 
     const vencidas = await requestJson(baseUrl, "/api/v1/insurance-policies?status=vencida", {
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.managerA, "tenant_admin"),
     });
     const vigentes = await requestJson(baseUrl, "/api/v1/insurance-policies?status=vigente", {
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.managerA, "tenant_admin"),
     });
 
     assert.equal(vencidas.body.pagination.total, 1, JSON.stringify(vencidas.body));
@@ -342,7 +342,7 @@ test("[filtro] expiring_within_days retorna apenas apolices a vencer na janela",
     });
 
     const within30 = await requestJson(baseUrl, "/api/v1/insurance-policies?expiring_within_days=30", {
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: authHeaders(seed.tenantA, seed.managerA, "tenant_admin"),
     });
 
     assert.equal(within30.body.pagination.total, 1, JSON.stringify(within30.body));
@@ -353,7 +353,7 @@ test("[filtro] expiring_within_days retorna apenas apolices a vencer na janela",
 test("[validacao] seguradora/numero_apolice/valor ausentes retornam 400 required_field", async () => {
   await withInsuranceApi(async ({ baseUrl, seed }) => {
     const vehicleId = await createVehicle(baseUrl, seed.tenantA, seed.managerA, "RRR1R11");
-    const headers = authHeaders(seed.tenantA, seed.managerA, "manager");
+    const headers = authHeaders(seed.tenantA, seed.managerA, "tenant_admin");
 
     const missingSeguradora = await requestJson(baseUrl, "/api/v1/insurance-policies", {
       method: "POST",
@@ -452,8 +452,8 @@ function seedCoreSaas(service: {
   const tenantA = service.createTenant({ name: "Tenant Seguros A", modules: ["dashboard", "work_orders"] });
   const tenantB = service.createTenant({ name: "Tenant Seguros B", modules: ["dashboard", "work_orders"] });
   const adminA = service.createUser({ tenantId: tenantA.id, name: "Admin A", email: "ins-admin-a@example.com", roles: ["tenant_admin"] });
-  const managerA = service.createUser({ tenantId: tenantA.id, name: "Manager A", email: "ins-manager-a@example.com", roles: ["manager"] });
-  const managerB = service.createUser({ tenantId: tenantB.id, name: "Manager B", email: "ins-manager-b@example.com", roles: ["manager"] });
+  const managerA = service.createUser({ tenantId: tenantA.id, name: "Manager A", email: "ins-manager-a@example.com", roles: ["tenant_admin"] });
+  const managerB = service.createUser({ tenantId: tenantB.id, name: "Manager B", email: "ins-manager-b@example.com", roles: ["tenant_admin"] });
   const operatorA = service.createUser({ tenantId: tenantA.id, name: "Operator A", email: "ins-operator-a@example.com", roles: ["operator"] });
   const financeA = service.createUser({ tenantId: tenantA.id, name: "Finance A", email: "ins-finance-a@example.com", roles: ["finance"] });
   const auditorA = service.createUser({ tenantId: tenantA.id, name: "Auditor A", email: "ins-auditor-a@example.com", roles: ["auditor"] });
@@ -477,7 +477,7 @@ function policyBody(overrides: Record<string, unknown>): Record<string, unknown>
 async function createVehicle(baseUrl: string, tenant: Tenant, user: User, plate: string): Promise<string> {
   const created = await requestJson(baseUrl, "/api/v1/vehicles", {
     method: "POST",
-    headers: authHeaders(tenant, user, "manager"),
+    headers: authHeaders(tenant, user, "tenant_admin"),
     body: { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate, model: "Caminhao Guincho" },
   });
 
@@ -494,7 +494,7 @@ async function createPolicy(
 ): Promise<{ readonly id: string }> {
   const created = await requestJson(baseUrl, "/api/v1/insurance-policies", {
     method: "POST",
-    headers: authHeaders(tenant, user, "manager"),
+    headers: authHeaders(tenant, user, "tenant_admin"),
     body: policyBody(body),
   });
 

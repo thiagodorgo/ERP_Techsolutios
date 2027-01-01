@@ -333,6 +333,66 @@ if (!adminUrl) {
     }
   });
 
+  test("P-M03-03C-R2-03: mudança após resolução é recusada pela rota sem gravar", async () => {
+    const { mapTariffRecord } = await import("../src/modules/tariffs/tariff-prisma.repository.js");
+    const cases: Array<{
+      label: string;
+      invalidate: (fixture: Awaited<ReturnType<typeof seed>>) => Promise<unknown>;
+    }> = [
+      { label: "catálogo inativo", invalidate: (f) => admin.serviceCatalog.update({ where: { id: f.serviceCatalogId }, data: { is_active: false } }) },
+      { label: "tarifa inativa", invalidate: (f) => admin.tariff.update({ where: { id: f.tariffId }, data: { is_active: false } }) },
+      { label: "tarifa futura", invalidate: (f) => admin.tariff.update({ where: { id: f.tariffId }, data: { valid_from: new Date("2999-01-01T00:00:00.000Z") } }) },
+      { label: "tabela não publicada", invalidate: (f) => admin.priceTable.update({ where: { id: f.priceTableId }, data: { status: "draft" } }) },
+    ];
+    for (const scenario of cases) {
+      const fixture = await seed();
+      const tariff = mapTariffRecord(await admin.tariff.findUniqueOrThrow({ where: { id: fixture.tariffId } }));
+      let resolved = 0;
+      let enteredWrite = 0;
+      class ChangedBeforeWriteRepository extends RlsPrismaChargeRepository {
+        override async registerEntryComposition(input: RegisterEntryCompositionInput) {
+          // Esta porta só é chamada depois de o serviço resolver e validar os itens.
+          assert.equal(resolved, 1, scenario.label);
+          enteredWrite += 1;
+          await scenario.invalidate(fixture);
+          return super.registerEntryComposition(input);
+        }
+      }
+      const service = new ChargeService(new ChangedBeforeWriteRepository(role.client), async () => {
+        resolved += 1;
+        return tariff;
+      }, async () => ({ freeAllowance: null, quantityCap: null }));
+      const app = express();
+      app.use(express.json());
+      app.use("/api/v1", createChargeRouter(async () => service));
+      app.use((error: any, _request: unknown, response: any, _next: unknown) => {
+        response.status(error?.statusCode ?? 500).json({ error: { reason: error?.reason ?? "internal_error" } });
+      });
+      const server: Server = app.listen(0, "127.0.0.1");
+      await new Promise<void>((resolve) => server.once("listening", resolve));
+      try {
+        const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+        const response = await fetch(`${base}/api/v1/impound-processes/${fixture.processId}/entry-charges`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-tenant-id": fixture.tenantId,
+            "x-user-id": fixture.actorUserId,
+            "x-role": "tenant_admin",
+            "x-permissions": "charging:create,charging:entry_items,screen:impound_charges",
+          },
+          body: JSON.stringify({ clientActionId: randomUUID(), items: [{ kind: "REMOVAL", serviceCatalogId: fixture.serviceCatalogId }] }),
+        });
+        assert.equal(response.status, 422, scenario.label);
+        assert.equal((await response.json()).error.reason, "no_current_tariff", scenario.label);
+        assert.equal(enteredWrite, 1, scenario.label);
+        assert.deepEqual(await counts(fixture.processId), { charges: 0, receipts: 0, events: 0 }, scenario.label);
+      } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    }
+  });
+
   async function seed() {
     const slug = `m0303c-${randomUUID()}`;
     const tenant = await admin.tenant.create({ data: { name: slug, slug } });

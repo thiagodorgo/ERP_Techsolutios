@@ -21,6 +21,7 @@ import {
 } from "../../portal-shared/token-bucket.js";
 import { env } from "../../../config/env.js";
 import { resolveMobileAppChannel } from "../../mobile/mobile-access.js";
+import { readSessionMobileYardAccess, type SessionIdentity } from "../../mobile/mobile-yard-access-reader.js";
 import { webhookClientIp } from "../../subscription-billing/webhooks/subscription-billing.webhook.routes.js";
 import {
   attachAuthenticatedActor,
@@ -76,11 +77,15 @@ function resolveLoginPermissions(roleKeys: readonly string[]): string[] {
 // B-APP-SO-CAMPO (fix d14appxfix) — a decisão de quem entra no app também vai em login/renovação/leitura de sessão,
 // na mesma forma do bootstrap (`access.channel.mobile_app`). O app lê o bootstrap como fonte; estes corpos publicam a
 // decisão para o ciclo inteiro da sessão, com o mesmo resolvedor fail-closed do servidor.
-function buildMobileAppAccess(permissions: readonly string[], roles: readonly string[]) {
+async function buildMobileAppAccess(permissions: readonly string[], roles: readonly string[], identity: SessionIdentity | null) {
+  const yard = await readSessionMobileYardAccess(identity);
   return {
     channel: {
-      mobile_app: resolveMobileAppChannel(permissions, { roles, adminEntry: env.MOBILE_APP_ADMIN_ENTRY }),
+      mobile_app: yard.enabled
+        ? { allowed: true, reason: null }
+        : resolveMobileAppChannel(permissions, { roles, adminEntry: env.MOBILE_APP_ADMIN_ENTRY }),
     },
+    yard,
   };
 }
 
@@ -327,6 +332,10 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
         must_change_password: tokenScope.scope === "password_change",
         roles: tokenScope.restricted ? [] : pair.roles,
         permissions: tokenScope.restricted ? [] : resolveLoginPermissions(tokenScope.roles),
+        access: await buildMobileAppAccess(
+          tokenScope.restricted ? [] : resolveLoginPermissions(tokenScope.roles), tokenScope.roles,
+          tokenScope.restricted ? null : { tenantId: pair.tenant.id, userId: pair.user.id },
+        ),
         second_factor: {
           method: input.method,
           ...(input.recoveryCodesRemaining !== undefined
@@ -686,9 +695,10 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
           must_change_password: tokenScope.scope === "password_change",
           roles: tokenScope.restricted ? [] : loginResult.roles,
           permissions: tokenScope.restricted ? [] : resolveLoginPermissions(tokenScope.roles),
-          access: buildMobileAppAccess(
+          access: await buildMobileAppAccess(
             tokenScope.restricted ? [] : resolveLoginPermissions(tokenScope.roles),
             tokenScope.roles,
+            tokenScope.restricted ? null : { tenantId: loginResult.tenant.id, userId: loginResult.user.id },
           ),
         },
       });
@@ -742,7 +752,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
           session_id: refreshResult.sessionId,
           sessionId: refreshResult.sessionId,
           personalData: refreshResult.personalData,
-          access: buildMobileAppAccess(resolveLoginPermissions(refreshRoles), refreshRoles),
+          access: await buildMobileAppAccess(resolveLoginPermissions(refreshRoles), refreshRoles, refreshResult.unrestrictedIdentity ?? null),
         },
       });
     } catch {
@@ -891,9 +901,10 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
           must_change_password: tokenScope.scope === "password_change",
           roles: [...tokenScope.roles],
           permissions: tokenScope.restricted ? [] : resolveLoginPermissions(tokenScope.roles),
-          access: buildMobileAppAccess(
+          access: await buildMobileAppAccess(
             tokenScope.restricted ? [] : resolveLoginPermissions(tokenScope.roles),
             tokenScope.roles,
+            tokenScope.restricted ? null : { tenantId: match.tenant.id, userId: match.user.id },
           ),
         },
       });
@@ -1169,6 +1180,37 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
         email: actor.email,
       });
       response.status(201).json({ data: { secret: result.secret, otpauth_uri: result.otpauthUri } });
+    } catch (error) {
+      sendAccountSecurityError(response, error);
+    }
+  });
+
+  router.post("/mfa/recovery-codes", attachAuthenticatedActor(), async (request, response) => {
+    response.setHeader("Cache-Control", "no-store");
+    const actor = getAuthenticatedActor(request);
+    if (!actor) {
+      response.status(401).json({ error: { code: "UNAUTHORIZED", reason: "jwt_required", message: "Bearer token required." } });
+      return;
+    }
+    const body = isRecord(request.body) ? request.body : {};
+    const currentPassword = readString(body.currentPassword ?? body.current_password);
+    const code = readString(body.code);
+    if (!currentPassword || !/^\d{6}$/.test(code)) {
+      response.status(400).json({ error: { code: "BAD_REQUEST", reason: "invalid_request", message: "Current password and application code are required." } });
+      return;
+    }
+    const passwordVerifiedAt = Date.now();
+    try {
+      await (await resolveIdentityLinkService()).verifyOwnPassword(actor, currentPassword);
+    } catch (error) {
+      sendRouteError(response, error);
+      return;
+    }
+    try {
+      const result = await (await resolveAccountSecurityService()).createMfaRecoveryCodes({
+        tenantId: actor.tenantId, userId: actor.userId, code, passwordVerifiedAt,
+      });
+      response.status(200).json({ data: { recovery_codes: result.recoveryCodes } });
     } catch (error) {
       sendAccountSecurityError(response, error);
     }

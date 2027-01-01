@@ -208,7 +208,11 @@ test("T-14 (A-5): toda chave da matriz por tela e do dicionário existe no catá
 });
 
 test("T-15 (A-6): nenhum texto visível traz chave técnica nem grupo em caixa alta cru; o resto vira contagem por área", () => {
-  const painel = render({ expandedId: "tenant_admin" });
+  // Ações futuras continuam sem chave técnica na tela, mesmo com o catálogo atual todo traduzido.
+  const roles = ROLES.map((role) => role.role === "tenant_admin"
+    ? { ...role, permissions: [...role.permissions, "legacy_archive:future_one", "legacy_archive:future_two"] }
+    : role);
+  const painel = render({ expandedId: "tenant_admin", state: { kind: "data", roles, stale: false, lastUpdatedAt: "2026-12-05T15:00:00.000Z" } });
   const compare = renderToStaticMarkup(<CompareView roles={VISIBLE} initialA="tenant_admin" initialB="legacy_consultation" />);
   const matrix = renderToStaticMarkup(<MatrixView roles={VISIBLE} />);
   for (const [name, html] of [["painel", painel], ["comparar", compare], ["matriz", matrix]] as const) {

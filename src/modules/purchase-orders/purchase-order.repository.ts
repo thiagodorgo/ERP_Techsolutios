@@ -55,13 +55,15 @@ export class InMemoryPurchaseOrderRepository implements PurchaseOrderRepository,
     const now = new Date();
     const order: MemoryOrder = { id: randomUUID(), tenant_id: input.tenantId, supplier_id: input.supplierId, supplier_name: input.supplierName, vehicle_id: input.vehicleId, yard_id: input.yardId, title: input.title, notes: input.notes, status: "draft", approval_id: null, requested_by: input.requestedBy, submitted_at: null, decided_at: null, ordered_at: null, canceled_at: null, created_at: now, updated_at: now, items: toItems(input.items) };
     this.orders.set(order.id, order);
-    this.approvals.setPurchaseCreator(order.tenant_id, "purchase_order", order.id, order.requested_by);
+    this.approvals.setPurchaseCreator(order.tenant_id, "purchase_order", order.id, order.requested_by, order.yard_id);
     return clone(order);
   }
   async updateDraft(input: UpdatePurchaseOrderDraftInput, at: Date): Promise<PurchaseOrder | undefined> {
     const current = this.orders.get(input.id); if (!current || current.tenant_id !== input.tenantId || current.status !== "draft") return undefined;
     const next: MemoryOrder = { ...current, ...(input.supplierId !== undefined ? { supplier_id: input.supplierId, supplier_name: input.supplierName ?? null } : {}), ...(input.vehicleId !== undefined ? { vehicle_id: input.vehicleId } : {}), ...(input.yardId !== undefined ? { yard_id: input.yardId } : {}), ...(input.title !== undefined ? { title: input.title } : {}), ...(input.notes !== undefined ? { notes: input.notes } : {}), items: input.items ? toItems(typeof input.items === "function" ? input.items(clone(current).items) : input.items) : current.items, updated_at: at };
-    this.orders.set(next.id, next); return clone(next);
+    this.orders.set(next.id, next);
+    this.approvals.setPurchaseCreator(next.tenant_id, "purchase_order", next.id, next.requested_by, next.yard_id);
+    return clone(next);
   }
   async transition(input: PurchaseOrderTransition): Promise<PurchaseOrder | undefined> {
     const current = this.orders.get(input.id); if (!current || current.tenant_id !== input.tenantId || !input.from.includes(current.status)) return undefined;

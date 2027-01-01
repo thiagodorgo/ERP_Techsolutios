@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../shared/ui/erp_scaffold.dart';
+import '../../../shared/ui/erp_components.dart';
+import '../../../core/network/connectivity_repository.dart';
 import '../data/expense_repository.dart';
 
 class NewExpenseReportScreen extends StatefulWidget {
@@ -37,6 +39,12 @@ class _NewExpenseReportScreenState extends State<NewExpenseReportScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          Consumer(
+            builder: (context, ref, _) => NetworkStatusBanner(
+              status: ref.watch(networkStatusProvider),
+              offlineMessage: 'Sem conexão · fica guardado no aparelho',
+            ),
+          ),
           TextField(
             controller: _titleController,
             decoration: const InputDecoration(
@@ -69,16 +77,6 @@ class _NewExpenseReportScreenState extends State<NewExpenseReportScreen> {
               _showCostCenterError = false;
             }),
           ),
-          const SizedBox(height: 24),
-          const Card(
-            child: ListTile(
-              leading: Icon(Icons.cloud_queue_outlined),
-              title: Text('Salva neste aparelho'),
-              subtitle: Text(
-                'Ao salvar, a prestação de contas fica neste aparelho e entra na fila de envio. Acompanhe o envio em Sincronizar.',
-              ),
-            ),
-          ),
           const SizedBox(height: 12),
           Consumer(
             builder: (context, ref, child) {
@@ -104,7 +102,7 @@ class _NewExpenseReportScreenState extends State<NewExpenseReportScreen> {
                     context.go('/expenses/${result.report.localId}');
                   }
                 },
-                child: const Text('Salvar Prestação de Contas local'),
+                child: const Text('Salvar'),
               );
             },
           ),

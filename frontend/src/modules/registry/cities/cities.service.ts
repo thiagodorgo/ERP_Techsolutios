@@ -1,3 +1,4 @@
+import { readAllApiPages } from "../../../services/api/read-all-api-pages";
 import { isMockMode } from "../../../config/env";
 import { ApiError, apiRequest } from "../../../services/api/client";
 import { adaptCitiesResponse, adaptCityResponse } from "./cities.adapter";
@@ -15,13 +16,13 @@ const EMPTY_PAGINATION = { limit: 20, offset: 0, total: 0 } as const;
 // D-007: nunca fabricar linhas. Modo mock → dataset vazio (mock honesto); erro real → fallback vazio.
 // A tela mostra só as cidades ATENDIDAS da organização (attended_only=true): o catálogo IBGE global
 // é escrito pelo importador da plataforma e não aparece nesta lista.
-export async function listCitiesFromApi(context: CitiesApiContext, params: Partial<CitiesFilters> = {}): Promise<CitiesData> {
+export async function listCitiesFromApi(context: CitiesApiContext, params: Partial<CitiesFilters> = {}, options: { readonly allPages?: boolean } = {}): Promise<CitiesData> {
   if (isMockMode()) {
     return { items: [], pagination: { ...EMPTY_PAGINATION }, source: "mock" };
   }
 
   try {
-    const response = await apiRequest<unknown>(`/geographic-codes${buildQuery(params)}`, context);
+    const response = await (options.allPages ? readAllApiPages<unknown> : apiRequest<unknown>)(`/geographic-codes${buildQuery(params)}`, context);
     return adaptCitiesResponse(response, "api");
   } catch (error) {
     return {

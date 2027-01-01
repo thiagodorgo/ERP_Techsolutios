@@ -35,6 +35,8 @@ export type CreatePayableSourceRoutesOptions = {
   readonly sourceType: string;
   readonly resolveOwnership: PayableSourceOwnershipResolver;
   readonly beforeLaunch?: PayableSourceOwnershipResolver;
+  // A origem pode usar seu próprio recorte já conferido por resolveOwnership (ex.: Seguro por veículo).
+  readonly readPayable?: (service: FinancialTitleService, actor: FinancialTitleActorContext, sourceId: string) => Promise<FinancialTitle | undefined>;
   readonly launchPayable?: (service: FinancialTitleService, actor: FinancialTitleActorContext, sourceId: string, amount: number, dueDate: Date, yardId?: string) => Promise<FinancialTitle>;
   // B-FROTA-INTERLIGADA F4-SEGURO — origem com AGENDA DE PARCELAS: a retirada é resolvida pelo módulo-fonte
   // (todas as parcelas não pagas, ou nenhuma; parcela paga fica de pé), não pelo removeForSource de título
@@ -127,7 +129,9 @@ export function createPayableSourceRoutes(options: CreatePayableSourceRoutesOpti
     requireAnyPermission([PAYABLE_PERMISSIONS.read, PAYABLE_PERMISSIONS.update]),
     handleAsyncRoute(async (request, response) => {
       const [service, actor, sourceId] = await resolveContext(request, resolveService, resolveOwnership);
-      const title = await service.findVisibleBySource(actor, sourceType, sourceId);
+      const title = options.readPayable
+        ? await options.readPayable(service, actor, sourceId)
+        : await service.findVisibleBySource(actor, sourceType, sourceId);
       response.json({ data: title ? toFinancialTitleDto(title, actor.permissions.includes("parties:read_personal")) : null });
     }),
   );

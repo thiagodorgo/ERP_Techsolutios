@@ -11,12 +11,47 @@ import { seedVehicleType, withSeededVehicleType } from "./helpers/tipo-de-veicul
 
 const connectionString = process.env.DATABASE_URL;
 
+function businessDates() {
+  // Uma âncora por caso: preparação e expectativas usam o mesmo dia de negócio.
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Sao_Paulo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  const part = (type: string): string => parts.find((item) => item.type === type)!.value;
+  const today = `${part("year")}-${part("month")}-${part("day")}`;
+  function businessDateOffset(offsetDays: number): string {
+    const date = new Date(`${today}T12:00:00.000Z`);
+    date.setUTCDate(date.getUTCDate() + offsetDays);
+    return date.toISOString().slice(0, 10);
+  }
+
+  function businessMidnightOffset(offsetDays: number): Date {
+    return new Date(`${businessDateOffset(offsetDays)}T03:00:00.000Z`);
+  }
+  return { businessDateOffset, businessMidnightOffset };
+}
+
+test("B-P-TESTE-DATAS: a fixture mantém as datas ao atravessar a meia-noite de negócio", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2027-01-01T02:59:59.999Z") });
+  const dates = businessDates();
+  assert.equal(dates.businessDateOffset(0), "2026-12-31");
+  t.mock.timers.setTime(new Date("2027-01-01T03:00:00.001Z").getTime());
+  assert.equal(dates.businessDateOffset(0), "2026-12-31");
+  assert.equal(dates.businessDateOffset(-7), "2026-12-24");
+  assert.equal(dates.businessMidnightOffset(-7).toISOString(), "2026-12-24T03:00:00.000Z");
+});
+
 if (!connectionString) {
   test("B-LEG-M01-03 entry money DB requires DATABASE_URL and a migrated database", {
     skip: "Set DATABASE_URL and use the backend-postgres job to execute this test.",
   });
 } else {
-  test("B-LEG-M01-03 DB: três sweeps após 01/01→04/01 criam quatro diárias uma única vez", async () => {
+  test("B-LEG-M01-03 DB: três sweeps após correção retroativa criam quatro diárias uma única vez", async (t) => {
+    // A autorização diária e todas as operações usam o mesmo dia, mesmo na virada de São Paulo.
+    t.mock.timers.enable({ apis: ["Date"], now: new Date() });
+    const { businessDateOffset, businessMidnightOffset } = businessDates();
     const { createPrismaClient } = await import("../src/database/pg-connection.js");
     const { RlsPrismaImpoundRepository } = await import("../src/modules/impound/impound-prisma.repository.js");
     const { ImpoundService } = await import("../src/modules/impound/impound.service.js");
@@ -111,13 +146,13 @@ if (!connectionString) {
         vehicle_unidentified: true,
         unidentified_reason: "Aguardando vistoria de recepção",
       }));
-      const originalEntry = new Date("2026-01-01T03:00:00.000Z");
+      const originalEntry = businessMidnightOffset(-10);
       await client.impoundProcess.updateMany({
         where: { tenant_id: tenant.id, id: process.id },
         data: { entered_at: originalEntry, status: "ACTIVE_CUSTODY" },
       });
 
-      const firstAsOf = new Date("2026-01-06T03:00:00.000Z");
+      const firstAsOf = businessMidnightOffset(-5);
       const initial = await charging.accrueProcess(tenant.id, process.id, firstAsOf);
       assert.equal(initial.accrued, 5, "01/01→06/01 acumula cinco diárias iniciais");
 
@@ -127,13 +162,13 @@ if (!connectionString) {
       });
       assert.equal(originalDailies.length, 5);
 
-      const correctedEntry = new Date("2026-01-04T03:00:00.000Z");
+      const correctedEntry = businessMidnightOffset(-7);
       await client.impoundProcess.updateMany({
         where: { tenant_id: tenant.id, id: process.id },
         data: { entered_at: correctedEntry },
       });
       const overAccrued = originalDailies.filter(
-        (line) => line.ref_date !== null && line.ref_date.toISOString().slice(0, 10) < "2026-01-04",
+        (line) => line.ref_date !== null && line.ref_date.toISOString().slice(0, 10) < businessDateOffset(-7),
       );
       assert.equal(overAccrued.length, 3, "a correção para 04/01 estorna 01–03/01");
       const reversed = await chargeRepository.reverseDailyCharges({
@@ -146,7 +181,7 @@ if (!connectionString) {
       });
       assert.equal(reversed, 3);
 
-      const sweepAsOf = new Date("2026-01-10T03:00:00.000Z");
+      const sweepAsOf = businessMidnightOffset(-1);
       barrierEnabled = true;
       const sweeps = await Promise.all([
         charging.accrueProcess(tenant.id, process.id, sweepAsOf),
@@ -175,7 +210,7 @@ if (!connectionString) {
           .filter((line) => line.kind === "DAILY" && dailyNetCents(line.id, reconciledLines) > 0)
           .map((line) => line.refDate)
           .sort(),
-        ["2026-01-04", "2026-01-05", "2026-01-06", "2026-01-07", "2026-01-08", "2026-01-09"],
+          [businessDateOffset(-7), businessDateOffset(-6), businessDateOffset(-5), businessDateOffset(-4), businessDateOffset(-3), businessDateOffset(-2)],
         "o multiconjunto ativo contém as quatro datas faltantes e as duas coberturas preservadas",
       );
       assert.deepEqual(
@@ -183,7 +218,7 @@ if (!connectionString) {
           .filter((line) => line.kind === "DAILY" && dailyNetCents(line.id, reconciledLines) === 0)
           .map((line) => line.refDate)
           .sort(),
-        ["2026-01-01", "2026-01-02", "2026-01-03"],
+        [businessDateOffset(-10), businessDateOffset(-9), businessDateOffset(-8)],
         "os três estornos deixam líquido zero sem apagar o histórico",
       );
 
@@ -198,13 +233,13 @@ if (!connectionString) {
         vehicle_unidentified: true,
         unidentified_reason: "Fallback ordinal misto",
       }));
-      const fallbackEntry = new Date("2026-02-01T03:00:00.000Z");
-      const fallbackAsOf = new Date("2026-02-05T03:00:00.000Z");
+      const fallbackEntry = businessMidnightOffset(-12);
+      const fallbackAsOf = businessMidnightOffset(-8);
       await client.impoundProcess.updateMany({
         where: { tenant_id: tenant.id, id: fallbackProcess.id },
         data: { entered_at: fallbackEntry, status: "ACTIVE_CUSTODY" },
       });
-      for (const [index, refDate] of ["2026-02-01", "2026-02-03", "2024-02-01"].entries()) {
+      for (const [index, refDate] of [businessDateOffset(-12), businessDateOffset(-10), businessDateOffset(-600)].entries()) {
         const seeded = await chargeRepository.accrueDailyCharge({
           tenantId: tenant.id,
           processId: fallbackProcess.id,
@@ -221,7 +256,7 @@ if (!connectionString) {
         processId: fallbackProcess.id,
         duePeriodSeq: 2,
         refDateOccurrence: 1,
-        refDate: "2026-02-02",
+        refDate: businessDateOffset(-11),
         unitAmount: "10.00",
         currency: "BRL",
         occurredAt: fallbackAsOf,
@@ -253,6 +288,9 @@ if (!connectionString) {
   // diárias retroativas, eventos financeiros, head/hash e âncoras em audit_logs mudam juntos ou nada muda. O
   // retrato é lido pelo client FORA da transação abortada; comparar só o total não basta.
   test("B-LEG-M01-03 DB (AT1–AT4): correção da entrada é atômica com a reconciliação das diárias", async (t) => {
+    // O grant não pode vencer entre os subtestes; setTimeout continua no relógio real.
+    t.mock.timers.enable({ apis: ["Date"], now: new Date() });
+    const { businessDateOffset, businessMidnightOffset } = businessDates();
     const { createPrismaClient } = await import("../src/database/pg-connection.js");
     const { withTenantRls } = await import("../src/database/rls.js");
     const { closeDailiesInReleaseTransaction } = await import("../src/modules/charging/charge.accrual.service.js");
@@ -341,11 +379,13 @@ if (!connectionString) {
         return rows[0]?.total;
       }
 
-      const asOf = new Date("2026-01-06T03:00:00.000Z");
-      const correctLater = { entered_at: "2026-01-04", entry_date_reason: "Correção documental" };
+      const originalDay = businessDateOffset(-8);
+      const correctedDay = businessDateOffset(-5);
+      const asOf = businessMidnightOffset(-3);
+      const correctLater = { entered_at: correctedDay, entry_date_reason: "Correção documental" };
 
       // AT1: falha antes da primeira escrita financeira, no ponto real da reconciliação da unidade.
-      const at1 = await createProcessAt(new Date("2026-01-01T03:00:00.000Z"), asOf);
+      const at1 = await createProcessAt(businessMidnightOffset(-8), asOf);
       assert.equal(await totalOf(at1), "50.00");
       const at1Before = await snapshot(at1);
       let at1Calls = 0;
@@ -360,7 +400,7 @@ if (!connectionString) {
       assert.equal(await totalOf(at1), "50.00");
 
       // AT2: o estorno REAL escreve e só então falha; nada pode ser publicado.
-      const at2 = await createProcessAt(new Date("2026-01-01T03:00:00.000Z"), asOf);
+      const at2 = await createProcessAt(businessMidnightOffset(-8), asOf);
       const at2Before = await snapshot(at2);
       const originalReverse = PrismaChargeRepository.prototype.reverseDailyCharges;
       let at2Reversed = 0;
@@ -374,7 +414,7 @@ if (!connectionString) {
       assert.deepEqual(await snapshot(at2), at2Before, "AT2: estornos, eventos financeiros e entrada voltam ao estado anterior");
 
       // AT3: 04/01→01/01; a primeira diária retroativa é gravada, a segunda falha, e a primeira não sobrevive.
-      const at3 = await createProcessAt(new Date("2026-01-04T03:00:00.000Z"), asOf);
+      const at3 = await createProcessAt(businessMidnightOffset(-5), asOf);
       assert.equal(await totalOf(at3), "20.00");
       const at3Before = await snapshot(at3);
       const originalAccrue = PrismaChargeRepository.prototype.accrueDailyCharge;
@@ -384,20 +424,20 @@ if (!connectionString) {
         if (at3Calls === 2) throw new Error(marker);
         return originalAccrue.call(this, input);
       }, async () => {
-        await assert.rejects(impound.update(requester as never, at3, { entered_at: "2026-01-01", entry_date_reason: "Correção documental" }), new RegExp(marker));
+        await assert.rejects(impound.update(requester as never, at3, { entered_at: originalDay, entry_date_reason: "Correção documental" }), new RegExp(marker));
       });
       assert.equal(at3Calls, 2, "AT3: a primeira diária retroativa executou e a segunda falhou");
       assert.deepEqual(await snapshot(at3), at3Before, "AT3: a primeira diária retroativa é desfeita com a entrada");
       assert.equal(await totalOf(at3), "20.00");
 
       // AT3 (sucesso): sem falha, a mesma correção resolve a tarifa publicada dentro da tx e cobra R$ 50,00.
-      const at3Ok = await impound.update(requester as never, at3, { entered_at: "2026-01-01", entry_date_reason: "Correção documental" });
-      assert.equal(at3Ok.enteredAt?.toISOString(), "2026-01-01T03:00:00.000Z");
+      const at3Ok = await impound.update(requester as never, at3, { entered_at: originalDay, entry_date_reason: "Correção documental" });
+      assert.equal(at3Ok.enteredAt?.toISOString(), businessMidnightOffset(-8).toISOString());
       assert.equal(await totalOf(at3), "50.00", "AT3: a correção para mais cedo acumula as três diárias faltantes");
 
       // AT4: o retry depois da falha do AT1 aplica a correção completa uma vez; repetir não cria nada.
       const returned = await impound.update(requester as never, at1, correctLater);
-      assert.equal(returned.enteredAt?.toISOString(), "2026-01-04T03:00:00.000Z");
+      assert.equal(returned.enteredAt?.toISOString(), businessMidnightOffset(-5).toISOString());
       assert.equal(await totalOf(at1), "20.00", "AT4: o retry aplica a reconciliação completa");
       const stored = await client.impoundProcess.findFirst({ where: { tenant_id: tenant.id, id: at1 } });
       assert.equal(returned.custodySeqHead, stored?.custody_seq_head, "AT4: o processo devolvido traz o head depois dos eventos financeiros");

@@ -1,3 +1,4 @@
+import { fixtureMenuMetadata as individualGrantFixtureMetadata } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test, { after } from "node:test";
@@ -483,7 +484,7 @@ function installFetch(override?: Override) {
     const call: Call = { method: init?.method ?? "GET", url, body: init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null };
     calls.push(call);
     if (call.method === "GET" && url === "/navigation/menu") {
-      return json(200, { data: [{ id: "finance", label: "Financeiro", path: "/finance", scope: "tenant" }], metadata: { governedPaths: [], allowedScreenPermissions: FINANCE_SCREENS } });
+      return json(200, { data: [{ id: "finance", label: "Financeiro", path: "/finance", scope: "tenant" }], metadata: { get effectivePermissions() { return individualGrantFixtureMetadata().effectivePermissions; }, governedPaths: [], allowedScreenPermissions: FINANCE_SCREENS } });
     }
     const custom = override?.(call);
     if (custom) return custom;

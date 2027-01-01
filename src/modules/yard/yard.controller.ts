@@ -7,7 +7,7 @@ import {
   toYardAreaDto,
   toYardAreaListDto,
   toYardDto,
-  toYardListDto,
+  toYardChoiceListDto, toYardListDto,
   toYardOccupancyDto,
   toYardSpotDto,
   toYardSpotListDto,
@@ -23,7 +23,7 @@ export class YardController {
   async list(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const result = await service.list(actor, request.query as Record<string, unknown>);
-    return { body: toYardListDto(result) };
+    return { body: actor.permissions.includes("yard:read") ? toYardListDto(result) : toYardChoiceListDto(result) };
   }
 
   async create(request: Request) {

@@ -8,6 +8,7 @@ import {
 } from "../operations-map.adapter";
 import { getAvatarColor, getFieldLocationGroup, getInitials } from "../map/mapMarkers";
 import type { FieldLocationItem } from "../operations-map.types";
+import type { ReactNode } from "react";
 
 const statusTextByGroup = {
   disp: "var(--ps-ok)",
@@ -33,12 +34,14 @@ export function OperationsTechnicianDetailPopover({
   currentWorkOrder,
   onClose,
   now,
+  children,
 }: {
   readonly location: FieldLocationItem;
   // OS atual resolvida pela página (currentWorkOrder da localização ou match do painel atd); null → "—".
   readonly currentWorkOrder?: { readonly id: string; readonly code: string } | null;
   readonly onClose: () => void;
   readonly now?: Date;
+  readonly children?: ReactNode;
 }) {
   const reference = now ?? new Date();
   const statusLabel = getFieldLocationStatusLabel(location.status);
@@ -47,6 +50,7 @@ export function OperationsTechnicianDetailPopover({
 
   return (
     <aside className="opmap-detail" role="dialog" aria-label={`Detalhes de ${location.displayName}`}>
+      {children}
       <header className="opmap-detail__dh">
         <span className="opmap-detail__av" style={{ background: getAvatarColor(location.id) }} aria-hidden="true">
           {getInitials(location.displayName)}

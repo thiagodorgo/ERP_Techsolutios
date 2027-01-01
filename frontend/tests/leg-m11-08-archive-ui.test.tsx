@@ -142,7 +142,7 @@ async function renderAppAt(pathname: string, permissions: readonly string[]): Pr
     <MemoryRouter initialEntries={[pathname]}>
       <AuthProvider>
         <TenantProvider>
-          <PermissionSnapshotProvider navigation={{ allowedScreenPermissions: permissions.filter((key) => key.startsWith("screen:")), loading: false, error: null, refetch: () => undefined }}>
+          <PermissionSnapshotProvider navigation={{ effectivePermissions: [...permissions], allowedScreenPermissions: permissions.filter((key) => key.startsWith("screen:")), loading: false, error: null, refetch: () => undefined }}>
             <LegacyArchiveRouteGuard>
               <LegacyArchivePage />
             </LegacyArchiveRouteGuard>

@@ -89,21 +89,8 @@ class _ThemeSelector extends ConsumerWidget {
             ],
           ),
         ),
-        const SizedBox(height: 10),
         // No navegador nada é guardado: não há situação de guarda a mostrar.
-        if (keptOnDevice) ...[
-          _ThemeStatusLine(state: state),
-          const SizedBox(height: 6),
-        ],
-        Text(
-          keptOnDevice
-              ? 'Escolha pessoal: vale só para você, neste aparelho, no app '
-                    'inteiro.'
-              : 'Escolha pessoal: vale só para você, até sair ou fechar esta '
-                    'aba.',
-          key: const Key('theme-note'),
-          style: TextStyle(fontSize: PsLetra.legenda, color: c.textoMudo),
-        ),
+        if (keptOnDevice) ...[_ThemeStatusLine(state: state)],
       ],
     );
   }
@@ -173,68 +160,18 @@ class _ThemeOptionCard extends StatelessWidget {
                         color: c.texto,
                       ),
                     ),
-                    const SizedBox(height: 4),
-                    if (selected)
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            width: 16,
-                            height: 16,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: c.texto,
-                            ),
-                            child: Icon(
-                              Icons.check,
-                              size: 12,
-                              color: c.superficie,
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          Flexible(
-                            child: Text(
-                              'Em uso',
-                              style: TextStyle(
-                                fontSize: PsLetra.legenda,
-                                fontWeight: c.peso(FontWeight.w600),
-                                color: c.texto,
-                              ),
-                            ),
-                          ),
-                        ],
-                      )
-                    else
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            switch (mode) {
-                              AppThemeMode.light => Icons.light_mode_outlined,
-                              AppThemeMode.dark => Icons.dark_mode_outlined,
-                              AppThemeMode.highContrast =>
-                                Icons.contrast_outlined,
-                            },
-                            size: 14,
-                            color: c.textoMudo,
-                          ),
-                          if (caption != null) ...[
-                            const SizedBox(width: 4),
-                            Flexible(
-                              child: Text(
-                                caption,
-                                style: TextStyle(
-                                  fontSize: PsLetra.legenda,
-                                  fontWeight: c.peso(FontWeight.w400),
-                                  color: c.textoMudo,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
+                    if (selected) ...[
+                      const SizedBox(height: 4),
+                      Container(
+                        width: 16,
+                        height: 16,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: c.texto,
+                        ),
+                        child: Icon(Icons.check, size: 12, color: c.superficie),
                       ),
+                    ],
                   ],
                 ),
               ),
@@ -268,7 +205,6 @@ class _ThemeThumbnail extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Container(height: 10, color: cores.cabecalho),
-          const SizedBox(height: 6),
           Container(
             margin: const EdgeInsets.symmetric(horizontal: 6),
             height: 4,
@@ -341,8 +277,8 @@ class _ThemeStatusLine extends StatelessWidget {
         const Key('theme-status-saving'),
       ),
       ThemePersistenceStatus.saved => (
-        Icons.check_circle_outline,
-        'Guardado neste aparelho.',
+        null,
+        null,
         const Key('theme-status-saved'),
       ),
       _ when state.readFailed => (

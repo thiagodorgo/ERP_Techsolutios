@@ -1,4 +1,5 @@
 import type { JobEnvelope, JobName, JobPayload } from "./job.types.js";
+import { createVehiclePositionCleanupJobHandler } from "../../modules/field-location/vehicle-last-position.jobs.js";
 import {
   createNationalNfseCancelJobHandler,
   NATIONAL_NFSE_CANCEL_JOB_NAME,
@@ -69,6 +70,7 @@ export function createDefaultJobRegistry(
   nationalNfseCancel?: NationalNfseCancelPorts,
 ): JobRegistry {
   const registry = new JobRegistry();
+  registry.register("vehicle-positions.cleanup", createVehiclePositionCleanupJobHandler());
 
   registry.register("aws-cur.import-cost-file", createAwsCurImportCostFileJobHandler());
   registry.register("cloud-cost-allocation.run", createCloudCostAllocationRunJobHandler());

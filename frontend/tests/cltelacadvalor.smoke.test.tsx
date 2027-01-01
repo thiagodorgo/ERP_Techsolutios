@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { elements, installMiniDom, propsOf, serialize, type MiniDomElement } from "./helpers/mini-dom";
+import { pagedList } from "./helpers/paged-list";
 
 // Tabela de Valores, Tarifas e Orçamentos no padrão: cabeçalho da biblioteca, cartões (e, nos Orçamentos, barras)
 // que filtram, linha que abre o detalhe com as ações, os estados e o valor visível na tela estreita.
@@ -49,11 +50,12 @@ async function montar(screen: Screen, cenario: { permissions?: readonly string[]
   const items = cenario.items ?? spec.items;
   const page = (list: readonly unknown[], total = list.length) => json({ items: list, pagination: { limit: 100, offset: 0, total } });
   globalThis.fetch = (async (input: RequestInfo | URL) => {
-    const path = new URL(String(input), "http://localhost").pathname.replace("/api/v1/", "");
+    const url = new URL(String(input), "http://localhost");
+    const path = url.pathname.replace("/api/v1/", "");
     if (path === spec.list) {
       if (server.mode === "refused") return json({ error: { message: "sem acesso" } }, 403);
       if (server.mode === "fail") return json({ error: { message: "falhou" } }, 500);
-      return page(items, cenario.total ?? items.length);
+      return cenario.total ? page(items, cenario.total) : json(pagedList(url, items));
     }
     if (path === "service-catalog") return page([{ id: "srv-1", name: "Remoção leve", isActive: true }, { id: "srv-2", name: "Remoção pesada", isActive: true }]);
     return page([]);
@@ -183,7 +185,15 @@ for (const screen of ["tables", "tariffs", "quotes"] as const) {
     await velho.fechar();
   });
 
-  test(`${screen}: lista cortada avisa nos cartões`, async () => {
+  // Tabelas e tarifas leem uma janela e avisam o corte; os orçamentos são lidos por inteiro, e o aviso não cabe.
+  if (screen === "quotes") test("quotes: lista maior que uma página é lida inteira, sem aviso de corte", async () => {
+    const items = Array.from({ length: 101 }, (_, index) => ({ ...QUOTES[0], id: `orc-${index + 1}` }));
+    const tela = await montar(screen, { items });
+    assert.equal(tela.byClass("pat-kpi__value")[0]!.textContent, "101");
+    assert.doesNotMatch(tela.text(), /nos primeiros/);
+    await tela.fechar();
+  });
+  else test(`${screen}: lista cortada avisa nos cartões`, async () => {
     const tela = await montar(screen, { total: 250 });
     assert.match(tela.byClass("pat-kpi__hint")[0]!.textContent, /nos primeiros 3/);
     await tela.fechar();

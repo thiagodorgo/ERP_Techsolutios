@@ -34,24 +34,27 @@ const { getMemorySupplierRepositoryForTests } = await import("../src/modules/sup
 test("T-R4-G0-01 a 04: concessões explícitas nas oito escritas com o mesmo JWT", async (t) => {
   const registry = new CoreSaasRegistry(new InMemoryCoreSaasStore());
   const tenant = registry.createTenant({ name: "Organização sintética", modules: ["patios"] });
-  const employee = registry.createUser({ tenantId: tenant.id, name: "Funcionário sintético", email: "funcionario@example.test", roles: ["manager"] });
+  const employee = registry.createUser({ tenantId: tenant.id, name: "Funcionário sintético", email: "funcionario@example.test", roles: ["inventory"] });
   const admin: AuthenticatedActor = { tenantId: tenant.id, userId: randomUUID(), roles: ["tenant_admin"], permissions: resolvePermissionsForRoles(["tenant_admin"]) };
   const adjust = (permission: Permission, effect: "allow" | "deny") => registry.upsertUserPermissionGrant({
     tenantId: tenant.id, userId: employee.id, permission, effect,
+    ...(effect === "allow" && permission.startsWith("screen:") ? { accessMode: "use" as const } : {}),
     expiresAt: effect === "allow" ? new Date(Date.now() + 86_400_000) : null, reason: "Julgamento em memória",
   }, admin);
   const restore = (grant: UserPermissionGrant) => registry.revokeUserPermissionGrant(grant.id, tenant.id, admin, employee.id);
-  let assignedRole: Role = "manager";
+  let assignedRole: Role = "inventory";
   let omitScreens = false;
   const resolveAuthorization = new PersistentAuthorizationService(
     { listByUserForTenant: async () => [{ role: { id: assignedRole, key: assignedRole } }] },
     { listPermissionsByRoleId: async () => resolvePermissionsForRoles([assignedRole])
       .filter((key) => !omitScreens || !key.startsWith("screen:registry.")).map((key) => ({ permission: { key } })) },
     { findStatusForTenant: async () => ({ status: "active" }) },
-    { listByUserForTenant: async (id, tenantId) => registry.listUserPermissionGrants(id, tenantId).map((grant) => ({
+    { listByUserForTenant: async (id, tenantId) => [...registry.listUserPermissionGrants(id, tenantId).map((grant) => ({
       effect: grant.effect, starts_at: grant.startsAt, expires_at: grant.expiresAt, revoked_at: grant.revokedAt,
-      permission: { key: grant.permission },
-    })) },
+      permission: { key: grant.permission }, access_policy: grant.accessPolicy,
+    })), ...(omitScreens ? ["screen:registry.authorityCredentials", "screen:registry.providerVehicles"].map(key => ({
+      effect: "deny", starts_at: new Date(0), expires_at: null, revoked_at: null, permission: { key },
+    })) : [])] },
     undefined,
     () => ["patios"],
   );
@@ -116,7 +119,7 @@ test("T-R4-G0-01 a 04: concessões explícitas nas oito escritas com o mesmo JWT
       assert.deepEqual([vehicle.status, vehicle.reason], [403, "screen_permission_required"], `${role}: ${screenPath}`);
     }
   }
-  assignedRole = "manager";
+  assignedRole = "inventory";
   omitScreens = false;
   const cases = [
     ...["create", "access-link", "rotate-password", "suspend", "reactivate", "revoke", "photo-upload"].map((name) => ({
@@ -144,7 +147,7 @@ test("T-R4-G0-01 a 04: concessões explícitas nas oito escritas com o mesmo JWT
     };
     const initial = await perform();
     const grantScreen = adjust(screen, "allow");
-    const screenOnly = await perform();
+    const screenUse = await perform();
     const grantAct = adjust(action, "allow");
     const both = await perform();
     const deny = adjust(screen, "deny");
@@ -154,9 +157,9 @@ test("T-R4-G0-01 a 04: concessões explícitas nas oito escritas com o mesmo JWT
     const actOnly = await perform();
     const effective = await resolveAuthorization.resolveForActor({ tenantId: tenant.id, userId: employee.id });
     restore(grantAct);
-    t.diagnostic(`${name} [nenhum, só tela, ambos, tela negada, tela revogada] ${JSON.stringify([initial, screenOnly, both, blocked, actOnly])}`);
-    assert.deepEqual([initial[0], screenOnly[0], both[0], blocked[0]], [403, 403, expected, 403]);
-    assert.equal(blocked[1], "screen_permission_required");
+    t.diagnostic(`${name} [nenhum, tela Usar, ambos, tela negada, tela revogada] ${JSON.stringify([initial, screenUse, both, blocked, actOnly])}`);
+    assert.deepEqual([initial[0], screenUse[0], both[0], blocked[0]], [403, expected, expected, 403]);
+    assert.equal(blocked[1], "permission_required");
     assert.equal(effective.permissions.includes(action), true);
     assert.equal(effective.permissions.includes(screen), false);
     assert.deepEqual(actOnly, [403, "screen_permission_required"], name);

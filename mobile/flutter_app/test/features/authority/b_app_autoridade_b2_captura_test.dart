@@ -264,7 +264,7 @@ void main() {
       }
       expect(find.byType(PsPhotoThumb), findsNWidgets(4));
       expect(find.text('Adicionar foto'), findsNothing);
-      expect(find.text('O pedido já tem 4 fotos.'), findsOneWidget);
+      expect(find.text('4 de 4 fotos'), findsOneWidget);
 
       final container = ProviderScope.containerOf(
         t.element(find.byType(AuthorityRequestRemovalScreen)),

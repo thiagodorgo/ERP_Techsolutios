@@ -19,7 +19,7 @@ export type PartyRegistrySearchResult = { readonly rows: readonly PartyRegistryR
 export type PartyRegistryPreference = { readonly kind?: string; readonly filter?: PartyRegistryFilter; readonly pageSize?: number };
 export type PartyMutationAccess = Pick<PartyDataAccess, "actorId" | "fieldClass" | "purpose">;
 
-export type PartyDataAccess = { readonly id: string; readonly tenantId: string; readonly partyId: string; readonly actorId: string; readonly fieldClass: string; readonly purpose: string; readonly accessedAt: Date };
+export type PartyDataAccess = { readonly id: string; readonly tenantId: string; readonly partyId: string; readonly actorId: string; readonly fieldClass: string; readonly purpose: string; readonly accessedAt: Date; readonly legalBasis: "LEGAL_OBLIGATION" | "REGULAR_EXERCISE_OF_RIGHTS"; readonly retentionUntil: Date };
 
 export class PartyError extends Error {
   constructor(readonly statusCode: number, readonly code: string, readonly reason: string, message: string) { super(message); this.name = "PartyError"; }
@@ -30,4 +30,13 @@ export class PartyAccessLogError extends PartyError {
     super(500, "PARTY_ACCESS_LOG_FAILED", "personal_access_not_recorded", "Não foi possível registrar a abertura de dados pessoais.");
     this.name = "PartyAccessLogError";
   }
+}
+
+// D-DONO-1912: a trilha existente cumpre obrigacao legal; nenhum valor vem do cliente.
+export function partyAccessRetention(accessedAt: Date) {
+  const retentionUntil = new Date(accessedAt);
+  const month = retentionUntil.getUTCMonth();
+  retentionUntil.setUTCFullYear(retentionUntil.getUTCFullYear() + 5);
+  if (retentionUntil.getUTCMonth() !== month) retentionUntil.setUTCDate(0);
+  return { legalBasis: "LEGAL_OBLIGATION" as const, retentionUntil };
 }

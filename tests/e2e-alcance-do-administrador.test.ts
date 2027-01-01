@@ -37,7 +37,7 @@ test("o preparo do e2e grava a organização inteira ao administrador demo, e s�
   assert.equal((await servico(gravados).create(actor, tabela)).name, tabela.name);
 });
 
-test("o preparo do e2e libera a tela de viaturas pela plataforma, e só com ela o administrador demo cadastra a viatura", async () => {
+test("o administrador recebe Veículos no perfil e o preparo preserva a liberação explícita do e2e", async () => {
   const tela = "screen:registry.vehicles";
   const plataformaId = "33333333-3333-4333-8333-333333333333";
   type Liberacao = { tenant_id: string; user_id: string; permission_id: string; effect: string; created_by_platform: string; updated_by_platform: string };
@@ -53,7 +53,7 @@ test("o preparo do e2e libera a tela de viaturas pela plataforma, e só com ela 
     },
   ).resolveForActor({ tenantId, userId })).permissions;
 
-  assert.equal((await permissoes()).includes(tela), false, "o papel sozinho não abre a Frota");
+  assert.equal((await permissoes()).includes(tela), true, "D-DONO-0101-FROTA-TABELA-APROVADA: administrador recebe Frota no perfil");
   await liberarViaturasDaDemonstracao("admin.demo@example.com", {
     user: { findMany: async ({ where }) => [{ id: where.email === "admin.demo@example.com" ? userId : plataformaId, tenant_id: tenantId }] },
     permission: { findUniqueOrThrow: async ({ where }) => ({ id: where.key }) },

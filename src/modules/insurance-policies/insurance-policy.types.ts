@@ -45,6 +45,7 @@ export type InsurancePolicy = {
 };
 
 export type ListInsurancePoliciesInput = {
+  readonly visibleTo?: string;
   readonly tenantId: string;
   readonly vehicleId?: string;
   readonly storedStatus?: InsuranceStoredStatus;
@@ -91,6 +92,7 @@ export type UpdateInsurancePolicyInput = Partial<
 > & {
   readonly tenantId: string;
   readonly insurancePolicyId: string;
+  readonly visibleTo?: string;
 };
 
 export class InsurancePolicyError extends Error {

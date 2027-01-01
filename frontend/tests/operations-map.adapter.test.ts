@@ -91,6 +91,8 @@ const FULL_PERMISSIONS = [
   "field_dispatch:read",
   "maintenance_orders:read",
   "insurance_policies:read",
+  "screen:fleet.maintenance",
+  "screen:fleet.insurance",
 ];
 
 test("D-007: modo mock → dataset VAZIO, sem fetch e sem pins fabricados", async () => {
@@ -126,10 +128,14 @@ test("D-007: erro real da API → dataset VAZIO + razão (source fallback)", asy
   assert.doesNotMatch(JSON.stringify(data), /Marina Costa|Roberto Lima|Ana Martins|Caio Nunes/);
 });
 
-test("D-007: lista vazia da API é estado vazio LEGÍTIMO (source api, sem enriquecimento)", async () => {
+test("D-007/CA-15: sem técnicos a API ainda consulta OS e despachos; sem carro vinculado não consulta Frota", async () => {
   process.env.VITE_USE_MOCKS = "false";
   process.env.VITE_API_BASE_URL = "/api/v1";
-  const calls = installFetchSequence([{ payload: { data: [] } }]);
+  const calls = installFetchSequence([
+    { payload: { data: [] } },
+    { payload: { items: [], pagination: { total: 0, limit: 100, offset: 0 } } },
+    { payload: { items: [], pagination: { total: 0, limit: 20, offset: 0 } } },
+  ]);
   const { getLatestFieldLocations } = await import("../src/modules/operations/map/operations-map.service");
 
   const data = await getLatestFieldLocations({ token: "jwt", permissions: FULL_PERMISSIONS });
@@ -137,7 +143,7 @@ test("D-007: lista vazia da API é estado vazio LEGÍTIMO (source api, sem enriq
   assert.equal(data.source, "api");
   assert.equal(data.locations.length, 0);
   assert.equal(data.fallbackReason, undefined);
-  assert.equal(calls.length, 1); // sem locations não há fetch de OS/despachos/frota
+  assert.deepEqual(calls.map(call => call.url), ["/api/v1/field-locations/latest", "/api/v1/work-orders?limit=100&offset=0", "/api/v1/operations/dispatches?limit=100&offset=0"]);
 });
 
 test("R6.1: stale derivado client-side no limiar exato + 'último visto há X'", async () => {
@@ -328,11 +334,11 @@ test("R6.4: service busca Frota UMA vez por refresh, com querystring exata e gat
   const data = await getLatestFieldLocations({ token: "jwt", permissions: FULL_PERMISSIONS });
 
   assert.equal(calls[0].url, "/api/v1/field-locations/latest");
-  assert.equal(calls[1].url, "/api/v1/work-orders?limit=100"); // Ω1b R1 — carrega até 100 OS (não o default 20)
-  assert.equal(calls[2].url, "/api/v1/operations/dispatches");
+  assert.equal(calls[1].url, "/api/v1/work-orders?limit=100&offset=0"); // páginas de 100 OS, até o fim da lista
+  assert.equal(calls[2].url, "/api/v1/operations/dispatches?limit=100&offset=0");
   assert.equal(calls[3].url, "/api/v1/maintenance-orders?status=em_execucao&is_active=true&limit=100");
   assert.equal(calls[4].url, "/api/v1/insurance-policies?status=vigente&is_active=true&limit=100");
-  assert.equal(calls.length, 5); // uma busca de cada fonte por refresh
+  assert.equal(calls.length, 5); // uma busca de cada fonte por refresh (todas cabem numa página)
 
   assert.deepEqual(data.maintenanceVehicleIds, ["veh-1"]);
   assert.deepEqual(data.insuredVehicleIds, ["veh-2"]);

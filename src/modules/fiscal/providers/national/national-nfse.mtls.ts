@@ -98,6 +98,21 @@ function exchange(
   });
 }
 
+/** Validação local compartilhada com a prontidão; não abre conexão nem retém material. */
+export function createNationalNfseTlsContext(credential: FiscalTlsCredential | null): SecureContext {
+  try {
+    if (!credential || credential.available !== true || !credential.keyPem) throw new NationalNfseMtlsError();
+    const certificate = new X509Certificate(credential.certPem);
+    const now = Date.now();
+    if (!(Date.parse(certificate.validFrom) <= now && now < Date.parse(certificate.validTo))) {
+      throw new NationalNfseMtlsError();
+    }
+    return createSecureContext({ cert: credential.certPem, key: credential.keyPem });
+  } catch {
+    throw new NationalNfseMtlsError();
+  }
+}
+
 /** Uma tentativa HTTPS com credencial fiscal e sem reaproveitar conexões entre credenciais. */
 export function createNationalNfseMtlsTransport({
   enabled,
@@ -122,16 +137,7 @@ export function createNationalNfseMtlsTransport({
 
       const credential = await certificates.getTlsCredential(signal);
       signal.throwIfAborted();
-      if (!credential || credential.available !== true) throw new NationalNfseMtlsError();
-      if (!credential.keyPem) throw new NationalNfseMtlsError();
-
-      const certificate = new X509Certificate(credential.certPem);
-      const now = Date.now();
-      if (!(Date.parse(certificate.validFrom) <= now && now < Date.parse(certificate.validTo))) {
-        throw new NationalNfseMtlsError();
-      }
-      // A API TLS carrega a cadeia e verifica se a chave corresponde ao certificado.
-      const secureContext = createSecureContext({ cert: credential.certPem, key: credential.keyPem });
+      const secureContext = createNationalNfseTlsContext(credential);
       // A credencial pode ter sido obtida enquanto o canal fechava.
       if (request.assertChannelOpen) {
         try {

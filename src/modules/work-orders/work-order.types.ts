@@ -315,6 +315,7 @@ export type WorkOrder = {
   readonly checklistSnapshot?: Record<string, unknown> | null;
   readonly customerId?: string;
   readonly vehicleId?: string;
+  readonly operationalVehicle?: WorkOrderVehicleLink | null;
   readonly teamId?: string;
   readonly serviceCatalogId?: string;
   readonly scheduledFor?: Date;

@@ -17,19 +17,20 @@ process.env.LOG_LEVEL = "silent";
 
 const OPERATOR = "legacy_yard_operator";
 // Escritas à mão, nunca derivadas do catálogo: chave nova no perfil tem de passar por aqui.
+// Vistoria de chegada no próprio pátio (criar, responder, concluir e dar ciência): D-DONO-0101.
 // `charging:entry_items` (itens da entrada): decisão do dono de 20/12, D-DONO-2012-J5PERM-E-TREM, P1 = A e P2 = A.
 const OPERATOR_ACTIONS = [
   "auction:manage", "auction:record_result", "authority_removals:read", "authority_removals:receive", "authority_units:read", "charging:entry_items", "charging:read",
-  "checklist_runs:read", "dashboard:read", "faq:read", "help_articles:read", "impound:allocate", "impound:create",
+  "checklist_runs:acknowledge", "checklist_runs:complete", "checklist_runs:read", "checklist_runs:update", "dashboard:read", "faq:read", "help_articles:read", "impound:allocate", "impound:create",
   "impound:inspect", "impound:photos_upload_repairs", "impound:read", "impound:read_dashboard", "impound:read_judicial_removals",
-  "impound:read_other_destinations", "impound:receive", "impound:transition", "impound:update", "impound:yard_exit_checklist_execute", "legacy_archive:read",
+  "impound:read_other_destinations", "impound:receive", "impound:transition", "impound:update", "impound:yard_checklist_create", "impound:yard_exit_checklist_execute", "legacy_archive:read",
   "notifications:read", "notifications:update", "parties:create", "parties:external_lookup", "parties:read", "parties:read_personal",
-  "presentation:read", "provider_vehicles:read", "release:process", "reports:yard_in_out", "reports:yard_removals", "tow_drivers:read",
+  "presentation:read", "release:process", "reports:yard_in_out", "reports:yard_removals", "vehicles:read",
 ];
 // Telas de dinheiro do pátio (nome com sublinhado); as telas do menu (`screen:grupo.tela`) têm censo próprio.
 const YARD_MONEY_SCREENS = ["screen:billing_catalog", "screen:financial_receipt_detail", "screen:impound_charges", "screen:impound_online_payment", "screen:impound_settlement"];
 const DEBT_READERS = [
-  "auditor", "field_dispatcher", "field_technician", "legacy_release_operator", "legacy_unit_authority_manager", "legacy_unit_manager",
+  "auditor", "field_dispatcher", "field_technician", "finance", "legacy_finance", "legacy_release_operator", "legacy_unit_authority_manager", "legacy_unit_manager",
   OPERATOR, "legacy_yard_supervisor", "manager", "operator", "platform_admin", "super_admin", "technician", "tenant_admin", "viewer",
 ].sort();
 // Quem cuida de dinheiro vê também o valor declarado e a venda em leilão.
@@ -145,6 +146,8 @@ test("debito nao abre valor declarado nem dinheiro do leilao", async () => {
       [OPERATOR, "legacy_unit_manager"],
       [OPERATOR, "legacy_release_operator"],
       [OPERATOR, "legacy_consultation"],
+      ["legacy_finance", "legacy_unit_manager"],
+      ["legacy_finance", "operator"],
     ];
     for (const roles of people) {
       const label = roles.join("+");
@@ -152,7 +155,8 @@ test("debito nao abre valor declarado nem dinheiro do leilao", async () => {
       // B-LEG-M06-06: o compromisso exige as duas chaves (união dos papéis); sem elas, metadados seguros.
       const seesCommitment =
         roles.some((role) => matrix[role]!.includes("parties:read_personal")) &&
-        roles.some((role) => matrix[role]!.includes("reports:money:read"));
+        // D-DONO-0101: a chave do Financeiro antigo vale só em Contas; outro perfil continua sendo fonte própria.
+        roles.some((role) => role !== "legacy_finance" && matrix[role]!.includes("reports:money:read"));
       const compromissoValue = seesOther ? "5000.00" : null;
       const got = await read(roles);
       assert.deepEqual(got.debt, roles.some((role) => DEBT_READERS.includes(role)) ? DEBT : none(DEBT), `${label}: débito`);

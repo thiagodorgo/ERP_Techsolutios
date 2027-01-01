@@ -12,6 +12,7 @@ import '../../../core/permissions/permission_resolver.dart';
 import '../../campo/ui/revisar_leitura_recibo_tela.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
+import '../../../shared/ui/ps_componentes.dart';
 import '../data/expense_repository.dart';
 import '../domain/expense_models.dart';
 
@@ -316,12 +317,10 @@ class _ExpenseItemReceiptsScreenState
         return ErpScaffold(
           title: 'Comprovantes',
           body: receipts.isEmpty
-              ? EmptyState(
+              ? PsEmptyState(
+                  message: null,
                   icon: Icons.receipt_long_outlined,
                   title: 'Sem comprovantes',
-                  message: podeEditar
-                      ? 'Adicione um comprovante a este item.'
-                      : 'Nenhum comprovante foi registrado para este item.',
                   action: anexar,
                 )
               : ListView(

@@ -1,8 +1,8 @@
-// B-CONFIGURACOES-USUARIO (d4) — os códigos de recuperação do segundo fator: a janela da situação e o passo que mostra os
-// códigos uma única vez. Gerar novos NÃO está ligado: falta decidir o que pedir antes (senha, código do celular ou os dois).
-// Pendência P-CONFIG-USUARIO-CODIGOS-NOVOS; quando a resposta vier, a confirmação entra aqui e termina no `RecoveryCodesStep`.
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 
+import { PasswordInput } from "../../../components/ui";
+import { ApiError } from "../../../services/api/client";
+import { createSecondFactorRecoveryCodes, type AccountContext } from "../account.service";
 import { AccountDialog } from "./AccountDialog";
 
 /** Os códigos na tela, só na memória: a janela só fecha depois que a pessoa diz que guardou, porque eles não aparecem de novo. */
@@ -32,27 +32,46 @@ export function RecoveryCodesStep({ codes, onDone }: { readonly codes: readonly 
   );
 }
 
-const remainingLabel = (count: number) => (count === 0 ? "Nenhum" : count === 1 ? "1 código" : `${count} códigos`);
-
-export function RecoveryCodesDialog({ remaining, onClose }: { readonly remaining: number; readonly onClose: () => void }) {
+export function RecoveryCodesDialog({ context, remaining, onClose, onCreated }: { readonly context: AccountContext; readonly remaining: number; readonly onClose: () => void; readonly onCreated: () => void }) {
+  const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+  const [codes, setCodes] = useState<readonly string[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await createSecondFactorRecoveryCodes(context, password, code);
+      setPassword("");
+      setCode("");
+      setCodes(result);
+    } catch (failure) {
+      const reason = failure instanceof ApiError ? failure.reason : undefined;
+      setError(reason === "invalid_credentials" ? "A senha atual não confere." : reason === "invalid_mfa_code" ? "O código não confere." : reason === "second_factor_locked" || reason === "account_locked" ? "Conta bloqueada por tentativas." : "Não foi possível criar os códigos. Tente de novo.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (codes) return <RecoveryCodesStep codes={codes} onDone={onCreated} />;
   return (
-    <AccountDialog title="Códigos de recuperação" onClose={onClose}>
-      <div className="cfg-janela__colunas">
-        <dl className="cfg__dados">
-          <dt>Ainda valem</dt>
-          <dd>{remainingLabel(remaining)}</dd>
-          <dt>Uso</dt>
-          <dd>Cada um vale uma vez</dd>
-        </dl>
-        <div>
-          <p>Servem para entrar quando você está sem o celular. Digite um deles no lugar do código do aplicativo.</p>
-          <p>Eles só aparecem quando o segundo fator é ativado. Por segurança, não dá para ver de novo os que você já tem.</p>
+    <AccountDialog title={remaining === 0 ? "Criar códigos de reserva" : "Criar novos códigos de reserva"} onClose={() => { if (!busy) onClose(); }}>
+      <form onSubmit={(event) => void submit(event)}>
+        <div className="cfg-janela__colunas">
+          <PasswordInput label="Senha atual" data-foco="" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} />
+          <label className="ui-field">
+            <span>Código do aplicativo</span>
+            <input className="ui-input" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))} />
+          </label>
         </div>
-      </div>
-      <p className="cfg__nota">Ainda não é possível gerar novos códigos por aqui. Se os seus acabarem ou se perderem, fale com quem administra os usuários.</p>
-      <div className="cfg-janela__acoes">
-        <button type="button" className="pat-btn" data-foco="" onClick={onClose}>Fechar</button>
-      </div>
+        {error ? <p className="cfg__erro" role="alert">{error}</p> : null}
+        <div className="cfg-janela__acoes">
+          <button type="button" className="pat-btn" disabled={busy} onClick={onClose}>Cancelar</button>
+          <button type="submit" className="pat-btn pat-btn--primary" disabled={busy || !password || code.length !== 6}>{busy ? "Criando…" : "Criar códigos"}</button>
+        </div>
+      </form>
     </AccountDialog>
   );
 }

@@ -99,7 +99,7 @@ DetalheOsViewProps _detalheProps(WorkOrder wo, {DateTime? slaDueAt}) =>
       wo: wo,
       now: DateTime(2026, 11, 21, 14),
       onBack: () {},
-      onMap: () {},
+
       acao: DetalheOsAcao.verHistorico,
       historico: const [],
       localizacao: const SizedBox.shrink(),
@@ -730,17 +730,22 @@ void main() {
         await _montaFolha(
           tester,
           mode,
-          DetalheOsLocalCard(
-            props: _detalheProps(
+          DetalheOsPrazoCard(
+            prazo: detalheOsPrazo(
               _wo(scheduledAt: DateTime.utc(2026, 11, 21, 8)),
               slaDueAt: DateTime.utc(2026, 11, 21, 16),
-            ),
+              now: DateTime.utc(2026, 11, 21, 10),
+            )!,
           ),
         );
 
-        final bolha = _bolhaDoIcone(find.byIcon(Icons.schedule_outlined));
-        expect(bolha, findsOneWidget);
-        expect(_cor(tester, bolha), mode.cores.atencaoFundo);
+        final card = tester.widget<Container>(
+          find.byKey(const Key('detalhe-os-prazo')),
+        );
+        expect(
+          (card.decoration! as BoxDecoration).color,
+          mode.cores.atencaoFundo,
+        );
       }
     },
   );

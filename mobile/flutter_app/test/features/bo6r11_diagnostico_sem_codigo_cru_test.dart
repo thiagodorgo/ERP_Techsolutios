@@ -141,8 +141,8 @@ void main() {
     expect(find.text(syncInterruptedManualSafeError), findsOneWidget);
   });
 
-  testWidgets('d4. código anterior ao bloco segue como título (fora do '
-      'conserto)', (tester) async {
+  testWidgets('d4. nenhum erro mostra código: o título é o nome da ação, e a '
+      'tela não mostra identificação interna', (tester) async {
     await _pump(tester, [
       _a(
         'os-falha',
@@ -155,6 +155,12 @@ void main() {
     ]);
 
     expect(find.byIcon(Icons.report_problem_outlined), findsOneWidget);
-    expect(find.text('SERVER_ERROR'), findsOneWidget);
+    expect(find.textContaining('SERVER_ERROR'), findsNothing);
+    expect(find.text('Atualização de status da OS'), findsOneWidget);
+    expect(find.text('Identificação'), findsNothing);
+    expect(
+      find.textContaining(devBootstrapSession.activeTenant.tenantId),
+      findsNothing,
+    );
   });
 }

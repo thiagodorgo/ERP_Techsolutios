@@ -155,10 +155,9 @@ Future<void> _scrollUntilFound(WidgetTester t, Finder finder) async {
 }
 
 Future<void> _abrirMaisAcoes(WidgetTester t) async {
-  await _scrollUntilFound(t, find.byKey(const Key('checkin-mais-acoes')));
-  await t.ensureVisible(find.byKey(const Key('checkin-mais-acoes')));
-  await t.pumpAndSettle();
-  await t.tap(find.byKey(const Key('checkin-mais-acoes')));
+  expect(find.byKey(const Key('checkin-mais-acoes')), findsNothing);
+  await _scrollUntilFound(t, find.byKey(const Key('checkin-block')));
+  await t.ensureVisible(find.byKey(const Key('checkin-block')));
   await t.pumpAndSettle();
 }
 

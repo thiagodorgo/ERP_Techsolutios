@@ -171,10 +171,7 @@ Future<List<_Toque>> _percorrer(
     await t.pumpAndSettle();
     final atalhos = _atalhos();
     if (i == 0 && mostraDespesas != null) {
-      expect(
-        find.byKey(const Key('home-despesas')),
-        mostraDespesas ? findsOneWidget : findsNothing,
-      );
+      expect(find.byKey(const Key('home-despesas')), findsNothing);
     }
     total = atalhos.length;
     if (i >= total) break;

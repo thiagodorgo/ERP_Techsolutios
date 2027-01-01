@@ -3,16 +3,15 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { PrismaClient } from "@prisma/client";
 
-import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
 import { openPrismaKit } from "./helpers/ass-08c3-prisma-kit.js";
 import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 
 const migration = "20270110141400_grant_money_report_screens";
 const sql = readFileSync(new URL(`../prisma/migrations/${migration}/migration.sql`, import.meta.url), "utf8").replaceAll("\r\n", "\n");
 const screens = ["screen:reports.financialTitles", "screen:reports.monthlyAuthority"];
-const eligibleRoleKeys = Object.entries(ROLE_PERMISSIONS)
-  .filter(([, permissions]) => ["reports:read", "reports:money:read"].every((key) => (permissions as readonly string[]).includes(key)))
-  .map(([role]) => role).sort();
+// Estado congelado da migração: D-DONO-0101 acrescentou Contas a legacy_finance na migração do pacote,
+// sem conceder Relatório mensal. O drill desta migração histórica continua com seus seis papéis.
+const eligibleRoleKeys = ["super_admin", "platform_admin", "tenant_admin", "manager", "finance", "auditor"].sort();
 
 test("relatórios financeiros: migração aditiva concede as duas chaves só aos papéis elegíveis", () => {
   assert.match(sql, /^BEGIN;\n[\s\S]*\nCOMMIT;\n?$/);

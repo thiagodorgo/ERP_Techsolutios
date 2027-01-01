@@ -253,6 +253,7 @@ test("T-24b ninguém decide sobre pessoa pela leitura crua do alcance", () => {
     "src/modules/field-dispatch/field-dispatch.controller.ts", // nomes dos operadores em lista e detalhe, alcance efetivo em lote
     "src/modules/field-dispatch/field-dispatch.service.ts", // escolher técnico no despacho, alcance efetivo em lote
     "src/modules/field-location/field-location.service.ts", // consultar posição de operadores, alcance efetivo em lote
+    "src/modules/field-location/vehicle-position.repository.ts", // nome do técnico no carro do mapa, alcance efetivo em lote
     "src/modules/field-ops-realtime/field-ops-realtime.subscriber-filter.ts", // tempo real, alcance efetivo em lote
     "src/modules/fuel-logs/fuel-log.service.ts", // operador do abastecimento, alcance efetivo em lote
     "src/modules/impound/impound.service.ts", // liberação fora de hora, alcance efetivo em lote
@@ -263,6 +264,8 @@ test("T-24b ninguém decide sobre pessoa pela leitura crua do alcance", () => {
     "src/modules/professional-statements/professional-statement.service.ts", // ler e montar o extrato de outra pessoa
     "src/modules/teams/team.service.ts", // integrantes da equipe, alcance efetivo em lote
     "src/modules/technician-performance/technician-performance.service.ts", // filtrar técnicos no desempenho, alcance efetivo em lote
+    "src/modules/telemetry/telemetry.service.ts", // trajeto do profissional, alcance efetivo na transação da leitura
+    "src/modules/vehicle-assignments/vehicle-assignment.service.ts", // técnico que recebe ou detém o carro, alcance efetivo em lote
     "src/modules/work-orders/approval.controller.ts", // nomes nas aprovações, alcance efetivo em lote
     "src/modules/work-orders/work-order.service.ts", // atribuir OS a outra pessoa, alcance efetivo em lote
   ]);

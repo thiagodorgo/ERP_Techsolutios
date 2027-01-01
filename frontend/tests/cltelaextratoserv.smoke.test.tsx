@@ -4,6 +4,7 @@ import test from "node:test";
 import React from "react";
 
 import { elements, installMiniDom, propsOf, serialize, type MiniDomElement } from "./helpers/mini-dom";
+import { pagedList } from "./helpers/paged-list";
 
 // B-PADRAO-ONDAS-WEB 1E e 1B — Extrato do Profissional e Serviços no padrão: cabeçalho da biblioteca, cartões e gráficos
 // que filtram, linha que abre o detalhe com as ações, os cinco estados e as mesmas permissões e somas de antes.
@@ -99,7 +100,7 @@ async function montar(alvo: Tela, cenario: Cenario = {}) {
     if (server.mode === "expired") return json({ error: { message: "sessão" } }, 401);
     if (server.mode === "fail") return json({ error: { message: "falhou" } }, 500);
     // A foto da lista é a do momento do pedido.
-    const response = json({ ...server.extra, items: server.items, pagination: { limit: 100, offset: 0, total: cenario.total ?? server.items.length } });
+    const response = json({ ...server.extra, ...(cenario.total ? { items: server.items, pagination: { limit: 100, offset: 0, total: cenario.total } } : pagedList(url, server.items)) });
     if (server.held) await server.held;
     return response;
   }) as unknown as typeof fetch;
@@ -346,9 +347,10 @@ test("extrato: os cartões mostram as somas do servidor e filtram o que entra ne
   await tela.fechar();
 });
 
-test('extrato: com mais lançamentos que os carregados, gráficos e lista dizem "nos primeiros N" e as somas seguem as do servidor', async () => {
-  const tela = await montar(EXTRATO, { total: 240, extra: { summary: { currentBalance: -5000, totalDebits: 9000, totalCredits: 4000, count: 240 } } });
-  assert.equal(tela.html().split("nos primeiros 4 de 240").length - 1, 3);
+test("extrato: com mais de uma página, lê todos os lançamentos, sem aviso de corte, e as somas seguem as do servidor", async () => {
+  const items = Array.from({ length: 240 }, (_, index) => ({ ...ENTRIES[index % ENTRIES.length], id: `e-${index}` }));
+  const tela = await montar(EXTRATO, { items, extra: { summary: { currentBalance: -5000, totalDebits: 9000, totalCredits: 4000, count: 240 } } });
+  assert.doesNotMatch(tela.html(), /nos primeiros/);
   assert.equal(tela.cardValue("Saldo corrente"), "− R$ 5.000,00");
   assert.equal(tela.cardValue("Lançamentos"), "240");
   await tela.fechar();

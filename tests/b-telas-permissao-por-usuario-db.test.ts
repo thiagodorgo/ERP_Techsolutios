@@ -29,6 +29,7 @@ import {
   type EphemeralRole,
 } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
+import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -56,12 +57,12 @@ if (!connectionString) {
   // Allowlist da RESPOSTA do grant (mapPermissionGrant): o contrato público do usuário, nada além.
   const GRANT_RESPONSE_ALLOWLIST = [
     "id", "userId", "permission", "effect", "startsAt", "expiresAt", "revokedAt",
-    "reason", "createdAt", "updatedAt",
+    "reason", "createdAt", "updatedAt", "accessPolicy",
   ];
   // Allowlist do SNAPSHOT de auditoria (M-07, permissionGrantAuditSnapshot): string ou null nos
   // limites, chave da tela/ação, efeito e motivo — nunca identificador de infra, segredo ou path.
   const SNAPSHOT_ALLOWLIST = new Set([
-    "userId", "permission", "effect", "startsAt", "expiresAt", "revoked", "reason",
+    "userId", "permission", "effect", "startsAt", "expiresAt", "revoked", "reason", "accessPolicy",
   ]);
   // Chaves que a auditoria do grant/restore JAMAIS pode carregar (CA-07 é allowlist, não deny-list;
   // esta lista é só o controle negativo sobre a varredura recursiva).
@@ -99,6 +100,7 @@ if (!connectionString) {
     readonly tenantId: string;
     readonly otherTenantId: string;
     readonly userId: string;
+    readonly actorId: string;
     readonly otherTenantUserId: string;
     readonly userEmail: string;
     readonly baseUrl: string;
@@ -170,6 +172,24 @@ if (!connectionString) {
         data: { tenant_id: tenant.id, user_id: user.id, role_id: tenantAdminRole.id },
       });
 
+      // D-DONO-0101-GESTOR-DO-PATIO-PEDE: administrador concede a outra
+      // pessoa, com gestão de usuários e direitos próprios persistidos.
+      const writer = await admin.user.create({ data: {
+        tenant_id: tenant.id, name: "Administrador que concede",
+        email: `telas-perm-writer-${suffix}@example.test`, status: "active",
+      } });
+      await admin.userRoleAssignment.create({ data: {
+        tenant_id: tenant.id, user_id: writer.id, role_id: tenantAdminRole.id,
+      } });
+      for (const key of ROLE_PERMISSIONS.tenant_admin) {
+        const permission = await ensurePermission(admin, key);
+        await admin.rolePermission.create({ data: { role_id: tenantAdminRole.id, permission_id: permission.id } });
+      }
+      for (const person of [writer, user]) await admin.userAccessScope.create({ data: {
+        tenant_id: tenant.id, user_id: person.id, scope_type: "ORGANIZATION",
+        created_by: writer.id, updated_by: writer.id,
+      } });
+
       // Organização e usuário do OUTRO tenant — servem SÓ de oráculo/controle cross-tenant (404 uniforme).
       const otherTenant = await admin.tenant.create({
         data: { name: `Telas Perm B ${suffix}`, slug: `telas-perm-b-${slug(suffix)}` },
@@ -189,9 +209,9 @@ if (!connectionString) {
       await ensurePermission(admin, KEYS.route);
 
       const token = await signAccessToken({
-        user_id: user.id,
+        user_id: writer.id,
         tenant_id: tenant.id,
-        email: user.email,
+        email: writer.email,
         roles: ["tenant_admin"],
       });
 
@@ -216,6 +236,7 @@ if (!connectionString) {
         tenantId: tenant.id,
         otherTenantId: otherTenant.id,
         userId: user.id,
+        actorId: writer.id,
         otherTenantUserId: otherUser.id,
         userEmail: user.email,
         baseUrl: await getBaseUrl(server),
@@ -261,11 +282,12 @@ if (!connectionString) {
         userId: h.userId,
         permission,
         effect: "allow",
+        accessMode: permission === KEYS.route ? "use" : "view",
         startsAt: new Date(Date.now() - 60_000),
         expiresAt: new Date(Date.now() + 3_600_000),
         reason,
       },
-      actorOf(h.tenantId, h.userId),
+      actorOf(h.tenantId, h.actorId),
     );
     h.grantIds.push(grant.id);
     return grant;
@@ -324,7 +346,7 @@ if (!connectionString) {
     await h.coreSaas.revokeUserPermissionGrant(
       grant.id,
       h.tenantId,
-      actorOf(h.tenantId, h.userId),
+      actorOf(h.tenantId, h.actorId),
       "Restaurado: engano do operador ao conceder.",
       h.userId,
     );
@@ -352,7 +374,7 @@ if (!connectionString) {
     await h.coreSaas.revokeUserPermissionGrant(
       grant.id,
       h.tenantId,
-      actorOf(h.tenantId, h.userId),
+      actorOf(h.tenantId, h.actorId),
       "Restaurado para a varredura de allowlist.",
       h.userId,
     );
@@ -367,6 +389,12 @@ if (!connectionString) {
       const metadata = audit.metadata as Record<string, unknown> | null;
       assert.ok(metadata, `o evento ${audit.action} carrega metadata`);
       assertNoForbiddenKeys(metadata);
+
+      // A política é parte explícita do contrato, sem permitir campos extras.
+      for (const snapshotKey of ["before", "after"] as const) {
+        const policy = (metadata[snapshotKey] as { accessPolicy?: unknown } | null)?.accessPolicy;
+        if (policy) assert.deepEqual(Object.keys(policy).sort(), ["allow", "deny", "mode"]);
+      }
 
       // Os snapshots before/after são o snapshot de contrato (M-07), exatamente.
       for (const snapshotKey of ["before", "after"] as const) {
@@ -386,10 +414,10 @@ if (!connectionString) {
   // -----------------------------------------------------------------------------------------------
   test("T-03-db (CA-03) 404 uniforme: grant inexistente e ator/user de outro tenant não oraculam", async () => {
     const h = await harness();
-    const crossTenantActor = actorOf(h.tenantId, h.otherTenantUserId);
+    const crossTenantActor = actorOf(h.otherTenantId, h.otherTenantUserId);
 
     await assert.rejects(
-      () => h.coreSaas.revokeUserPermissionGrant(randomUUID(), h.tenantId, actorOf(h.tenantId, h.userId), "motivo", h.userId),
+      () => h.coreSaas.revokeUserPermissionGrant(randomUUID(), h.tenantId, actorOf(h.tenantId, h.actorId), "motivo", h.userId),
       (error: unknown) =>
         error instanceof Error &&
         "reason" in error && (error as { reason?: unknown }).reason === "grant_not_found",

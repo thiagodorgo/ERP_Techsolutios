@@ -320,7 +320,7 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
         where: { tenant_id_user_id: { tenant_id: input.tenantId, user_id: input.userId } },
         select: { id: true },
       });
-      await tx.mfaRecoveryCode.createMany({
+      if (input.codeHashes.length > 0) await tx.mfaRecoveryCode.createMany({
         data: input.codeHashes.map((codeHash) => ({
           tenant_id: input.tenantId,
           user_id: input.userId,
@@ -334,6 +334,36 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
         tenant_id: input.tenantId,
         actor_user_id: input.actorUserId,
         action: "auth.mfa.activated",
+        entity: "mfa_enrollment",
+        entity_id: enrollment.id,
+        metadata: { recoveryCodeCount: input.codeHashes.length },
+      });
+      return true;
+    });
+  }
+
+  replaceMfaRecoveryCodes(input: Parameters<NonNullable<AccountSecurityRepository["replaceMfaRecoveryCodes"]>>[0]): Promise<boolean> {
+    return withTenantRls(this.client, input.tenantId, async (tx) => {
+      const enrollment = await tx.mfaEnrollment.findUnique({
+        where: { tenant_id_user_id: { tenant_id: input.tenantId, user_id: input.userId } },
+        select: { id: true, status: true },
+      });
+      if (!enrollment || enrollment.status !== "active") return false;
+      await tx.mfaRecoveryCode.deleteMany({ where: { tenant_id: input.tenantId, enrollment_id: enrollment.id } });
+      await tx.mfaRecoveryCode.createMany({
+        data: input.codeHashes.map((codeHash) => ({
+          tenant_id: input.tenantId,
+          user_id: input.userId,
+          enrollment_id: enrollment.id,
+          code_hash: codeHash,
+          created_by: input.actorUserId,
+          updated_by: input.actorUserId,
+        })),
+      });
+      await new AuditLogRepository(tx).create({
+        tenant_id: input.tenantId,
+        actor_user_id: input.actorUserId,
+        action: "auth.mfa.recovery_codes.created",
         entity: "mfa_enrollment",
         entity_id: enrollment.id,
         metadata: { recoveryCodeCount: input.codeHashes.length },

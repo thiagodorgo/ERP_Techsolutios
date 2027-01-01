@@ -142,6 +142,7 @@ export type OperationsInServiceCall = {
 };
 
 export type OperationsMapDispatch = {
+  readonly towVehicle?: { readonly plate: string; readonly model: string } | null;
   readonly id: string;
   readonly workOrderId: string;
   readonly operatorUserId: string;

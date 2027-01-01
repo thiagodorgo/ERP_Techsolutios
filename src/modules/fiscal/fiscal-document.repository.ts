@@ -133,6 +133,8 @@ export type FiscalLedgerCharge = {
   readonly id: string;
   readonly kind: string;
   readonly totalAmount: string;
+  /** Bruto imutável do encargo, só para reconhecer notas antigas já confirmadas por esse valor. */
+  readonly grossTotalAmount?: string;
   readonly currency: string;
   readonly description: string | null;
   readonly refDate: string | null;
@@ -163,6 +165,7 @@ function toFiscalLedgerCharge(charge: LedgerBook[number], book: LedgerBook): Fis
     description: charge.description ?? null,
     refDate: charge.refDate ?? null,
     ...invoiceLineOf(charge, book),
+    grossTotalAmount: charge.totalAmount,
     fiscalOrigin: {
       kind: charge.kind,
       serviceCatalogId: charge.serviceCatalogId ?? null,

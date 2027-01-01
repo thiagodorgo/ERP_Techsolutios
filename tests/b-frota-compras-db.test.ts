@@ -2,6 +2,7 @@ import "dotenv/config";
 
 import "./helpers/forcar-prisma.js";
 import assert from "node:assert/strict";
+import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
@@ -235,9 +236,9 @@ if (!connectionString) {
 
   async function quoteWorld() {
     const w = await world();
-    const quoteActor = async (grants: Grant[]) => {
+    const quoteActor = async (grants: Grant[], roleKey: "manager" | "tenant_admin" = "manager") => {
       const base = await w.user(grants);
-      return { tenantId: base.tenantId, userId: base.userId, roles: ["manager"], permissions: [...QUOTE_KEYS] } as unknown as PurchaseQuoteActorContext;
+      return { tenantId: base.tenantId, userId: base.userId, roles: [roleKey], permissions: [...QUOTE_KEYS] } as unknown as PurchaseQuoteActorContext;
     };
     const quotes = new PurchaseQuoteService(new RlsPrismaPurchaseQuoteRepository(role!.client), {
       // Os MESMOS adaptadores de produção, todos no papel sem bypass.
@@ -646,7 +647,7 @@ if (!connectionString) {
     const y1 = await a.yard("1");
     const y2 = await a.yard("2");
     const requester = await a.quoteActor([{ type: "ORGANIZATION", resourceId: null }]);
-    const inYard = await a.quoteActor([{ type: "YARD", resourceId: y1 }]);
+    const inYard = await a.quoteActor([{ type: "YARD", resourceId: y1 }], "tenant_admin");
     const outYard = await a.quoteActor([{ type: "YARD", resourceId: y2 }]);
     const otherOrg = await b.quoteActor([{ type: "ORGANIZATION", resourceId: null }]);
     const thirdOrg = await c.quoteActor([{ type: "ORGANIZATION", resourceId: null }]);
@@ -855,7 +856,7 @@ if (!connectionString) {
     app.use(attachAuthenticatedActor());
     app.use("/api/v1", createPurchaseQuoteRouter({
       resolveService: async () => w.quotes,
-      resolveAuthorization: async ({ userId }) => ({ source: "persistent_rbac", roles: ["manager"], permissions: userId === noPermission.userId ? [] : ["purchase_quotes:share"] }),
+      resolveAuthorization: async ({ userId }) => ({ source: "persistent_rbac", roles: ["manager"], permissions: userId === noPermission.userId ? [] : ["purchase_quotes:share", "screen:fleet.purchase-quotes"] }),
     }));
     const server = app.listen(0, "127.0.0.1");
     await new Promise<void>((resolve) => server.once("listening", resolve));
@@ -974,9 +975,14 @@ if (!connectionString) {
     const foreign = await other.maintenance.create(other.org, { ...body, vehicle_id: other.vehicleId, supplier_id: foreignShop.id });
 
     const workshopPermission = await admin.permission.findUniqueOrThrow({ where: { key: "maintenance_orders:workshop" } });
-    // O banco é dividido com suítes simultâneas: a prova vale para os papéis globais e os desta organização.
+    // D-DONO-0101-FROTA-TABELA-APROVADA: os quatro perfis que operam Manutenção recebem Oficina.
+    const holders = await admin.rolePermission.findMany({ where: {
+      permission_id: workshopPermission.id, role: { tenant_id: null },
+    }, select: { role: { select: { key: true } } } });
+    assert.deepEqual(holders.map(({ role }) => role.key).sort(), Object.entries(ROLE_PERMISSIONS)
+      .filter(([, keys]) => (keys as readonly string[]).includes("maintenance_orders:workshop")).map(([key]) => key).sort());
     assert.equal(await admin.rolePermission.count({ where: {
-      permission_id: workshopPermission.id, role: { OR: [{ tenant_id: null }, { tenant_id: w.tenantId }] },
+      permission_id: workshopPermission.id, role: { tenant_id: w.tenantId },
     } }), 0);
     const rolePermissions = await Promise.all(["maintenance_orders:update", "screen:fleet.maintenance"].map((key) =>
       admin.permission.upsert({ where: { key }, update: {}, create: { key, description: key } }),
@@ -988,6 +994,11 @@ if (!connectionString) {
     await admin.userRoleAssignment.createMany({ data: [reviewer, w.org].map((actor) => ({
       tenant_id: actor.tenantId, user_id: actor.userId, role_id: manager.id,
     })) });
+    // O perfil Gestor agora opera Oficina; a recusa inicial vem da negativa individual vigente.
+    const denial = await admin.userPermissionGrant.create({ data: {
+      tenant_id: w.tenantId, user_id: reviewer.userId, permission_id: workshopPermission.id,
+      effect: "deny", reason: "Fechamento individual sintético", created_by: w.org.userId, updated_by: w.org.userId,
+    } });
     const grant = (actor: MaintenanceOrderActorContext) => admin.userPermissionGrant.create({ data: {
       tenant_id: w.tenantId, user_id: actor.userId, permission_id: workshopPermission.id,
       effect: "allow", reason: "Concessão sintética do teste", created_by: w.org.userId, updated_by: w.org.userId,
@@ -1034,6 +1045,7 @@ if (!connectionString) {
       const denied = await call(reviewerToken, own.id);
       assert.equal(denied.status, 403, JSON.stringify(denied.body));
       assert.equal(denied.body.error.reason, "permission_required");
+      await admin.userPermissionGrant.update({ where: { id: denial.id }, data: { revoked_at: new Date() } });
       await grant(reviewer);
       await grant(w.org);
       const self = await call(await token(w.org), own.id);

@@ -108,9 +108,9 @@ export class FakeLegacyArchiveRepository implements LegacyArchiveReadRepository 
     this.calls.push(`listAll:${tenantId}`);
     return this.filtered(tenantId, filters);
   }
-  async findById(tenantId: string, recordId: string) {
+  async findById(tenantId: string, recordId: string, sourceTable?: LegacyArchiveFilters["sourceTable"]) {
     this.calls.push(`find:${tenantId}`);
-    return this.records.find((record) => record.tenant_id === tenantId && record.id === recordId) ?? null;
+    return this.records.find((record) => record.tenant_id === tenantId && record.id === recordId && (sourceTable === undefined || record.source_table === sourceTable)) ?? null;
   }
   async mediaCounters(): Promise<never> {
     throw new Error("mediaCounters não configurado para esta fixture");

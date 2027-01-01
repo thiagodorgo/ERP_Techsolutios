@@ -175,7 +175,7 @@
   "chamadasEsperadas": {
     "todasPermissoes": [
       "GET /service-quotes/q-1/items",
-      "GET /service-quotes?work_order_id=wo-1",
+      "GET /service-quotes?work_order_id=wo-1&limit=100&offset=0",
       "GET /work-orders/wo-1/attachments",
       "GET /work-orders/wo-1/comments",
       "GET /work-orders/wo-1/financial-items"

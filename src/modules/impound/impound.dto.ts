@@ -531,7 +531,7 @@ function toExitViewDto(detail: ImpoundProcessDetail, options: ExitViewDtoOptions
 
 type ExitViewDtoOptions = { readonly chargingRead?: boolean; readonly userNames?: ReadonlyMap<string, string> };
 
-export function toImpoundProcessDetailDto(detail: ImpoundProcessDetail, options: OperationalProfileDtoOptions & ExitViewDtoOptions = {}) {
+export function toImpoundProcessDetailDto(detail: ImpoundProcessDetail, options: OperationalProfileDtoOptions & ExitViewDtoOptions & { readonly personalDataRead?: boolean } = {}) {
   return {
     ...toExitViewDto(detail, options),
     ...(detail.yardTransfer ? { yardTransfer: toYardTransferViewDto(detail.yardTransfer) } : {}),
@@ -539,6 +539,23 @@ export function toImpoundProcessDetailDto(detail: ImpoundProcessDetail, options:
     ...(detail.canRegisterReceptionPending === undefined ? {} : { canRegisterReceptionPending: detail.canRegisterReceptionPending }),
     ...(detail.canReceiveVehicle === undefined ? {} : { canReceiveVehicle: detail.canReceiveVehicle }),
     ...toImpoundProcessDto(detail.process),
+    // A leitura da ficha não concede acesso aos dados pessoais do proprietário ou do condutor.
+    ...(options.personalDataRead ? {} : {
+      driverName: maskName(detail.process.driverName),
+      owner: {
+        name: maskName(detail.process.ownerName),
+        address: {
+          postalCode: null,
+          street: null,
+          number: null,
+          complement: null,
+          neighborhood: null,
+          city: null,
+          state: null,
+          ibge: null,
+        },
+      },
+    }),
     activeAuctionEvent: detail.activeAuctionEvent,
     legalRestrictions: detail.legalRestrictions.map(toLegalRestrictionDto),
     operationalProfile: toOperationalProfileDto(detail.operationalProfile, options),

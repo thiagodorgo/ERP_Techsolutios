@@ -1,12 +1,14 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding;
 import 'package:geolocator/geolocator.dart' as geo;
 
 import 'device_location_provider.dart';
 import 'field_location_models.dart';
 import 'location_consent_store.dart';
 import 'location_tracking_settings.dart';
+import 'position_updates_hub.dart';
 
 abstract class GeolocatorLocationPort {
   Future<bool> isLocationServiceEnabled();
@@ -39,6 +41,14 @@ class NativeGeolocatorLocationPort
         LocationUpdatesGeolocatorPort {
   const NativeGeolocatorLocationPort();
 
+  // Um por aparelho: a captura e a navegação dividem o mesmo fluxo.
+  static final _updates = PositionUpdatesHub(
+    open: (settings) =>
+        geo.Geolocator.getPositionStream(locationSettings: settings),
+    inForeground: () =>
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
+  );
+
   @override
   Future<bool> isLocationServiceEnabled() {
     return geo.Geolocator.isLocationServiceEnabled();
@@ -46,7 +56,7 @@ class NativeGeolocatorLocationPort
 
   @override
   Stream<geo.Position> positionUpdates(geo.LocationSettings settings) {
-    return geo.Geolocator.getPositionStream(locationSettings: settings);
+    return _updates.watch(settings);
   }
 
   @override

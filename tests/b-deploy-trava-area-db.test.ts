@@ -323,7 +323,6 @@ if (!connectionString) {
     assert.deepEqual(revisaoFrota, [
       "GET /fines/payable-review",
       "GET /fuel-logs/payable-review",
-      "GET /insurance-policies/payable-review",
       "GET /maintenance-orders/payable-review",
       "POST /fines/payable-review",
       "POST /fuel-logs/payable-review",
@@ -346,15 +345,31 @@ if (!connectionString) {
       ["POST /provider-change-confirmers", "provedores-de-pagamento-e-nota"],
       ["POST /provider-change-confirmers/:confirmerId/revoke", "provedores-de-pagamento-e-nota"],
     ] as const;
-    // O trem AF somou cinco: o cartão de frota é da organização inteira, e a parcela da apólice acompanha a revisão de contas a pagar.
+    // O trem AF somou o cartão de frota, que é da organização inteira. A conta a pagar do seguro saiu desta lista: ver abaixo.
     const rotasAf = [
       ["POST /fleet-cards", "financeiro"],
       ["PATCH /fleet-cards/:fleetCardId", "financeiro"],
-      ["GET /insurance-policies/:id/payable/installments", "valores-da-os-e-da-frota"],
-      ["GET /insurance-policies/:id/payable/installments/preview", "valores-da-os-e-da-frota"],
-      ["POST /insurance-policies/:id/payable/installments", "valores-da-os-e-da-frota"],
     ] as const;
-    assert.equal(fechadas.length, 153);
+    // Eram 153. As sete rotas da conta a pagar do seguro passaram a SEPARA, com o recorte por pátio provado em d01-frotacert-db.
+    assert.equal(fechadas.length, 146);
+    const contaDoSeguro = areas.YARD_AREAS
+      .filter((linha) => /^\/insurance-policies\/(payable-review|:id\/payable(\/.*)?)$/.test(linha.pattern));
+    assert.deepEqual(contaDoSeguro.map((linha) => `${linha.method} ${linha.pattern}`).sort(), [
+      "DELETE /insurance-policies/:id/payable",
+      "GET /insurance-policies/:id/payable",
+      "GET /insurance-policies/:id/payable/installments",
+      "GET /insurance-policies/:id/payable/installments/preview",
+      "GET /insurance-policies/payable-review",
+      "POST /insurance-policies/:id/payable",
+      "POST /insurance-policies/:id/payable/installments",
+    ]);
+    for (const linha of contaDoSeguro) {
+      assert.deepEqual(
+        { class: linha.class, area: linha.area, evidence: linha.evidence },
+        { class: "SEPARA", area: "seguros-por-patio", evidence: "tests/d01-frotacert-db.test.ts" },
+        `${linha.method} ${linha.pattern}`,
+      );
+    }
     for (const [rota, area] of [...rotasAd, ...rotasAf]) {
       assert.deepEqual(fechadas.filter((linha) => `${linha.method} ${linha.pattern}` === rota).map((linha) => linha.area), [area], rota);
     }

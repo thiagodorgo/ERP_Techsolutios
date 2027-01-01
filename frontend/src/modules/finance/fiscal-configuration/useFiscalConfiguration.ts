@@ -52,6 +52,13 @@ function useOwnedRead<T>(owner: string, enabled: boolean, read: () => Promise<T>
 
 const NO_NAMES: { readonly branches: readonly FiscalOption[]; readonly cities: CityNames } = { branches: [], cities: new Map() };
 
+export function readFiscalReferenceLists(context: Parameters<typeof listBranchesFromApi>[0]) {
+  return Promise.all([
+    readAllPages((page) => listBranchesFromApi(context, page)),
+    readAllPages((page) => listYardsFromApi(context, page)),
+  ]);
+}
+
 export function useFiscalConfiguration() {
   const { context, ready } = useFinanceApiContext();
   const organization = context.tenantId ?? "";
@@ -62,7 +69,7 @@ export function useFiscalConfiguration() {
   useEffect(() => {
     if (!ready) return undefined;
     let alive = true;
-    void Promise.all([listBranchesFromApi(context, { limit: 100 }), readAllPages((page) => listYardsFromApi(context, page))]).then(([branches, yards]) => {
+    void readFiscalReferenceLists(context).then(([branches, yards]) => {
       if (!alive) return;
       const cities = new Map<string, string>();
       for (const yard of yards.items) {

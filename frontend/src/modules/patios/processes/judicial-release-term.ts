@@ -17,6 +17,7 @@ export type JudicialTermSnapshot = {
   readonly vehicleBrand: string;
   readonly vehicleModel: string;
   readonly enteredAt: string | null;
+  readonly timeZone?: string;
   readonly officerName: string;
   readonly officerFunctionalId: string;
   readonly yardName: string;
@@ -61,6 +62,7 @@ export function adaptJudicialTerm(response: unknown, documentId: string): Judici
     vehicleBrand: text("vehicleBrand"),
     vehicleModel: text("vehicleModel"),
     enteredAt: isDate(text("enteredAt")) ? text("enteredAt") : null,
+    ...(text("timeZone") ? { timeZone: text("timeZone") } : {}),
     officerName: text("officerName"),
     officerFunctionalId: text("officerFunctionalId"),
     yardName: text("yardName"),
@@ -105,18 +107,19 @@ export async function loadJudicialTerm(
   return { snapshot, process, letterhead, yard };
 }
 
-function entryParts(iso: string | null): { readonly date: string; readonly time: string } {
+function entryParts(iso: string | null, timeZone?: string): { readonly date: string; readonly time: string } {
   if (!iso) return { date: "", time: "" };
   const at = new Date(iso);
   return {
-    date: at.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric" }),
-    time: at.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", hour12: false }),
+    date: at.toLocaleDateString("pt-BR", { timeZone, day: "2-digit", month: "2-digit", year: "numeric" }),
+    time: at.toLocaleTimeString("pt-BR", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
   };
 }
 
 /** Monta a entrada da folha do molde antigo (`TermoLiberacaoFolha`), com o retrato na frente do cadastro. */
 export function toJudicialReleaseTerm({ snapshot, process, letterhead, yard }: JudicialTermSource): ReleaseTerm {
-  const entered = entryParts(snapshot.enteredAt);
+  const timeZone = snapshot.timeZone ?? yard?.timezone;
+  const entered = entryParts(snapshot.enteredAt, timeZone);
   const place = letterhead?.address;
   const street = [place?.street, place?.number].filter(Boolean).join(", ");
   const city = yard?.addressCity || place?.city || "";
@@ -154,6 +157,7 @@ export function toJudicialReleaseTerm({ snapshot, process, letterhead, yard }: J
       neighborhood: yard?.addressNeighborhood ?? "",
       cityState: [city, state].filter(Boolean).join(" - "),
       city,
+      ...(timeZone ? { timeZone } : {}),
     },
     amount: { receivedTotal: null, paidAt: null, releasedAt: snapshot.exitAt },
     charges: null,

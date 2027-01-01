@@ -17,6 +17,8 @@ import '../../../shared/theme/ps_cores.dart';
 import '../../../shared/theme/ps_letra.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
+import '../../../shared/ui/ps_componentes.dart' show PsEmptyState;
+import '../../navigation/ui/tow_map_screen.dart';
 import '../data/work_order_repository.dart';
 import '../domain/work_order_models.dart';
 
@@ -35,6 +37,10 @@ class WorkOrderOperationalMapScreen extends ConsumerWidget {
         title: 'Mapa operacional',
         body: Center(child: CircularProgressIndicator.adaptive()),
       );
+    }
+
+    if (session.screenAccess.towAllowed) {
+      return TowMapScreen(workOrderId: workOrderId);
     }
 
     final canSend = const PermissionResolver().has(
@@ -63,10 +69,9 @@ class WorkOrderOperationalMapScreen extends ConsumerWidget {
             (workOrder == null && session.screenAccess.towAllowed)) {
           return const ErpScaffold(
             title: 'Navegação',
-            body: EmptyState(
+            body: _MapEmptyState(
               icon: Icons.navigation_outlined,
               title: 'Use o GPS do aparelho',
-              message: 'Abra a OS e toque em Abrir no GPS para ver a rota.',
             ),
           );
         }
@@ -80,10 +85,10 @@ class WorkOrderOperationalMapScreen extends ConsumerWidget {
               Card(
                 child: ListTile(
                   leading: const Icon(Icons.map_outlined),
-                  title: const Text('Mapa operacional simples conectado a OS'),
+                  title: const Text('Localização'),
                   subtitle: Text(
                     workOrder == null
-                        ? 'Selecione uma OS para visualizar ponto de atendimento e último fix do técnico.'
+                        ? 'Nenhuma OS selecionada'
                         : '${workOrder.code} - ${workOrder.customerName}',
                   ),
                 ),
@@ -96,13 +101,10 @@ class WorkOrderOperationalMapScreen extends ConsumerWidget {
               else
                 // B-GUI-01a (PH-11): a aba Mapa abre a OS em andamento
                 // (`mapTabDestination`); sem nenhuma, o estado honesto.
-                EmptyState(
+                _MapEmptyState(
                   key: const Key('field-map-sem-os'),
                   icon: Icons.local_shipping_outlined,
                   title: 'Nenhuma OS em andamento',
-                  message:
-                      'Quando você estiver a caminho ou em atendimento, o mapa '
-                      'da OS aparece aqui.',
                   action: FilledButton(
                     onPressed: () => context.go('/work-orders'),
                     child: const Text('Ver minhas OS'),
@@ -591,3 +593,27 @@ String _fmtDate(DateTime dt) =>
     '${dt.month.toString().padLeft(2, '0')} '
     '${dt.hour.toString().padLeft(2, '0')}:'
     '${dt.minute.toString().padLeft(2, '0')}';
+
+/// O mesmo vazio do kit, sem reservar uma linha para mensagem ausente.
+class _MapEmptyState extends StatelessWidget {
+  const _MapEmptyState({
+    required this.icon,
+    required this.title,
+    this.action,
+    super.key,
+  });
+  final IconData icon;
+  final String title;
+  final Widget? action;
+  @override
+  Widget build(BuildContext context) => Center(
+    child: SingleChildScrollView(
+      child: PsEmptyState(
+        icon: icon,
+        title: title,
+        message: null,
+        action: action,
+      ),
+    ),
+  );
+}

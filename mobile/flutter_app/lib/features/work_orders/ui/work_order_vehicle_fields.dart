@@ -33,8 +33,7 @@ class WorkOrderVehicleFields extends StatelessWidget {
             decoration: InputDecoration(
               labelText: WorkOrderVehicleContract.question,
               errorText: field.errorText,
-              border: InputBorder.none,
-              contentPadding: EdgeInsets.zero,
+              contentPadding: const EdgeInsets.fromLTRB(12, 14, 12, 6),
             ),
             child: Wrap(
               spacing: 8,

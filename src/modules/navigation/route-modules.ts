@@ -196,6 +196,7 @@ export const ROUTE_MODULE_OVERRIDES: readonly RouteOverride[] = [
   { pattern: "/reports/scopes", nucleo: true },
   { pattern: "/reports/financial-titles", modules: ["finance"] },
   { pattern: "/reports/cash-flow-projection", modules: ["finance"] },
+  { pattern: "/reports/financial-result", modules: ["finance"] },
   { pattern: "/reports/process-movements", modules: ["patios"] },
   { pattern: "/reports/removals", modules: ["patios"] },
   { pattern: "/reports/release-queue", modules: ["patios"] },
@@ -215,6 +216,11 @@ export const ROUTE_MODULE_OVERRIDES: readonly RouteOverride[] = [
   { method: "GET", pattern: "/fleet-cards/options", modules: ["vehicles"] },
   { pattern: "/maintenance-orders/:id/payable", modules: ["finance"] },
   { pattern: "/fines/:id/payable", modules: ["finance"] },
+  // A conferência que lança a conta a pagar pede a chave do Financeiro, como as rotas acima.
+  { method: "POST", pattern: "/fuel-logs/payable-review", modules: ["finance"] },
+  { method: "POST", pattern: "/maintenance-orders/payable-review", modules: ["finance"] },
+  { method: "POST", pattern: "/fines/payable-review", modules: ["finance"] },
+  { method: "GET", pattern: "/insurance-policies/payable-review", modules: ["finance"] },
   { pattern: "/insurance-policies/:id/payable", modules: ["finance"] },
   // N1 do plano — o disparo dos alertas de Frota é Frota, embora more sob /notifications.
   { pattern: "/notifications/fleet-alerts/run", modules: ["vehicles"] },
@@ -241,7 +247,10 @@ export const ROUTE_MODULE_OVERRIDES: readonly RouteOverride[] = [
   // prefixo de segmentos: um padrão curto alargaria rotas futuras.
   { method: "GET", pattern: "/mobile/yard-processes", modules: ["patios"] },
   { method: "GET", pattern: "/mobile/yard-checklists/:processId/available", modules: ["patios"] },
+  // Frota do pátio no app (D-DONO-0101): consulta do operador de pátio, na mesma classe da lista de custódias.
+  { method: "GET", pattern: "/mobile/yard-fleet", modules: ["patios"] },
   { pattern: "/mobile/sync/work-order-actions", modules: ["work_orders"] },
+  { method: "POST", pattern: "/mobile/work-orders/:workOrderId/navigation-route", modules: ["work_orders"] },
   // R-A5 — o mesmo qualquer-de do `generic_evidence_upload` do bootstrap (mobile.routes.ts).
   { pattern: "/mobile/evidence-uploads", modules: ["work_orders", "field_operations"] },
   { pattern: "/mobile/sync/evidence-actions", modules: ["work_orders", "field_operations"] },

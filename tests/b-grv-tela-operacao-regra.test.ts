@@ -3,6 +3,8 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import type { Permission, Role } from "../src/modules/core-saas/permissions/catalog.js";
+import { reportKeyApplies } from "../src/modules/core-saas/permissions/legacy-finance-reports.js";
+import { dossierKeyApplies } from "../src/modules/core-saas/permissions/finance-dossier-reader.js";
 import type { ScreenAccessEntry } from "../src/modules/navigation/screen-access.registry.js";
 import { instalarRegistroDeCaminhos, percorrerApp } from "./helpers/route-walk.js";
 
@@ -142,9 +144,14 @@ async function respostaDaRota(rota: RotaComPortoes, ator: Ator, cabecalho?: stri
   return null;
 }
 
-/** A conta da permissão, feita à parte do middleware. */
+/**
+ * A conta da permissão, feita à parte do middleware. Para quem tem `impound:read` só pelo perfil financeiro, a chave vale
+ * apenas na ficha (D-DONO-0101-FINANCEIRO-CONSULTA-FICHA); a lista dessas rotas é provada em trem-aj-financeiro-so-ficha.
+ */
 function temAsPermissoes(rota: RotaComPortoes, ator: Ator): boolean {
-  return rota.portoes.every((portao) => portao.permissoes.some((permissao) => ator.permissoes.has(permissao)));
+  return rota.portoes.every((portao) => portao.permissoes.some((permissao) => ator.permissoes.has(permissao)
+    && (permissao !== "impound:read" || dossierKeyApplies(ator.papeis, rota.metodo, rota.caminho))
+    && reportKeyApplies({ roles: ator.papeis, permissions: [...ator.permissoes] }, permissao, rota.caminho)));
 }
 
 const segmentos = (caminho: string) => caminho.toLowerCase().replace(/\?.*$/, "").split("/").filter(Boolean);
@@ -157,6 +164,16 @@ const mesmaPagina = (tela: ScreenAccessEntry, caminho: string) => {
 /** A regra ANTIGA com o melhor cabeçalho possível: algum caminho de página faria esta chamada passar? */
 function passavaAntes(rota: RotaComPortoes, ator: Ator): boolean {
   if (!temAsPermissoes(rota, ator)) return false;
+  // Tabela aprovada em 01/01: tela da Frota no perfil passa a integrar a baseline.
+  if (!ator.negadas?.length && rota.telasDepois.some(tela => FROTA.has(tela.permission) && ator.permissoes.has(tela.permission))) return true;
+  // D-DONO-0101-FROTA-TABELA-APROVADA: consulta de veículos já nasce no perfil.
+  if (["/api/v1/vehicles", "/api/v1/vehicles/:vehicleId"].includes(rota.caminho)) {
+    return ator.permissoes.has("screen:registry.vehicles");
+  }
+  if (rota.operacao === "GET /api/v1/yards" && !ator.negadas?.length) {
+    return rota.telasDepois.some(tela => ator.permissoes.has(tela.permission))
+      || catalogo.resolvePermissionsForRoles(ator.papeis.filter(role => !role.startsWith("legacy_"))).includes("yard:read");
+  }
   if (NASCERAM_DEPOIS.has(rota.operacao)) return rota.telasDepois.some((tela) => ator.permissoes.has(tela.permission));
   if (rota.telasAntes.length === 0 || SEM_TELA_NA_BASE.has(rota.operacao)) return true;
   return rota.telasAntes.some((pagina) => {
@@ -306,7 +323,7 @@ test("T-TOP-01 todas as rotas x todos os perfis: as diferenças se limitam às l
       const resultado = await comparar(lista, criar);
       assert.deepEqual(resultado.semPermissaoMudou, [], nome);
       assert.deepEqual(resultado.fecha.sort(), lista.flatMap((papeis) => recusasNovas(criar(papeis))).sort(), nome);
-      assert.deepEqual(resultado.frotaAberta, [], `${nome}: a Frota segue só por concessão nominal`);
+      assert.deepEqual(resultado.frotaAberta, [], `${nome}: a Frota respeita as telas do perfil aprovado`);
       for (const operacao of nomes(resultado.abre)) destino.add(operacao);
     }
   }
@@ -586,6 +603,8 @@ test("T-TOP-04 nome literal não casa com parâmetro e nenhuma rota fica solta",
     "GET /api/v1/impound-processes/:processId/inspection/suggestion": "patios.processDetail,patios.yardDetail",
     // A opção de viatura tem permissão própria e não herda a tela da rota /work-orders/:workOrderId.
     "GET /api/v1/work-orders/vehicle-options": "",
+    // Seletor compartilhado da Frota; o portão próprio exige tela e leitura.
+    "GET /api/v1/vehicles/options": "",
     "GET /api/v1/provider-vehicles": "patios.processDetail,patios.yardDetail,registry.providerVehicles",
     "PATCH /api/v1/provider-vehicles/:vehicleId": "patios.processDetail,patios.yardDetail,registry.providerVehicles",
     "GET /api/v1/auction-pickups/export": "patios.auctions",
@@ -596,6 +615,7 @@ test("T-TOP-04 nome literal não casa com parâmetro e nenhuma rota fica solta",
     "GET /api/v1/yard-cash-sessions/history": "patios.cash",
     "GET /api/v1/price-tables/yard-sheets": "patios.tariffs,patios.yardDetail,registry.priceTables",
     // A ficha do processo mostra os dados do pátio em que o veículo está.
+    "GET /api/v1/yards": "fleet.purchase-orders,fleet.purchase-quotes,patios.yards",
     "GET /api/v1/yards/:yardId": "patios.processDetail,patios.yardDetail,patios.yards",
   };
   for (const [operacao, telas] of Object.entries(esperado)) {
@@ -612,6 +632,7 @@ test("T-TOP-04 nome literal não casa com parâmetro e nenhuma rota fica solta",
   // Os moldes literais não herdam as telas de detalhe da OS ou da Frota.
   assert.deepEqual(todas.filter((rota) => rota.telasAntes.length > 0 && rota.telasDepois.length === 0).map((rota) => rota.operacao), [
     "GET /api/v1/work-orders/vehicle-options",
+    "GET /api/v1/vehicles/options",
     "GET /api/v1/fuel-logs/payable-review",
     "GET /api/v1/fuel-logs/fleet-consumption",
     "GET /api/v1/maintenance-orders/payable-review",
@@ -800,4 +821,14 @@ test("T-AC-LEITURAS abertas · cada leitura mantém sua ação e os consumidores
     assert.equal(await respostaDaRota(archive, actor, undefined, query), null, projection);
     assert.equal(await respostaDaRota(archive, { ...actor, negadas: [screen] }, undefined, query), "screen_permission_required", projection);
   }
+});
+
+test("T-MODERN-FROTA soma preserva telas explícitas e suas recusas", async () => {
+  const route = rotas.find(item => item.operacao === "GET /api/v1/yards")!;
+  assert.ok(route);
+  for (const roles of [["inventory"], ["legacy_complement_void_impound", "inventory"]] as Role[][]) {
+    assert.equal(await respostaDaRota(route, ator(roles)), null, roles.join("+"));
+  }
+  const denied = ator(["legacy_complement_void_impound", "inventory"], ["yard:read", "purchase_orders:create", "purchase_quotes:create"]);
+  assert.equal(await respostaDaRota(route, denied), "permission_required");
 });

@@ -1,4 +1,5 @@
-import { getMockNavigationMenu } from "../../src/modules/navigation/navigation.mock";
+import { fixtureMenuMetadata as individualGrantFixtureMetadata } from "./fixture-menu";
+import { fixtureNavigationMenu as getMockNavigationMenu } from "./fixture-menu";
 import assert from "node:assert/strict";
 import { after } from "node:test";
 
@@ -59,7 +60,7 @@ export const movement = (over: Record<string, unknown> = {}) => ({
 export const cashOutRow = (over: Record<string, unknown> = {}) =>
   movement({ id: "m-out", kind: "other_out", amount: "-35.00", receivedBy: "Ana", paidOn: null, processId: null, receiptId: null, vehicle: null, cashOutRequestId: REQUEST_ID, cashOutKind: "expense", destination: "Loja da Esquina", registeredBy: "Ana", ...over });
 export const day = (items: readonly unknown[] = [movement()]) => ({
-  day: "2026-12-27", totals: { received: "5235.00", byMethod: { cash: "1105.00", pix: "2140.00", card: "640.00", transfer: "1350.00", boleto: "0.00" } }, total: items.length, items,
+  day: "2026-12-27", totals: { received: "5235.00", byMethod: { cash: "1105.00", pix: "2140.00", card: "640.00", transfer: "1350.00", boleto: "0.00", counter_received: "0.00" } }, total: items.length, items,
 });
 
 export type Reply = { readonly status: number; readonly body: unknown } | "offline" | "never" | Promise<unknown>;
@@ -86,7 +87,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(String(input).replace(/^.*\/api\/v1/, ""), "http://x");
   const body = typeof init?.body === "string" ? JSON.parse(init.body) : init?.body;
   const call: Call = { method: init?.method ?? "GET", path: url.pathname, query: url.searchParams, body };
-  if (call.method === "GET" && call.path === "/navigation/menu") return Response.json({ data: getMockNavigationMenu().data, metadata: { allowedScreenPermissions: allowedScreens } });
+  if (call.method === "GET" && call.path === "/navigation/menu") return Response.json({ data: getMockNavigationMenu().data, metadata: { get effectivePermissions() { return individualGrantFixtureMetadata().effectivePermissions; }, allowedScreenPermissions: allowedScreens } });
   calls.push(call);
   const route = `${call.method} ${call.path}`;
   const reply = await (server[route] ?? common[route] ?? (() => ok(null)))(call);

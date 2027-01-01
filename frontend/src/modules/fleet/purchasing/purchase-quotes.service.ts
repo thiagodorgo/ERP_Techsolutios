@@ -1,3 +1,4 @@
+import { readAllApiPages } from "../../../services/api/read-all-api-pages";
 import { apiRequest } from "../../../services/api/client";
 import type { DraftPurchase, PurchaseDraftPayload } from "./purchase-draft.types";
 import type { PurchaseOrderContext } from "./purchase-orders.service";
@@ -16,7 +17,7 @@ const unwrap = <T>(payload: unknown): T => ((payload as { data?: T }).data ?? pa
 const quotePath = (id: string, suffix = "") => `/purchase-quotes/${encodeURIComponent(id)}${suffix}`;
 
 export async function listPurchaseQuotes(context: PurchaseOrderContext): Promise<PurchaseQuoteRow[]> {
-  return unwrap<{ items?: PurchaseQuoteRow[] }>(await apiRequest<unknown>("/purchase-quotes?limit=100", context)).items ?? [];
+  return unwrap<{ items?: PurchaseQuoteRow[] }>(await readAllApiPages<unknown>("/purchase-quotes?limit=100", context)).items ?? [];
 }
 
 export async function getPurchaseQuote(context: PurchaseOrderContext, id: string): Promise<PurchaseQuoteRow> {

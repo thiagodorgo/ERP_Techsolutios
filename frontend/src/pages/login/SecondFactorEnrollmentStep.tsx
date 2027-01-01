@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { CircleAlert, Copy, Download } from "lucide-react";
+import { CircleAlert, Copy } from "lucide-react";
 
 import { QrCode } from "../../components/QrCode";
 import type { SecondFactorVerificationError } from "../../modules/auth/auth.adapter";
@@ -16,9 +16,7 @@ type Props = {
   failure?: SecondFactorVerificationError["failure"] | null;
   /** Quando esta etapa deixa de valer no servidor (relógio deste navegador, em ms). */
   expiresAt?: number | null;
-  recoveryCodes: readonly string[];
   onConfirm: (code: string) => Promise<void>;
-  onFinish: () => void;
   onBack: () => void;
   /** A etapa venceu: quem guarda a chave a descarta. */
   onExpired?: () => void;
@@ -26,7 +24,6 @@ type Props = {
 
 export function SecondFactorEnrollmentStep(props: Props) {
   const timeIsUp = useTimeIsUp(props.expiresAt ?? null);
-  if (props.recoveryCodes.length > 0) return <RecoveryCodes codes={props.recoveryCodes} onFinish={props.onFinish} />;
   // Um envio em andamento termina antes: a resposta do servidor é a que vale.
   if (!props.enrollment || (!props.busy && (timeIsUp || props.failure === "expired"))) {
     return <Expired onRestart={props.onBack} onExpired={props.onExpired} />;
@@ -135,33 +132,6 @@ function Expired({ onRestart, onExpired }: { readonly onRestart: () => void; rea
   );
 }
 
-function RecoveryCodes({ codes, onFinish }: { readonly codes: readonly string[]; readonly onFinish: () => void }) {
-  const [saved, setSaved] = useState(false);
-  const title = useFocusOnMount();
-  const list = codes.join("\r\n");
-  return (
-    <section>
-      <h1 className="ps-login__titulo" ref={title} tabIndex={-1}>Guarde seus códigos</h1>
-      <p className="ps-login__sub">Sem o celular, use um destes códigos para entrar. Cada um vale uma vez, e eles não aparecem de novo.</p>
-      <ul className="ps-login__codigos">
-        {codes.map((item) => (
-          <li key={item}><code>{item}</code></li>
-        ))}
-      </ul>
-      <div className="ps-login__acoes">
-        <CopyButton text={list} label="Copiar" />
-        <button type="button" className="ps-login__esqueci" onClick={() => downloadText("codigos-de-recuperacao.txt", `Códigos de recuperação. Cada um vale uma vez.\r\n\r\n${list}\r\n`)}>
-          <Download size={16} aria-hidden="true" /> Baixar
-        </button>
-      </div>
-      <label className="ps-login__marcar">
-        <input type="checkbox" checked={saved} onChange={(event) => setSaved(event.target.checked)} /> Guardei meus códigos
-      </label>
-      <button type="button" className="ps-login__botao" disabled={!saved} onClick={onFinish}>Entrar</button>
-    </section>
-  );
-}
-
 function CopyButton({ text, label }: { readonly text: string; readonly label: string }) {
   const [result, setResult] = useState<"" | "ok" | "failed">("");
   async function copy() {
@@ -214,15 +184,4 @@ function useTimeIsUp(expiresAt: number | null): boolean {
 
 function formatTime(at: number): string {
   return new Date(at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
-}
-
-function downloadText(name: string, content: string): void {
-  const url = URL.createObjectURL(new Blob([content], { type: "text/plain;charset=utf-8" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = name;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  setTimeout(() => URL.revokeObjectURL(url), 0);
 }

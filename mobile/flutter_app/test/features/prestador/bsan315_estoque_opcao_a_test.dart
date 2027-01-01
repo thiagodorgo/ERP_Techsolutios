@@ -6,8 +6,7 @@
 // Referência: `docs/claude-code-handoff/screen-refs/prestador-atendimento-3opcoes.reference.html`, opção A.
 //   T-E1  — os três chips mostram a contagem certa e filtram: saldos 1, 1,5, 2 e 0,5 → "Última unidade" conta 3
 //           (1, 1,5 e 0,5) e lista só elas; tocar de novo tira o filtro;
-//   T-E1b — "Selecionadas" sem peça escolhida → "Nenhuma peça selecionada" e "Toque numa peça para escolher a
-//           quantidade.";
+//   T-E1b — "Selecionadas" sem peça escolhida → "Nenhuma peça selecionada", sem frase de instrução;
 //   T-E1c — depois de tocar em "Última unidade", só esse `FilterChip` tem `selected`; o texto "Última unidade 3" é um
 //           `Text` só; tocar de novo devolve o `selected` a "Todas";
 //   T-E2  — a linha tem uma linha, com a altura da constante da peça (48), sem botão; o toque abre logo abaixo o
@@ -284,10 +283,6 @@ void main() {
         await _abrir(t);
         await _tocar(t, find.byKey(_filtroSel));
         expect(find.text('Nenhuma peça selecionada'), findsOneWidget);
-        expect(
-          find.text('Toque numa peça para escolher a quantidade.'),
-          findsOneWidget,
-        );
         for (final it in _lista) {
           expect(_linha(it), findsNothing);
         }

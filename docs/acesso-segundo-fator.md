@@ -3,7 +3,7 @@
 O segundo fator é o código de 6 números que o aplicativo do celular mostra e que o sistema pede depois da senha.
 Serve qualquer aplicativo de códigos: Google Authenticator, Microsoft Authenticator, Authy e outros.
 
-Este documento descreve o que o código faz em 28/12/2026. As linhas citadas são dessa data.
+O fluxo de ativação e criação de códigos foi atualizado em 01/01/2027. As referências de linha das demais regras são de 28/12/2026.
 
 ## Quem é obrigado
 
@@ -42,9 +42,12 @@ O cadastro é **por organização**: quem trabalha em duas cadastra duas vezes e
 
 1. Entre com o e-mail e a senha. Aparece a tela **Proteja sua conta**.
 2. No celular, abra o aplicativo de códigos, toque em **+** e leia o QR code da tela.
-   A entrada aparece no aplicativo como "ERP Techsolutions", com o seu e-mail.
+   A entrada aparece no aplicativo como "Pátio Sul", com o seu e-mail.
 3. Digite na tela os 6 números que o aplicativo mostra e confirme.
-4. A tela mostra 10 códigos de recuperação. Copie ou baixe, guarde fora do celular, marque **Guardei meus códigos** e entre.
+4. A confirmação conclui o cadastro e entra direto, sem lista nem caixa de confirmação de códigos.
+
+Em **Minhas configurações > Segurança**, a ativação termina na mesma confirmação dos 6 números,
+fecha a janela e mostra **Segundo fator ativado**.
 
 Se não der para ler o QR code, use **Não consigo ler o QR**: a tela mostra a chave para copiar para o aplicativo.
 A chave tem 32 letras e números e vai **no aplicativo**. No campo da tela entram só os 6 números que o aplicativo mostra.
@@ -70,11 +73,18 @@ pedido de novo.
 
 ## Códigos de recuperação
 
-- São 10, criados na confirmação do cadastro. Cada um vale uma vez.
+- A ativação não cria códigos. A resposta mantém `recovery_codes: []` para compatibilidade.
+- Sem códigos, **Minhas configurações > Segurança** mostra **Nenhum código de reserva** e **Criar códigos de reserva**.
+- A criação é opcional: exige a senha atual **e** um código de 6 números do aplicativo; código de reserva não substitui o aplicativo.
+- São 10 por pedido explícito. Cada um vale uma vez.
 - Aparecem uma única vez: o sistema guarda só o resumo deles e não consegue mostrá-los de novo.
 - Para usar: na tela do código, escolha **Usar um código de recuperação**.
 - Quantos restam aparece em **Minhas configurações → Segurança**.
-- Não há como gerar outros mantendo o mesmo cadastro. O caminho é redefinir o segundo fator (abaixo).
+- **Criar novos códigos de reserva** substitui todos os anteriores de uma só vez, mantendo o aplicativo cadastrado.
+- Contas que já têm códigos continuam usando-os; esta mudança não apaga códigos existentes.
+- Depois de um reinício pelo administrador, o novo cadastro elimina os códigos antigos e começa sem códigos de reserva.
+- A tela pública de entrada mantém **Usar um código de recuperação**: o desafio não revela a quantidade de códigos disponíveis.
+- Quem perder o celular sem ter criado códigos depende da redefinição por outro administrador. Não há envio por e-mail.
 
 ## Tentativas, bloqueios e prazos
 
@@ -136,13 +146,13 @@ auditoria (`user.second_factor_reset`).
 As tabelas são separadas por organização. A chave em claro sai do servidor uma única vez, na resposta do cadastro, com
 `Cache-Control: no-store`; cada cadastro novo gera outra chave. O QR code é desenhado no navegador: a chave não vai a outro
 serviço, ao endereço da página, a log nem ao armazenamento do navegador. Ela fica na memória da página enquanto a tela do
-cadastro vale e é descartada quando a tela vence, quando a pessoa volta e quando aparecem os códigos de recuperação.
+cadastro vale e é descartada quando a tela vence, quando a pessoa volta e quando a confirmação conclui o cadastro e encaminha a entrada.
 
 A chave aparece num endereço só: o link **Abrir neste celular** (`otpauth://`), oferecido no celular dentro de **Não consigo
 ler o QR**. Ele tem o mesmo conteúdo do QR code, é entregue ao aplicativo de códigos do próprio aparelho e não passa pela
 rede. Quem copia esse link copia a chave.
 
-A auditoria registra o cadastro (`auth.mfa.activated`), o pedido do segundo fator na entrada
+A auditoria registra o cadastro (`auth.mfa.activated`), a criação explícita dos códigos (`auth.mfa.recovery_codes.created`, só a quantidade), o pedido do segundo fator na entrada
 (`auth.login.second_factor_required`) e a redefinição, sem chave nem código.
 
 ## Variáveis de ambiente
@@ -173,7 +183,7 @@ A auditoria registra o cadastro (`auth.mfa.activated`), o pedido do segundo fato
 - Tela: `frontend/src/pages/login/SecondFactorEnrollmentStep.tsx` (cadastro) e `SecondFactorStep.tsx` (entrada).
 - QR code: `frontend/src/components/QrCode.tsx`, o componente único do sistema.
 - Rotas em `/api/v1/auth`: `mfa/challenge/enroll`, `mfa/challenge/confirm`, `mfa/verify`, `mfa/enroll` e `mfa/confirm`, com
-  contrato em `API_CONTRACTS.md`.
+  contrato em `API_CONTRACTS.md`. `POST mfa/recovery-codes` exige sessão, senha atual e código do aplicativo; aceita saldo zero e substitui os códigos anteriores em transação, com auditoria.
 - Redefinição: `users/:userId/reset-second-factor`, também em `/api/v1/auth`. Ainda não tem contrato próprio em
   `API_CONTRACTS.md`, que só a cita na linha de `reset-password`, pela mesma regra de hierarquia. Até lá, vale o código:
   `auth.routes.ts:1317` e `resetSecondFactorByAdmin` em `identity-link.service.ts`.

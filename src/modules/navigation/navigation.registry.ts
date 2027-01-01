@@ -643,7 +643,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     // ÚNICA superfície que consome /telemetry/track (coordenada crua, gated forte + consent na origem).
     id: "telemetry.rastreamento",
     label: "Rastreamento",
-    description: "Trajeto (mapa) do profissional a partir da telemetria consentida do app de campo.",
+    description: "Trajeto do técnico pelo aplicativo ou do veículo durante chamados aceitos.",
     path: "/telemetria/rastreamento",
     icon: "Route",
     group: "tenant",
@@ -653,7 +653,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     requiredScreenPermissions: ["screen:telemetry.rastreamento"],
     requiredModules: ["vehicles", "telemetry"],
     tenantOnly: true,
-    relatedEndpoints: ["GET /api/v1/telemetry/track"],
+    relatedEndpoints: ["GET /api/v1/telemetry/track", "GET /api/v1/telemetry/vehicle-track", "GET /api/v1/telemetry/vehicle-options"],
   },
   // Ω5P PR-04 — Pátios (console do operador): 3 paths GOVERNADOS (esconde-fino, lição Ω4C PR-14/15/20). Cada um
   // com gate ÚNICO por permissão (yard:read / jurisdiction:read / price_tables:read; SEM permissão nova) e SEM
@@ -1302,8 +1302,8 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
   },
   {
     id: "registry.vehicles",
-    label: "Viaturas",
-    description: "Cadastro das viaturas da frota.",
+    label: "Veículos",
+    description: "Cadastro dos veículos da frota.",
     path: "/cadastros/viaturas",
     icon: "Truck",
     group: "tenant",
@@ -1693,6 +1693,27 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     ],
   },
   {
+    id: "fleet.purchase-quotes",
+    label: "Cotações",
+    description: "Cotações de compra e comparação de propostas.",
+    path: "/fleet/purchase-quotes",
+    icon: "ShoppingCart",
+    group: "operations",
+    order: 608,
+    status: "implemented",
+    requiredPermissions: ["purchase_quotes:read"],
+    actionPermissions: ["purchase_quotes:read", "purchase_quotes:create", "purchase_quotes:approve", "purchase_quotes:share"],
+    requiredScreenPermissions: ["screen:fleet.purchase-quotes"],
+    requiredModules: ["vehicles"],
+    tenantOnly: true,
+    relatedEndpoints: [
+      "GET /api/v1/purchase-quotes", "POST /api/v1/purchase-quotes",
+      "GET /api/v1/purchase-quotes/:quoteId", "PATCH /api/v1/purchase-quotes/:quoteId",
+      "POST /api/v1/purchase-quotes/:quoteId/approve", "POST /api/v1/purchase-quotes/:quoteId/reject",
+      "POST /api/v1/purchase-quotes/:quoteId/share", "POST /api/v1/purchase-quotes/:quoteId/share/revoke",
+    ],
+  },
+  {
     id: "fleet.fines",
     label: "Multas",
     description: "Multas da frota.",
@@ -1785,7 +1806,8 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "operations",
     order: 630,
     status: "implemented",
-    requiredPermissions: [],
+    requiredPermissions: ["inventory_items:read"],
+    actionPermissions: [],
     requiredModules: ["inventory"],
     tenantOnly: true,
     relatedEndpoints: [
@@ -1917,7 +1939,8 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "tenant",
     order: 133,
     status: "implemented",
-    requiredPermissions: [],
+    requiredPermissions: ["sessions:read"],
+    actionPermissions: [],
     tenantOnly: true,
     relatedEndpoints: [
       "GET /api/v1/sessions",

@@ -529,8 +529,8 @@ test("ER-CRITREB-2212 · F3a: em memória, a renovação que leu a validade ante
     // Entre a leitura da renovação e o UPDATE dela, outra pessoa muda a validade (confirmada antes do UPDATE).
     const realRead = repository.findVisibleById.bind(repository);
     let interfered = false;
-    repository.findVisibleById = async (who, id) => {
-      const row = await realRead(who, id);
+    repository.findVisibleById = async (who, id, reach, readable) => {
+      const row = await realRead(who, id, reach, readable);
       if (!interfered) {
         interfered = true;
         await repository.update({

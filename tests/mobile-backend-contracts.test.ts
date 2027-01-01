@@ -40,6 +40,7 @@ import {
   getMemoryWorkOrderRepositoryForTests,
   resetWorkOrderRuntimeForTests,
 } from "../src/modules/work-orders/work-order.service.js";
+import { ROLE_PERMISSIONS, type Permission } from "../src/modules/core-saas/permissions/catalog.js";
 import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 type SeedData = {
@@ -384,9 +385,16 @@ test("mobile field location contract validates actor tenant, payload and history
     const latestTenantB = await requestJson(baseUrl, "/api/v1/field-locations/latest", {
       headers: tenantBReadHeaders,
     });
-    const historyMissingOperator = await requestJson(baseUrl, "/api/v1/field-locations/history", {
+    const historyWithoutScreen = await requestJson(baseUrl, "/api/v1/field-locations/history", {
       headers: historyHeaders,
     });
+    // Pessoa nominalmente liberada para a tela Rastreamento (nenhum papel a herda).
+    const managerPermissions = ROLE_PERMISSIONS.manager as Permission[];
+    const originalPermissions = [...managerPermissions];
+    managerPermissions.push("screen:telemetry.rastreamento");
+    const historyMissingOperator = await requestJson(baseUrl, "/api/v1/field-locations/history", {
+      headers: { ...historyHeaders, "x-permissions": "field_location:history,screen:telemetry.rastreamento" },
+    }).finally(() => managerPermissions.splice(0, managerPermissions.length, ...originalPermissions));
     const historyMissingPermission = await requestJson(
       baseUrl,
       `/api/v1/field-locations/history?operatorUserId=${seed.adminA.id}`,
@@ -424,6 +432,7 @@ test("mobile field location contract validates actor tenant, payload and history
     assert.equal(latestTenantA.body.data.length, 1);
     assert.equal(latestTenantB.status, 200);
     assert.deepEqual(latestTenantB.body.data, []);
+    assert.equal(historyWithoutScreen.status, 403, "o histórico também pede a tela Rastreamento");
     assert.equal(historyMissingOperator.status, 400);
     assert.equal(historyMissingOperator.body.error.reason, "operator_required");
     assert.equal(historyMissingPermission.status, 403);

@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "zzzzzzz-trem-aj-0101-pacote-t13",
+  "reason": "Pacote único de 01/01: troca da conta do pátio, acesso individual e alcance do rastreamento.",
+  "decisionRef": "T13-0101-PACOTE-UNICO",
+  "operations": [
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/yard/yard-prisma.repository.ts\t-.checkAccountLink\ttx.financialCashSession\tfinancialCashSession.findFirst\tfinancial_cash_sessions\tPARAMETRO(tx)\t×1",
+      "reason": "A leitura não saiu: a contagem passou a ×2; ver a linha nova neste evento."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/yard/yard-prisma.repository.ts\t-.checkAccountLink\ttx.financialCashSession\tfinancialCashSession.findFirst\tfinancial_cash_sessions\tPARAMETRO(tx)\t×2",
+      "reason": "Um caixa por pátio: trocar a conta também confere se há caixa aberto no pátio; lê só o id, com tenant_id no filtro, no tx do withTenantRls de createYard/updateYard."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/core-saas/services/prisma-core-saas.service.ts\tPrismaCoreSaasService.individualGrantWriter\ttx\tRAW-SQL($queryRaw)\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "Acesso individual: trava as linhas de quem libera e de quem recebe (FOR NO KEY UPDATE) antes de reler os acessos; tenant_id no filtro, dentro do withTenantRls, sem gravar."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/telemetry/telemetry.service.ts\tTelemetryService.readProfessionalPoints\ttransaction.operatorProfile\toperatorProfile.findFirst\toperator_profiles\tPARAMETRO(transaction de callback de inReadTransaction)\t×1",
+      "reason": "Rastreamento por alcance: acha a pessoa do perfil antes de ler os pontos; tenant_id no filtro, devolve só user_id e nome, na transação de leitura da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/expense-management/expense-management-prisma.repository.ts\tnew PrismaVehicleRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "Sync de despesa: confere se a viatura é visível a quem envia (findVisibleById, com tenant_id e pátios do alcance no filtro) antes de gravar o gasto; só leitura, na transação da organização."
+    }
+  ]
+}

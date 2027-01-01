@@ -114,7 +114,17 @@ class WorkOrderConclusionSummary {
     WorkOrder wo, {
     int materialsCount = 0,
   }) {
-    final isTow = wo.serviceType == WorkOrderServiceType.tow;
+    // O veículo atendido, nunca o número da OS; sem dado, a linha não aparece.
+    final vehicle = wo.serviceType != WorkOrderServiceType.tow
+        ? ''
+        : [
+                wo.attendedVehiclePlateForDisplay,
+                wo.attendedVehicleModel,
+                wo.attendedVehicleColor,
+              ].nonNulls
+              .map((v) => v.trim())
+              .where((v) => v.isNotEmpty)
+              .join(' · ');
     final start = wo.startedAt ?? wo.arrivedAt;
     final end = wo.completedAt;
     final elapsed = (start != null && end != null && end.isAfter(start))
@@ -123,8 +133,8 @@ class WorkOrderConclusionSummary {
     return WorkOrderConclusionSummary(
       service: wo.title,
       customer: wo.customerName,
-      assetLabel: isTow ? 'Veículo' : null,
-      assetValue: isTow ? wo.code : null,
+      assetLabel: vehicle.isEmpty ? null : 'Veículo',
+      assetValue: vehicle.isEmpty ? null : vehicle,
       materialsCount: materialsCount,
       elapsed: elapsed,
     );

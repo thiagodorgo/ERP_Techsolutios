@@ -47,6 +47,26 @@ test("T-09 dublê preserva chave estável e incerteza sem identificador", async 
   assert.deepEqual(lookup, { kind: "unknown" });
 });
 
+test("T-09 canal desligado não reclama documento nem contata emissor", async () => {
+  const calls: string[] = [];
+  const repository: CteDispatchRepository = {
+    async claimPending() { calls.push("claimPending"); return null; },
+    async claimStalled() { calls.push("claimStalled"); return null; },
+    async markSent() { calls.push("markSent"); return true; },
+    async markUnknown() { calls.push("markUnknown"); return true; },
+    async markAccepted() { calls.push("markAccepted"); return true; },
+    async markRejected() { calls.push("markRejected"); return true; },
+  };
+  const issuer: CTeIssuerPort = {
+    async issue() { calls.push("issue"); return { kind: "unknown" }; },
+    async lookup() { calls.push("lookup"); return { kind: "unknown" }; },
+  };
+  const dependencies = { repository, issuer, channelOpen: () => false };
+  assert.equal(await dispatchNextPendingCte("org", dependencies), "closed");
+  assert.equal(await resolveStalledCteDispatch("org", dependencies), "closed");
+  assert.deepEqual(calls, []);
+});
+
 test("T-09 timeout preserva tentativa e lookup de aceite evita novo envio", async () => {
   const trace: string[] = [];
   const document = { tenantId: "org", documentId: "cte-1", processId: "process-1", generation: 1 };

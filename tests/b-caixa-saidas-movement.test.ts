@@ -6,6 +6,7 @@ test("movimento descreve somente a saída do balcão; saída financeira continua
   const base = { at: new Date("2026-12-25T12:00:00Z"), yardId: "yard", method: "cash", amountCents: -1000n, createdBy: "author", kind: "other_out", inDrawer: true, paidOn: null, processId: null, receiptId: null, processYardId: null, plate: null, model: null };
   const tx = {
     sumDayByMethod: async () => new Map(),
+    sumDayByPerson: async () => [],
     findDayRows: async () => ({ total: 2, rows: [
       { ...base, id: "counter", cashOutRequestId: "request", cashOutKind: "withdrawal", destination: "Banco" },
       { ...base, id: "finance" },

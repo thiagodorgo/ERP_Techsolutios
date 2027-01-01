@@ -7,7 +7,9 @@ import '../../core/auth/role_labels.dart';
 import '../../core/bootstrap/bootstrap_repository.dart';
 import '../../core/location/location_consent_providers.dart';
 import '../../core/location/location_consent_store.dart';
-import '../../core/network/connectivity_repository.dart';
+import '../../core/sync/sync_providers.dart';
+import '../../core/sync/sync_models.dart';
+import '../../core/sync/sync_user_scope.dart';
 import '../../core/sync/auto_sync_coordinator.dart';
 import '../../features/auth/auth_models.dart';
 import '../../features/repair_photos/data/repair_photos_repository.dart';
@@ -19,6 +21,19 @@ import 'mobile_kit.dart';
 import 'theme_selector.dart';
 
 export 'theme_selector.dart';
+
+final _profilePendingProvider = FutureProvider.autoDispose<int>((ref) async {
+  final session = ref.watch(authStateProvider).asData?.value.session;
+  final queue = ref.watch(syncQueueRepositoryProvider);
+  final photos = ref.watch(repairPhotosRepositoryProvider);
+  ref.watch(autoSyncCoordinatorProvider);
+  if (session == null) return 0;
+  final tenantId = session.user.tenantId;
+  final actions = await queue.actionsForTenant(tenantId);
+  final mine = partitionByUser(actions, session.user.sub).mine;
+  final count = mine.where((a) => a.status != SyncStatus.synced).length;
+  return count + await photos.pendingCount(tenantId);
+});
 
 /// Perfil do operador — fiel ao protótipo aprovado (screen-refs/mobile/perfil.png).
 ///
@@ -68,8 +83,7 @@ class ProfileScreen extends ConsumerWidget {
                 : 'Há fotos de reparo não enviadas',
           ),
           content: const Text(
-            'As fotos que ainda não foram enviadas ficam guardadas neste '
-            'aparelho e só podem ser enviadas pela sua conta.',
+            'As fotos ficam neste aparelho e só saem com a sua conta.',
           ),
           actions: [
             TextButton(
@@ -97,7 +111,6 @@ class ProfileScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final authAsync = ref.watch(authStateProvider);
     final bootstrapAsync = ref.watch(bootstrapSessionProvider);
-    final networkStatus = ref.watch(networkStatusProvider);
     final autoSync = ref.watch(autoSyncCoordinatorProvider);
 
     final authState = authAsync.asData?.value;
@@ -132,9 +145,6 @@ class ProfileScreen extends ConsumerWidget {
     final displayName = _displayName(email);
     final rotuloDoPapel = roleLabel(session.user.tenantRole);
     final orgName = session.activeTenant.displayName;
-    final online =
-        networkStatus == NetworkStatus.online ||
-        networkStatus == NetworkStatus.unknown;
 
     return ErpScaffold(
       showAppBar: false,
@@ -201,20 +211,6 @@ class ProfileScreen extends ConsumerWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      // ── Conta e organização ──
-                      const _SectionLabel('Conta e organização'),
-                      _SectionCard(
-                        children: [
-                          _InfoRow(label: 'Organização', value: orgName),
-                          _InfoRow(label: 'Papel', value: rotuloDoPapel),
-                          // B-APP-ORG-2 (A2; Emenda 1.8 §3.3): sai a entrada
-                          // "Trocar de organização". Os chamados dos outros
-                          // pátios ficam na lista de chamados, e tocar num
-                          // deles troca.
-                        ],
-                      ),
-                      const SizedBox(height: 16),
-
                       // ── Privacidade (B-SAN3-17) ──
                       const _SectionLabel('Privacidade'),
                       _SectionCard(children: [const _PrivacyLocationRow()]),
@@ -225,28 +221,37 @@ class ProfileScreen extends ConsumerWidget {
                       const ThemeSelector(),
                       const SizedBox(height: 16),
 
-                      // ── Segurança e sessão ──
-                      const _SectionLabel('Segurança e sessão'),
                       _SectionCard(
                         children: [
-                          _InfoRow(
-                            label: 'Sessão',
-                            value: authState.status == AuthStatus.offlineCached
-                                ? 'Ativa (cache offline)'
-                                : 'Ativa',
-                          ),
-                          _InfoRow(
-                            label: 'Conectividade',
-                            value: online ? 'Online' : 'Offline',
-                            valueColor: online
-                                ? context.psCores.sucesso
-                                : context.psCores.erro,
-                          ),
-                          _InfoRow(
-                            label: 'Último sync',
-                            value: autoSync.lastSyncAt != null
-                                ? _fmtSyncAt(autoSync.lastSyncAt!)
-                                : '—',
+                          Consumer(
+                            builder: (context, ref, _) {
+                              final pendentes = ref.watch(
+                                _profilePendingProvider,
+                              );
+                              final resumo = pendentes.when(
+                                data: (n) =>
+                                    n == 0 ? 'Tudo enviado' : '$n a enviar',
+                                loading: () => 'Conferindo…',
+                                error: (_, _) =>
+                                    'Não foi possível conferir. Abra Envios.',
+                              );
+                              return Material(
+                                type: MaterialType.transparency,
+                                child: ListTile(
+                                  title: const Text('Envios'),
+                                  subtitle: Text(
+                                    '$resumo${autoSync.lastSyncAt == null ? '' : ' · às ${_fmtSyncAt(autoSync.lastSyncAt!)}'}',
+                                  ),
+                                  trailing: const Icon(Icons.chevron_right),
+                                  onTap: () async {
+                                    await context.push('/sync');
+                                    if (context.mounted) {
+                                      ref.invalidate(_profilePendingProvider);
+                                    }
+                                  },
+                                ),
+                              );
+                            },
                           ),
                         ],
                       ),
@@ -301,7 +306,7 @@ class ProfileScreen extends ConsumerWidget {
   String _fmtSyncAt(DateTime syncAt) {
     final local = syncAt.toLocal();
     String p(int n) => n.toString().padLeft(2, '0');
-    return '${p(local.hour)}:${p(local.minute)} ${p(local.day)}/${p(local.month)}/${local.year}';
+    return '${p(local.hour)}:${p(local.minute)}';
   }
 }
 
@@ -352,46 +357,6 @@ class _SectionCard extends StatelessWidget {
               ),
             children[i],
           ],
-        ],
-      ),
-    );
-  }
-}
-
-class _InfoRow extends StatelessWidget {
-  const _InfoRow({required this.label, required this.value, this.valueColor});
-
-  final String label;
-  final String value;
-  final Color? valueColor;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: PsLetra.rotulo,
-                color: context.psCores.textoMudo,
-              ),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Flexible(
-            child: Text(
-              value,
-              textAlign: TextAlign.end,
-              style: TextStyle(
-                fontSize: PsLetra.corpo,
-                fontWeight: FontWeight.w700,
-                color: valueColor ?? context.psCores.texto,
-              ),
-            ),
-          ),
         ],
       ),
     );

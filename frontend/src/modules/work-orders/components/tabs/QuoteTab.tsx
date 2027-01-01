@@ -78,7 +78,7 @@ export function QuoteTab({
     setLoading(true);
     setError(null);
     try {
-      const data = await listServiceQuotesFromApi(context, { workOrderId });
+      const data = await listServiceQuotesFromApi(context, { workOrderId }, { allPages: true });
       setQuotes(data.items);
       // Carrega as linhas de cada orçamento em paralelo (total agregado do backend).
       const entries = await Promise.all(

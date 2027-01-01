@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 import { createMemoryApprovalService, resetApprovalRuntimeForTests } from "../src/modules/work-orders/approval.service.js";
 import { InMemoryPurchaseOrderRepository } from "../src/modules/purchase-orders/purchase-order.repository.js";
 import { toPurchaseOrderReceiptDto } from "../src/modules/purchase-orders/purchase-order.dto.js";
@@ -30,7 +31,11 @@ function doReceive(orders: InMemoryPurchaseOrderRepository, tenantId: string, or
   });
 }
 
-const FINANCE = (tenantId: string) => ({ tenantId, userId: randomUUID(), roles: ["finance"], permissions: ["purchase_orders:read", "purchase_orders:approve", "work_orders:approve"] });
+const FINANCE = async (tenantId: string) => {
+  const actor = { tenantId, userId: randomUUID(), roles: ["finance"], permissions: ["purchase_orders:read", "purchase_orders:approve", "work_orders:approve"] };
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId: actor.userId, actorUserId: actor.userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
+  return actor;
+};
 
 test("[CA-05] recebimento recusa pedido sem aprovação durável (409 purchase_order_not_approved)", async (t) => {
   resetApprovalRuntimeForTests();
@@ -51,7 +56,7 @@ test("[CA-05] cancelar pedido aprovado impede novo recebimento", async (t) => {
   const tenantId = randomUUID();
   const order = await seededOrder(orders, tenantId);
   const approval = await orders.requestApproval({ tenantId, entityType: "purchase_order", entityId: order.id, requestedByUserId: order.requested_by, pendingReason: "Pedido." });
-  await createMemoryApprovalService().approve(FINANCE(tenantId) as never, approval.id, {});
+  await createMemoryApprovalService().approve(await FINANCE(tenantId) as never, approval.id, {});
   await orders.transition({ tenantId, id: order.id, from: ["draft"], to: "approved", approvalId: approval.id, at: new Date() });
   await orders.transition({ tenantId, id: order.id, from: ["approved"], to: "canceled", at: new Date() });
 
@@ -70,7 +75,7 @@ test("[CA-05] recebimento aceito gera valor do título = Σ quantidade × unitá
   const tenantId = randomUUID();
   const order = await seededOrder(orders, tenantId);
   const approval = await orders.requestApproval({ tenantId, entityType: "purchase_order", entityId: order.id, requestedByUserId: randomUUID(), pendingReason: "Pedido." });
-  await approvals.approve(FINANCE(tenantId) as never, approval.id, {});
+  await approvals.approve(await FINANCE(tenantId) as never, approval.id, {});
   await orders.transition({ tenantId, id: order.id, from: ["draft"], to: "submitted", approvalId: approval.id, at: new Date() });
 
   const clientActionId = randomUUID();
@@ -94,7 +99,7 @@ test("[CA-05] duas entregas somam sem exceder; excesso é 422 sem escrita parcia
   const tenantId = randomUUID();
   const order = await seededOrder(orders, tenantId);
   const approval = await orders.requestApproval({ tenantId, entityType: "purchase_order", entityId: order.id, requestedByUserId: randomUUID(), pendingReason: "Pedido." });
-  await approvals.approve(FINANCE(tenantId) as never, approval.id, {});
+  await approvals.approve(await FINANCE(tenantId) as never, approval.id, {});
   await orders.transition({ tenantId, id: order.id, from: ["draft"], to: "submitted", approvalId: approval.id, at: new Date() });
 
   const itemB = order.items[1]!; // quantidade 5.000
@@ -146,7 +151,7 @@ test("[CA-05] G3 · recebimento recusa item sem vínculo de estoque (422 receipt
     items: [{ inventoryItemId: null, description: "Serviço", partNumber: null, quantity: "1.000", unitValue: "50.00" }],
   });
   const approval = await orders.requestApproval({ tenantId, entityType: "purchase_order", entityId: order.id, requestedByUserId: randomUUID(), pendingReason: "Pedido." });
-  await approvals.approve(FINANCE(tenantId) as never, approval.id, {});
+  await approvals.approve(await FINANCE(tenantId) as never, approval.id, {});
   await orders.transition({ tenantId, id: order.id, from: ["draft"], to: "ordered", approvalId: approval.id, at: new Date() });
   await assert.rejects(
     () => doReceive(orders, tenantId, order.id, randomUUID(), [{ orderItemId: order.items[0]!.id, quantity: "1.000" }]),
@@ -162,7 +167,7 @@ test("[CA-05] G3 · recebimento move o pedido para o estado received", async (t)
   const tenantId = randomUUID();
   const order = await seededOrder(orders, tenantId);
   const approval = await orders.requestApproval({ tenantId, entityType: "purchase_order", entityId: order.id, requestedByUserId: randomUUID(), pendingReason: "Pedido." });
-  await approvals.approve(FINANCE(tenantId) as never, approval.id, {});
+  await approvals.approve(await FINANCE(tenantId) as never, approval.id, {});
   await orders.transition({ tenantId, id: order.id, from: ["draft"], to: "ordered", approvalId: approval.id, at: new Date() });
   await doReceive(orders, tenantId, order.id, randomUUID(), [{ orderItemId: order.items[0]!.id, quantity: "1.000" }]);
   const after = await orders.findById(tenantId, order.id);

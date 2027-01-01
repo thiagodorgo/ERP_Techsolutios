@@ -49,6 +49,55 @@ if (!connectionString) {
   const connection = withApplicationName(connectionString, applicationName);
   process.env.DATABASE_URL = connection;
 
+  test("D01-T-DB-04 dois recebedores no mesmo caixa e uma única baixa por cobrança", async () => {
+    const h = await bootstrap(connection);
+    const { resolvePermissionsForRoles } = await import("../src/modules/core-saas/permissions/catalog.js");
+    try {
+      const indexes = await h.client.$queryRaw<Array<{ indexdef: string }>>`SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'financial_cash_sessions_one_open_per_yard_account_key'`;
+      assert.equal(indexes.length, 1);
+      assert.equal(indexes[0]!.indexdef.replace(/\s+/g, " ").trim(), "CREATE UNIQUE INDEX financial_cash_sessions_one_open_per_yard_account_key ON public.financial_cash_sessions USING btree (tenant_id, yard_id, account_id) WHERE (status = 'open'::text)");
+      const s = await seedCustody(h, "d01-compartilhado", new Date(Date.now() - 3_600_000));
+      const firstCharge = await seedRemoval(h, s, "1.25");
+      const secondCharge = await h.chargeRepository.createManualCharge({ tenantId: s.tenantId, processId: s.processId, kind: "ADDITIONAL", quantity: "1.00", unitAmount: "2.75", totalAmount: "2.75", currency: "BRL", actorId: s.userId, occurredAt: new Date() });
+      const accountId = await seedAccount(h, s.tenantId);
+      const secondUser = await h.withTenantRls(h.client, s.tenantId, async (tx) => {
+        const user = await tx.user.create({ data: { tenant_id: s.tenantId, name: "Segundo recebedor", email: `d01-${randomUUID()}@example.invalid`, status: "active" } });
+        const yard = await tx.yard.findFirstOrThrow({ where: { tenant_id: s.tenantId, financial_account_id: accountId } });
+        await tx.userAccessScope.create({ data: { tenant_id: s.tenantId, user_id: user.id, scope_type: "YARD", yard_id: yard.id, created_by: user.id, updated_by: user.id } });
+        await tx.financialCashSession.updateMany({ where: { tenant_id: s.tenantId, yard_id: yard.id, status: "open" }, data: { opened_by: s.userId } });
+        return user.id;
+      });
+      const office = { ...s.actor, roles: ["operator"], permissions: resolvePermissionsForRoles(["operator"]) } as Actor;
+      const finance = { ...s.actor, userId: secondUser, roles: ["legacy_finance"], permissions: resolvePermissionsForRoles(["legacy_finance"]) } as Actor;
+      const paid = await Promise.all([
+        h.charge.settle(office, s.processId, { account_id: accountId, payment_method: "cash", amount: "1.25", charge_ids: [firstCharge.id], client_action_id: randomUUID() }),
+        h.charge.settle(finance, s.processId, { account_id: accountId, payment_method: "cash", amount: "2.75", charge_ids: [secondCharge.id], client_action_id: randomUUID() }),
+      ]);
+      assert.equal(paid.length, 2);
+      await h.withTenantRls(h.client, s.tenantId, async (tx) => {
+        const entries = await tx.financialEntry.findMany({ where: { tenant_id: s.tenantId, direction: "in" } });
+        const sessions = await tx.financialCashSession.findMany({ where: { tenant_id: s.tenantId, status: "open" } });
+        assert.equal(sessions.length, 1);
+        assert.equal(entries.length, 2);
+        assert.deepEqual(entries.map((entry) => entry.created_by).sort(), [s.userId, secondUser].sort());
+        assert.ok(entries.every((entry) => entry.cash_session_id === sessions[0]!.id));
+        assert.equal(entries.reduce((total, entry) => total + Number(entry.amount), 0), 4);
+      });
+
+      const duplicate = await seedCustody(h, "d01-uma-baixa", new Date(Date.now() - 3_600_000));
+      await seedRemoval(h, duplicate, "5.00");
+      const duplicateAccount = await seedAccount(h, duplicate.tenantId);
+      const results = await Promise.allSettled([1, 2].map(() => h.charge.settle(duplicate.actor, duplicate.processId, { account_id: duplicateAccount, payment_method: "cash", amount: "5.00", client_action_id: randomUUID() })));
+      assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
+      const rejected = results.find((result) => result.status === "rejected");
+      assert.equal(rejected?.status === "rejected" ? rejected.reason.statusCode : undefined, 409);
+      const state = await snapshot(h, duplicate.tenantId, duplicate.processId);
+      assert.deepEqual({ entries: state.entries, titles: state.titles, acts: state.acts, paid: state.paid }, { entries: 1, titles: 1, acts: 1, paid: "5.00" });
+    } finally {
+      await teardown(h);
+    }
+  });
+
   test("T-A-DB-01: uma quitação aparece uma vez em Recebidos com as mesmas referências, centavos, conta, meio e data", async () => {
     const h = await bootstrap(connection);
     try {

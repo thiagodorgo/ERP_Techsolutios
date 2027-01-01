@@ -1,4 +1,6 @@
+import { readScreenGrantPolicy } from "../permissions/individual-grant-policy.js";
 import { deriveScreenPermissions } from "../../navigation/screen-access.registry.js";
+import { applyFleetProfileDefaults, existingFleetActionsForScreen, restrictFleetToReach } from "../permissions/fleet-profile-policy.js";
 import {
   applyFinancialEntriesReverseBornBlock,
   applySettlementReverseBornBlock,
@@ -10,6 +12,7 @@ import {
   isAdminPermissionAllowedForRole,
   isAdminRole,
   isPlatformRole,
+  canonicalizePermission,
   isValidPermission,
   isValidRole,
   orgRoleSourceOnlyViolations,
@@ -43,6 +46,7 @@ type RoleRepositoryLike = {
 };
 
 type UserPermissionGrantRecord = {
+  readonly access_policy?: unknown;
   readonly effect: string;
   readonly starts_at: Date;
   readonly expires_at: Date | null;
@@ -102,6 +106,11 @@ function passesAdminSourceGate(role: Role, permission: Permission): boolean {
   return !isAdminRole(role) || isAdminPermissionAllowedForRole(role, permission);
 }
 
+// Uma grafia persistida divergente não ganha poder por normalização nem chega ao ator como chave inerte.
+function isCanonicalPersistedPermission(permission: string): permission is Permission {
+  return canonicalizePermission(permission) === permission;
+}
+
 const ADMIN_UNGATED_SETS: Readonly<Record<keyof typeof ADMIN_ROLE_PERMISSIONS_UNGATED, ReadonlySet<string>>> = {
   super_admin: new Set(ADMIN_ROLE_PERMISSIONS_UNGATED.super_admin),
   tenant_admin: new Set(ADMIN_ROLE_PERMISSIONS_UNGATED.tenant_admin),
@@ -134,6 +143,7 @@ export class PersistentAuthorizationService {
     private readonly grants?: UserPermissionGrantRepositoryLike,
     private readonly now: () => Date = () => new Date(),
     private readonly tenantModules?: TenantModuleSourceLike,
+    private readonly fleetScope?: (actor: ResolvePersistentAuthorizationInput) => Promise<{ readonly organizationWide: boolean }>,
   ) {}
 
   async resolveForActor(
@@ -183,7 +193,7 @@ export class PersistentAuthorizationService {
         .flatMap(({ role, records }) =>
           records
             .map((entry) => entry.permission.key)
-            .filter(isValidPermission)
+            .filter(isCanonicalPersistedPermission)
             .map(
               (key): { role: Role; key: Permission } => ({
                 role: role as Role,
@@ -200,7 +210,14 @@ export class PersistentAuthorizationService {
         isPlatformRole(role.key) ? [] : (permissionRecords[index]?.records ?? []).map((entry) => entry.permission.key),
       ),
     );
-    const effective = new Set<Permission>(basePermissions);
+    // O padrão vale também nas organizações antigas. A fonte de cada papel permanece separada dos complementos.
+    const profilePermissions = permissionRecords.flatMap(({ role, records }) => {
+      const recorded = records.map(entry => entry.permission.key).filter(isCanonicalPersistedPermission)
+        .filter(key => passesAdminSourceGate(role as Role, key));
+      return applyFleetProfileDefaults(recorded, [role]).filter(isValidPermission)
+        .filter(key => passesAdminSourceGate(role as Role, key));
+    });
+    const effective = new Set<Permission>(profilePermissions);
     const vigenteDenials = new Set<Permission>();
     const denied = new Set<Permission>();
 
@@ -214,17 +231,32 @@ export class PersistentAuthorizationService {
           grant.revoked_at !== null ||
           grant.starts_at > now ||
           (grant.expires_at !== null && grant.expires_at <= now) ||
-          !isValidPermission(grant.permission.key)
+          !isCanonicalPersistedPermission(grant.permission.key)
         ) {
           continue;
         }
 
         const permission = grant.permission.key as Permission;
-        if (grant.effect === "allow" && !isAllowBlockedForAdmin(validRoles, permission)) allowed.add(permission);
-        if (grant.effect === "deny") denied.add(permission);
+        const policy = readScreenGrantPolicy(grant.access_policy);
+        if (grant.effect === "allow" && !isAllowBlockedForAdmin(validRoles, permission)) {
+          allowed.add(permission);
+          if (policy) {
+            for (const key of policy.allow) if (!isAllowBlockedForAdmin(validRoles, key)) allowed.add(key);
+            for (const key of policy.deny) denied.add(key);
+          }
+        }
+        if (grant.effect === "deny") {
+          denied.add(permission);
+          for (const key of policy?.deny ?? []) denied.add(key);
+        }
       }
 
-      for (const permission of allowed) effective.add(permission);
+      for (const permission of allowed) {
+        effective.add(permission);
+        for (const action of existingFleetActionsForScreen(permission, basePermissions, validRoles)) {
+          if (isValidPermission(action)) effective.add(action);
+        }
+      }
     }
 
     // B-LEG-M05-08a (EMENDA 2): born-block ABSOLUTO sobre o efetivo FINAL (papéis + união + grants allow), uma
@@ -268,9 +300,12 @@ export class PersistentAuthorizationService {
       }
     }
 
+    // O alcance é o persistido da mesma organização, depois dos grants e da derivação. Ausência fecha as áreas sem pátio.
+    const scope = this.fleetScope ? await this.fleetScope(input) : { organizationWide: false };
+    const scopedPermissions = restrictFleetToReach([...effective], scope.organizationWide).filter(isValidPermission);
     return {
       roles: [...new Set(validRoles)],
-      permissions: [...effective].sort(),
+      permissions: scopedPermissions.sort(),
       deniedPermissions: [...vigenteDenials].sort(),
       source: "persistent_rbac",
       ...(includeTargetState ? { targetState: "active" } as const : {}),

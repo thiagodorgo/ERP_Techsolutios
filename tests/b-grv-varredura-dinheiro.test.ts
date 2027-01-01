@@ -92,7 +92,9 @@ type Fixture = { readonly alcancaveis: readonly string[]; readonly quarentena: r
 const PAPEL_DE_DEBITO = "legacy_yard_operator";
 // Quem cuida de dinheiro. Cópia escrita à mão da regra de canReadNonDebtMoney, de propósito: se a varredura perguntasse à
 // própria função, afrouxá-la tiraria o perfil da varredura em vez de deixá-la vermelha.
-const CUIDA_DE_DINHEIRO = ["charging:settle", "charging:create", "audit:read"];
+// Receber no balcão só conta junto de quem conduz o processo: o Operador do escritório recebe e segue sem ver a venda.
+const CUIDA_DE_DINHEIRO = ["charging:create", "audit:read"];
+const RECEBE_A_VENDA = ["charging:settle", "impound:transition"];
 // Dinheiro que não é débito: nunca pode virar entrada de `debitosDaLiberacao`.
 const NAO_E_DEBITO = /sold|hammer|balanceAmount|ownerBalance|saldo|breakdown|declared|revenue|claim|shortfall|cost|allocations|appraisal|bid/i;
 
@@ -200,7 +202,7 @@ test("T-VAR-01/02 · censo + varredura de dinheiro em toda rota alcançável por
         declaredVehicleValue: "12345.67",
       },
       recipient: { name: "Retirante", document: "11111111111", documentKind: "CPF_CNPJ", phone: "11999999999" },
-      yard: { addressLine: "Rua 1", neighborhood: "Centro", cityState: "Cidade - SP", city: "Cidade" },
+      yard: { addressLine: "Rua 1", neighborhood: "Centro", cityState: "Cidade - SP", city: "Cidade", timeZone: "UTC" },
       amount: { receivedTotal: "120.50", paidAt: "2026-12-20T11:00:00.000Z", releasedAt: "2026-12-20T12:00:00.000Z" },
       charges: {
         items: [{ name: "Diaria", billingModeLabel: "Diaria", quantity: "2.00", maxQuantity: null, unitAmount: "50.00", total: "100.00", periodText: "18/12/2026 a 19/12/2026" }],
@@ -493,7 +495,8 @@ test("T-VAR-01/02 · censo + varredura de dinheiro em toda rota alcançável por
     for (const papel of ["legacy_consultation", "legacy_management_consultation"]) assert.ok(papeisSemValor.includes(papel), `${papel} continua sem ver valores`);
     assert.equal(papeisSemValor.includes(PAPEL_DE_DEBITO), false, "o operador de pátio vê o débito do veículo");
     const papeisSoDebito = papeis
-      .filter(([, p]) => p.includes("impound:read") && p.includes("charging:read") && !CUIDA_DE_DINHEIRO.some((chave) => p.includes(chave)))
+      .filter(([, p]) => p.includes("impound:read") && p.includes("charging:read") && !CUIDA_DE_DINHEIRO.some((chave) => p.includes(chave))
+        && !RECEBE_A_VENDA.every((chave) => p.includes(chave)))
       .map(([papel]) => papel);
     for (const papel of [PAPEL_DE_DEBITO, "operator", "field_dispatcher", "technician", "field_technician", "viewer"]) {
       assert.ok(papeisSoDebito.includes(papel), `${papel} vê débito e continua na varredura do dinheiro que não é débito`);
@@ -686,7 +689,7 @@ test("T-VAR-01/02 · censo + varredura de dinheiro em toda rota alcançável por
     assert.equal(esperado.alcancaveis.includes("GET /api/v1/zz-grv-varredura-controle"), false);
 
     // Registro do que já se sabe: não cresce calado, cada motivo diz o que é, e entrada sem achado é registro morto.
-    for (const [tipo, quantidade] of [["contagem", 8], ["tabela-de-precos", 2]] as const) {
+    for (const [tipo, quantidade] of [["contagem", 9], ["tabela-de-precos", 2]] as const) {
       const chaves = esperado.quarentena.filter((entrada) => entrada.tipo === tipo).flatMap((entrada) => entrada.chaves);
       assert.equal(chaves.length, quantidade, `o número de chaves de ${tipo} na quarentena mudou`);
     }

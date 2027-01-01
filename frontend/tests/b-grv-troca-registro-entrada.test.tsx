@@ -1,3 +1,4 @@
+import { fixtureMenuMetadata as individualGrantFixtureMetadata } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
@@ -30,7 +31,7 @@ const { createRoot } = await import("react-dom/client");
 const { MemoryRouter, useLocation, useNavigate } = await import("react-router-dom");
 const { App } = await import("../src/App");
 const { mockSession } = await import("../src/mocks/auth/context");
-const { getMockNavigationMenu } = await import("../src/modules/navigation/navigation.mock");
+const { fixtureNavigationMenu: getMockNavigationMenu } = await import("./helpers/fixture-menu");
 const { ApiError, apiBlobRequest, apiFormDataRequest, apiRequest } = await import("../src/services/api/client");
 const { screenOrganization, setScreenOrganization } = await import("../src/services/api/screen-organization");
 
@@ -77,7 +78,7 @@ const entryPayload = (organization: string, user: string) => ({
     roles: [{ id: "r1", key: "manager", name: "Gestor" }],
     permissions: PERMISSIONS,
     must_change_password: false,
-    recovery_codes: ["AAAA-BBBB"],
+    recovery_codes: [],
   },
 });
 
@@ -101,7 +102,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const answer = await routes(call);
   if (answer) return answer;
   // A tela só abre o que o servidor concede: o menu declara as mesmas telas da pessoa.
-  if (call.path.startsWith("/navigation/menu")) return json(200, { data: getMockNavigationMenu().data, metadata: { allowedScreenPermissions: PERMISSIONS.filter((key) => key.startsWith("screen:")) } });
+  if (call.path.startsWith("/navigation/menu")) return json(200, { data: getMockNavigationMenu().data, metadata: { get effectivePermissions() { return individualGrantFixtureMetadata().effectivePermissions; }, allowedScreenPermissions: PERMISSIONS.filter((key) => key.startsWith("screen:")) } });
   if (call.method === "POST" && call.path === "/professional-statements") {
     if (call.screen && !call.token.startsWith(`tok-${call.screen}-`)) return json(409, { error: { code: "ORGANIZATION_CHANGED", reason: "screen_organization_mismatch", message: "x" } });
     saved.push(`${call.token}: ${call.body?.description}`);
@@ -208,8 +209,7 @@ const DOORS: readonly Door[] = [
       await fillLogin(root);
       await type(tag(root, "input")[0], "123456");
       await submit(root);
-      await type(tag(root, "input")[0], "on");
-      await press(root, /^Entrar\|/);
+      assert.equal(tag(root, "input").filter((el) => propsOf(el).type === "checkbox").length, 0);
     },
   },
   { name: "senha, mesma organização e outra pessoa", organization: "org-1", user: "u-9", enter: fillLogin },

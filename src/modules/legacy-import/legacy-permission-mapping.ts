@@ -102,10 +102,20 @@ export const LEGACY_PERMISSIONS_WITHOUT_LEGACY_ORIGIN = Object.freeze({
   "charging:entry_items": Object.freeze(["OPER", "LIB", "SUP", "GEST", "GESTA"] as const),
   "charging:cash_out": Object.freeze(["LIB", "SUP", "GEST"] as const),
   "charging:cash_out_approve": Object.freeze(["SUP", "GEST"] as const),
+  // D-DONO-0101: o Financeiro consulta os cheques dos pátios do seu alcance; o velho não separa letra para cheque.
+  "cheques:read": Object.freeze(["FIN"] as const),
 } satisfies Record<string, readonly CategoryCode[]>);
 
 const permissionsWithoutLegacyOrigin: Readonly<Partial<Record<string, readonly CategoryCode[]>>> =
   LEGACY_PERMISSIONS_WITHOUT_LEGACY_ORIGIN;
+
+// Chave que tem letra no legado, mas que o sistema novo dá a mais uma categoria por decisão do dono
+// (D-DONO-0101-FINANCEIRO-CONSULTA-FICHA: o Financeiro lê a guia de débitos da ficha). As outras categorias seguem exigindo a letra.
+const permissionsGrantedByDecision: Readonly<Partial<Record<string, readonly CategoryCode[]>>> = Object.freeze({
+  "charging:read": Object.freeze(["FIN"] as const),
+  // D-DONO-0101: o Financeiro é responsável pelo caixa nos pátios do seu alcance.
+  "charging:settle": Object.freeze(["FIN"] as const),
+});
 
 export const LEGACY_PERMISSION_MAPPING_ISSUES = [
   "map_missing", "map_not_validated", "legacy_profile_missing", "legacy_profile_unmapped",
@@ -305,6 +315,7 @@ export function parseLegacyProfileMap(input: LegacyProfileMapInput): LegacyProfi
         : role === null ? [] : LEGACY_ACCESS_ROLE_PERMISSIONS[role];
       for (const permission of permissions) {
         if (!isGuardedLegacyPermission(permission) || permissionsWithoutLegacyOrigin[permission]?.includes(code)) continue;
+        if (permissionsGrantedByDecision[permission]?.includes(code)) continue;
         if (!isBacked(permission, capabilities)) throw new Error(`legacy_profile_map_permission_unbacked:${permission}`);
       }
     }

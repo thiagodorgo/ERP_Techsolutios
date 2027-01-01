@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { monthlyAggregateInstants, monthlyAggregateRows } from "./helpers/monthly-aggregate-clock.js";
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -69,40 +70,43 @@ if (!connectionString) {
     }
   });
 
-  test("A24 (db): Σ por conta do agregado mensal == cashFlow do resumo, mês a mês, sobre os mesmos lançamentos", async () => {
-    const h = await bootstrap();
-    try {
-      const s = await seed(h, "a24");
-      const now = new Date();
-      const competencia = h.deriveCompetencia(now);
-      const [y, m] = competencia.split("-").map(Number);
-      const prev = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;
-      const rows = [
-        { acc: 0, direction: "in", amount: 10.1, at: `${prev}-28T23:30:00-03:00` },
-        { acc: 1, direction: "in", amount: 0.2, at: `${competencia}-01T00:30:00-03:00` },
-        { acc: 0, direction: "out", amount: 3.3, at: `${competencia}-01T01:00:00-03:00` },
-      ];
-      for (const row of rows) {
-        await h.entryService.create(s.actor, { account_id: s.accounts[row.acc], direction: row.direction, amount: row.amount, payment_method: "pix", occurred_at: row.at });
-      }
-      const summed = new Map<string, { inflow: number; outflow: number }>();
-      for (const account of s.accounts) {
-        const result = await h.entryService.aggregate(s.actor, { group_by: "month", account_id: account });
-        for (const item of result.items) {
-          const b = summed.get(item.bucket!) ?? { inflow: 0, outflow: 0 };
-          b.inflow = Math.round((b.inflow + item.inflow) * 100) / 100;
-          b.outflow = Math.round((b.outflow + item.outflow) * 100) / 100;
-          summed.set(item.bucket!, b);
+  for (const instant of monthlyAggregateInstants) {
+    test(`A24 (db): Σ por conta do agregado mensal == cashFlow do resumo (${instant})`, async (t) => {
+      t.mock.timers.enable({ apis: ["Date"], now: new Date(instant) });
+      const h = await bootstrap();
+      try {
+        const s = await seed(h, "a24");
+        const now = new Date();
+        const competencia = h.deriveCompetencia(now);
+        const [y, m] = competencia.split("-").map(Number);
+        const prev = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;
+        // O primeiro dia pode estar na primeira hora: nenhum pagamento pode estar no futuro.
+        const rows = monthlyAggregateRows(now);
+        for (const row of rows) {
+          await h.entryService.create(s.actor, { account_id: s.accounts[row.acc], direction: row.direction, amount: row.amount, payment_method: "pix", occurred_at: row.at });
         }
+        const summed = new Map<string, { inflow: number; outflow: number }>();
+        for (const account of s.accounts) {
+          const result = await h.entryService.aggregate(s.actor, { group_by: "month", account_id: account });
+          for (const item of result.items) {
+            const b = summed.get(item.bucket!) ?? { inflow: 0, outflow: 0 };
+            b.inflow = Math.round((b.inflow + item.inflow) * 100) / 100;
+            b.outflow = Math.round((b.outflow + item.outflow) * 100) / 100;
+            summed.set(item.bucket!, b);
+          }
+        }
+        const summary = await (await h.summary.createDefaultFinancialSummaryService()).getSummary(s.actor);
+        assert.deepEqual(summed.get(prev), { inflow: 10.1, outflow: 0 });
+        assert.deepEqual(summed.get(competencia), { inflow: 0.2, outflow: 3.3 });
+        assert.ok(summary.cashFlow.some((point) => point.competencia === competencia), "o resumo inclui a competência corrente");
+        for (const point of summary.cashFlow) {
+          assert.deepEqual(summed.get(point.competencia) ?? { inflow: 0, outflow: 0 }, { inflow: point.inflow, outflow: point.outflow }, point.competencia);
+        }
+      } finally {
+        await teardown(h);
       }
-      const summary = await (await h.summary.createDefaultFinancialSummaryService()).getSummary(s.actor);
-      for (const point of summary.cashFlow) {
-        assert.deepEqual(summed.get(point.competencia) ?? { inflow: 0, outflow: 0 }, { inflow: point.inflow, outflow: point.outflow }, point.competencia);
-      }
-    } finally {
-      await teardown(h);
-    }
-  });
+    });
+  }
 
   test("R-res-5 (db): duas organizações na mesma base — o agregado de cada uma vê só os seus lançamentos (none e day)", async () => {
     const h = await bootstrap();

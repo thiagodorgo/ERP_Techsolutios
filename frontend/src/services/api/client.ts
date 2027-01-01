@@ -72,6 +72,9 @@ const USED_AS_DAILY = "service_used_as_daily";
 const USED_AS_DAILY_SHOWN = 5;
 
 function safeMessageFor(status: number, reason?: string, custodyLink?: ApiErrorCustodyLink, dailyProfiles: readonly string[] = [], otherDailyProfiles = false): string {
+  if (status === 409 && reason === "vehicle_choice_required") return "Este chamado tem uma viatura escolhida. Confirme a viatura atual, escolha o fixo do novo técnico ou selecione sem viatura e envie novamente.";
+  if (status === 409 && reason === "vehicle_managed_by_dispatch") return "Troque o carro no chamado.";
+  if (status === 422 && reason === "tow_vehicle_unavailable") return "Este veículo não está disponível.";
   if (status === 403 && reason === SCREEN_REFUSED) return "O seu acesso não inclui esta parte do sistema. Peça ao administrador.";
   if (status === 401 || status === 403) return "Sessão expirada ou sem permissão.";
   if (status === 404) return "Recurso não encontrado.";

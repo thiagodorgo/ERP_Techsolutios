@@ -65,7 +65,9 @@ if (!connectionString) {
       //    tests/permission-catalog-migration-parity.test.ts). Banco só migrado recebe o par da chave que já existe nele;
       //    provisionado, como a produção, tem os dois.
       const known = (await client.query<{ key: string }>("SELECT key FROM permissions")).rows.map((row) => row.key);
-      assert.deepEqual(minus(PAIRS, await pairs()), PAIRS.filter((pair) => !known.includes(pair.split("|")[2]!)), "migrate deploy concede toda chave que existe");
+      // D01 cria charging:read depois do grant histórico e repõe explicitamente o par.
+      assert.ok(known.includes("charging:read"), "o pacote cria a chave antiga");
+      assert.deepEqual(minus(PAIRS, await pairs()), [], "migração do pacote completa a concessão histórica");
       const provision = () => execFileSync(process.execPath, ["--import", "tsx", "scripts/provision-rbac.ts"], { cwd: root, env, stdio: "pipe", timeout: 900_000 });
       provision();
       const deployed = await pairs();

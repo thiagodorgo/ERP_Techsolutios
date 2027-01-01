@@ -53,12 +53,14 @@ export GH_REPO="<GH_REPO>"
 | 2 · Dados | RDS PostgreSQL 16 (PITR, a recuperação a qualquer minuto dos últimos 7 dias; UTC), papel de runtime sem bypass, Valkey, drill de restore cronometrado | **9** (papel criado; a trava fecha na fase 3) e **10** (conferido na fase 6) | ~72 |
 | 3 · API | cluster ECS, task definition, ALB com HTTPS, serviço, smoke | **9** (trava `runtime database role verified` verde) | ~71 |
 | 3b · Antivírus | ClamAV privado (Fargate, o serviço da AWS que roda contêineres sem você cuidar de servidor; x86 0,5 vCPU / 3 GB), nome interno `clamav.erp.local`, a API com `EVIDENCE_SCANNER=clamav` | **27** (fecha quando o antivírus responder no ambiente e o upload deixar de dar 503) | ~43 |
-| 3c · Traccar | Traccar privado (Fargate x86 0,5 vCPU / 2 GB) + RDS `db.t4g.micro` **dedicado**, ponte privada para a ingestão da API (3200), **nenhuma porta pública** | — (prepara o `B-TRC-06`) | ~66 |
-| 3d · Porta dos rastreadores | NLB público só GT06 (5023) e OsmAnd (5055), 2 IPs fixos, logs de fluxo e alarmes — **trava: modelo de ameaças do `G-TRC-NLB` + junta 5/5 antes de executar** | — | ~35 |
+| 3c · Traccar | Ensaio isolado em uma EC2 arm64; Valhalla na mesma máquina por decisão de 01/01; ver 6c e roteiro do aparelho | — (`B-TRC-06`, junta de cinco) | a conferir no roteiro do aparelho |
+| 3d · Porta dos rastreadores | NLB público com uma porta confirmada: GT06 (5023) ou Eelink (5064); 5055 proibida; ensaio de uma zona, logs e alarmes — **trava: modelo de ameaças do `G-TRC-NLB` + junta 5/5 antes de executar** | — | incluído no orçamento do ensaio, a conferir |
 | 4 · Frontend | S3 privado + CloudFront, certificado, build apontando para a API | — | ~3 |
 | 5 · DNS próprio | zona, NS no registrador, `api.` e `app.`, HTTPS de ponta a ponta, a pergunta do IP fixo | — | ~1 |
 | 6 · Go-live | 1º tenant e 1º admin, S3 de anexos, rollback ensaiado, alertas, checklist | **43** (1º admin), **10** (leitura da plataforma sob o papel); o 27 fecha na 3b | ~2 |
 | **Total** | produção mínima, **com ClamAV e Traccar** (fases 0–3c e 4–6) | | **~US$ 270–285** |
+
+**Nota de 01/01/2027:** os totais desta tabela são históricos e não autorizam gasto: incluíam o Traccar Fargate/RDS agora substituído para o ensaio. Recalcular antes de executar; orçamento novo em [traccar-teste-1-aparelho.md](traccar-teste-1-aparelho.md).
 
 Por decisão do dono em 17/11 (*"o traccar e antivirus ja entram"*), o mínimo já inclui o antivírus (3b) e o Traccar (3c): **~US$ 270–285/mês**, contra os US$ 255 do estudo com instância NAT. A diferença: o IPv4 público agora é cobrado (US$ 0,005/h por endereço), e a API e o ClamAV começam em x86 (3.6 e 3b: as imagens publicadas hoje são só `amd64`; o estudo contava ARM). Com a porta dos rastreadores aberta (3d, depois da trava), **~US$ 305–320/mês**: ainda abaixo do teto de US$ 350 do orçamento (D-AWS-02), mas perto; ao abrir a 3d, reveja o teto.
 
@@ -98,7 +100,7 @@ Fonte: `https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/index.json` e os
 | D-AWS-08 | API em x86 até o CI publicar imagem `arm64` (pendência P-AWS-IMAGEM-ARM64) | x86 agora (+US$ 6/mês); trocar para ARM no PR do CI | **DECIDIDA:** x86 agora |
 | D-AWS-09 | Transferir o domínio para o Route 53 Domains? | `.com.br` **não pode** (a AWS encerrou registro e transferência de `.com.br`); outros TLDs: não precisa, a zona funciona com qualquer registrador | **DECIDIDA:** manter no registrador atual |
 | D-AWS-10 | RDS Multi-AZ? | não no começo (dobra o custo do banco) | **DECIDIDA:** Multi-AZ desde o início (passo 2.3) — o custo do banco dobra |
-| D-AWS-11 | Abrir a porta de protocolo dos rastreadores (GT06 e OsmAnd)? | **decidido pelo dono em 17/11:** *"porta aberta com os devidos cuidados"* → fase 3d, só depois do modelo de ameaças do gate `G-TRC-NLB` e da junta de 5 unânime | **DECIDIDA:** porta aberta com os devidos cuidados, depois do modelo de ameaças e da junta de 5 (fase 3d) |
+| D-AWS-11 (histórico; atualizado em 6d) | Abrir a porta de protocolo dos rastreadores? | **decidido pelo dono em 17/11:** *"porta aberta com os devidos cuidados"* → fase 3d, só depois do modelo de ameaças do gate `G-TRC-NLB` e da junta de 5 unânime | **ATUALIZADA em 01/01:** só GT06 ou Eelink confirmado; 5055 proibida; modelo de ameaças, junta de 5 e autorização na hora (fase 3d) |
 | D-AWS-12 | Banco do Traccar: RDS dedicado ou um banco dentro do RDS do ERP? | **decidido pelo dono em 17/11:** *"banco proprio traccar"* → RDS `db.t4g.micro` dedicado (3c.2), como manda o plano do Traccar | **DECIDIDA:** banco próprio do Traccar (RDS `db.t4g.micro` dedicado) |
 | D-AWS-13 | O `B-PLAT-PERMISSAO` (a checagem de permissão de plataforma que hoje falha aberta) | — | **DECIDIDA:** entra **antes da Fase 6** — pré-requisito escrito da Fase 6 |
 | D-AWS-14 | Gerar o aplicativo de campo de produção apontando para `https://api.<DOMINIO>` e ensaiar num celular de verdade | — | **DECIDIDA:** passo 6.9, antes da ata de go-live |
@@ -186,7 +188,7 @@ A imagem da API é publicada pelo CI em `ghcr.io/<GH_DONO>/erp-backend:<sha>` (j
 **Desfazer:** no GitHub, o mesmo caminho → o token → **Delete** (o pull-through do 1.6 para de importar imagem nova; as já importadas ficam no ECR).
 
 ### 0.10 Cotas iniciais da conta (vCPU do Fargate, Elastic IPs, RDS e NLB)
-**Objetivo:** conferir, antes de criar qualquer recurso, que a conta nova tem cota para o mínimo das Fases 1–3: vCPU sob demanda do Fargate (API, antivírus e Traccar), Elastic IPs (NAT e a porta dos rastreadores), instâncias e armazenamento do RDS, e NLB. As linhas abaixo imprimem o `QuotaCode` e o valor atual **da própria conta**, sem código de cota cravado — se um filtro por nome voltar vazio, liste todas as cotas do serviço (último comando) e ache o nome exato.
+**Objetivo:** conferir, antes de criar qualquer recurso, que a conta nova tem cota para o mínimo das Fases 1–3: vCPU sob demanda do Fargate (API e antivírus), Elastic IPs, instâncias e armazenamento do RDS, e NLB. O ensaio Traccar/Valhalla usa EC2 e rede separados (6c/6d); conferir também vCPU EC2, EBS e endpoints. As linhas abaixo imprimem o `QuotaCode` e o valor atual **da própria conta**, sem código de cota cravado — se um filtro por nome voltar vazio, liste todas as cotas do serviço (último comando) e ache o nome exato.
 ```bash
 aws service-quotas list-service-quotas --service-code fargate --query "Quotas[?QuotaName=='Fargate On-Demand vCPU resource count'].[QuotaCode,Value]" --output text
 aws service-quotas list-service-quotas --service-code ec2 --query "Quotas[?QuotaName=='Elastic IP addresses per Region'].[QuotaCode,Value]" --output text
@@ -194,7 +196,7 @@ aws service-quotas list-service-quotas --service-code rds --query "Quotas[?Quota
 aws service-quotas list-service-quotas --service-code rds --query "Quotas[?QuotaName=='Total storage for all DB instances'].[QuotaCode,Value]" --output text
 aws service-quotas list-service-quotas --service-code elasticloadbalancing --query "Quotas[?QuotaName=='Network Load Balancers per Region'].[QuotaCode,Value]" --output text
 ```
-**Conferência:** cada linha imprime `QuotaCode Value` — o código e o valor atual da cota. Confira o `Value` contra o que as fases vão usar (Fase 1: 1 Elastic IP para o NAT; Fase 2: RDS Multi-AZ e o RDS do Traccar; Fases 3/3b/3c: ~1,5 vCPU de Fargate, mais margem; Fase 3d: 2 Elastic IPs e 1 NLB). Para ver uma cota só, use o código que a linha acima imprimiu:
+**Conferência:** cada linha imprime `QuotaCode Value` — o código e o valor atual da cota. Confira o `Value` contra o que as fases vão usar (Fase 1: 1 Elastic IP para o NAT do ERP; Fase 2: RDS Multi-AZ; Fases 3/3b: Fargate da API/ClamAV). Para o ensaio Traccar, separado: uma EC2, um EIP e um NLB, endpoints privados e volumes; ver 6c/6d. Para ver uma cota só, use o código que a linha acima imprimiu:
 ```bash
 aws service-quotas get-service-quota --service-code fargate --quota-code "<quota-code>" --query 'Quota.[Value,Adjustable]' --output text
 ```
@@ -785,7 +787,7 @@ aws servicediscovery get-operation --operation-id "$OP_ID" --query 'Operation.St
 NS_ID=$(aws servicediscovery get-operation --operation-id "$OP_ID" --query 'Operation.Targets.NAMESPACE' --output text)
 echo "NS_ID=$NS_ID" >> ~/erp-ids.env
 ```
-**Conferência:** `aws servicediscovery list-namespaces --query "Namespaces[?Name=='erp.local'].[Id,Type]" --output text` → `ns-… DNS_PRIVATE`. **Custo:** ~US$ 0,50/mês (a zona privada do Route 53 que o Cloud Map cria). **Desfazer** (só depois de apagar os serviços de descoberta do 3b.2 e do 3c.4): `aws servicediscovery delete-namespace --id "$NS_ID"`.
+**Conferência:** `aws servicediscovery list-namespaces --query "Namespaces[?Name=='erp.local'].[Id,Type]" --output text` → `ns-… DNS_PRIVATE`. **Custo:** ~US$ 0,50/mês (a zona privada do Route 53 que o Cloud Map cria). **Desfazer** (só depois de apagar os serviços de descoberta do 3b.2; Traccar de teste não usa este namespace): `aws servicediscovery delete-namespace --id "$NS_ID"`.
 
 ### 3b.2 O nome do antivírus e a regra de entrada para a conferência
 ```bash
@@ -864,275 +866,66 @@ curl -sS -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer ${TOKEN}" -F
 
 ---
 
-## 6c. Fase 3c · Traccar (`B-TRC-06`)
+## 6c. Fase 3c · Traccar e Valhalla: desenho atualizado em 01/01/2027
 
-**Por que agora:** decisão do dono, 17/11 (*"o traccar e antivirus ja entram"*). O Traccar recebe a posição dos rastreadores e a entrega à API **pela rede privada** (`D-TRACCAR-HTTP-PRIVADO-AWS`: "sem exposição externa da API do Traccar nem dos endpoints de ingestão do ERP"). Esta fase sobe o Traccar **sem nenhuma porta pública**; a porta dos rastreadores é a fase 3d, com trava própria.
+**Substitui os comandos anteriores de Fargate/RDS desta fase. Não os executar.**
+D-DONO-3012-TRACCAR-TESTE e D-DONO-0101-GPS-NO-AR-AMANHA determinam primeiro
+um ensaio com **um Cantrack G500LS, chip TIM**, separado da produção, sem acesso
+ao banco nem à API de produção. D-DONO-0101-VALHALLA-JUNTO-DO-TRACCAR determina
+**uma única EC2 para Traccar e Valhalla**, implantados juntos; até lá a opção
+aberta do app fica desligada. O tipo da mesma máquina aumenta para comportar
+o recorte de mapas; limites rígidos de memória impedem competição sem controle.
 
-**Pré-requisitos:** Fases 1–3 e o 3b.1 (o espaço de nomes `erp.local`); o `B-SAN3-05` (papel de banco sem bypass) na `main`, que é o pré-requisito de ingestão em produção. Pelo plano do Traccar (§7.1), o `B-TRC-06` é decisão crítica: **junta de 5 unânime** antes de provisionar. **Terminais:** CloudShell normal; CloudShell em VPC para o banco (3c.3) e a conferência (3c.7). **Custo:** Traccar em Fargate x86 0,5 vCPU / 2 GB ≈ **US$ 36,5/mês** · RDS PostgreSQL `db.t4g.micro` dedicado + 20 GB ≈ **US$ 28/mês** · 1 segredo US$ 0,40 · logs ~US$ 1. (A imagem `traccar/traccar:6.16.0` também tem `arm64`; o estudo fixou x86, e a troca para ARM economizaria ~US$ 7/mês: pendência P-AWS-TRACCAR-ARM64.)
+O [roteiro de um aparelho](traccar-teste-1-aparelho.md) detalha EC2 arm64 em
+us-east-1, digest 6.16.0 com arm64 conferido, espelhamento no ECR preservando o
+índice, sub-rede privada **sem NAT/saída para internet**, endpoints privados,
+painel **somente por túnel SSM**, banco exclusivo, backup de **14 dias**,
+limites por serviço, alarmes, custo com conta aberta marcado **a conferir**,
+SMS a homologar, mapa ERP de teste e desligamento. Não usar o XML DEV: ele
+habilita cadastro automático e OsmAnd. O banco dedicado de produção permanece
+uma decisão própria: o banco local do ensaio não autoriza trocar D-AWS-12.
 
-**Decisões do dono que esta fase cumpre:** D-AWS-12 (banco **dedicado** do Traccar, decidido pelo dono em 17/11) e as regras do Traccar: nunca o `tenant_id` do conteúdo como contexto confiável; dispositivo não mapeado vai para a **quarentena** (já no código, `B-TRC-01`); vínculo ambíguo falha fechado; o token nunca em código, log, endereço, frontend ou corpo de resposta, comparado em tempo constante; nenhuma porta pública sem decisão, modelo de ameaças e junta; nunca os servidores públicos de demonstração do Traccar.
+**Travas:** autorização do dono para máquina/gasto, modelo de ameaças e junta
+de cinco unânime. Nenhuma infraestrutura foi criada por este ajuste documental.
+Os valores Fargate/RDS e totais anteriores que os incluíam são históricos;
+recalcular orçamento antes de provisionar, sem somar teste e produção.
 
-```bash
-set -a; . ~/erp-ids.env; set +a
-export IMAGEM_TRACCAR="traccar/traccar@sha256:03ebb7ed2b219d4f25c326873bd022f5062f80bcae622a9d9422846b51951eda"   # a tag 6.16.0, presa pelo digest (o mesmo do docker-compose.traccar.yml)
-export TRC_DB_ID=erp-prod-traccar-pg TRC_DB_ADMIN=trc_admin
-```
+## 6d. Fase 3d · Porta do aparelho: confirmar o protocolo antes de manter aberta
 
-### 3c.1 Grupos de segurança do Traccar e do banco dele
-**Objetivo:** o Traccar só fala com a API (porta 3200, a ingestão, nunca a 3000 pública) e com o banco dele; ninguém de fora fala com o Traccar. Por enquanto só o CloudShell em VPC alcança a porta OsmAnd (5055), para a conferência. A 8082 (tela e REST do Traccar) **não tem regra de entrada nenhuma**.
-```bash
-SG_TRACCAR=$(sg erp-sg-traccar "Traccar: sem entrada publica; 5055 so do CloudShell em VPC")
-SG_RDS_TRC=$(sg erp-sg-rds-traccar "RDS do Traccar: 5432 so do Traccar e do CloudShell em VPC")
-aws ec2 authorize-security-group-ingress --group-id "$SG_API" --protocol tcp --port 3200 --source-group "$SG_TRACCAR"
-aws ec2 authorize-security-group-ingress --group-id "$SG_TRACCAR" --protocol tcp --port 5055 --source-group "$SG_OPS"
-aws ec2 authorize-security-group-ingress --group-id "$SG_RDS_TRC" --protocol tcp --port 5432 --source-group "$SG_TRACCAR"
-aws ec2 authorize-security-group-ingress --group-id "$SG_RDS_TRC" --protocol tcp --port 5432 --source-group "$SG_OPS"
-printf 'SG_TRACCAR=%s\nSG_RDS_TRC=%s\n' "$SG_TRACCAR" "$SG_RDS_TRC" >> ~/erp-ids.env
-```
-(A função `sg` é a do passo 1.4; numa sessão nova, cole-a de novo.)
-**Conferência:** `aws ec2 describe-security-groups --group-ids "$SG_TRACCAR" "$SG_API" --query 'SecurityGroups[].[GroupName,IpPermissions[].[FromPort,UserIdGroupPairs[].GroupId,IpRanges[].CidrIp]]' --output json` → `erp-sg-traccar` com só `5055` vinda de `erp-sg-ops`; `erp-sg-api` com `3000` do ALB e `3200` só de `erp-sg-traccar`; nenhum `0.0.0.0/0`. **Custo:** 0. **Desfazer:** `aws ec2 revoke-security-group-ingress --group-id "$SG_API" --protocol tcp --port 3200 --source-group "$SG_TRACCAR"` e `aws ec2 delete-security-group --group-id <id>` para os dois grupos novos (depois de apagar o que os usa: 3c.2 e 3c.6).
+**5055 NÃO abre**, nem para teste. A decisão nova resolve a divergência com a
+antiga PD-TRC-616. O G500LS pode usar **GT06/TCP 5023** (quadro inicial `7878`,
+com variante `7979`) ou **Eelink/TCP 5064** (`6767`): o firmware/manual e o
+primeiro payload precisam confirmar. Começar por GT06 pelo relato inicial do
+aparelho; se manual do firmware já provar Eelink, seguir essa evidência.
+Uma porta por vez; nunca abrir ambas para descobrir. Não abrir UDP.
 
-### 3c.2 O banco dedicado do Traccar (D-AWS-12)
-**Objetivo:** um PostgreSQL só do Traccar, separado do banco do ERP (decisão do dono: banco próprio), nas mesmas subnets privadas e com o mesmo grupo de parâmetros (UTC e TLS obrigatório).
-```bash
-aws rds create-db-instance --db-instance-identifier "$TRC_DB_ID" --db-instance-class db.t4g.micro --engine postgres --engine-version "$PG_VERSAO" \
-  --master-username "$TRC_DB_ADMIN" --manage-master-user-password \
-  --allocated-storage 20 --storage-type gp3 --storage-encrypted \
-  --db-subnet-group-name erp-db-subnets --vpc-security-group-ids "$SG_RDS_TRC" --db-parameter-group-name erp-pg16 \
-  --backup-retention-period 7 --preferred-backup-window 05:00-06:00 --copy-tags-to-snapshot \
-  --no-publicly-accessible --no-multi-az --deletion-protection --auto-minor-version-upgrade \
-  --tags Key=app,Value=erp-traccar --query 'DBInstance.DBInstanceStatus' --output text
-aws rds wait db-instance-available --db-instance-identifier "$TRC_DB_ID"
-RDS_TRC_HOST=$(aws rds describe-db-instances --db-instance-identifier "$TRC_DB_ID" --query 'DBInstances[0].Endpoint.Address' --output text)
-RDS_TRC_SECRET_ARN=$(aws rds describe-db-instances --db-instance-identifier "$TRC_DB_ID" --query 'DBInstances[0].MasterUserSecret.SecretArn' --output text)
-printf 'RDS_TRC_HOST=%s\nRDS_TRC_SECRET_ARN=%s\n' "$RDS_TRC_HOST" "$RDS_TRC_SECRET_ARN" >> ~/erp-ids.env
-```
-(`PG_VERSAO` é a do 2.3; numa sessão nova, rode de novo a primeira linha do 2.3.)
-**Conferência:** `aws rds describe-db-instances --db-instance-identifier "$TRC_DB_ID" --query 'DBInstances[0].[DBInstanceStatus,DBInstanceClass,PubliclyAccessible,DeletionProtection,BackupRetentionPeriod]' --output text` → `available db.t4g.micro False True 7`. **Custo:** ~US$ 28/mês. **Desfazer:** `aws rds modify-db-instance --db-instance-identifier "$TRC_DB_ID" --no-deletion-protection --apply-immediately` e `aws rds delete-db-instance --db-instance-identifier "$TRC_DB_ID" --skip-final-snapshot --delete-automated-backups` (apaga o histórico de posições do Traccar; o que já entrou no ERP fica no ERP).
+A entrada continua pelo NLB, com uma EC2 privada; para o ensaio basta uma zona,
+sem promessa de alta disponibilidade. Só abrir a porta confirmada, com aparelho
+**já cadastrado** no Traccar e mapeado no ERP de teste. Não manter painel 8082,
+ingestão 3200, banco ou Valhalla públicos. Se só for possível observar o primeiro
+quadro pela rede móvel, a junta deve aprovar a janela diagnóstica de até 60 s;
+fechar a errada no mesmo minuto, antes de testar a outra. O roteiro vinculado
+traz captura limitada, marcadores de endereço/porta e comandos de revogação.
 
-### 3c.3 O usuário do Traccar no banco e os segredos
-**Objetivo:** o Traccar **não** conecta como administrador do banco: ganha um papel `traccar`, dono só do banco `traccar`. A senha nasce no terminal, vai para um segredo e entra no `psql` lida de um arquivo pelo próprio `psql` (o `\set` com o comando entre crases, documentado no `psql` 16), nunca por argumento. O token do encaminhamento (o `X-Traccar-Forward-Token` que a API confere) nasce aqui também, com 64 caracteres (o `env.ts` exige ≥ 32 e recusa os valores de desenvolvimento), e vai para os **dois** segredos: no do Traccar como o cabeçalho inteiro, no da API como o valor.
-**Terminal:** CloudShell em VPC (para o `psql`; a parte do Secrets Manager também funciona daqui).
-```bash
-umask 077; TMP=$(mktemp -d)
-openssl rand -base64 48 | tr -d '\n' > "$TMP/trc-db.pw"
-openssl rand -base64 48 | tr '+/' '-_' | tr -d '=\n' > "$TMP/trc-fwd.tok"
-export PGHOST="$RDS_TRC_HOST" PGPORT=5432 PGUSER="$TRC_DB_ADMIN" PGDATABASE=postgres PGSSLMODE=require
-export PGPASSWORD="$(aws secretsmanager get-secret-value --secret-id "$RDS_TRC_SECRET_ARN" --query SecretString --output text | jq -r .password)"
-export TRC_PW_FILE="$TMP/trc-db.pw"
-psql -v ON_ERROR_STOP=1 <<'SQL'
-\set senha `cat "$TRC_PW_FILE"`
-CREATE ROLE traccar LOGIN PASSWORD :'senha';
-GRANT traccar TO CURRENT_USER;
-CREATE DATABASE traccar OWNER traccar;
-SQL
-jq -n --rawfile pw "$TMP/trc-db.pw" --rawfile tok "$TMP/trc-fwd.tok" '{DATABASE_PASSWORD:$pw, FORWARD_HEADER:("X-Traccar-Forward-Token: " + $tok)}' > "$TMP/trc.json"
-SEGREDO_TRC_ARN=$(aws secretsmanager create-secret --name erp/prod/traccar --description "Segredos do Traccar em producao" --secret-string "file://$TMP/trc.json" --tags Key=app,Value=erp-traccar --query ARN --output text)
-aws secretsmanager get-secret-value --secret-id erp/prod/api --query SecretString --output text | jq --rawfile tok "$TMP/trc-fwd.tok" '.TRACCAR_FORWARD_SECRET_CURRENT=$tok' > "$TMP/api.json"
-aws secretsmanager put-secret-value --secret-id erp/prod/api --secret-string "file://$TMP/api.json"
-shred -u "$TMP/trc-db.pw" "$TMP/trc-fwd.tok" "$TMP/trc.json" "$TMP/api.json"; unset PGPASSWORD TRC_PW_FILE
-echo "SEGREDO_TRC_ARN=$SEGREDO_TRC_ARN" >> ~/erp-ids.env      # e copie esta linha para o ~/erp-ids.env do CloudShell normal
-```
-**Conferência:** `PGPASSWORD=… psql -Atc "select rolname, rolsuper, rolcreaterole, rolcreatedb from pg_roles where rolname='traccar'"` → `traccar|f|f|f`; `psql -Atc "select datname, pg_get_userbyid(datdba) from pg_database where datname='traccar'"` → `traccar|traccar`; `aws secretsmanager get-secret-value --secret-id erp/prod/traccar --query SecretString --output text | jq -r 'keys[]'` → `DATABASE_PASSWORD FORWARD_HEADER` (só os nomes); e `… --secret-id erp/prod/api … | jq -r 'has("TRACCAR_FORWARD_SECRET_CURRENT")'` → `true`. **Custo:** US$ 0,40/mês (o segredo novo). **Desfazer:** `psql -v ON_ERROR_STOP=1 -c 'DROP DATABASE traccar' -c 'DROP ROLE traccar'` (com o Traccar parado), `aws secretsmanager delete-secret --secret-id erp/prod/traccar --recovery-window-in-days 7`, e a chave `TRACCAR_FORWARD_SECRET_CURRENT` sai do segredo da API pelo `AWSPREVIOUS` (desfazer do 2.10).
+**Não execute abertura antes de** modelo de ameaças do `G-TRC-NLB`, junta
+**5/5 unânime** e “pode” do dono na hora. O
+[modelo de ameaças](traccar-modelo-de-ameacas.md) distingue proteção existente
+no código e lacunas: identificador forjável, excesso de conexões, segredo,
+quarentena, LGPD, alarmes e desligamento. O teste no carro não libera produção.
 
-### 3c.4 Os nomes internos do Traccar e da API, e a permissão de ler o segredo
-**Objetivo:** o Traccar entrega em `http://api.erp.local:3200`; a API ganha um nome no Cloud Map (só a 3200 interessa a quem vem por ele: o ALB continua sendo a entrada pública da 3000). O papel de execução da tarefa passa a poder ler o segredo do Traccar.
-```bash
-SD_TRACCAR_ARN=$(aws servicediscovery create-service --name traccar --namespace-id "$NS_ID" --dns-config 'RoutingPolicy=MULTIVALUE,DnsRecords=[{Type=A,TTL=10}]' --health-check-custom-config FailureThreshold=1 --query Service.Arn --output text)
-SD_API_ARN=$(aws servicediscovery create-service --name api --namespace-id "$NS_ID" --dns-config 'RoutingPolicy=MULTIVALUE,DnsRecords=[{Type=A,TTL=10}]' --health-check-custom-config FailureThreshold=1 --query Service.Arn --output text)
-cat > exec-traccar.json <<EOF
-{ "Version": "2012-10-17", "Statement": [ { "Effect": "Allow", "Action": "secretsmanager:GetSecretValue", "Resource": "${SEGREDO_TRC_ARN}" } ] }
-EOF
-aws iam put-role-policy --role-name erp-ecs-execucao --policy-name erp-segredos-traccar --policy-document file://exec-traccar.json
-aws logs create-log-group --log-group-name /ecs/erp-traccar --tags app=erp-traccar
-aws logs put-retention-policy --log-group-name /ecs/erp-traccar --retention-in-days 30
-printf 'SD_TRACCAR_ARN=%s\nSD_API_ARN=%s\n' "$SD_TRACCAR_ARN" "$SD_API_ARN" >> ~/erp-ids.env
-```
-**Conferência:** `aws servicediscovery list-namespaces --query "Namespaces[?Name=='erp.local'].Properties.DnsProperties.HostedZoneId" --output text` → a zona privada; `aws iam get-role-policy --role-name erp-ecs-execucao --policy-name erp-segredos-traccar --query 'PolicyDocument.Statement[0].Resource' --output text` → o ARN do `erp/prod/traccar`. **Custo:** 0 (as consultas internas custam centavos). **Desfazer:** `aws servicediscovery delete-service --id <srv-… do traccar>` e `--id <srv-… da api>` (depois de tirar os serviços ECS deles), `aws iam delete-role-policy --role-name erp-ecs-execucao --policy-name erp-segredos-traccar` e `aws logs delete-log-group --log-group-name /ecs/erp-traccar`.
+### P-AWS-ROTEIRO-TRACCAR-DIVERGE: tratamento documental
 
-### 3c.5 A API escuta a ingestão na rede privada
-**Objetivo:** os nomes reais do `src/config/env.ts`: `TRACCAR_INGEST_ENABLED=true`, `TRACCAR_INGEST_HOST=0.0.0.0` (a escuta é na interface da tarefa; quem chega é decidido pelo grupo de segurança: só `erp-sg-traccar`, 3c.1), `TRACCAR_INGEST_PORT=3200` (diferente de `PORT`, como o `env.ts` exige), `TRACCAR_INSTANCE_KEY=erp-prod` (casa `^[a-z0-9-]{3,40}$`) e o `TRACCAR_FORWARD_SECRET_CURRENT` pelo segredo. A 3200 **não** entra no grupo de destino do ALB: nenhuma rota pública chega a ela (o app da ingestão é outro app Express, `src/integrations/traccar/traccar-ingest.app.ts`).
-```bash
-jq --arg seg "$SEGREDO_API_ARN" '.containerDefinitions[0].portMappings += [ {containerPort:3200, protocol:"tcp"} ]
-    | .containerDefinitions[0].environment += [ {name:"TRACCAR_INGEST_ENABLED", value:"true"}, {name:"TRACCAR_INGEST_HOST", value:"0.0.0.0"}, {name:"TRACCAR_INGEST_PORT", value:"3200"}, {name:"TRACCAR_INSTANCE_KEY", value:"erp-prod"} ]
-    | .containerDefinitions[0].secrets += [ {name:"TRACCAR_FORWARD_SECRET_CURRENT", valueFrom:($seg + ":TRACCAR_FORWARD_SECRET_CURRENT::")} ]' taskdef.json > taskdef.novo.json && mv taskdef.novo.json taskdef.json
-aws ecs register-task-definition --cli-input-json file://taskdef.json --query 'taskDefinition.revision' --output text
-aws ecs update-service --cluster erp-prod --service erp-api --task-definition erp-api --service-registries "registryArn=${SD_API_ARN}" --query 'service.taskDefinition' --output text
-aws ecs wait services-stable --cluster erp-prod --services erp-api
-```
-**Conferência:** `aws logs filter-log-events --log-group-name /ecs/erp-api --filter-pattern '"Traccar ingest listener up"' --start-time $(( ($(date +%s) - 900) * 1000 )) --query 'events[].message' --output text` → uma linha com `"port":3200`; e o alvo do ALB continua `healthy` (3.8). **Desfazer:** a mesma edição ao contrário (tirar a porta 3200, as 4 variáveis e o segredo; ou `TRACCAR_INGEST_ENABLED=false`, que deixa o listener desligado: o log diz `Traccar ingest listener disabled`), nova revisão e `update-service`.
-
-### 3c.6 A receita e o serviço do Traccar (privado, sem porta pública)
-**Objetivo:** a imagem oficial **pinada por digest** (a mesma do `docker-compose.traccar.yml` e da `PD-TRC-616`), configurada só por variáveis de ambiente (`CONFIG_USE_ENVIRONMENT_VARIABLES=true`; o Traccar troca `.` por `_` e maiúscula por `_` + letra, regra do `Config.java` da tag `v6.16.0`): banco PostgreSQL dedicado, só os protocolos **OsmAnd (5055)** e **GT06 (5023)** (portas padrão do `PortConfigSuffix.java` da mesma tag), encaminhamento JSON de posição e de evento para a API com o cabeçalho do token, geocodificação desligada. `DATABASE_REGISTER_UNKNOWN=true` só enquanto não há porta pública (a conferência usa um identificador de teste); a fase 3d o desliga antes de abrir a porta. Sem tarefa de papel IAM: o Traccar não chama a AWS.
-```bash
-jq -n --arg img "$IMAGEM_TRACCAR" --arg exe "$EXEC_ROLE_ARN" --arg reg "$REGIAO" --arg seg "$SEGREDO_TRC_ARN" \
-      --arg dburl "jdbc:postgresql://${RDS_TRC_HOST}:5432/traccar?sslmode=require" '{
-  family: "erp-traccar", networkMode: "awsvpc", requiresCompatibilities: ["FARGATE"], cpu: "512", memory: "2048",
-  runtimePlatform: { cpuArchitecture: "X86_64", operatingSystemFamily: "LINUX" },
-  executionRoleArn: $exe,
-  containerDefinitions: [ {
-    name: "traccar", image: $img, essential: true,
-    portMappings: [ { containerPort: 5055, protocol: "tcp" }, { containerPort: 5023, protocol: "tcp" } ],
-    environment: [
-      { name: "CONFIG_USE_ENVIRONMENT_VARIABLES", value: "true" },
-      { name: "DATABASE_DRIVER", value: "org.postgresql.Driver" },
-      { name: "DATABASE_URL", value: $dburl },
-      { name: "DATABASE_USER", value: "traccar" },
-      { name: "DATABASE_REGISTER_UNKNOWN", value: "true" },
-      { name: "PROTOCOLS_ENABLE", value: "osmand,gt06" },
-      { name: "FORWARD_TYPE", value: "json" },
-      { name: "FORWARD_URL", value: "http://api.erp.local:3200/ingest/traccar/v1/positions" },
-      { name: "FORWARD_RETRY_ENABLE", value: "true" },
-      { name: "EVENT_FORWARD_URL", value: "http://api.erp.local:3200/ingest/traccar/v1/events" },
-      { name: "CLIENT_CONNECT_TIMEOUT", value: "5000" },
-      { name: "CLIENT_READ_TIMEOUT", value: "5000" },
-      { name: "GEOCODER_ENABLE", value: "false" }
-    ],
-    secrets: [
-      { name: "DATABASE_PASSWORD",    valueFrom: ($seg + ":DATABASE_PASSWORD::") },
-      { name: "FORWARD_HEADER",       valueFrom: ($seg + ":FORWARD_HEADER::") },
-      { name: "EVENT_FORWARD_HEADER", valueFrom: ($seg + ":FORWARD_HEADER::") }
-    ],
-    logConfiguration: { logDriver: "awslogs", options: { "awslogs-group": "/ecs/erp-traccar", "awslogs-region": $reg, "awslogs-stream-prefix": "traccar" } },
-    healthCheck: { command: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8082/api/server || exit 1"], interval: 30, timeout: 5, retries: 5, startPeriod: 120 }
-  } ] }' > traccar-taskdef.json
-TRACCAR_TASKDEF_ARN=$(aws ecs register-task-definition --cli-input-json file://traccar-taskdef.json --query 'taskDefinition.taskDefinitionArn' --output text)
-aws ecs create-service --cluster erp-prod --service-name erp-traccar --task-definition "$TRACCAR_TASKDEF_ARN" --desired-count 1 --launch-type FARGATE \
-  --network-configuration "awsvpcConfiguration={subnets=[${SUB_PRIV_A},${SUB_PRIV_B}],securityGroups=[${SG_TRACCAR}],assignPublicIp=DISABLED}" \
-  --service-registries "registryArn=${SD_TRACCAR_ARN}" --tags key=app,value=erp-traccar --query 'service.status' --output text
-aws ecs wait services-stable --cluster erp-prod --services erp-traccar
-echo "TRACCAR_TASKDEF_ARN=$TRACCAR_TASKDEF_ARN" >> ~/erp-ids.env
-```
-(A checagem de saúde usa o `wget` do BusyBox da imagem, que é Alpine — lido no histórico da imagem no registro — e pergunta à REST do próprio Traccar **dentro do contêiner**; a 8082 continua sem regra de entrada.)
-**Conferência:** `aws ecs describe-services --cluster erp-prod --services erp-traccar --query 'services[0].[status,runningCount]' --output text` → `ACTIVE 1`; `aws ecs describe-task-definition --task-definition erp-traccar --query 'taskDefinition.containerDefinitions[0].[image,portMappings[].containerPort]' --output json` → a imagem com `@sha256:03ebb7ed…` e só `5055` e `5023`. **Custo:** ~US$ 36,5/mês. **Desfazer:** `aws ecs update-service --cluster erp-prod --service erp-traccar --desired-count 0`, `aws ecs delete-service --cluster erp-prod --service erp-traccar --force` e `aws ecs deregister-task-definition --task-definition erp-traccar:<revisão>`.
-
-### 3c.7 A prova da ponte privada: rastreador → Traccar → API → quarentena
-**Terminal:** CloudShell em VPC. Uma posição OsmAnd com um identificador de teste que **não** está mapeado a viatura nenhuma: o caminho certo é o Traccar aceitar (200), encaminhar para a API pela rede privada e a API pôr a posição em **quarentena** (202 para o Traccar, nada gravado em organização nenhuma).
-```bash
-getent hosts traccar.erp.local api.erp.local                                            # os dois nomes resolvem para 10.40.1x.y
-curl -sS -o /dev/null -w '%{http_code}\n' "http://traccar.erp.local:5055/?id=smoke-$(date +%Y%m%d)&lat=-23.5505&lon=-46.6333&timestamp=$(date +%s)&speed=0"   # 200
-timeout 5 bash -c '</dev/tcp/api.erp.local/3200' && echo "ABERTA (errado)" || echo "fechada (certo: a 3200 só aceita o Traccar)"
-timeout 5 bash -c '</dev/tcp/traccar.erp.local/8082' && echo "ABERTA (errado)" || echo "fechada (certo: a 8082 não tem entrada)"
-```
-No banco do ERP (as variáveis `PG*` do 2.4, como administrador):
-```bash
-psql -Atc "select reason, delivery_count, last_seen_at from traccar_quarantine_items where instance_key='erp-prod' order by last_seen_at desc limit 1"   # a quarentena do identificador de teste
-```
-**Conferência:** `200`; as duas portas `fechada`; uma linha na `traccar_quarantine_items` com `instance_key='erp-prod'`. **Desfazer:** não se aplica (a quarentena é o lugar certo do teste; resolva o item pela console do ERP). **Não use** servidores públicos de demonstração do Traccar para testar, em ambiente nenhum.
-
-**Conferência da fase inteira:** `ACTIVE 1` no `erp-traccar`; o log `Traccar ingest listener up` na API; a quarentena do teste; as portas 3200 (de fora do Traccar) e 8082 fechadas; nenhum `0.0.0.0/0` em `erp-sg-traccar` nem em `erp-sg-rds-traccar`.
-
-**O que pode dar errado:**
-- O Traccar não subir por banco: a URL JDBC, o usuário `traccar` ou a senha do segredo errados (o log mostra a exceção do driver); o TLS é obrigatório pelo `rds.force_ssl=1`, por isso o `sslmode=require` na URL.
-- A posição não chegar à quarentena: o grupo `erp-sg-api` sem a 3200 vinda de `erp-sg-traccar`, a API sem a revisão do 3c.5 (`Traccar ingest listener disabled` no log), o nome `api.erp.local` sem registro (a API sem `--service-registries`), ou o token diferente nos dois segredos (a API responde 401 e o Traccar repete; o token nunca aparece no log).
-- A checagem de saúde derrubar a tarefa no início: o Traccar cria as tabelas no primeiro boot; se 120 s não bastarem, aumente o `startPeriod` (máximo 300 s).
-- Estado online/sem sinal: o `EVENT_STATUS_ENABLE`/`STATUS_TIMEOUT` do ambiente de desenvolvimento ficou de fora; em produção é decisão do `B-TRC-06` (pendência P-TRC02-STATUS-TIMEOUT-PROD).
-
----
-
-## 6d. Fase 3d · Porta dos rastreadores (D-AWS-11, gate `G-TRC-NLB`)
-
-> **TRAVA — não execute esta fase antes de:** (1) o **modelo de ameaças** do gate `G-TRC-NLB` estar escrito e aprovado; e (2) a **junta de 5, por unanimidade**, aprovar a abertura, com ata registrada. É a regra do próprio dono para o Traccar ("nenhuma porta pública sem decisão, threat model e junta") e a do plano do Traccar (§6.2: NLB público por protocolo só nasce depois de modelo do dispositivo, portas, limite de taxa e de ataque, modelo de ameaças próprio e junta unânime). **A decisão de abrir é do dono** (D-AWS-11, 17/11: *"porta aberta com os devidos cuidados"*); esta fase é o "como", e os cuidados abaixo são a parte dela.
-
-**Objetivo:** os rastreadores reais (na rua, com chip de dados) precisam de um endereço público para mandar posição. Abre-se **só** o que a `PD-TRC-616` aprovou: **GT06 na 5023** e **OsmAnd na 5055**, num **Network Load Balancer (NLB)** público com **2 IPs fixos** (Elastic IP, um por zona: o endereço que você configura em cada rastreador), passando ao Traccar privado. Nada da 8082 (tela e REST do Traccar), nada da 3200 (ingestão da API), nada do banco.
-
-**Pré-requisitos:** a trava acima; a Fase 3c no ar; **os rastreadores reais já cadastrados no Traccar e mapeados a viaturas no ERP** (`B-TRC-03`), porque esta fase desliga o cadastro automático de dispositivo desconhecido. **Terminal:** CloudShell normal (e um computador fora da AWS, ou o próprio CloudShell normal, para a prova de fora). **Custo:** NLB US$ 0,0225/h ≈ US$ 16,4 + NLCU (centavos com poucos rastreadores) + 2 IPv4 fixos US$ 7,3 ≈ **US$ 24/mês** (preço de hora medido em `us-east-1` em 19/11, na fonte oficial de preços da AWS; a emenda que trouxe esta fase citava US$ 18–20, que é o preço de outra região) + logs de fluxo ~US$ 1–3/mês.
-
-**Os cuidados, e quem cuida de cada um:**
-
-| Cuidado | Onde | Como (comando abaixo) |
+| Parte original | Tratamento neste roteiro | Evidência externa ainda necessária |
 |---|---|---|
-| Só os 2 protocolos aprovados | NLB + grupo do NLB + grupo do Traccar | 2 listeners TCP (5023, 5055); o grupo do NLB só aceita essas portas; o do Traccar só aceita do NLB nessas portas |
-| Rastreador desconhecido não entra | Traccar (`DATABASE_REGISTER_UNKNOWN=false`) e ERP (quarentena) | o Traccar ignora identificador não cadastrado; o que for cadastrado e não mapeado no ERP vai para a quarentena (`B-TRC-01`); `tenant_id` do conteúdo nunca é confiável (regra do dono) |
-| Conexão parada não fica aberta | Traccar (`SERVER_TIMEOUT`) | a conexão sem dado cai depois do tempo (o padrão do Traccar é 1800 s; aqui 300 s) |
-| Limite de conexões e de taxa | **o NLB não limita** conexões nem taxa por origem e não aceita WAF; o AWS Shield Standard (grátis, automático) cobre ataques de rede volumosos | o limite fica no Traccar (tempo de conexão, filtro de posição) e, depois dele, na ingestão da API (`TRACCAR_INGEST_RATE_PER_SECOND`, `TRACCAR_INGEST_BURST`, `TRACCAR_INGEST_MAX_CONCURRENCY` do `env.ts`, padrões 20/s, 100 e 10) |
-| Saber quem bateu | VPC Flow Logs nas interfaces do NLB | logs de fluxo no CloudWatch (aceitos e recusados) |
-| Saber de pico | CloudWatch | alarme de fluxos ativos e de fluxos bloqueados pelo grupo do NLB |
-| Fechar na hora | NLB | apagar os listeners fecha as portas imediatamente (desfazer) |
+| 1. NAT/saída internet | Sub-rede exclusiva sem NAT e endpoints privados | Implantação e políticas medidas |
+| 2. Docker Hub no runtime | ECR privado com mesmo índice/digest | Cópia preservada comprovada no ECR |
+| 3. Backup 7 dias | Retenção 14 dias | Backup e restore medidos |
+| 4. OsmAnd 5055 | Proibida por decisão de 30/12 e janeiro | Porta única confirmada, junta e abertura autorizada |
+| 5. Produção direta | Primeiro ensaio isolado com um aparelho | Execução do ensaio; implantação de produção é outra autorização |
+| 6. Custos divergentes da 3d | Um orçamento inicial no roteiro do aparelho, com conta aberta e “a conferir” | Cotação atual e aprovação de gasto; cenário Valhalla substitui o inicial |
 
-```bash
-set -a; . ~/erp-ids.env; set +a
-```
-
-### 3d.1 O Traccar para de aceitar rastreador desconhecido e corta conexão parada
-```bash
-jq '(.containerDefinitions[0].environment[] | select(.name=="DATABASE_REGISTER_UNKNOWN") | .value) = "false"
-    | .containerDefinitions[0].environment += [ {name:"SERVER_TIMEOUT", value:"300"}, {name:"FILTER_ENABLE", value:"true"}, {name:"FILTER_INVALID", value:"true"}, {name:"FILTER_ZERO", value:"true"}, {name:"FILTER_DUPLICATE", value:"true"} ]' traccar-taskdef.json > traccar-taskdef.novo.json && mv traccar-taskdef.novo.json traccar-taskdef.json
-TRACCAR_TASKDEF_ARN=$(aws ecs register-task-definition --cli-input-json file://traccar-taskdef.json --query 'taskDefinition.taskDefinitionArn' --output text)
-aws ecs update-service --cluster erp-prod --service erp-traccar --task-definition "$TRACCAR_TASKDEF_ARN" --query 'service.taskDefinition' --output text
-aws ecs wait services-stable --cluster erp-prod --services erp-traccar
-```
-**Conferência:** `aws ecs describe-task-definition --task-definition erp-traccar --query "taskDefinition.containerDefinitions[0].environment[?name=='DATABASE_REGISTER_UNKNOWN'||name=='SERVER_TIMEOUT']" --output text` → `false` e `300`; repetir a posição de teste do 3c.7 com um identificador novo não cria quarentena nova (o Traccar a ignora). **Desfazer:** a revisão anterior (`update-service --task-definition erp-traccar:<N-1>`).
-
-### 3d.2 Os grupos de segurança: o do NLB e a entrada do Traccar só a partir dele
-**Objetivo:** o grupo fica **preso ao NLB desde a criação** (a AWS não deixa pôr grupo num NLB depois); o Traccar aceita 5023/5055 **só** vindo do grupo do NLB, então ninguém fala direto com a tarefa.
-```bash
-SG_NLB=$(sg erp-sg-nlb-rastreadores "NLB publico: so 5023 (GT06) e 5055 (OsmAnd)")
-aws ec2 authorize-security-group-ingress --group-id "$SG_NLB" --protocol tcp --port 5023 --cidr 0.0.0.0/0
-aws ec2 authorize-security-group-ingress --group-id "$SG_NLB" --protocol tcp --port 5055 --cidr 0.0.0.0/0
-aws ec2 authorize-security-group-ingress --group-id "$SG_TRACCAR" --protocol tcp --port 5023 --source-group "$SG_NLB"
-aws ec2 authorize-security-group-ingress --group-id "$SG_TRACCAR" --protocol tcp --port 5055 --source-group "$SG_NLB"
-echo "SG_NLB=$SG_NLB" >> ~/erp-ids.env
-```
-**Conferência:** `aws ec2 describe-security-groups --group-ids "$SG_NLB" --query 'SecurityGroups[0].IpPermissions[].[FromPort,ToPort,IpRanges[].CidrIp]' --output text` → só `5023` e `5055`. **Desfazer:** `aws ec2 revoke-security-group-ingress` das 4 regras (mesmos parâmetros) e `aws ec2 delete-security-group --group-id "$SG_NLB"` (depois de apagar o NLB).
-
-### 3d.3 O NLB com 2 IPs fixos, os grupos de destino e os 2 listeners
-```bash
-EIP_TRC_A=$(aws ec2 allocate-address --domain vpc --tag-specifications 'ResourceType=elastic-ip,Tags=[{Key=Name,Value=erp-rastreadores-a}]' --query AllocationId --output text)
-EIP_TRC_B=$(aws ec2 allocate-address --domain vpc --tag-specifications 'ResourceType=elastic-ip,Tags=[{Key=Name,Value=erp-rastreadores-b}]' --query AllocationId --output text)
-NLB_ARN=$(aws elbv2 create-load-balancer --name erp-nlb-rastreadores --type network --scheme internet-facing \
-  --subnet-mappings "SubnetId=${SUB_PUB_A},AllocationId=${EIP_TRC_A}" "SubnetId=${SUB_PUB_B},AllocationId=${EIP_TRC_B}" \
-  --security-groups "$SG_NLB" --tags Key=app,Value=erp-traccar --query 'LoadBalancers[0].LoadBalancerArn' --output text)
-TG_GT06_ARN=$(aws elbv2 create-target-group --name erp-trc-gt06 --protocol TCP --port 5023 --vpc-id "$VPC_ID" --target-type ip --health-check-protocol TCP --query 'TargetGroups[0].TargetGroupArn' --output text)
-TG_OSMAND_ARN=$(aws elbv2 create-target-group --name erp-trc-osmand --protocol TCP --port 5055 --vpc-id "$VPC_ID" --target-type ip --health-check-protocol TCP --query 'TargetGroups[0].TargetGroupArn' --output text)
-LST_GT06_ARN=$(aws elbv2 create-listener --load-balancer-arn "$NLB_ARN" --protocol TCP --port 5023 --default-actions Type=forward,TargetGroupArn="$TG_GT06_ARN" --query 'Listeners[0].ListenerArn' --output text)
-LST_OSMAND_ARN=$(aws elbv2 create-listener --load-balancer-arn "$NLB_ARN" --protocol TCP --port 5055 --default-actions Type=forward,TargetGroupArn="$TG_OSMAND_ARN" --query 'Listeners[0].ListenerArn' --output text)
-aws ecs update-service --cluster erp-prod --service erp-traccar \
-  --load-balancers "targetGroupArn=${TG_GT06_ARN},containerName=traccar,containerPort=5023" "targetGroupArn=${TG_OSMAND_ARN},containerName=traccar,containerPort=5055" \
-  --query 'service.loadBalancers[].containerPort' --output text
-aws ecs wait services-stable --cluster erp-prod --services erp-traccar
-printf 'EIP_TRC_A=%s\nEIP_TRC_B=%s\nNLB_ARN=%s\nTG_GT06_ARN=%s\nTG_OSMAND_ARN=%s\nLST_GT06_ARN=%s\nLST_OSMAND_ARN=%s\n' "$EIP_TRC_A" "$EIP_TRC_B" "$NLB_ARN" "$TG_GT06_ARN" "$TG_OSMAND_ARN" "$LST_GT06_ARN" "$LST_OSMAND_ARN" >> ~/erp-ids.env
-aws ec2 describe-addresses --allocation-ids "$EIP_TRC_A" "$EIP_TRC_B" --query 'Addresses[].PublicIp' --output text     # os 2 IPs que vão em cada rastreador
-```
-(A checagem de saúde do NLB é TCP nas mesmas portas; ela sai do NLB e entra pelo grupo do Traccar, que já aceita o grupo do NLB nessas portas.)
-**Conferência:** `aws elbv2 describe-listeners --load-balancer-arn "$NLB_ARN" --query 'Listeners[].[Port,Protocol]' --output text` → **só** `5023 TCP` e `5055 TCP`; `aws elbv2 describe-target-health --target-group-arn "$TG_GT06_ARN" --query 'TargetHealthDescriptions[].TargetHealth.State' --output text` → `healthy` (o mesmo para `$TG_OSMAND_ARN`). **Desfazer:** **fechar na hora:** `aws elbv2 delete-listener --listener-arn "$LST_GT06_ARN"` e `aws elbv2 delete-listener --listener-arn "$LST_OSMAND_ARN"` (as portas param de responder imediatamente); depois tirar os grupos de destino do serviço (`aws ecs update-service --cluster erp-prod --service erp-traccar --load-balancers '[]'`), `aws elbv2 delete-load-balancer --load-balancer-arn "$NLB_ARN"`, `aws elbv2 delete-target-group --target-group-arn` dos dois, e `aws ec2 release-address --allocation-id` dos dois IPs (um IP devolvido não volta: cada rastreador precisaria ser reconfigurado).
-
-### 3d.4 Logs de fluxo da VPC nas interfaces do NLB e o alarme de pico
-```bash
-cat > flowlogs-trust.json <<'EOF'
-{ "Version": "2012-10-17", "Statement": [ { "Effect": "Allow", "Principal": { "Service": "vpc-flow-logs.amazonaws.com" }, "Action": "sts:AssumeRole" } ] }
-EOF
-cat > flowlogs-policy.json <<'EOF'
-{ "Version": "2012-10-17", "Statement": [ { "Effect": "Allow", "Action": ["logs:CreateLogStream", "logs:PutLogEvents", "logs:DescribeLogGroups", "logs:DescribeLogStreams"], "Resource": "*" } ] }
-EOF
-FLOW_ROLE_ARN=$(aws iam create-role --role-name erp-flowlogs --assume-role-policy-document file://flowlogs-trust.json --description "VPC Flow Logs para o CloudWatch" --query Role.Arn --output text)
-aws iam put-role-policy --role-name erp-flowlogs --policy-name erp-flowlogs-escrita --policy-document file://flowlogs-policy.json
-aws logs create-log-group --log-group-name /vpc/erp-nlb-rastreadores --tags app=erp-traccar
-aws logs put-retention-policy --log-group-name /vpc/erp-nlb-rastreadores --retention-in-days 30
-NLB_NOME=${NLB_ARN#*:loadbalancer/}
-NLB_ENIS=$(aws ec2 describe-network-interfaces --filters "Name=description,Values=ELB ${NLB_NOME}" --query 'NetworkInterfaces[].NetworkInterfaceId' --output text)
-aws ec2 create-flow-logs --resource-type NetworkInterface --resource-ids $NLB_ENIS --traffic-type ALL --log-destination-type cloud-watch-logs --log-group-name /vpc/erp-nlb-rastreadores --deliver-logs-permission-arn "$FLOW_ROLE_ARN" --query 'FlowLogIds' --output text
-aws cloudwatch put-metric-alarm --alarm-name erp-rastreadores-pico-de-conexoes --namespace AWS/NetworkELB --metric-name ActiveFlowCount --dimensions Name=LoadBalancer,Value="$NLB_NOME" --statistic Maximum --period 300 --evaluation-periods 1 --threshold 500 --comparison-operator GreaterThanThreshold --treat-missing-data notBreaching --alarm-actions "$TOPICO_ARN"
-aws cloudwatch put-metric-alarm --alarm-name erp-rastreadores-bloqueios --namespace AWS/NetworkELB --metric-name SecurityGroupBlockedFlowCount_Inbound_TCP --dimensions Name=LoadBalancer,Value="$NLB_NOME" --statistic Sum --period 300 --evaluation-periods 1 --threshold 1000 --comparison-operator GreaterThanThreshold --treat-missing-data notBreaching --alarm-actions "$TOPICO_ARN"
-```
-(O `TOPICO_ARN` é o do 6.5; se esta fase vier antes do 6.5, rode primeiro as duas primeiras linhas dele. O limite de 500 conexões ativas é um ponto de partida: ajuste para algumas vezes o número de rastreadores que você tem.)
-**Conferência:** `aws ec2 describe-flow-logs --query "FlowLogs[?LogGroupName=='/vpc/erp-nlb-rastreadores'].[FlowLogId,FlowLogStatus]" --output text` → uma linha por interface do NLB, `ACTIVE`; `aws cloudwatch describe-alarms --alarm-names erp-rastreadores-pico-de-conexoes erp-rastreadores-bloqueios --query 'MetricAlarms[].[AlarmName,StateValue]' --output text` → 2 linhas. **Custo:** ~US$ 1–3/mês (ingestão dos logs de fluxo, US$ 0,50/GB, e 30 dias de guarda). **Desfazer:** `aws ec2 delete-flow-logs --flow-log-ids <ids>`, `aws cloudwatch delete-alarms --alarm-names erp-rastreadores-pico-de-conexoes erp-rastreadores-bloqueios`, `aws logs delete-log-group --log-group-name /vpc/erp-nlb-rastreadores`, `aws iam delete-role-policy --role-name erp-flowlogs --policy-name erp-flowlogs-escrita` e `aws iam delete-role --role-name erp-flowlogs`.
-
-### 3d.5 A prova por comando: só aquelas duas portas estão abertas
-**De fora da VPC** (CloudShell normal, que sai pela internet, ou qualquer computador):
-```bash
-read -r IP_TRC_A IP_TRC_B <<< "$(aws ec2 describe-addresses --allocation-ids "$EIP_TRC_A" "$EIP_TRC_B" --query 'Addresses[].PublicIp' --output text)"
-for p in 5023 5055; do timeout 5 bash -c "</dev/tcp/${IP_TRC_A}/${p}" && echo "$p aberta (certo)" || echo "$p FECHADA (errado)"; done
-for p in 8082 3200 3000 5432 22; do timeout 5 bash -c "</dev/tcp/${IP_TRC_A}/${p}" && echo "$p ABERTA (ERRADO: feche o NLB, desfazer do 3d.3)" || echo "$p fechada (certo)"; done
-# com o nc, se preferir (sudo dnf install -y nmap-ncat): nc -vz -w 5 "$IP_TRC_A" 8082   → tem de falhar
-```
-Repita para o `IP_TRC_B`. **Conferência:** 5023 e 5055 abertas; 8082, 3200, 3000, 5432 e 22 fechadas; `describe-listeners` (3d.3) com só as duas portas; `describe-security-groups` (3d.2) com só as duas portas. Uma posição real de um rastreador **cadastrado e mapeado** aparece no mapa do ERP; a de um não cadastrado não entra. **Desfazer:** não se aplica (só leitura).
-
-**Conferência da fase inteira:** a do 3d.5, os alvos `healthy`, os logs de fluxo `ACTIVE`, os 2 alarmes. **O que pode dar errado:**
-- Alvo `unhealthy`: o grupo do Traccar sem a regra vinda do grupo do NLB (3d.2), ou o serviço sem os grupos de destino (3d.3).
-- Rastreador conectado e posição não chegando: o rastreador não está cadastrado no Traccar (com `DATABASE_REGISTER_UNKNOWN=false` ele é ignorado) ou não está mapeado a viatura no ERP (vai para a quarentena, e aparece lá).
-- Ataque de conexões: o NLB repassa tudo que o grupo deixa; o alarme de pico avisa, o `SERVER_TIMEOUT` derruba conexão parada e o limitador da ingestão protege a API. Se precisar parar já: o desfazer do 3d.3 (apagar os listeners) fecha a porta na hora, sem tocar no resto.
-- GT06 e OsmAnd **não têm criptografia** na rede (é o protocolo do aparelho): o que trafega é posição e identificador, e o identificador não dá acesso a nada no ERP sem o mapeamento. Por isso a PD preferiu APN/VPN privada da operadora quando houver; o NLB público é o caminho para chip comum.
+O registro central permanece para atualização pelo montador do lote; a correção
+textual não encerra as provas de implantação nem o gate.
 
 ---
 
@@ -1607,8 +1400,8 @@ fi
 | P-AWS-IP-FIXO | a decisão D-AWS-03 e, se vier, o bloco do NLB+EIP ou do Global Accelerator | dono |
 | P-AWS-CLAMAV-ARM64 | a imagem `clamav/clamav:1.4.7` fixada por digest só tem `amd64`; medir a tag `-debian` (que tem `arm64`) e o digest dela para a 3b rodar em ARM (−US$ 8/mês) | `B-INFRA-AWS-03` |
 | P-AWS-CLAMAV-IMAGEM | a 3b.3 entrega o `clamd.conf` por variável e grava o arquivo no início do contêiner; o caminho limpo é uma imagem derivada (`FROM` o digest fixado + `COPY infra/clamav/clamd.conf`) publicada pelo CI | `B-INFRA-AWS-03` |
-| P-AWS-TRACCAR-ARM64 | a imagem `traccar/traccar:6.16.0` tem `arm64`; o estudo fixou x86; trocar economiza ~US$ 7/mês, depois de medir em staging | `B-TRC-06` |
-| P-TRC02-STATUS-TIMEOUT-PROD | o estado online/sem sinal (`EVENT_STATUS_ENABLE`, `STATUS_TIMEOUT`) ficou fora da receita de produção do 3c.6 | `B-TRC-06` |
+| P-AWS-TRACCAR-ARM64 | Manifesto do digest conferido em 01/01: contém linux/arm64; ensaio EC2 ARM no roteiro do aparelho. Espelhamento ECR e medição ainda pendentes | `B-TRC-06` |
+| P-TRC02-STATUS-TIMEOUT-PROD | o estado online/sem sinal (`EVENT_STATUS_ENABLE`, `STATUS_TIMEOUT`) exige calibração no ensaio e decisão para produção; a receita antiga 3c.6 foi substituída | `B-TRC-06` |
 | G-TRC-NLB | o modelo de ameaças e a junta de 5 unânime que destravam a Fase 3d (porta dos rastreadores) | dono + junta |
 | P-AWS-CUSTO-VIRGINIA | recalcular os totais de custo para `us-east-1` (a tabela de preços unitários já foi medida em 19/11); fechar os números por fase e o total do §1 | `B-INFRA-AWS-03` |
 | P-AWS-LGPD-TRANSFERENCIA | base legal da transferência internacional (LGPD art. 33) dos dados pessoais para `us-east-1`, antes do 1º cliente real; verificação jurídica do dono | dono |

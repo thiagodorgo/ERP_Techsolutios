@@ -2,6 +2,8 @@ import type { NextFunction, Request, Response } from "express";
 
 import { recordRequestAuditBestEffort } from "../audit/audit-request-context.js";
 import { resolvePermissionsForRoles, type Permission, type Role } from "../permissions/catalog.js";
+import { dossierKeyApplies } from "../permissions/finance-dossier-reader.js";
+import { reportKeyApplies } from "../permissions/legacy-finance-reports.js";
 import { FINANCE_SUBSCREEN_READ } from "../permissions/legacy-access.catalog.js";
 import type { AuthenticatedActor } from "../types/core-saas.types.js";
 import { canActOnTitle } from "../../financial-titles/financial-title.access.js";
@@ -58,7 +60,11 @@ export function requireAnyPermission(permissions: readonly Permission[], options
       return;
     }
 
-    const hasPermission = permissions.some((permission) => tenantContext.permissions.includes(permission));
+    const routeTemplate = request.route?.path === undefined ? undefined : String(request.route.path);
+    const operationPath = `${request.baseUrl}${routeTemplate ?? request.path}`;
+    const hasPermission = permissions.some((permission) => tenantContext.permissions.includes(permission)
+      && (permission !== "impound:read" || dossierKeyApplies(tenantContext.roles, request.method, operationPath))
+      && reportKeyApplies(tenantContext, permission, operationPath));
 
     if (!hasPermission) {
       await recordPermissionDenied(request, permissions, "permission_required");
@@ -70,8 +76,6 @@ export function requireAnyPermission(permissions: readonly Permission[], options
       return;
     }
 
-    const routeTemplate = request.route?.path === undefined ? undefined : String(request.route.path);
-    const operationPath = `${request.baseUrl}${routeTemplate ?? request.path}`;
     const lookupOptions = { routeTemplate: routeTemplate !== undefined };
     // O HEAD implícito executa o mesmo handler e passa pelos mesmos portões da leitura.
     const operationMethod = request.method === "HEAD" && request.route?.methods?.get && !request.route.methods.head

@@ -13,6 +13,7 @@ import {
   toFieldDispatchListDto,
 } from "./field-dispatch.dto.js";
 import type { FieldDispatchService } from "./field-dispatch.service.js";
+import { FieldDispatchVehicleChoiceError } from "./field-dispatch.types.js";
 
 export type FieldDispatchServiceResolver = () => Promise<FieldDispatchService>;
 
@@ -27,7 +28,7 @@ export class FieldDispatchController {
     const result = await service.list(actor, request.query as Record<string, unknown>);
 
     const names = await this.readOperatorNames(actor, result.items.map((item) => item.operatorUserId));
-    return { body: toFieldDispatchListDto(result, names) };
+    return { body: toFieldDispatchListDto({ ...result, items: await service.decorateTowVehicles(actor, result.items) }, names) };
   }
 
   async create(request: Request) {
@@ -39,7 +40,7 @@ export class FieldDispatchController {
     if (replayed) {
       return {
         status: 200,
-        data: toFieldDispatchDto(dispatch),
+        data: toFieldDispatchDto((await service.decorateTowVehicles(actor, [dispatch]))[0]!),
       };
     }
 
@@ -58,7 +59,7 @@ export class FieldDispatchController {
 
     return {
       status: 201,
-      data: toFieldDispatchDto(dispatch),
+      data: toFieldDispatchDto((await service.decorateTowVehicles(actor, [dispatch]))[0]!),
     };
   }
 
@@ -76,7 +77,7 @@ export class FieldDispatchController {
 
     return {
       data: {
-        ...toFieldDispatchDetailDto(dispatch, timeline, names.get(dispatch.operatorUserId), names),
+        ...toFieldDispatchDetailDto((await service.decorateTowVehicles(actor, [dispatch]))[0]!, timeline, names.get(dispatch.operatorUserId), names),
         ...(trackingStatus === undefined ? {} : { trackingStatus }),
       },
     };
@@ -87,7 +88,7 @@ export class FieldDispatchController {
     const { dispatch, changed } = await service.changeStatusOrNoop(actor, readRouteParam(request.params.dispatchId), request.body ?? {});
 
     // PRE537-01 — o mesmo status sem texto não mudou nada (no-op do serviço): sem auditoria de mudança de status.
-    if (!changed) return { data: toFieldDispatchDto(dispatch) };
+    if (!changed) return { data: toFieldDispatchDto((await service.decorateTowVehicles(actor, [dispatch]))[0]!) };
 
     await recordRequestAuditBestEffort(request, {
       action: dispatch.status === "cancelled" ? "field_dispatch.cancelled" : "field_dispatch.status_changed",
@@ -103,13 +104,18 @@ export class FieldDispatchController {
     });
 
     return {
-      data: toFieldDispatchDto(dispatch),
+      data: toFieldDispatchDto((await service.decorateTowVehicles(actor, [dispatch]))[0]!),
     };
   }
 
   async reassign(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const dispatch = await service.reassign(actor, readRouteParam(request.params.dispatchId), request.body ?? {});
+    let dispatch;
+    try { dispatch = await service.reassign(actor, readRouteParam(request.params.dispatchId), request.body ?? {}); }
+    catch (error) {
+      if (error instanceof FieldDispatchVehicleChoiceError) return { status: 409, body: { error: { code: error.code, reason: error.reason, message: error.message, vehicleChoice: error.vehicleChoice } } };
+      throw error;
+    }
 
     await recordRequestAuditBestEffort(request, {
       action: "field_dispatch.reassigned",
@@ -125,7 +131,7 @@ export class FieldDispatchController {
     });
 
     return {
-      data: toFieldDispatchDto(dispatch),
+      data: toFieldDispatchDto((await service.decorateTowVehicles(actor, [dispatch]))[0]!),
     };
   }
 

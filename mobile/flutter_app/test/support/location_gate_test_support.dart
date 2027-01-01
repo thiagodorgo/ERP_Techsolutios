@@ -370,6 +370,23 @@ class _GateCachedBootstrap implements MobileBootstrapRepository {
 }
 
 /// O mundo de um teste do portão.
+class CountingGateQueue extends InMemorySyncQueueRepository {
+  int pendingReads = 0;
+  int actionReads = 0;
+
+  @override
+  Future<List<SyncAction>> pendingForTenant(String tenantId) {
+    pendingReads++;
+    return super.pendingForTenant(tenantId);
+  }
+
+  @override
+  Future<List<SyncAction>> actionsForTenant(String tenantId) {
+    actionReads++;
+    return super.actionsForTenant(tenantId);
+  }
+}
+
 class GateWorld {
   GateWorld({
     bool accepted = false,
@@ -397,7 +414,7 @@ class GateWorld {
   final InMemoryFieldLocationStore fieldStore = InMemoryFieldLocationStore();
   final InMemoryTelemetryLocalStore telemetryStore =
       InMemoryTelemetryLocalStore();
-  final InMemorySyncQueueRepository queue = InMemorySyncQueueRepository();
+  final CountingGateQueue queue = CountingGateQueue();
   final CountingExpenseStore expenses = CountingExpenseStore();
   final GateTelemetrySpy telemetry = GateTelemetrySpy();
   int logouts = 0;

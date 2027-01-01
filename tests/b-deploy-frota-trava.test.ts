@@ -1,5 +1,11 @@
-// B-DEPLOY-ACESSOS-INICIAIS F2a · CA-18: só o Admin da Plataforma libera Frota e localização. O administrador da
-// organização fecha (nega ou revoga), nunca abre nem reabre. Sem banco: a rota usa sessão (Bearer) sobre o serviço em
+import express from "express";
+import { attachAuthenticatedActor } from "../src/modules/auth/middleware/authenticated-actor.middleware.js";
+import { tenantContextMiddleware } from "../src/modules/core-saas/middleware/tenant-context.middleware.js";
+import { createPersistentRbacContextMiddleware } from "../src/modules/core-saas/middleware/persistent-rbac-context.middleware.js";
+import { createUsersRouter } from "../src/modules/core-saas/routes/users.routes.js";
+import { addIndividualGrantWriterFixture } from "./helpers/individual-grant-writer-fixture.js";
+// D01-PESSOA · decisões de 01/01: quem concede precisa possuir a tela. O administrador da
+// organização sem a tela pode fechar/revogar; abrir ou reabrir exige posse. Sem banco: a rota usa sessão (Bearer) sobre o serviço em
 // memória, e o serviço Prisma recebe um cliente de teste que registra toda abertura de transação e toda escrita.
 import { jwtFixtureActor } from "./helpers/auth-identity-fixture.js";
 import assert from "node:assert/strict";
@@ -29,6 +35,7 @@ const PLATFORM_ONLY_KEYS = [
   "screen:fleet.fuel",
   "screen:fleet.maintenance",
   "screen:fleet.purchase-orders",
+  "screen:fleet.purchase-quotes",
   "screen:fleet.fines",
   "screen:fleet.insurance",
   "screen:fleet.damages",
@@ -38,11 +45,11 @@ const PLATFORM_ONLY_KEYS = [
   "screen:telemetry.quilometragem",
 ] as const;
 const OTHER_SCREEN = "screen:registry.customers";
-const REASON = "fleet_grant_platform_only";
-const MESSAGE = "A Frota é liberada pelo Admin da Plataforma.";
+const REASON = "individual_grant_permission_missing";
+const MESSAGE = "Você não possui este acesso. Peça ao gestor do grupo.";
 const DAY = 86_400_000;
 
-const isPlatformOnlyRefusal = (error: unknown): boolean =>
+const isMissingAccessRefusal = (error: unknown): boolean =>
   error instanceof CoreSaasError &&
   error.statusCode === 403 &&
   error.code === "FORBIDDEN" &&
@@ -53,7 +60,7 @@ const adminOf = (tenantId: string, userId: string): AuthenticatedActor => ({
   tenantId,
   userId,
   roles: ["tenant_admin"],
-  permissions: ROLE_PERMISSIONS.tenant_admin,
+  permissions: ROLE_PERMISSIONS.tenant_admin.filter((key) => !new Set<string>(PLATFORM_ONLY_KEYS).has(key)),
   explicitPermissions: false,
 });
 
@@ -78,8 +85,8 @@ function seedAllow(core: CoreSaasRegistry, tenantId: string, userId: string, per
   return grant;
 }
 
-test("T-18 as 11 chaves de Frota e localização existem no catálogo", () => {
-  assert.equal(new Set(PLATFORM_ONLY_KEYS).size, 11);
+test("T-18 as 12 chaves de Frota e localização existem no catálogo", () => {
+  assert.equal(new Set(PLATFORM_ONLY_KEYS).size, 12);
   const catalog = new Set<string>(PERMISSION_CATALOG);
   assert.deepEqual(PLATFORM_ONLY_KEYS.filter((key) => !catalog.has(key)), []);
   // Tela nova de Frota ou de localização sem linha acima fica vermelha: ou entra na trava, ou se explica.
@@ -89,7 +96,7 @@ test("T-18 as 11 chaves de Frota e localização existem no catálogo", () => {
   assert.deepEqual([...family].sort(), [...PLATFORM_ONLY_KEYS].sort());
 });
 
-test("T-18 o administrador da organização não abre a Frota — rota com sessão", async () => {
+test("T-18 o administrador sem a tela não abre a Frota — rota com sessão", async () => {
   await withRoute(async ({ core, tenantId, userId, call }) => {
     const path = `/api/v1/users/${userId}/permission-grants`;
     const state = () => ({
@@ -140,7 +147,7 @@ test("T-18 o administrador da organização não abre a Frota — rota com sess�
   });
 });
 
-test("T-18 o administrador da organização não abre a Frota — serviço em memória", () => {
+test("T-18 o administrador sem a tela não abre a Frota — serviço em memória", () => {
   const { core, tenantId, adminId, userId } = memoryWorld();
   const actor = adminOf(tenantId, adminId);
   const upsert = (permission: string, effect: "allow" | "deny") =>
@@ -149,8 +156,8 @@ test("T-18 o administrador da organização não abre a Frota — serviço em me
   for (const key of PLATFORM_ONLY_KEYS) {
     seedAllow(core, tenantId, userId, key, new Date());
     const before = core.listUserPermissionGrants(userId, tenantId);
-    assert.throws(() => upsert(key, "allow"), isPlatformOnlyRefusal, `reabrir ${key}`);
-    assert.throws(() => upsert(` ${key} `, "allow"), isPlatformOnlyRefusal, `reabrir ${key} com espaço`);
+    assert.throws(() => upsert(key, "allow"), isMissingAccessRefusal, `reabrir ${key}`);
+    assert.throws(() => upsert(` ${key} `, "allow"), isMissingAccessRefusal, `reabrir ${key} com espaço`);
     assert.deepEqual(core.listUserPermissionGrants(userId, tenantId), before, `${key}: nada gravado`);
     assert.equal(upsert(key, "deny").effect, "deny");
   }
@@ -164,7 +171,7 @@ test("T-18 o administrador da organização não abre a Frota — serviço em me
   );
 });
 
-test("T-18 o administrador da organização não abre a Frota — serviço Prisma", async () => {
+test("T-18 o administrador sem a tela não abre a Frota — serviço Prisma", async () => {
   const tenantId = randomUUID();
   const userId = randomUUID();
   const admin = adminOf(tenantId, randomUUID());
@@ -174,10 +181,10 @@ test("T-18 o administrador da organização não abre a Frota — serviço Prism
     service.upsertUserPermissionGrant(grantInput(tenantId, userId, permission, effect), actor);
 
   for (const key of PLATFORM_ONLY_KEYS) {
-    await assert.rejects(upsert(key, "allow"), isPlatformOnlyRefusal, `abrir ${key}`);
-    await assert.rejects(upsert(` ${key} `, "allow"), isPlatformOnlyRefusal, `abrir ${key} com espaço`);
+    await assert.rejects(upsert(key, "allow"), isMissingAccessRefusal, `abrir ${key}`);
+    await assert.rejects(upsert(` ${key} `, "allow"), isMissingAccessRefusal, `abrir ${key} com espaço`);
   }
-  assert.deepEqual(log, [], "a recusa vem antes de abrir o banco");
+  assert.deepEqual(log, Array.from({ length: PLATFORM_ONLY_KEYS.length * 2 }, () => "transação"), "cada recusa relê a autoridade na transação, sem gravar");
 
   for (const key of PLATFORM_ONLY_KEYS) {
     log.length = 0;
@@ -243,9 +250,16 @@ async function withRoute(
     call(method: string, path: string, body: unknown): Promise<Reply>;
   }) => Promise<void>,
 ): Promise<void> {
-  const { createApp } = await import("../src/app.js");
   const { core, tenantId, adminId, adminEmail, userId } = memoryWorld();
-  const server = createApp(new MemoryCoreSaasAdapter(core)).listen(0, "127.0.0.1");
+  // O perfil novo ja possui Frota: a fixture sem acesso precisa de negações explicitas.
+  const app = express();
+  app.use(express.json());
+  app.use("/api/v1/users", attachAuthenticatedActor(), tenantContextMiddleware,
+    createPersistentRbacContextMiddleware({ resolveAuthorization: async () => ({
+      roles: ["tenant_admin"], permissions: adminOf(tenantId, adminId).permissions,
+      deniedPermissions: [...PLATFORM_ONLY_KEYS], source: "persistent_rbac",
+    }) }), createUsersRouter(new MemoryCoreSaasAdapter(core)));
+  const server = app.listen(0, "127.0.0.1");
   try {
     if (!server.listening) await new Promise<void>((resolve) => server.once("listening", () => resolve()));
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -318,6 +332,13 @@ function prismaDouble(tenantId: string, userId: string, actorUserId: string) {
       },
     },
   };
+  addIndividualGrantWriterFixture(tx, adminOf(tenantId, actorUserId).permissions);
+  const existingGrants = tx.userPermissionGrant.findMany;
+  tx.userPermissionGrant.findMany = async () => [
+    ...await existingGrants(),
+    ...PLATFORM_ONLY_KEYS.map((key) => ({ permission: { key }, effect: "deny",
+      starts_at: new Date("2000-01-01"), expires_at: null, revoked_at: null })),
+  ];
   const client = {
     $transaction: async <T>(work: (inner: typeof tx) => Promise<T>) => {
       log.push("transação");

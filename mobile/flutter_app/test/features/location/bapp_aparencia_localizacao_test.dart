@@ -58,6 +58,32 @@ String _bannerText(WidgetTester t, String key) {
 }
 
 void main() {
+  testWidgets(
+    'L5 organização e GPS têm detalhe no bloco sem linhas repetidas',
+    (t) async {
+      await _pump(t, state: 'concedido', gps: false);
+      expect(find.byKey(const Key('consent-row-registro')), findsNothing);
+      expect(find.byKey(const Key('consent-row-gps')), findsNothing);
+      await t.tap(find.byKey(const Key('consent-b-block-organization')));
+      await t.pumpAndSettle();
+      expect(
+        find.byKey(const Key('consent-block-detail-registro')),
+        findsOneWidget,
+      );
+      expect(find.text('Aceito em'), findsOneWidget);
+      await t.tap(find.byKey(const Key('consent-b-block-gps')));
+      await t.pumpAndSettle();
+      expect(
+        find.byKey(const Key('consent-block-detail-registro')),
+        findsNothing,
+      );
+      expect(find.byKey(const Key('consent-block-detail-gps')), findsOneWidget);
+      expect(find.text('Abrir configurações'), findsOneWidget);
+      await t.tap(find.text('Abrir configurações'));
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+    },
+  );
   // Grupo "despacho" (D-A, D-B, D-C, D4 a D7): escolhia a vista pela
   // preferência de aparência e esperava o cofre dela. A preferência saiu
   // (B-APP-TEMAS); substituído por este arquivo:"B1" (a tela abre direto na

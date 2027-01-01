@@ -98,6 +98,13 @@ class _NullQueue implements SyncQueueRepository {
   Future<void> update(SyncAction action) async {}
 }
 
+class _ProfileQueue extends _NullQueue {
+  _ProfileQueue(this.actions);
+  final List<SyncAction> actions;
+  @override
+  Future<List<SyncAction>> actionsForTenant(String tenantId) async => actions;
+}
+
 class _NoopSyncReplayService extends SyncReplayService {
   _NoopSyncReplayService()
     : super(queue: _NullQueue(), api: MockExpenseSyncBatchApi());
@@ -175,6 +182,10 @@ GoRouter _router() => GoRouter(
   initialLocation: '/profile',
   routes: [
     GoRoute(
+      path: '/sync',
+      builder: (_, _) => const Scaffold(body: Text('Envios de teste')),
+    ),
+    GoRoute(
       path: '/profile',
       builder: (context, state) => const ProfileScreen(),
     ),
@@ -191,10 +202,13 @@ Widget _profileApp({
   AuthState? authState,
   BootstrapSession session = devBootstrapSession,
   NetworkStatus networkStatus = NetworkStatus.online,
+  List<SyncAction> queued = const [],
 }) {
   final state = authState ?? _authenticatedState();
   return ProviderScope(
     overrides: [
+      syncQueueRepositoryProvider.overrideWithValue(_ProfileQueue(queued)),
+      repairPhotoStoreProvider.overrideWithValue(InMemoryRepairPhotoStore()),
       authStateProvider.overrideWith(() => _FakeAuthNotifier(state)),
       bootstrapSessionProvider.overrideWith((ref) async => session),
       networkStatusProvider.overrideWith(
@@ -380,7 +394,7 @@ void main() {
 
       expect(find.textContaining('tecnico@tenant.demo'), findsWidgets);
       // B-122: o papel aparece como rotulo de negocio, nunca claim tecnica.
-      expect(find.textContaining('Técnico de Campo'), findsWidgets);
+      expect(find.textContaining('Técnico de Campo'), findsOneWidget);
       expect(find.textContaining('field_technician'), findsNothing);
     });
 
@@ -390,7 +404,7 @@ void main() {
       await tester.pump();
       await tester.pumpAndSettle();
 
-      expect(find.textContaining('Organização Demonstração'), findsWidgets);
+      expect(find.textContaining('Organização Demonstração'), findsOneWidget);
     });
 
     testWidgets('t09 — does NOT show technical auth mode (B-122)', (
@@ -411,26 +425,67 @@ void main() {
       expect(find.textContaining('Modo de autenticacao'), findsNothing);
     });
 
-    testWidgets('t10 — shows connectivity online', (tester) async {
-      await tester.pumpWidget(_profileApp(networkStatus: NetworkStatus.online));
-      await tester.pumpAndSettle();
-      await tester.pump();
-      await tester.pumpAndSettle();
-
-      await tester.scrollUntilVisible(find.text('Online'), 200.0);
-      expect(find.text('Online'), findsOneWidget);
-    });
-
-    testWidgets('t11 — shows connectivity offline', (tester) async {
+    testWidgets('t10 — Envios sem pendências com rede', (tester) async {
+      final fila = <SyncAction>[];
       await tester.pumpWidget(
-        _profileApp(networkStatus: NetworkStatus.offline),
+        _profileApp(networkStatus: NetworkStatus.online, queued: fila),
       );
       await tester.pumpAndSettle();
       await tester.pump();
       await tester.pumpAndSettle();
 
-      await tester.scrollUntilVisible(find.text('Offline'), 200.0);
-      expect(find.text('Offline'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('Envios'), 200.0);
+      expect(find.text('Tudo enviado'), findsOneWidget);
+      expect(find.text('Online'), findsNothing);
+      await tester.ensureVisible(
+        find.ancestor(of: find.text('Envios'), matching: find.byType(ListTile)),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Envios'));
+      await tester.pumpAndSettle();
+      expect(find.text('Envios de teste'), findsOneWidget);
+      fila.add(
+        SyncAction(
+          clientActionId: 'nova',
+          tenantId: 'tenant-demo',
+          userId: 'u-test',
+          type: 'work_order.status_update',
+          payload: const {},
+          status: SyncStatus.pending,
+          createdAt: DateTime.utc(2026),
+        ),
+      );
+      GoRouter.of(tester.element(find.text('Envios de teste'))).pop();
+      await tester.pumpAndSettle();
+      expect(find.text('1 a enviar'), findsOneWidget);
+    });
+
+    testWidgets('t11 — Envios conta trabalho guardado sem rede', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _profileApp(
+          networkStatus: NetworkStatus.offline,
+          queued: [
+            SyncAction(
+              clientActionId: 'guardada',
+              tenantId: 'tenant-demo',
+              userId: 'u-test',
+              type: 'work_order.status_update',
+              payload: const {},
+              status: SyncStatus.pending,
+              createdAt: DateTime.utc(2026),
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(find.text('Envios'), 200.0);
+      expect(find.text('1 a enviar'), findsOneWidget);
+      expect(find.text('Offline'), findsNothing);
     });
 
     testWidgets('t12 — does NOT render access token value', (tester) async {

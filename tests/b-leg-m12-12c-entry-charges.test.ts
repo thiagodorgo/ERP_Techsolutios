@@ -143,6 +143,28 @@ const isError = (status: number, reason: string, field?: string) => (error: unkn
   (error as { reason?: string }).reason === reason &&
   (field === undefined || (error as { field?: string }).field === field);
 
+test("T-P12-01: quantidade acima do Decimal(12,2) retorna 422 com campo antes de gravar", async () => {
+  const ctx = await scenario();
+  await assert.rejects(
+    service().create(ctx.actor, withVehicleType(ctx.actor, entry(ctx, {
+      charge_items: [additionalItem(ctx, { quantity: "10000000000.00" })],
+    }))),
+    isError(422, "informed_quantity_out_of_range", "quantity"),
+  );
+  await nothingRecorded(ctx);
+});
+
+test("T-P12-02: total calculado acima do Decimal(12,2) retorna 422 com campo antes de gravar", async () => {
+  const ctx = await scenario();
+  await assert.rejects(
+    service().create(ctx.actor, withVehicleType(ctx.actor, entry(ctx, {
+      charge_items: [additionalItem(ctx, { quantity: "9999999999.99" })],
+    }))),
+    isError(422, "total_amount_out_of_range", "totalAmount"),
+  );
+  await nothingRecorded(ctx);
+});
+
 test("T-U10: 1 REMOVAL + 1 ADDITIONAL ⇒ 2 encargos com kind, quantidade, unitário, total e tariff_id corretos", async () => {
   const ctx = await scenario();
   const created = await service().create(ctx.actor, withVehicleType(ctx.actor, entry(ctx, { charge_items: [removalItem(ctx), additionalItem(ctx)] })));

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../theme/ps_cores.dart';
 import '../theme/ps_letra.dart';
+import '../theme/ps_medidas.dart';
 import 'ps_componentes.dart';
 
 /// Biblioteca de componentes fiéis ao protótipo (screen-refs/mobile).
@@ -363,12 +364,28 @@ class MobileStatTile extends StatelessWidget {
 
   BoxDecoration _decoration(PsCores c) => BoxDecoration(
     color: c.superficie,
-    borderRadius: BorderRadius.circular(14),
+    borderRadius: BorderRadius.circular(PsMedidas.cantoCartao),
     border: Border.all(
       color: selected ? c.link : c.borda,
       width: selected ? 1.5 : 1,
     ),
   );
+
+  /// Rótulo de uma palavra só encolhe em vez de partir ("Andament/o").
+  Widget _rotulo(PsCores c) {
+    final texto = Text(
+      label,
+      textAlign: TextAlign.center,
+      style: TextStyle(
+        fontSize: PsLetra.legenda,
+        fontWeight: FontWeight.w600,
+        color: c.textoMudo,
+      ),
+    );
+    return label.contains(' ')
+        ? texto
+        : FittedBox(fit: BoxFit.scaleDown, child: texto);
+  }
 
   Widget _iconTile(IconData icon, PsCores c) {
     return Container(
@@ -401,15 +418,7 @@ class MobileStatTile extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 2),
-          Text(
-            label,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: PsLetra.legenda,
-              fontWeight: FontWeight.w600,
-              color: c.textoMudo,
-            ),
-          ),
+          _rotulo(c),
         ],
       ),
     );
@@ -430,15 +439,7 @@ class MobileStatTile extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 2),
-          Text(
-            label,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: PsLetra.legenda,
-              fontWeight: FontWeight.w600,
-              color: c.textoMudo,
-            ),
-          ),
+          _rotulo(c),
         ],
       ),
     );
@@ -465,12 +466,12 @@ class MobileActionTile extends StatelessWidget {
   Widget build(BuildContext context) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: BorderRadius.circular(PsMedidas.cantoCartao),
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
         decoration: BoxDecoration(
           color: context.psCores.superficie,
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(PsMedidas.cantoCartao),
           border: Border.all(color: context.psCores.borda),
         ),
         child: Column(
@@ -543,7 +544,7 @@ class MobileOsCard extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
         color: context.psCores.superficie,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(PsMedidas.cantoCartao),
         border: Border.all(color: context.psCores.borda),
       ),
       clipBehavior: Clip.antiAlias,
@@ -762,12 +763,14 @@ class MobileBottomNav extends StatelessWidget {
     required this.showHome,
     required this.showWorkOrders,
     required this.showExpenses,
+    this.showMap = false,
     super.key,
   });
 
   final bool showHome;
   final bool showWorkOrders;
   final bool showExpenses;
+  final bool showMap;
   final int currentIndex;
   final ValueChanged<int> onTap;
 
@@ -776,6 +779,7 @@ class MobileBottomNav extends StatelessWidget {
     MobileBottomNavItem(icon: Icons.assignment_outlined, label: 'OS'),
     MobileBottomNavItem(icon: Icons.attach_money_outlined, label: 'Finanças'),
     MobileBottomNavItem(icon: Icons.person_outline, label: 'Perfil'),
+    MobileBottomNavItem(icon: Icons.map_outlined, label: 'Mapa'),
   ];
 
   @override
@@ -796,8 +800,10 @@ class MobileBottomNav extends StatelessWidget {
         height: math.max(58, 22 + 3 + rotulo + 12),
         child: Row(
           children: [
-            for (var i = 0; i < items.length; i++)
-              if ((i != 0 || showHome) &&
+            // Preserva os índices públicos de Finanças e Perfil.
+            for (final i in const [0, 1, 4, 2, 3])
+              if ((i != 4 || showMap) &&
+                  (i != 0 || showHome) &&
                   (i != 1 || showWorkOrders) &&
                   (i != 2 || showExpenses))
                 Expanded(
@@ -890,7 +896,11 @@ class MobileExpandableRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final openFill = MobilePill.colorsFor(PillTone.info, context.psCores).$1;
+    final c = context.psCores;
+    // No alto contraste o azul da situação é claro: o texto forte sumiria nele.
+    final openFill = c.altoContraste
+        ? c.superficie2
+        : MobilePill.colorsFor(PillTone.info, c).$1;
     final scheme = Theme.of(context).colorScheme;
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -1085,7 +1095,7 @@ class MobileIntroHeader extends StatelessWidget {
             height: 52,
             decoration: BoxDecoration(
               color: bg,
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(PsMedidas.cantoCartao),
             ),
             child: Icon(icon, size: 28, color: context.psCores.link),
           ),
@@ -1169,14 +1179,20 @@ class MobileStatusBlock extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.center,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            label.toUpperCase(),
-            style: TextStyle(
-              fontSize: PsLetra.legenda,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 0.5,
-              height: 1.4,
-              color: context.psCores.textoMudo,
+          // O rótulo encolhe em vez de partir a palavra.
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              label.toUpperCase(),
+              softWrap: false,
+              style: TextStyle(
+                fontSize: PsLetra.legenda,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.5,
+                height: 1.4,
+                color: context.psCores.textoMudo,
+              ),
             ),
           ),
           const SizedBox(height: 2),
@@ -1245,7 +1261,7 @@ class MobileStatusCard extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
         color: success ? successBg : context.psCores.superficie,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(PsMedidas.cantoCartao),
         border: Border.all(
           color: success ? context.psCores.sucesso : context.psCores.borda,
         ),
@@ -1331,7 +1347,9 @@ class MobileDangerOutlineButton extends StatelessWidget {
       foregroundColor: context.psCores.erro,
       minimumSize: const Size.fromHeight(48),
       side: BorderSide(color: context.psCores.erro),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(PsMedidas.cantoBotao),
+      ),
       textStyle: Theme.of(
         context,
       ).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700),
@@ -1733,7 +1751,7 @@ class MobilePhaseCard extends StatelessWidget {
       padding: EdgeInsets.all(current ? 11.5 : 12),
       decoration: BoxDecoration(
         color: context.psCores.superficie,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(PsMedidas.cantoCartao),
         border: Border.all(
           color: current ? context.psCores.link : context.psCores.borda,
           width: current ? 1.5 : 1,

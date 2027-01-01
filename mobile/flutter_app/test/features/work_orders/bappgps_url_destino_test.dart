@@ -34,6 +34,9 @@ const _medidas = <String>{
   'maplibre_gl',
   // D-DONO-3012-APP-FILE-SELECTOR: escolher o PDF da evidência.
   'file_selector',
+  // D-DONO-0101: navegação do guincheiro com voz e tela acesa.
+  'flutter_tts',
+  'wakelock_plus',
 };
 
 Set<String> _dependenciasDiretas() {
@@ -79,7 +82,13 @@ void main() {
   // T-01 · CA-01 — lista fechada de dependências
   // -------------------------------------------------------------------------
   test('T-01 · CA-01 só entram dependências diretas autorizadas', () {
-    expect(_dependenciasDiretas(), {..._medidas, 'url_launcher'});
+    // `flutter_localizations` vem do próprio SDK: calendário e menus em
+    // português (k01, autorizado em 01/01/2027).
+    expect(_dependenciasDiretas(), {
+      ..._medidas,
+      'url_launcher',
+      'flutter_localizations',
+    });
   });
 
   // -------------------------------------------------------------------------

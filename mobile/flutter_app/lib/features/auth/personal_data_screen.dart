@@ -211,9 +211,7 @@ class _PersonalDataScreenState extends ConsumerState<PersonalDataScreen> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    restricted
-                        ? 'Para continuar usando o aplicativo, complete os dados que faltam abaixo.'
-                        : 'Faltam alguns dados do seu cadastro. Complete agora ou continue trabalhando e volte depois.',
+                    'Faltam dados do seu cadastro',
                     style: TextStyle(
                       fontSize: PsLetra.rotulo,
                       color: context.psCores.textoMudo,

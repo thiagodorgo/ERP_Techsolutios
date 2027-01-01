@@ -1,3 +1,4 @@
+import { readAllApiPages } from "../../services/api/read-all-api-pages";
 import { isMockMode } from "../../config/env";
 import { ApiError, apiRequest } from "../../services/api/client";
 import {
@@ -138,13 +139,13 @@ function adaptConsumptionRankingResponse(response: unknown): ConsumptionRankingI
   });
 }
 
-export async function listStockMovementsFromApi(context: InventoryApiContext, params: Partial<StockMovementsFilters> = {}): Promise<StockMovementsData> {
+export async function listStockMovementsFromApi(context: InventoryApiContext, params: Partial<StockMovementsFilters> = {}, options: { readonly allPages?: boolean } = {}): Promise<StockMovementsData> {
   if (isMockMode()) {
     return { items: [], pagination: { ...EMPTY_PAGINATION }, source: "mock" };
   }
 
   try {
-    const response = await apiRequest<unknown>(`/stock-movements${buildMovementsQuery(params)}`, context);
+    const response = await (options.allPages ? readAllApiPages<unknown> : apiRequest<unknown>)(`/stock-movements${buildMovementsQuery(params)}`, context);
     return adaptStockMovementsResponse(response, "api");
   } catch (error) {
     return {

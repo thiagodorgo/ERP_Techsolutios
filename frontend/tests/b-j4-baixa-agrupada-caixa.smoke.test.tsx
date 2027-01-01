@@ -1192,7 +1192,8 @@ test("J1-01f · histórico confere o estorno na segunda página antes de afirmar
       const url = new URL(call.url, "http://localhost");
       if (call.method !== "GET" || url.pathname !== "/financial-entries") return undefined;
       const offset = Number(url.searchParams.get("offset") ?? 0);
-      return offset === 100 ? secondPage : json(200, { items: firstPage, pagination: { limit: 100, offset: 0, total: 101 } });
+      // O extrato ao fundo lê a mesma página: cada leitura recebe o seu corpo.
+      return offset === 100 ? secondPage.then((response) => response.clone()) : json(200, { items: firstPage, pagination: { limit: 100, offset: 0, total: 101 } });
     },
   });
   try {

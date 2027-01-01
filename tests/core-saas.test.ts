@@ -29,7 +29,12 @@ test("censo RBAC M01-05a registra hold e revoga void revert dos tres admins", ()
     }
   }
   const suffixes = {
-    manager: ["impound:hold", "screen:finance.accounts", "screen:finance.statement", "screen:finance.reconciliation", "screen:finance.archive"],
+    // D-DONO-0101-FROTA-TABELA-APROVADA: as telas da Frota do Gestor entram depois da sequência M04-07.
+    manager: [
+      "impound:hold", "screen:fleet.purchase-orders", "screen:fleet.purchase-quotes", "purchase_quotes:read", "purchase_quotes:create", "purchase_quotes:share", // D-DONO-0101-VIATURAS-E-COMPRAS-NO-PERFIL
+      "screen:finance.accounts", "screen:finance.statement", "screen:finance.reconciliation", "screen:finance.archive",
+      "screen:registry.vehicles", "vehicles:read", "vehicles:create", "vehicles:update", "screen:registry.providerVehicles", "provider_vehicles:read", "provider_vehicles:create", "provider_vehicles:update", "screen:registry.guincheiros", "tow_drivers:read", "tow_drivers:create", "tow_drivers:update", "screen:fleet.fuel", "fuel_logs:read", "fuel_logs:create", "fuel_logs:update", "screen:fleet.maintenance", "maintenance_orders:read", "maintenance_orders:create", "maintenance_orders:update", "maintenance_orders:workshop", "screen:fleet.damages", "damages:read", "damages:create", "damages:update", "screen:telemetry.quilometragem", "screen:telemetry.rastreamento",
+    ],
     legacy_yard_supervisor: ["impound:hold"],
     legacy_unit_manager: ["impound:hold", "checklist_runs:execute_collection_exception", "screen:finance.accounts"],
     legacy_unit_authority_manager: ["impound:hold", "screen:finance.accounts"],
@@ -181,7 +186,7 @@ test("mantem catalogo de permissoes integro", () => {
     "purchase_orders:approve",
     "maintenance_orders:workshop",
     "purchase_quotes:share",
-    ...FLEET_SCREEN_PERMISSION_KEYS,
+    ...FLEET_SCREEN_PERMISSION_KEYS.filter((permission) => permission !== "screen:fleet.purchase-quotes"),
     "charging:reverse_settlement", // B-LEG-M03-08a
     "financial_entries:reverse",
     "payouts:read",
@@ -216,6 +221,7 @@ test("mantem catalogo de permissoes integro", () => {
     "impound:yard_exit_checklist_execute", // M02-04
     "screen:reports.vehicleMargin",
     "screen:reports.paymentReceipts",
+    "screen:fleet.purchase-quotes", // D-DONO-0101-COTACAO-QUEM-PEDE-E-APROVA: Cotações passou a ter chave própria
   ]);
   assert.deepEqual(CATALOGO_SEM_CHAVES_ADMIN_BLOQUEADAS, RBAC_APROVADO.ROLE_PERMISSIONS.super_admin);
   assert.equal(
@@ -281,11 +287,13 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
   assert.equal(ROLE_PERMISSIONS.tenant_admin.includes("financial_period:reopen"), true);
   assert.equal(ROLE_PERMISSIONS.operator.includes("financial_period:read"), false);
 
-  // Ω4C PR-03 (D-Ω4C-EXTRATO-RBAC) — Extrato do profissional: read amplo (finance+manager+auditor+viewer+admins);
+  // Ω4C PR-03 (D-Ω4C-EXTRATO-RBAC) — Extrato do profissional: read amplo (finance+auditor+viewer+admins);
   // create/update SÓ tesouraria+admins. Folha sensível → NÃO para operator/inventory/field/technician/support.
-  for (const role of ["finance", "manager", "auditor", "viewer", "tenant_admin"] as const) {
+  // D-DONO-0101-FROTA-TABELA-APROVADA: o Extrato do Profissional saiu do Gestor.
+  for (const role of ["finance", "auditor", "viewer", "tenant_admin"] as const) {
     assert.equal(ROLE_PERMISSIONS[role].includes("professional_statements:read"), true);
   }
+  assert.equal(ROLE_PERMISSIONS.manager.includes("professional_statements:read"), false);
   assert.equal(ROLE_PERMISSIONS.super_admin.includes("professional_statements:read"), true);
   assert.equal(ROLE_PERMISSIONS.finance.includes("professional_statements:create"), true);
   assert.equal(ROLE_PERMISSIONS.finance.includes("professional_statements:update"), true);
@@ -345,10 +353,11 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
   // Ω4C PR-12 (D-Ω4C-TELE-PERM) — `telemetry:read` (console de Telemetria: acessos/km/rastreamento/recusas/
   // dispositivos) = gestão/despacho/auditoria: tenant_admin [auto] + manager + field_dispatcher + auditor +
   // admins. field_technician ENVIA telemetria (field_location:send) mas NÃO lê o console (backend autoridade).
-  for (const role of ["manager", "field_dispatcher", "auditor", "tenant_admin", "super_admin", "platform_admin"] as const) {
+  // D-DONO-0101-FROTA-TABELA-APROVADA: o Operador do escritório consulta o Rastreamento.
+  for (const role of ["manager", "field_dispatcher", "operator", "auditor", "tenant_admin", "super_admin", "platform_admin"] as const) {
     assert.equal(ROLE_PERMISSIONS[role].includes("telemetry:read"), true);
   }
-  for (const role of ["field_technician", "technician", "operator", "finance", "inventory", "viewer", "support"] as const) {
+  for (const role of ["field_technician", "technician", "finance", "inventory", "viewer", "support"] as const) {
     assert.equal(ROLE_PERMISSIONS[role].includes("telemetry:read"), false);
   }
 
@@ -380,11 +389,11 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
     assert.equal(ROLE_PERMISSIONS[role].includes("checklist_runs:complete"), true);
     assert.equal(ROLE_PERMISSIONS[role].includes("checklist_runs:acknowledge"), true);
   }
-  // operator cria/lê/responde/conclui, mas NÃO assina o termo de ciência (acknowledge = campo+manager+admins).
+  // D-DONO-0101: operator também dá ciência, preservando o alcance do objeto no servidor.
   assert.equal(ROLE_PERMISSIONS.operator.includes("checklist_runs:read"), true);
   assert.equal(ROLE_PERMISSIONS.operator.includes("checklist_runs:update"), true);
   assert.equal(ROLE_PERMISSIONS.operator.includes("checklist_runs:complete"), true);
-  assert.equal(ROLE_PERMISSIONS.operator.includes("checklist_runs:acknowledge"), false);
+  assert.equal(ROLE_PERMISSIONS.operator.includes("checklist_runs:acknowledge"), true);
 
   // CHECKLIST P1 PR-03 (D-CHK-P1-REOPEN-RBAC) — REABRIR vistoria concluída (nova versão auditada) é ato de
   // GESTÃO sobre prova jurídica: gestão + admins têm; quem preenche no campo (e o despacho) NÃO tem — senão o
@@ -515,8 +524,8 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
   // jurisdiction:manage NÃO existe (sem guard/rota = permissão morta — mesma disciplina do yard:manage diferido).
   assert.equal(PERMISSION_CATALOG.includes("jurisdiction:manage" as (typeof PERMISSION_CATALOG)[number]), false);
 
-  // Ω5P PR-05 (D-Ω5P-IMP-05) — Custódia: `impound:read` = MESMO conjunto de `yard:read`/`jurisdiction:read`
-  // (manager+operator+field_dispatcher+technician+field_technician+viewer+auditor+admins); `impound:create`/
+  // Ω5P PR-05 + D-DONO-0101 — Custódia: conjunto operacional de yard/jurisdiction mais a consulta financeira.
+  // Os leitores operacionais abaixo mantêm também yard:read; `impound:create`/
   // `impound:update`/`impound:transition` = SÓ manager+admins. `impound:manage` NÃO existe (sem guard/rota).
   for (const role of [
     "manager",
@@ -533,8 +542,11 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
     assert.equal(ROLE_PERMISSIONS[role].includes("impound:read"), true);
     assert.equal(ROLE_PERMISSIONS[role].includes("yard:read"), true);
   }
-  // Espelha yard/jurisdiction: finance/inventory/support NÃO leem Custódia.
-  for (const role of ["finance", "inventory", "support"] as const) {
+  // D-DONO-0101: Financeiro consulta a ficha; Estoque e Suporte continuam sem leitura.
+  for (const role of ["finance", "legacy_finance"] as const) {
+    assert.equal(ROLE_PERMISSIONS[role].includes("impound:read"), true);
+  }
+  for (const role of ["inventory", "support"] as const) {
     assert.equal(ROLE_PERMISSIONS[role].includes("impound:read"), false);
   }
   // create/update/transition = gestão+admins (manager + tenant_admin/super_admin/platform_admin), NUNCA os demais.
@@ -588,7 +600,10 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
     assert.equal(ROLE_PERMISSIONS[role].includes("charging:read"), true);
     assert.equal(ROLE_PERMISSIONS[role].includes("impound:read"), true);
   }
-  for (const role of ["finance", "inventory", "support"] as const) {
+  for (const role of ["finance", "legacy_finance"] as const) {
+    assert.equal(ROLE_PERMISSIONS[role].includes("charging:read"), true);
+  }
+  for (const role of ["inventory", "support"] as const) {
     assert.equal(ROLE_PERMISSIONS[role].includes("charging:read"), false);
   }
   for (const role of ["manager", "tenant_admin", "super_admin", "platform_admin"] as const) {
@@ -632,7 +647,9 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
     "inventory",
     "support",
   ] as const) {
-    assert.equal(ROLE_PERMISSIONS[role].includes("charging:settle"), false);
+    // D-DONO-0101-FINANCEIRO-RESPONSAVEL-PELO-CAIXA e D-DONO-0101-OPERADOR-TRABALHA-COM-O-CAIXA: os dois recebem no
+    // Caixa; não geram cobrança on-line, não montam nem aprovam a liberação.
+    assert.equal(ROLE_PERMISSIONS[role].includes("charging:settle"), role === "operator" || role === "finance");
     assert.equal(ROLE_PERMISSIONS[role].includes("charging:online_payment"), false);
     assert.equal(ROLE_PERMISSIONS[role].includes("release:process"), false);
     assert.equal(ROLE_PERMISSIONS[role].includes("release:approve"), false);
@@ -1289,7 +1306,7 @@ test("PATCH /users/:id ignora tenantId do body", async () => {
   });
 });
 
-test("permission grants: só tenant_admin concede, allow expira, usa tenant do ator e revoga logicamente", async () => {
+test("permission grants: confere autoridade, prazo financeiro, tenant do ator e revogação lógica", async () => {
   await withApi(async ({ baseUrl, seed, service }) => {
     const path = `/api/v1/users/${seed.viewerA.id}/permission-grants`;
     const denied = await requestJson(baseUrl, path, {
@@ -1373,7 +1390,7 @@ test("T-03A-10P/R: mobile:tow:intake allow permanente vale até a revogação (r
 
     const created = await requestJson(baseUrl, path, {
       method: "POST",
-      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin"),
+      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["users.manage", "mobile:tow:intake"]),
       body: {
         permission: "mobile:tow:intake",
         effect: "allow",
@@ -1388,7 +1405,7 @@ test("T-03A-10P/R: mobile:tow:intake allow permanente vale até a revogação (r
     const grantId = created.body.data.id;
 
     const listed = await requestJson(baseUrl, path, {
-      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin"),
+      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["users.manage", "mobile:tow:intake"]),
     });
     assert.equal(listed.status, 200);
     assert.equal(listed.body.data.length, 1);
@@ -1397,13 +1414,13 @@ test("T-03A-10P/R: mobile:tow:intake allow permanente vale até a revogação (r
 
     const revoked = await requestJson(baseUrl, `${path}/${grantId}`, {
       method: "DELETE",
-      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin"),
+      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["users.manage", "mobile:tow:intake"]),
       body: { reason: "revogação da liberação nominal do guincho" },
     });
     assert.equal(revoked.status, 204);
 
     const afterRevoke = await requestJson(baseUrl, path, {
-      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin"),
+      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["users.manage", "mobile:tow:intake"]),
     });
     assert.equal(afterRevoke.status, 200);
     // Revogação é lógica: o item é preservado, mas marcado como revogado (a permissão deixa de valer).
@@ -1414,7 +1431,7 @@ test("T-03A-10P/R: mobile:tow:intake allow permanente vale até a revogação (r
     const actions = service.getAuditEventsForTenant(seed.tenantA.id).map((event) => event.action);
     assert.ok(actions.includes("user_permission_grant.upserted"));
     assert.ok(actions.includes("user_permission_grant.revoked"));
-  });
+  }, ["mobile:tow:intake"]);
 });
 
 type SeedData = {
@@ -1433,6 +1450,7 @@ type ApiContext = {
 
 async function withApi(
   callback: (context: ApiContext) => Promise<void>,
+  authorIndividualPermissions: readonly (typeof PERMISSION_CATALOG)[number][] = [],
 ): Promise<void> {
   process.env.LOG_LEVEL = "silent";
 
@@ -1443,7 +1461,25 @@ async function withApi(
 
   coreSaasService.reset();
   const seed = seedCoreSaas(coreSaasService);
-  const server = app.listen(0);
+  let testApp = app;
+  if (authorIndividualPermissions.length) {
+    // Dado de autenticação da fixture: o autor já recebeu a ação nominal.
+    // Cabeçalho legado não representa concessões individuais persistidas.
+    const [{ default: express }, { tenantContextMiddleware }, { createUsersRouter }, { MemoryCoreSaasAdapter }] = await Promise.all([
+      import("express"), import("../src/modules/core-saas/middleware/tenant-context.middleware.js"),
+      import("../src/modules/core-saas/routes/users.routes.js"), import("../src/modules/core-saas/services/memory-core-saas.adapter.js"),
+    ]);
+    testApp = express();
+    testApp.use(express.json(), tenantContextMiddleware);
+    testApp.use((request, _response, next) => {
+      if (request.tenantContext?.tenantId === seed.tenantA.id && request.tenantContext.userId === seed.adminA.id) {
+        request.tenantContext = { ...request.tenantContext, permissions: [...new Set([...request.tenantContext.permissions, ...authorIndividualPermissions])] };
+      }
+      next();
+    });
+    testApp.use("/api/v1/users", createUsersRouter(new MemoryCoreSaasAdapter(coreSaasService)));
+  }
+  const server = testApp.listen(0, "127.0.0.1");
   const baseUrl = await getBaseUrl(server);
 
   try {

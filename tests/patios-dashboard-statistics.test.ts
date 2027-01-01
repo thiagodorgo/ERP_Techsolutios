@@ -14,7 +14,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import test from "node:test";
+import test, { beforeEach } from "node:test";
 
 import { createApp } from "../src/app.js";
 import { deriveBusinessDate, parseBusinessDate } from "../src/config/business-time.js";
@@ -41,6 +41,11 @@ import {
   type StatisticIndicatorKey,
   type StatisticRow,
 } from "../src/modules/patios-dashboard/patios-dashboard.types.js";
+
+// Uma referência por cenário: a semente e a consulta não podem mudar de dia após um await.
+beforeEach((t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date() });
+});
 
 const USER_A = "33333333-3333-4333-8333-333333333333";
 const NOV: PatiosDashboardPeriodInput = { startDate: "2026-11-01", endDate: "2026-11-30" };
@@ -543,12 +548,12 @@ test("T-11 · regressão: GET /summary sem período devolve exatamente as 8 chav
   await seedProcess(tenantId, new Date("2026-11-05T10:00:00.000Z"));
   await withMemoryRoute(async (base) => {
     // A receita do leilão exige ver dinheiro (B-GRV-LEILAO-VALOR-SEM-PERMISSAO): sem a permissão, a chave não existe.
-    for (const blindTo of ["impound:read,impound:read_dashboard", "impound:read,impound:read_dashboard,charging:read"]) {
+    for (const blindTo of ["impound:read,impound:read_dashboard", "impound:read,impound:read_dashboard,charging:read", "impound:read,impound:read_dashboard,charging:read,charging:settle"]) {
       const blind = await fetch(`${base}${ROUTE}`, { headers: routeHeaders(tenantId, blindTo) });
       assert.equal(blind.status, 200);
       assert.ok(!("auctionRevenue" in ((await blind.json()) as { data: Record<string, unknown> }).data), blindTo);
     }
-    const response = await fetch(`${base}${ROUTE}`, { headers: routeHeaders(tenantId, "impound:read,impound:read_dashboard,charging:read,charging:settle") });
+    const response = await fetch(`${base}${ROUTE}`, { headers: routeHeaders(tenantId, "impound:read,impound:read_dashboard,charging:read,charging:settle,impound:transition") });
     assert.equal(response.status, 200);
     const payload = (await response.json()) as { data: Record<string, unknown> };
     assert.deepEqual(Object.keys(payload.data).sort(), [

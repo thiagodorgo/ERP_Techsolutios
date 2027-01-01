@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-aj-caixa-e-ficha-rbac",
+  "reason": "O Financeiro responde pelo Caixa do pátio e consulta a ficha do processo; o operador do escritório recebe no Caixa. O Financeiro do perfil legado vê também Cheques e Contas. Estorno, desconto e fechamento não mudam; o alcance por organização e pátio segue no servidor.",
+  "decisionRef": "D-DONO-0101-FINANCEIRO-RESPONSAVEL-PELO-CAIXA; D-DONO-0101-OPERADOR-TRABALHA-COM-O-CAIXA; D-DONO-0101-FINANCEIRO-CONSULTA-FICHA",
+  "operations": [
+    {"kind":"grant","role":"operator","permission":"charging:settle","after":null},
+    {"kind":"grant","role":"operator","permission":"screen:impound_settlement","after":"charging:settle"},
+    {"kind":"grant","role":"operator","permission":"screen:patios.cash","after":"screen:impound_settlement"},
+    {"kind":"grant","role":"operator","permission":"screen:financial_receipt_detail","after":"screen:patios.cash"},
+    {"kind":"grant","role":"finance","permission":"screen:patios.processes","after":"impound:read"},
+    {"kind":"grant","role":"finance","permission":"charging:settle","after":"screen:impound_charges"},
+    {"kind":"grant","role":"finance","permission":"screen:impound_settlement","after":"charging:settle"},
+    {"kind":"grant","role":"finance","permission":"screen:patios.cash","after":"screen:impound_settlement"},
+    {"kind":"grant","role":"legacy_finance","permission":"charging:settle","after":"screen:impound_charges"},
+    {"kind":"grant","role":"legacy_finance","permission":"screen:impound_settlement","after":"charging:settle"},
+    {"kind":"grant","role":"legacy_finance","permission":"screen:patios.cash","after":"screen:impound_settlement"},
+    {"kind":"grant","role":"legacy_finance","permission":"cheques:read","after":"screen:patios.cash"},
+    {"kind":"grant","role":"legacy_finance","permission":"reports:read","after":"cheques:read"},
+    {"kind":"grant","role":"legacy_finance","permission":"reports:money:read","after":"reports:read"},
+    {"kind":"grant","role":"legacy_finance","permission":"screen:reports.financialTitles","after":"reports:money:read"}
+  ]
+}

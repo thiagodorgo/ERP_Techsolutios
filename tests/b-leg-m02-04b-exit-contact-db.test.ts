@@ -255,7 +255,7 @@ async function startExitFixture(t: TestContext) {
 }
 
 
-test("T-04W-2 DB: acesso efetivo do Operador fica restrito à saída de seu pátio", async (t) => {
+test("T-04W-2 DB: acesso efetivo do Operador fica restrito às vistorias de seu pátio", async (t) => {
   const { ctx, baseUrl } = await startExitFixture(t);
   const process = await admin.impoundProcess.findUniqueOrThrow({
     where: { id: ctx.processId }, select: { yard_id: true },
@@ -318,8 +318,17 @@ test("T-04W-2 DB: acesso efetivo do Operador fica restrito à saída de seu pát
   assert.equal(genericExit.status, 422, JSON.stringify(genericExit.body));
   assert.equal(genericExit.body.error?.reason, "yard_exit_route_required");
   assert.equal(await exitRuns(), before, "a recusa não cria vistoria de saída");
-  const oldEntry = await post(base + "/checklist-runs", own, { phase: "entry" });
-  assert.equal(oldEntry.status, 403, JSON.stringify(oldEntry.body));
+  // D-DONO-0101: o Operador também executa a vistoria de chegada, só no próprio pátio. A custódia da fixture
+  // não tem tipo de veículo: a recusa 422 prova que ele passou pela permissão e pelo alcance.
+  const ownEntry = await post(base + "/checklist-runs", own, { phase: "entry" });
+  assert.equal(ownEntry.status, 422, JSON.stringify(ownEntry.body));
+  assert.equal(ownEntry.body.error?.reason, "yard_checklist_vehicle_type_required");
+  const otherEntry = await post(base + "/checklist-runs", other, { phase: "entry" });
+  assert.equal(otherEntry.status, 404, JSON.stringify(otherEntry.body));
+  assert.equal(otherEntry.body.error?.reason, "process_not_found");
+  const consultationEntry = await post(base + "/checklist-runs", consultation, { phase: "entry" });
+  assert.equal(consultationEntry.status, 403, JSON.stringify(consultationEntry.body));
+  assert.equal(consultationEntry.body.error?.reason, "permission_required");
   const generic = await post("/api/v1/mobile/checklist-runs", own);
   assert.equal(generic.status, 403, JSON.stringify(generic.body));
 });

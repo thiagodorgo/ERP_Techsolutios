@@ -1,3 +1,4 @@
+import { requireIndividualGrantRole } from "../permissions/individual-grant-policy.js";
 import { Router, type Request } from "express";
 import { env } from "../../../config/env.js";
 import { withTenantRls } from "../../../database/rls.js";
@@ -108,6 +109,22 @@ const readProtectedGroupManagers: ProtectedGroupManagerResolver = async (viewer,
   return withTenantRls(client, viewer.tenantId, (tx) => listProtectedGroupManagerIds(tx, viewer, targetUserIds));
 };
 
+function parseUsersListPage(query: Request["query"]): { limit: number; offset: number } {
+  const read = (name: "limit" | "offset", fallback: number): number => {
+    const value = query[name];
+    if (value === undefined) return fallback;
+    const parsed = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : NaN;
+    if (!Number.isSafeInteger(parsed) || parsed < (name === "limit" ? 1 : 0) || (name === "limit" && parsed > 100)) {
+      throw new CoreSaasError(400, "BAD_REQUEST", `invalid_${name}`, "A paginação de usuários é inválida.");
+    }
+    return parsed;
+  };
+  if (query.search !== undefined && typeof query.search !== "string") {
+    throw new CoreSaasError(400, "BAD_REQUEST", "invalid_search", "A busca de usuários é inválida.");
+  }
+  return { limit: read("limit", 20), offset: read("offset", 0) };
+}
+
 export function createUsersRouter(
   service: ICoreSaasService,
   resolveEmailChangeService: typeof getEmailChangeService = getEmailChangeService,
@@ -169,20 +186,27 @@ export function createUsersRouter(
     requirePermission("users.read"),
     handleAsyncRoute(async (request, response) => {
       const actor = requireTenantContext(request);
+      const { limit, offset } = parseUsersListPage(request.query);
       const everyone = await service.listUsersForTenant(actor.tenantId);
       const reach = await resolveUsersReach({ tenantId: actor.tenantId, actorUserId: actor.userId, userIds: everyone.map((user) => user.id) });
       const wholeCompany = reach.actorScope.organizationWide;
-      const visible = everyone.filter((user) => canReadUserTarget(reach.actorScope, reach.scopeOf(user.id), isSamePerson(user.id, actor.userId))); // USR-PATIO:lista
+      const visible = everyone.filter((user) => canReadUserTarget(reach.actorScope, reach.scopeOf(user.id), isSamePerson(user.id, actor.userId)))
+        .sort((left, right) => left.name.localeCompare(right.name, "pt-BR") || left.id.localeCompare(right.id)); // USR-PATIO:lista
+      const search = typeof request.query.search === "string" ? request.query.search.trim().toLocaleLowerCase("pt-BR") : "";
+      const matching = search
+        ? visible.filter((user) => [user.name, user.email].some((value) => value.toLocaleLowerCase("pt-BR").includes(search)))
+        : visible;
+      const pageVisible = matching.slice(offset, offset + limit);
       const manageableByReach = (user: User): boolean => canManageUserTarget(reach.actorScope, reach.scopeOf(user.id), isSamePerson(user.id, actor.userId));
       // B-USUARIO-CONVITE-EMAIL (d1) — a lista diz a verdade sobre a proteção do gestor de grupo: quem a MESMA regra da
       // recusa (group-manager-guard) recusaria com 403 `target_not_manageable` não recebe o ato (manageable=false).
       // Consulta em lote só com os ids que o alcance já tornaria gerenciáveis (no máximo a página); falha na leitura
       // fecha: não oferece o ato para nenhum deles. Nenhuma permissão muda e nenhum ato novo é permitido.
-      const manageableIds = visible.filter(manageableByReach).map((user) => user.id);
+      const manageableIds = pageVisible.filter(manageableByReach).map((user) => user.id);
       const protectedGroupManagers = await resolveProtectedGroupManagers(authenticatedWriter(request), manageableIds).catch(
         () => new Set(manageableIds), // falha na leitura = botão não oferecido
       );
-      const users = visible.map((user) => ({ ...user, manageable: manageableByReach(user) && !protectedGroupManagers.has(user.id) }));
+      const users = pageVisible.map((user) => ({ ...user, manageable: manageableByReach(user) && !protectedGroupManagers.has(user.id) }));
       const scopeCandidates = users
         .filter((user) => user.manageable && (wholeCompany || !isSamePerson(user.id, actor.userId)))
         .map(({ id }) => id);
@@ -196,7 +220,7 @@ export function createUsersRouter(
         ? await service.listUsersWithSecondFactor(actor.tenantId, [...secondFactorReaders]).catch(() => undefined)
         : undefined;
       const secondFactorEnabled = secondFactorIds === undefined ? undefined : new Set(secondFactorIds);
-      const visibleIds = new Set(users.map((user) => user.id));
+      const visibleIds = new Set(visible.map((user) => user.id));
       const pendingInvitationIds = new Set(await service.listPendingInvitationUserIds(actor.tenantId));
       // B-USUARIO-CONVITE-EMAIL F5/Q6 (D-DONO-2712-CONVITE-VENCIDO-NA-LISTA) — vencido sem senha própria, em lote
       // só com os ids já visíveis depois do recorte de leitura; o reenvio segue com a sua autorização vigente.
@@ -228,6 +252,7 @@ export function createUsersRouter(
           invitationPending: user.status === "active" && pendingInvitationIds.has(user.id),
           invitationExpired: user.status === "active" && expiredInvitationIds.has(user.id),
         })),
+        pagination: { total: matching.length, limit, offset },
         viewer: {
           wholeCompany,
           assignableRoles: assignableRolesFor(actor.roles),
@@ -391,7 +416,7 @@ export function createUsersRouter(
 
   router.get(
     "/:userId/permission-grants",
-    requireRole("tenant_admin"),
+    requireIndividualGrantRole,
     handleAsyncRoute(async (request, response) => {
       const actor = requireTenantContext(request);
       const requestedId = readRouteParam(request.params.userId);
@@ -405,24 +430,25 @@ export function createUsersRouter(
 
   router.get(
     "/:userId/screen-access",
-    requireRole("tenant_admin"),
+    requireIndividualGrantRole,
     handleAsyncRoute(async (request, response) => {
       const actor = requireTenantContext(request);
       const requestedId = readRouteParam(request.params.userId);
       const target = await requireUserInTenant(service, requestedId, actor.tenantId);
-      await assertSees(actor, target, requestedId, userNotFound); // USR-PATIO:diagnostico-le
-      response.status(200).json({ data: await readUserScreenAccess(service, target) });
+      const manageable = await assertSees(actor, target, requestedId, userNotFound); // USR-PATIO:diagnostico-le
+      response.status(200).json({ data: await readUserScreenAccess(service, target, authenticatedWriter(request), manageable) });
     }),
   );
 
   router.post(
     "/:userId/permission-grants",
-    requireRole("tenant_admin"),
+    requireIndividualGrantRole,
     handleAsyncRoute(async (request, response) => {
       const actor = authenticatedWriter(request);
       const requestedId = readRouteParam(request.params.userId);
-      const target = await service.getUserForTenant(requestedId, actor.tenantId);
-      await assertManages(actor, target, requestedId); // USR-PATIO:liberacoes-da
+      const target = await requireUserInTenant(service, requestedId, actor.tenantId);
+      await assertSees(actor, target, requestedId, userNotFound);
+      if (env.CORE_SAAS_PERSISTENCE !== "prisma" && !isSamePerson(actor.userId, target.id)) await assertManages(actor, target, requestedId); // USR-PATIO:liberacoes-da
       const body = request.body as Record<string, unknown>;
       const startsAt = typeof body.startsAt === "string" ? new Date(body.startsAt) : undefined;
       const expiresAt = typeof body.expiresAt === "string" ? new Date(body.expiresAt) : null;
@@ -440,6 +466,8 @@ export function createUsersRouter(
           tenantId: actor.tenantId,
           userId: target.id,
           permission: readString(body.permission),
+          accessMode: body.accessMode as "view" | "use" | undefined,
+          moduleKey: body.moduleKey === undefined ? undefined : readString(body.moduleKey),
           effect,
           startsAt,
           expiresAt,
@@ -453,7 +481,7 @@ export function createUsersRouter(
 
   router.delete(
     "/:userId/permission-grants/:grantId",
-    requireRole("tenant_admin"),
+    requireIndividualGrantRole,
     handleAsyncRoute(async (request, response) => {
       const actor = authenticatedWriter(request);
       // CA-03 (M-03): o DELETE/restore exige motivo não branco no contrato da rota, igual ao upsert.
@@ -464,8 +492,9 @@ export function createUsersRouter(
       }
       // Resolve o usuário no mesmo tenant antes de revogar: id de outro tenant nunca vira oráculo.
       const requestedId = readRouteParam(request.params.userId);
-      const target = await service.getUserForTenant(requestedId, actor.tenantId);
-      await assertManages(actor, target, requestedId); // USR-PATIO:liberacoes-tira
+      const target = await requireUserInTenant(service, requestedId, actor.tenantId);
+      await assertSees(actor, target, requestedId, userNotFound);
+      if (env.CORE_SAAS_PERSISTENCE !== "prisma" && !isSamePerson(actor.userId, target.id)) await assertManages(actor, target, requestedId); // USR-PATIO:liberacoes-tira
       const grantId = readRouteParam(request.params.grantId);
       // A liberação tem de ser desta pessoa; a de outra responde como a que não existe. O serviço confere de novo.
       const ownGrant = (await service.listUserPermissionGrants(target.id, actor.tenantId)).find((grant) => grant.id === grantId.toLowerCase());

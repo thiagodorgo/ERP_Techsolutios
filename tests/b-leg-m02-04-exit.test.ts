@@ -74,7 +74,11 @@ test("T-01 cria saída custody_exit dos quatro tipos sem OS e preserva versões"
 test("T-04W-1 e T-04W-2: a vistoria web inicia sem a chave genérica e reaproveita a saída vinculada", async (t) => {
   resetImpoundChecklistLinkRuntimeForTests();
   const setup = yardActor();
-  const actor = { ...setup, roles: ["legacy_yard_operator"] as const, permissions: ROLE_PERMISSIONS.legacy_yard_operator };
+  // A chegada também é do operador (D-DONO-0101). Aqui o ator vai sem ela, para provar que a saída web não depende dela.
+  const arrivalKeys = ["impound:yard_checklist_create", "checklist_runs:update", "checklist_runs:complete", "checklist_runs:acknowledge"] as const;
+  for (const permission of arrivalKeys) assert.ok(ROLE_PERMISSIONS.legacy_yard_operator.includes(permission), permission);
+  const actor = { ...setup, roles: ["legacy_yard_operator"] as const,
+    permissions: ROLE_PERMISSIONS.legacy_yard_operator.filter((permission) => !(arrivalKeys as readonly string[]).includes(permission)) };
   const checklists = createMemoryChecklistService();
   const links = getMemoryImpoundChecklistLinkRepositoryForTests();
   const yardId = randomUUID();
@@ -133,7 +137,7 @@ test("T-04W-1 e T-04W-2: a vistoria web inicia sem a chave genérica e reaprovei
   assert.equal(generic.status, 422, "J2-1: a porta geral não abre a saída");
   assert.equal((await yard.listChecklistRuns(actor, processId)).some(({ role }) => role === "custody_exit"), false);
 
-  const response = await startViaApi("legacy_yard_operator");
+  const response = await startViaApi("legacy_yard_operator", actor.permissions);
   const result = await response.json() as { data?: { id: string; phase: string } };
   assert.equal(response.status, 201, JSON.stringify(result));
   assert.equal(result.data?.phase, "exit");

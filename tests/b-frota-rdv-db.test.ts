@@ -288,6 +288,60 @@ if (!connectionString) {
     assert.equal(await h.admin.damage.count({ where: { tenant_id: t.tenantId, work_order_id: t.workOrderAllowed } }), 1);
   });
 
+  test("abastecimento do RDV em viatura de outro pátio é recusado só naquela ação, salvo na OS em que ela rodou", async () => {
+    const t = await h.seedTenant("rdv-patio", ["vehicles"]);
+    const filiais = await h.admin.branch.findMany({ where: { tenant_id: t.tenantId } });
+    const patio = (codigo: string) => h.admin.yard.create({
+      data: { tenant_id: t.tenantId, branch_id: filiais.find((filial: { code: string }) => filial.code.startsWith(codigo))!.id, name: `Pátio ${codigo}`, address: "Endereço sintético" },
+    });
+    const [meu, alheio] = [await patio("A"), await patio("D")];
+    await h.admin.userAccessScope.create({
+      data: { tenant_id: t.tenantId, user_id: t.tech.userId, scope_type: "YARD", yard_id: meu.id, created_by: t.tech.userId, updated_by: t.tech.userId },
+    });
+    const viatura = async (plate: string, base_yard_id: string) =>
+      (await h.admin.vehicle.create({ data: { tenant_id: t.tenantId, plate, model: "Guincho", base_yard_id } })).id as string;
+    const [minha, emprestada] = [await viatura("RDV1A01", meu.id), await viatura("RDV1B01", alheio.id)];
+    const gasto = (vehicleId: string, odometerKm: string) => ({ categoryKey: "fuel", amount: 50, vehicleId, fuelLiters: "5", odometerKm });
+    const gravados = () => h.admin.fuelLog.count({ where: { tenant_id: t.tenantId, vehicle_id: emprestada } });
+
+    const reportId = await h.createReport(t, t.tech);
+    const recusada = h.itemAction(randomUUID(), reportId, gasto(emprestada, "45"));
+    const lote = await h.sync(t.tech, [
+      h.itemAction(randomUUID(), reportId, gasto(minha, "10")), recusada, h.itemAction(randomUUID(), reportId, gasto(t.vehicleId, "30")),
+    ]);
+    assert.deepEqual(lote.map((r) => [r.status, r.errorCode, r.replayed]), [
+      ["processed", null, false], ["conflict", "invalid_vehicle_reference", false], ["processed", null, false],
+    ], "a recusa fica na ação; as outras do lote entram");
+    assert.equal(await gravados(), 0);
+    assert.equal(await h.admin.expenseItem.count({ where: { tenant_id: t.tenantId, report_id: reportId } }), 2, "a ação recusada não grava item");
+
+    // Pela rota do relatório, a resposta é a de viatura inexistente.
+    const { clientActionId: _chave, ...pedido } = recusada;
+    const erro = (payload: Record<string, unknown>) => h.service.addItem(t.tech, reportId, payload).then(
+      () => assert.fail("deveria recusar"),
+      (e: { statusCode: number; code: string; reason: string; message: string }) => [e.statusCode, e.code, e.reason, e.message],
+    );
+    assert.deepEqual(await erro(pedido.payload), await erro({ ...pedido.payload, vehicleId: randomUUID() }));
+    assert.equal(await gravados(), 0);
+
+    // Viatura emprestada: entra pela OS alcançada em que rodou; com a OS de outra viatura, não.
+    const comOs = await h.createReport(t, t.tech, t.workOrderAllowed);
+    const naOs = h.itemAction(randomUUID(), comOs, gasto(emprestada, "40"));
+    await h.admin.workOrder.update({ where: { id: t.workOrderAllowed }, data: { vehicle_id: minha } });
+    assert.equal((await h.sync(t.tech, [naOs]))[0]?.errorCode, "invalid_vehicle_reference");
+    await h.admin.workOrder.update({ where: { id: t.workOrderAllowed }, data: { vehicle_id: emprestada } });
+    const [aceita] = await h.sync(t.tech, [naOs]);
+    assert.deepEqual([aceita?.status, aceita?.replayed], ["processed", false], "a mesma ação vale quando a OS é da viatura");
+    assert.equal(await gravados(), 1);
+
+    // Quem passa a alcançar o pátio da viatura reenvia a mesma ação e ela entra.
+    await h.admin.userAccessScope.create({
+      data: { tenant_id: t.tenantId, user_id: t.tech.userId, scope_type: "YARD", yard_id: alheio.id, created_by: t.tech.userId, updated_by: t.tech.userId },
+    });
+    assert.equal((await h.sync(t.tech, [recusada]))[0]?.status, "processed");
+    assert.equal(await gravados(), 2);
+  });
+
   test("D27-GRUPO-RDV: despesa vinculada à OS alcança a Frota pelo grupo do pátio", async () => {
     const t = await h.seedTenant("rdv-grupo", ["vehicles"]);
     const group = await h.admin.yardGroup.create({ data: { tenant_id: t.tenantId, name: "Grupo do RDV" } });
@@ -608,8 +662,8 @@ async function bootstrap(connection: string) {
         for (const tenantId of tenantIds) {
           for (const table of [
             "damage_attachments", "expense_receipts", "expense_events", "mobile_action_receipts", "maintenance_orders", "expense_items", "expense_reports",
-            "fuel_logs", "damages", "impound_processes", "user_access_scopes", "work_orders", "jurisdiction_profiles", "yards", "yard_groups", "branches",
-            "vehicles", "expense_policies", "users",
+            "fuel_logs", "damages", "impound_processes", "user_access_scopes", "work_orders", "jurisdiction_profiles", "vehicles", "yards", "yard_groups", "branches",
+            "expense_policies", "users",
           ]) {
             await admin.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);
           }

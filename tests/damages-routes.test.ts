@@ -340,7 +340,7 @@ test("[isolamento] lista de B nunca contém itens de A; tenant_id forjado é ign
   });
 });
 
-test("[rbac] operator e field_technician registram (201); operator update 403; auditor cria 403; viewer/anon 403", async () => {
+test("[rbac] Frota por perfil: operator sem Danos; técnico registra pelo app; auditor não cria; viewer/anon 403", async () => {
   await withDamageApi(async ({ baseUrl, seed }) => {
     const vehicleId = await createVehicle(baseUrl, seed.tenantA, seed.managerA, "OOO1O11");
     const existing = await createDamage(baseUrl, seed.tenantA, seed.managerA, { vehicle_id: vehicleId });
@@ -378,13 +378,13 @@ test("[rbac] operator e field_technician registram (201); operator update 403; a
       headers: authHeaders(seed.tenantA, seed.auditorA, "auditor"),
     });
 
-    assert.equal(asOperator.status, 201, JSON.stringify(asOperator.body));
+    assert.equal(asOperator.status, 403, JSON.stringify(asOperator.body));
     assert.equal(asTech.status, 201, JSON.stringify(asTech.body));
     assert.equal(operatorUpdate.status, 403, JSON.stringify(operatorUpdate.body));
     assert.equal(auditorCreate.status, 403);
     assert.equal(viewerCreate.status, 403);
     assert.equal(anonCreate.status, 403);
-    assert.equal(operatorRead.status, 200);
+    assert.equal(operatorRead.status, 403);
     assert.equal(auditorRead.status, 200);
   });
 });

@@ -158,6 +158,7 @@ class Mundo {
     this.offline = false,
     this.aviso = false,
     this.fila = true,
+    this.canUploadPhotos = false,
     this.tema,
     this.mapBuilder,
   }) : gps = gps ?? Gps();
@@ -168,13 +169,16 @@ class Mundo {
   final bool offline;
   final bool aviso;
   final bool fila;
+  final bool canUploadPhotos;
   final ThemeData? tema;
   final AuthorityMapBuilder? mapBuilder;
 
   Widget app(Widget tela) => ProviderScope(
     overrides: [
       authorityAuthStateProvider.overrideWith(
-        aviso ? SessaoAviso.new : () => Sessao(canUploadPhotos: false),
+        aviso
+            ? SessaoAviso.new
+            : () => Sessao(canUploadPhotos: canUploadPhotos),
       ),
       authorityRepositoryProvider.overrideWithValue(servidor),
       authorityRemovalStoreProvider.overrideWithValue(Cofre()),

@@ -25,22 +25,22 @@ function exactNonNegativeHundredths(value: unknown): bigint | undefined {
 }
 
 // B-J5-ITENS-ENTRADA F1 — guarda aditiva e específica da composição de entrada. Não muda os parsers
-// compartilhados (que preservam o contrato 400 para formato inválido); somente a rota de composição converte
+// compartilhados (que preservam o contrato 400 para formato inválido); composição e abertura convertem
 // estouro estrutural de Decimal(12,2) em 422 com o campo, antes de qualquer escrita. O produto é calculado e
 // arredondado em inteiros (meio centavo para cima), sem Number/float.
-export function assertEntryChargeDecimal12_2(quantity: unknown, unitAmount: unknown): void {
+export function assertEntryChargeDecimal12_2(quantity: unknown, unitAmount: unknown, quantityField = "informedQuantity"): void {
   const quantityHundredths = exactNonNegativeHundredths(quantity);
   const unitCents = exactNonNegativeHundredths(unitAmount);
   if (quantityHundredths !== undefined && quantityHundredths > DECIMAL_12_2_MAX_HUNDREDTHS) {
-    throw new ChargeError(422, "CHARGE_INVALID", "informed_quantity_out_of_range", "informedQuantity exceeds Decimal(12,2).");
+    throw new ChargeError(422, "CHARGE_INVALID", "informed_quantity_out_of_range", "A quantidade excede o limite permitido.", quantityField);
   }
   if (unitCents !== undefined && unitCents > DECIMAL_12_2_MAX_HUNDREDTHS) {
-    throw new ChargeError(422, "CHARGE_INVALID", "unit_amount_out_of_range", "unitAmount exceeds Decimal(12,2).");
+    throw new ChargeError(422, "CHARGE_INVALID", "unit_amount_out_of_range", "O valor unitário excede o limite permitido.", "unitAmount");
   }
   if (quantityHundredths === undefined || unitCents === undefined) return;
   const totalCents = (quantityHundredths * unitCents + 50n) / 100n;
   if (totalCents > DECIMAL_12_2_MAX_HUNDREDTHS) {
-    throw new ChargeError(422, "CHARGE_INVALID", "total_amount_out_of_range", "totalAmount exceeds Decimal(12,2).");
+    throw new ChargeError(422, "CHARGE_INVALID", "total_amount_out_of_range", "O valor total excede o limite permitido.", "totalAmount");
   }
 }
 

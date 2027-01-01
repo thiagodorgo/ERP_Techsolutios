@@ -81,3 +81,34 @@ test("F7 disparo: quem não tem tela da Frota ainda recebe o ponto de reposiçã
   const inbox = await notifications.createMemoryNotificationService().listMyNotifications({ tenantId, userId, roles: ["manager"], permissions: ["notifications:read"] });
   assert.deepEqual(inbox.map((notice) => notice.type), ["inventory.reorder_point"]);
 });
+
+test("D01-F7 destinatários aplicam o padrão da Frota por fonte de papel antes das concessões individuais", async () => {
+  const { PrismaNotificationRepository } = await import("../src/modules/notifications/notification-prisma.repository.js");
+  const tenantId = randomUUID();
+  const source = (key: string, keys: string[] = ["notifications:read"]) => ({ role: { key, role_permissions: keys.map(key => ({ permission: { key } })) } });
+  const grant = (effect: string, key: string) => ({ effect, permission: { key } });
+  const rows = [
+    { id: "gestor", status: "active", role_assignments: [source("manager")], permission_grants: [] },
+    { id: "financeiro", status: "active", role_assignments: [source("finance")], permission_grants: [] },
+    { id: "escritorio", status: "active", role_assignments: [source("operator", ["notifications:read", "screen:fleet.maintenance", "maintenance_orders:read"])], permission_grants: [] },
+    { id: "negado", status: "active", role_assignments: [source("finance")], permission_grants: [grant("allow", "screen:fleet.fines"), grant("deny", "screen:fleet.fines")] },
+    { id: "nominal", status: "active", role_assignments: [source("manager")], permission_grants: [grant("allow", "screen:fleet.fines")] },
+    { id: "uniao", status: "active", role_assignments: [source("manager"), source("finance")], permission_grants: [] },
+  ];
+  const repository = new PrismaNotificationRepository({ user: { findMany: async (query: any) => {
+    assert.deepEqual(query.where, { tenant_id: tenantId, status: "active" });
+    assert.equal(query.include.permission_grants.where.revoked_at, null);
+    assert.equal(query.include.permission_grants.where.OR[0].expires_at, null);
+    return rows;
+  } } } as never);
+  const candidates = await repository.listRecipientCandidates(tenantId);
+  const screens = ["screen:fleet.fines", "screen:fleet.insurance", "screen:fleet.maintenance"];
+  assert.deepEqual(candidates.map(person => [person.userId, screens.filter(key => person.permissions.includes(key as Permission))]), [
+    ["gestor", ["screen:fleet.maintenance"]],
+    ["financeiro", screens],
+    ["escritorio", []],
+    ["negado", ["screen:fleet.insurance", "screen:fleet.maintenance"]],
+    ["nominal", ["screen:fleet.fines", "screen:fleet.maintenance"]],
+    ["uniao", screens],
+  ]);
+});

@@ -1,3 +1,4 @@
+import { readAllApiPages } from "../../../services/api/read-all-api-pages";
 import { isMockMode } from "../../../config/env";
 import { ApiError, apiRequest } from "../../../services/api/client";
 import { adaptStatementAdjustment, adaptStatementGroup, adaptStatementLedger, emptyLedger } from "./statement.adapter";
@@ -22,7 +23,7 @@ export async function getProfessionalStatement(
   }
 
   try {
-    const response = await apiRequest<unknown>(`/professional-statements${buildQuery(operatorProfileId, params)}`, context);
+    const response = await readAllApiPages<unknown>(`/professional-statements${buildQuery(operatorProfileId, params)}`, context);
     return adaptStatementLedger(response, operatorProfileId, "api");
   } catch (error) {
     // §7 — a recusa do servidor (401/403) é o estado "acesso não permitido" (a UI molda; o backend é a autoridade). Distinto do

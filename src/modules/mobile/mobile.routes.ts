@@ -1,6 +1,7 @@
 import { Router, type Response } from "express";
 
 import { env } from "../../config/env.js";
+import { createDefaultNavigationService, type NavigationService } from "../mobile-navigation/navigation.service.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { requireAnyPermission, requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import type { ICoreSaasService } from "../core-saas/services/core-saas-service.interface.js";
@@ -16,6 +17,8 @@ import { createDefaultImpoundChecklistLinkService } from "../impound/impound.che
 import { createDefaultInventoryService } from "../inventory/inventory.service.js";
 import { createDefaultWorkOrderService } from "../work-orders/work-order.service.js";
 import { buildMobileAccess, MOBILE_TOW_APP_PERMISSION } from "./mobile-access.js";
+import { resolveMobileYardAccess, type MobileYardContextReader } from "./mobile-yard-access.js";
+import { readMobileYardContext } from "./mobile-yard-access-reader.js";
 import {
   resolveMobileTowAccess,
   type MobileTowDeps,
@@ -62,6 +65,8 @@ const MOBILE_CATALOG_VERSION = "mobile-catalogs:v1";
 // `processAction`, por item).
 type MobileRouterOptions = {
   readonly resolveAuthorization?: PersistentAuthorizationResolver;
+  readonly resolveNavigationService?: () => Promise<NavigationService>;
+  readonly readYardContext?: MobileYardContextReader;
 };
 
 export function createMobileRouter(
@@ -69,6 +74,7 @@ export function createMobileRouter(
   options: MobileRouterOptions = {},
 ): Router {
   const router = Router();
+  const resolveNavigationService = options.resolveNavigationService ?? createDefaultNavigationService;
   let inventoryServicePromise: ReturnType<typeof createDefaultInventoryService> | undefined;
   let workOrderServicePromise: ReturnType<typeof createDefaultWorkOrderService> | undefined;
   let yardChecklistServicePromise: ReturnType<typeof createDefaultImpoundChecklistLinkService> | undefined;
@@ -135,6 +141,8 @@ export function createMobileRouter(
       // B-LEG-M10-01p: canal primeiro, depois leitura do vínculo. Sem permissão → tow null + reason
       // profile_without_tow_app; com permissão → resolve o vínculo único (ou ambiguous/not_linked).
       const towResolution = await resolveTowAccessForActor(actor, await resolveTowReaderDeps());
+      const navigation = await (await resolveNavigationService()).settings.bootstrap(actor.tenantId);
+      const yardAccess = await resolveMobileYardAccess(actor, tenant.modules, options.readYardContext ?? readMobileYardContext);
 
       response.json({
         data: {
@@ -180,11 +188,12 @@ export function createMobileRouter(
             enabled: true,
           })),
           feature_flags: featureFlags,
+          navigation,
           mobile_policy: buildMobilePolicy(),
           access: buildMobileAccess(actor.permissions, towResolution, {
             roles: actor.roles,
             adminEntry: env.MOBILE_APP_ADMIN_ENTRY,
-          }),
+          }, yardAccess),
           catalogs: buildCatalogs(tenant.modules, actor, expenseCategories),
           expenseCategories,
           serverTime: serverTime.toISOString(),
@@ -197,6 +206,18 @@ export function createMobileRouter(
           },
         },
       });
+    }),
+  );
+
+  router.post(
+    "/mobile/work-orders/:workOrderId/navigation-route",
+    requirePermission(MOBILE_TOW_APP_PERMISSION),
+    requirePermission("work_orders:update"),
+    handleAsyncRoute(async (request, response) => {
+      const actor = request.tenantContext!;
+      const workOrderId = typeof request.params.workOrderId === "string" ? request.params.workOrderId : "";
+      response.setHeader("Cache-Control", "no-store");
+      response.json({ data: await (await resolveNavigationService()).route(actor, workOrderId, request.body) });
     }),
   );
 

@@ -28,6 +28,7 @@ import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_lo
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_repository.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_execute_screen.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_detail_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -109,7 +110,7 @@ Widget _app(BootstrapSession sessao, InMemorySyncQueueRepository fila) {
           GoRoute(
             path: '/work-orders/:id',
             builder: (context, state) =>
-                const Scaffold(body: Center(child: Text('Detalhe da OS'))),
+                WorkOrderDetailScreen(workOrderId: _os.localId),
           ),
         ],
       ),
@@ -136,6 +137,9 @@ void main() {
     final fila = InMemorySyncQueueRepository();
     await _abrir(t, _sessao(_comUpdate), fila);
 
+    expect(find.text('Solicitar aprovação'), findsNothing);
+    await t.tap(find.byTooltip('Voltar'));
+    await t.pumpAndSettle();
     final botao = find.text('Solicitar aprovação');
     expect(botao, findsOneWidget);
     await t.tap(botao);
@@ -158,10 +162,16 @@ void main() {
     expect(find.text('Solicitar aprovação'), findsNothing);
     expect(find.text('Ação não permitida'), findsNothing);
     expect(find.text('Próxima ação'), findsOneWidget);
-    expect(find.text(WorkOrderStatus.paused.label), findsOneWidget);
+    expect(find.text('Pausar atendimento'), findsOneWidget);
+    await t.tap(find.byTooltip('Voltar'));
+    await t.pumpAndSettle();
+    expect(find.text('Solicitar aprovação'), findsNothing);
 
     await t.pumpWidget(const SizedBox.shrink());
     await _abrir(t, _sessao(_comUpdate), InMemorySyncQueueRepository());
+    expect(find.text('Solicitar aprovação'), findsNothing);
+    await t.tap(find.byTooltip('Voltar'));
+    await t.pumpAndSettle();
     expect(find.text('Solicitar aprovação'), findsOneWidget);
   });
 
@@ -169,7 +179,7 @@ void main() {
       'status', (t) async {
     await _abrir(t, _sessao(_comUpdate), InMemorySyncQueueRepository());
 
-    expect(find.text(WorkOrderStatus.paused.label), findsOneWidget);
+    expect(find.text('Pausar atendimento'), findsOneWidget);
     expect(find.text(WorkOrderStatus.pendingApproval.label), findsNothing);
     expect(find.text(WorkOrderStatus.exception.label), findsNothing);
     expect(find.text(WorkOrderStatus.approved.label), findsNothing);

@@ -165,26 +165,15 @@ void main() {
 
   // ── Group 4: tela de conclusao (sync silenciosa) ─────────────────────────
   group('B-120 WorkOrderConclusionScreen', () {
-    // B-SAN3-15b (P10, Pergunta 3 (a)): o cartão "Comissão" só com o texto, sem valor.
-    testWidgets('8. exibe o cartão Comissão sem valor e o resumo', (t) async {
+    testWidgets('8. resumo sem cartão de comissão e sem tempo ausente', (
+      t,
+    ) async {
       final repo = _woRepo([_wo()]);
       await t.pumpWidget(_wrap(repo));
       await t.pumpAndSettle();
-
-      expect(find.byKey(const Key('commission-card')), findsOneWidget);
-      expect(
-        find.descendant(
-          of: find.byKey(const Key('commission-card')),
-          matching: find.textContaining(RegExp(r'R\$\s?\d')),
-        ),
-        findsNothing,
-      );
-      expect(
-        find.text(
-          'A comissão deste atendimento é calculada pela empresa depois que a OS for enviada.',
-        ),
-        findsOneWidget,
-      );
+      expect(find.byKey(const Key('commission-card')), findsNothing);
+      expect(find.text('Comissão'), findsNothing);
+      expect(find.text('Tempo'), findsNothing);
       expect(find.text('Manutencao preventiva'), findsOneWidget);
       expect(find.text('Industria Alfa'), findsOneWidget);
     });

@@ -99,15 +99,18 @@ test("Ω4C PR-14/PR-15: getGovernedNavigationPaths governa os 5 paths de telemet
   assert.equal(governed.includes("/telemetria/rastreamento"), true);
 });
 
-// Quilometragem e Rastreamento só aparecem para quem recebeu a liberação nominal da plataforma: nenhum papel as mostra (F8).
-const LOCATION_NAV_PATHS = ["/telemetria/quilometragem", "/telemetria/rastreamento"];
+// D-DONO-0101-FROTA-TABELA-APROVADA: só estes perfis abrem as telas de localização; os demais dependem da liberação nominal.
+const LOCATION_NAV_ROLES: Readonly<Record<string, readonly string[]>> = {
+  "/telemetria/quilometragem": ["tenant_admin", "manager", "auditor"],
+  "/telemetria/rastreamento": ["tenant_admin", "manager", "operator", "field_dispatcher", "auditor"],
+};
 
 for (const role of Object.keys(MAP_VISIBLE_BY_ROLE) as Role[]) {
   const hasTelemetry = ROLE_PERMISSIONS[role].includes("telemetry:read");
   test(`Ω4C PR-14: papel ${role} ${hasTelemetry ? "VÊ" : "NÃO vê"} o grupo Telemetria (gate telemetry:read)`, () => {
     const paths = menuPathsForRole(role);
     for (const telemetryPath of TELEMETRY_NAV_PATHS) {
-      const visible = hasTelemetry && !LOCATION_NAV_PATHS.includes(telemetryPath);
+      const visible = hasTelemetry && (LOCATION_NAV_ROLES[telemetryPath]?.includes(role) ?? true);
       assert.equal(
         paths.includes(telemetryPath),
         visible,
@@ -214,11 +217,11 @@ for (const role of Object.keys(MAP_VISIBLE_BY_ROLE) as Role[]) {
   });
 }
 
-// A junta pediu a asserção explícita de que finance e inventory NÃO veem o console (esconde-fino + 403 backend).
-test("Ω5P PR-08a: finance e inventory NÃO veem os Processos de custódia (sem impound:read)", () => {
-  assert.equal(ROLE_PERMISSIONS.finance.includes(PATIOS_PROCESSES_PERMISSION), false);
+// D-DONO-0101-FINANCEIRO-CONSULTA-FICHA: Financeiro consulta; Estoque continua sem leitura.
+test("Ω5P PR-08a: finance consulta os Processos; inventory continua sem acesso", () => {
+  assert.equal(ROLE_PERMISSIONS.finance.includes(PATIOS_PROCESSES_PERMISSION), true);
   assert.equal(ROLE_PERMISSIONS.inventory.includes(PATIOS_PROCESSES_PERMISSION), false);
-  assert.equal(menuPathsForRole("finance").includes(PATIOS_PROCESSES_PATH), false);
+  assert.equal(menuPathsForRole("finance").includes(PATIOS_PROCESSES_PATH), true);
   assert.equal(menuPathsForRole("inventory").includes(PATIOS_PROCESSES_PATH), false);
 });
 
@@ -251,10 +254,10 @@ for (const role of Object.keys(MAP_VISIBLE_BY_ROLE) as Role[]) {
   });
 }
 
-test("Ω5P PR-11: finance e inventory NÃO veem as Liberações (sem impound:read)", () => {
-  assert.equal(ROLE_PERMISSIONS.finance.includes(PATIOS_RELEASES_PERMISSION), false);
+test("Ω5P PR-11: finance consulta as Liberações; inventory continua sem acesso", () => {
+  assert.equal(ROLE_PERMISSIONS.finance.includes(PATIOS_RELEASES_PERMISSION), true);
   assert.equal(ROLE_PERMISSIONS.inventory.includes(PATIOS_RELEASES_PERMISSION), false);
-  assert.equal(menuPathsForRole("finance").includes(PATIOS_RELEASES_PATH), false);
+  assert.equal(menuPathsForRole("finance").includes(PATIOS_RELEASES_PATH), true);
   assert.equal(menuPathsForRole("inventory").includes(PATIOS_RELEASES_PATH), false);
 });
 
@@ -306,11 +309,12 @@ test("B-LEG-M06-01 01c-R: paridade main × head — 17 papéis veem /patios/leil
   assert.deepEqual(perdem, [], "PERDEM=0");
   assert.deepEqual(ganham, [], "GANHAM=0");
 
-  // O predicado do menu do servidor continua sendo impound:read: os 17 são exatamente os portadores da leitura.
+  // O predicado do menu do servidor continua sendo impound:read: os 17 são os portadores da leitura, menos os dois perfis
+  // financeiros, para quem a chave vale só na ficha (D-DONO-0101-FINANCEIRO-CONSULTA-FICHA).
   const leitores = (Object.keys(ROLE_PERMISSIONS) as Role[])
     .filter((role) => ROLE_PERMISSIONS[role].includes(PATIOS_AUCTIONS_PERMISSION))
     .sort();
-  assert.deepEqual(leitores, expected, "os 17 papéis visíveis são exatamente os que têm impound:read");
+  assert.deepEqual(leitores, [...expected, "finance", "legacy_finance"].sort(), "só os dois perfis financeiros leem a ficha sem ver Leilões");
 });
 
 test("B-LEG-M06-01 01c-R: manager VÊ /patios/leiloes por impound:read, sem screen:patios.auctions", () => {
@@ -327,8 +331,8 @@ test("B-LEG-M06-01 01c-R: sem o módulo patios, Leilões some do menu para todos
   }
 });
 
-test("Ω5P PR-15a: finance e inventory NÃO veem os Leilões (sem impound:read)", () => {
-  assert.equal(ROLE_PERMISSIONS.finance.includes(PATIOS_AUCTIONS_PERMISSION), false);
+test("Ω5P PR-15a: finance e inventory NÃO veem os Leilões (a chave do Financeiro vale só na ficha)", () => {
+  assert.equal(ROLE_PERMISSIONS.finance.includes(PATIOS_AUCTIONS_PERMISSION), true);
   assert.equal(ROLE_PERMISSIONS.inventory.includes(PATIOS_AUCTIONS_PERMISSION), false);
   assert.equal(menuPathsForRole("finance").includes(PATIOS_AUCTIONS_PATH), false);
   assert.equal(menuPathsForRole("inventory").includes(PATIOS_AUCTIONS_PATH), false);

@@ -87,6 +87,15 @@ const PURCHASE_QUOTE_KEYS_BORN_BLOCKED: readonly string[] = [
   "purchase_quotes:read", "purchase_quotes:create", "purchase_quotes:approve", "purchase_quotes:share",
 ];
 const PURCHASE_ORDER_KEYS_BORN_BLOCKED: readonly string[] = ["purchase_orders:update", "purchase_orders:receive", "purchase_orders:approve"];
+// D-DONO-0101-FROTA-TABELA-APROVADA — o administrador da organização recebe NOMINALMENTE as telas e ações da Frota, da
+// localização e das compras; os dois perfis da plataforma continuam sem elas.
+const FLEET_APPROVED_TENANT_ONLY: readonly string[] = [
+  "screen:registry.vehicles", "screen:fleet.fuel", "screen:fleet.maintenance", "maintenance_orders:workshop",
+  "suppliers:workshop", "screen:fleet.fines", "screen:fleet.insurance", "screen:fleet.damages", "screen:fleet.statement",
+  "screen:fleet.statementDetail", "screen:telemetry.quilometragem", "screen:telemetry.rastreamento",
+  "screen:fleet.purchase-orders", "purchase_orders:update", "purchase_orders:receive", "screen:fleet.purchase-quotes",
+  "purchase_quotes:read", "purchase_quotes:create", "purchase_quotes:share", "purchase_quotes:approve",
+];
 const PURCHASE_ORDER_TENANT_BLOCKED: readonly string[] = ["purchase_orders:update", "purchase_orders:receive"];
 
 // B-SEG-PERM-NOVA-BLOQUEADA (R7.8, decisoes-dono.md:1206) — `financial_entries:reverse` sai da herança de
@@ -150,7 +159,7 @@ const expectedPlatformAdmin = [...expectedSuperAdmin, ...LEGACY_IMPORT_WRITE_EXC
 const delegatedOnly = (): KeySet => new Set(DELEGATED_ONLY_PERMISSIONS as readonly string[]);
 // R4 (decisoes-dono.md:1393): tenant_admin = catálogo sem `platform:`, sem as só-delegáveis e sem as
 // catalog-only (mobile:tow:intake), COM as 4 born-blocked.
-const expectedTenantAdmin = withoutFleetScreens(
+const expectedTenantAdmin = [...FLEET_APPROVED_TENANT_ONLY, ...withoutFleetScreens(
   [...catalog()].filter(
     (key) =>
       !key.startsWith("platform:") &&
@@ -163,7 +172,7 @@ const expectedTenantAdmin = withoutFleetScreens(
       !AUCTION_PICKUP_REVOKE_INDIVIDUAL.includes(key) &&
       key !== "work_orders:claim",
   ),
-);
+)];
 
 const sorted = (set: KeySet): string[] => [...set].sort();
 const sameSet = (actual: readonly string[] | undefined, expected: readonly string[]): void => {
@@ -269,6 +278,7 @@ test("B-LEG-M11-07 herancaAdmM1107: tenant_admin ∪ platform:* === platform_adm
     ...YARD_EXIT_AND_CTE_TENANT_ONLY,
     ...AUTHORITY_REMOVALS_TENANT_ONLY,
     ...PAYOUTS_TENANT_ONLY,
+    ...FLEET_APPROVED_TENANT_ONLY,
   ]);
   assert.deepEqual(sorted(union), sorted(platformPlusBlocked));
 
@@ -291,6 +301,7 @@ test("B-LEG-M11-07 herancaAdmM1107: tenant_admin ∪ platform:* === platform_adm
     ...YARD_EXIT_AND_CTE_TENANT_ONLY,
     ...AUTHORITY_REMOVALS_TENANT_ONLY,
     ...PAYOUTS_TENANT_ONLY,
+    ...FLEET_APPROVED_TENANT_ONLY,
   ]);
   assert.deepEqual(sorted(union), sorted(superPlusBlocked));
 });

@@ -1,5 +1,5 @@
 import { env } from "../../../../config/env.js";
-import { createNationalNfseMtlsTransport, type FiscalCertificatePort } from "./national-nfse.mtls.js";
+import { createNationalNfseMtlsTransport, createNationalNfseTlsContext, type FiscalCertificatePort } from "./national-nfse.mtls.js";
 import { NationalNfseHttpClient } from "./national-nfse.http-client.js";
 import type { DpsSigningPort } from "./national-nfse.signer.js";
 import type {
@@ -77,7 +77,8 @@ export function createNationalNfseChannel(deps: NationalNfseChannelDeps): Nation
     const controller = new AbortController();
     try {
       const credential = await deps.certificates.getTlsCredential(controller.signal);
-      return credential?.available === true && !!credential.certPem && !!credential.keyPem;
+      createNationalNfseTlsContext(credential);
+      return true;
     } catch {
       return false;
     } finally {

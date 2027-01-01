@@ -97,7 +97,7 @@ export function MultasPage() {
   const { items: fetched, pagination, summary, source, refused, loading, error, refresh } = useFines(apiFilters);
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
-  const { items: vehicles } = useVehicles(STABLE_VEHICLE_FILTERS);
+  const { items: vehicles } = useVehicles(STABLE_VEHICLE_FILTERS, true, "fleet");
 
   const [drivers, setDrivers] = useState<TenantUser[]>([]);
   const [operatorProfiles, setOperatorProfiles] = useState<OperatorProfileItem[]>([]);

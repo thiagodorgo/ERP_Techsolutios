@@ -29,15 +29,13 @@ import {
   type SecondFactorRequirement,
 } from "./second-factor-policy.js";
 import { EmailDeliveryError, type EmailFailureClass } from "../../../infra/email/transactional-email.js";
-import { MAX_LOGIN_CANDIDATES } from "../anonymous-login.constants.js";
+import { LOGIN_LOCKOUT_MAX_FAILED_ATTEMPTS, MAX_LOGIN_CANDIDATES } from "../anonymous-login.constants.js";
 
 export const PASSWORD_RECOVERY_TTL_MS = 30 * 60 * 1000;
 export const INVITATION_TTL_MS = 24 * 60 * 60 * 1000;
 export const MFA_RECOVERY_CODE_COUNT = 10;
 export const MFA_LOGIN_CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const MFA_ISSUER = "Pátio Sul";
-export const MFA_MAX_FAILED_ATTEMPTS = 5;
-export const MFA_LOCK_MS = 15 * 60 * 1000;
 
 export type SecurityUser = {
   readonly tenantId: string;
@@ -113,6 +111,12 @@ export interface AccountSecurityRepository {
   }): Promise<boolean>;
   findEnrollment(tenantId: string, userId: string): Promise<StoredMfaEnrollment | null>;
   activateEnrollment(input: {
+    tenantId: string;
+    userId: string;
+    codeHashes: readonly string[];
+    actorUserId: string;
+  }): Promise<boolean>;
+  replaceMfaRecoveryCodes?(input: {
     tenantId: string;
     userId: string;
     codeHashes: readonly string[];
@@ -228,6 +232,7 @@ export class AccountSecurityError extends Error {
   constructor(
     readonly reason:
       | "invalid_or_expired_token"
+      | "invalid_credentials"
       | "invalid_password"
       | "invalid_mfa_code"
       | "invalid_or_expired_challenge"
@@ -502,7 +507,7 @@ export class AccountSecurityService {
     if (!verifyTotp(secret, input.code, this.clock()).valid) {
       throw new AccountSecurityError("invalid_mfa_code", 401);
     }
-    const recoveryCodes = Array.from({ length: MFA_RECOVERY_CODE_COUNT }, () => createRecoveryCode());
+    const recoveryCodes: readonly string[] = [];
     await beforeActivate?.();
     const activated = await repository.activateEnrollment({
       tenantId: input.tenantId,
@@ -512,6 +517,52 @@ export class AccountSecurityService {
     });
     if (!activated) throw new AccountSecurityError("invalid_mfa_code", 401);
     return { recoveryCodes };
+  }
+
+  async createMfaRecoveryCodes(input: {
+    tenantId: string;
+    userId: string;
+    code: string;
+    passwordVerifiedAt: number;
+  }): Promise<{ readonly recoveryCodes: readonly string[] }> {
+    const work = async (repository: AccountSecurityRepository) => {
+      const user = await repository.findSecurityUserById(input.tenantId, input.userId);
+      assertEligible(user);
+      if (!Number.isFinite(input.passwordVerifiedAt) || (repository.recheckPasswordUnchanged
+        && !(await repository.recheckPasswordUnchanged(input.tenantId, input.userId, input.passwordVerifiedAt)))) {
+        throw new AccountSecurityError("invalid_credentials", 401);
+      }
+      const enrollment = await repository.findEnrollment(input.tenantId, input.userId);
+      if (!enrollment || enrollment.status !== "active") throw new AccountSecurityError("invalid_mfa_code", 401);
+      if (enrollment.lockedUntil && enrollment.lockedUntil > this.clock()) {
+        throw new AccountSecurityError("second_factor_locked", 423);
+      }
+      // Só TOTP: um código de reserva não autoriza substituir todos os outros.
+      const verification = /^\d{6}$/.test(input.code)
+        ? verifyTotp(decryptTotpSecret(enrollment, this.rootSecret), input.code, this.clock())
+        : { valid: false, step: undefined };
+      if (!verification.valid || verification.step === undefined
+        || !(await repository.consumeTotpStep(input.tenantId, input.userId, verification.step))) {
+        const failure = await repository.registerMfaFailure?.(input.tenantId, input.userId, this.clock());
+        return { error: failure && failure.failedAttempts >= LOGIN_LOCKOUT_MAX_FAILED_ATTEMPTS
+          ? new AccountSecurityError("second_factor_locked", 423)
+          : new AccountSecurityError("invalid_mfa_code", 401) };
+      }
+      const recoveryCodes = Array.from({ length: MFA_RECOVERY_CODE_COUNT }, () => createRecoveryCode());
+      if (!repository.replaceMfaRecoveryCodes || !(await repository.replaceMfaRecoveryCodes({
+        tenantId: input.tenantId,
+        userId: input.userId,
+        codeHashes: recoveryCodes.map((code) => hashOpaqueValue(formatRecoveryCode(code))),
+        actorUserId: input.userId,
+      }))) throw new AccountSecurityError("account_security_unavailable", 503);
+      await repository.clearMfaFailures?.(input.tenantId, input.userId);
+      return { recoveryCodes };
+    };
+    const outcome = this.repository.runSecondFactorUnit
+      ? await this.repository.runSecondFactorUnit(input.tenantId, input.userId, work)
+      : await work(this.repository);
+    if ("error" in outcome) throw outcome.error;
+    return outcome;
   }
 
   async verifyLoginSecondFactor(
@@ -639,7 +690,7 @@ export class AccountSecurityService {
       } catch (error) {
         if (!(error instanceof AccountSecurityError) || error.reason !== "invalid_mfa_code") throw error;
         const failure = await repository.registerMfaFailure?.(challenge.tenantId, challenge.userId, this.clock());
-        const locked = failure && failure.failedAttempts >= MFA_MAX_FAILED_ATTEMPTS;
+        const locked = failure && failure.failedAttempts >= LOGIN_LOCKOUT_MAX_FAILED_ATTEMPTS;
         return { error: locked ? new AccountSecurityError("second_factor_locked", 423) : error };
       }
       if (!method) throw new AccountSecurityError("invalid_or_expired_challenge", 401);
@@ -685,7 +736,7 @@ export class AccountSecurityService {
     readonly session?: S;
   }> {
     const challenge = await this.inspectLoginChallenge(token, "enroll");
-    // B-SEG-2FA-PASSE (F3) — ativar, criar os códigos e consumir o passe na MESMA unidade: com 401, nada fica ativo.
+    // B-SEG-2FA-PASSE (F3) — ativar e consumir o passe na MESMA unidade: com 401, nada fica ativo.
     const result = await this.inSecondFactorUnit(challenge, async (repository, tx) => {
       await assertChallengeStillOpen(repository, challenge, token);
       const { recoveryCodes } = await this.confirmMfaEnrollment(

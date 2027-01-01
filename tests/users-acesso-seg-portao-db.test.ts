@@ -70,7 +70,7 @@ if (!connectionString) {
 
       const createdGlobalRoleIds: string[] = [];
 
-      for (const key of ["operator"]) {
+      for (const key of ["field_dispatcher"]) {
         const shared = await ensureSharedGlobalRole(admin, { key, name: `Global ${key} (users-seg portão)`, scope: "system" });
 
         if (shared.created) {
@@ -235,7 +235,8 @@ if (!connectionString) {
     const created = await requestJson(h.baseUrl, "/api/v1/users", {
       method: "POST",
       headers: admin.headers,
-      body: { cpf: "10000000108", name: "Usuário Novo A6", email, roles: ["operator"], scopes: [{ scope_type: "ORGANIZATION" }] },
+      // Perfil que pode criar OS e entra sem segundo fator: a recusa medida é a da provisória.
+      body: { cpf: "10000000108", name: "Usuário Novo A6", email, roles: ["field_dispatcher"], scopes: [{ scope_type: "ORGANIZATION" }] },
     });
 
     assert.equal(created.status, 201, "a criação (S2) entrega a provisória");

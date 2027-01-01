@@ -450,6 +450,13 @@ async function checkAccountLink(
   );
   if (!canSeeYard(scope, current)) throw yardNotFound();
 
+  // D-DONO-0101-UM-CAIXA-POR-PATIO: a troca da conta não abre espaço para outro caixa.
+  // O pátio já está preso por withAccountCheck, na mesma transação da gravação e auditoria.
+  if (accountId !== null && current.id) {
+    const openCash = await tx.financialCashSession.findFirst({ where: { tenant_id: tenantId, yard_id: current.id, status: "open" }, select: { id: true } });
+    if (openCash) throw new YardError(409, "YARD_ACCOUNT_IN_USE", "yard_account_in_use", "Feche o caixa deste pátio antes de trocar a conta.");
+  }
+
   const change = { previousAccountId: current.financial_account_id, newAccountId: accountId };
   if (!scope.organizationWide) {
     if (accountId === null) throw accountLinkForbidden(); // retirar a conta

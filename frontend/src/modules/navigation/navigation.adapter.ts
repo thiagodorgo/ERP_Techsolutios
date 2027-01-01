@@ -123,6 +123,7 @@ export function adaptNavigationAccess(response: BackendNavigationMenuResponse) {
     allowedScreenIds: metadata?.allowedScreenIds ?? [],
     screenRoutes: metadata?.screenRoutes ?? [],
     allowedScreenPermissions: metadata?.allowedScreenPermissions ?? [],
+    effectivePermissions: metadata?.effectivePermissions,
   };
 }
 

@@ -135,7 +135,10 @@ if (!connectionString) {
       new repos.UserRoleRepository(admin),
       new repos.AuditLogRepository(admin),
     );
-    appBase = await listen(createApp(new PrismaCoreSaasService(store, admin)));
+    const core = new PrismaCoreSaasService(store, admin);
+    // Depois das fábricas por origem: só a conferência do seguro é resolvida aqui.
+    app.use("/api/v1", (await import("../src/modules/insurance-policies/index.js")).createInsurancePolicyRouter(core));
+    appBase = await listen(createApp(core));
   });
 
   after(async () => {
@@ -1102,7 +1105,28 @@ if (!connectionString) {
     await charge.settle("2026-07-10T15:00:00Z");
     return charge.chargeId;
   }
+  /** Uma apólice a conferir em viatura do pátio 2 e outra em viatura sem base: as duas são da organização, nenhuma do pátio 1. */
+  async function otherPolicies(w: World): Promise<string[]> {
+    const tenant_id = w.tenantId;
+    const ids: string[] = [];
+    for (const base_yard_id of [w.y2, null]) {
+      const vehicle = await admin.vehicle.create({ data: { tenant_id, plate: randomUUID().slice(0, 7).toUpperCase(), model: "Sonda", base_yard_id } });
+      ids.push((await admin.insurancePolicy.create({ data: {
+        tenant_id, vehicle_id: vehicle.id, seguradora: "Seguradora", numero_apolice: randomUUID(), valor: 1200,
+        vigencia_inicio: new Date("2026-07-01T12:00:00Z"), vigencia_fim: new Date("2027-07-01T12:00:00Z"),
+      } })).id);
+    }
+    return ids;
+  }
   const SONDAS: Record<string, Probe> = {
+    "GET /api/v1/insurance-policies/payable-review": async (w) => {
+      const path = "/insurance-policies/payable-review";
+      const missing = await call(w.only1, "GET", path);
+      const ids = await otherPolicies(w);
+      const seen = ok(await call(w.org, "GET", path)).needsInstallmentSchedule.map((row: { id: string }) => row.id);
+      assert.deepEqual(seen.sort(), ids.sort(), "a organização confere a do pátio 2 e a sem pátio");
+      return [await call(w.only1, "GET", path), missing];
+    },
     "GET /api/v1/fleet-cards/invoices": async (w) => {
       const missing = await call(w.only1, "GET", "/fleet-cards/invoices");
       await otherInvoice(w);

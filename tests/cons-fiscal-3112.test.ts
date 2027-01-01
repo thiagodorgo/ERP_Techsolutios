@@ -270,10 +270,17 @@ test("D1 e D5 pela porta: guia, ficha, fila e emissão concordam; quitação e r
       return source.processes.flatMap((process) => currentNfseProcessLines(process, new Date()))
         .find(({ charge }) => charge.id === other.id)?.input.amountCents;
     };
-    notes.applyActionAtomically(tenantId, note.id, () => true, (current) => ({ ...current, status: "CONFIRMED", totalAmount: "50.00" }));
+    notes.applyActionAtomically(tenantId, note.id, () => true, (current) => ({
+      ...current, status: "CONFIRMED", totalAmount: "50.00",
+      serviceSnapshot: { ...current.serviceSnapshot, amountCents: "5000" },
+    }));
     const old = await sheet();
     assert.deepEqual([old.line(other.id).amount, old.data.withNoteTotal, old.data.reconciled], ["50.00", "230.00", false], "F-02: a nota emitida não muda de valor");
     assert.equal(await confirmedCents(), 5000n);
+    const oldReplay = await issue(other.id, key);
+    assert.equal(oldReplay.status, 202, JSON.stringify(oldReplay.body));
+    assert.deepEqual([oldReplay.body.data.id, oldReplay.body.data.totalAmount], [note.id, "50.00"]);
+    assert.equal((await notes.listByProcessIds(tenantId, [processId])).length, 3, "repetir a antiga não reserva outra nota");
     notes.applyActionAtomically(tenantId, note.id, () => true, (current) => ({ ...current, status: "CANCELLED" }));
     const cancelled = await sheet();
     assert.deepEqual([cancelled.line(other.id).amount, cancelled.data.withNoteTotal, cancelled.data.withoutNoteTotal], ["40.00", "180.00", "40.00"]);

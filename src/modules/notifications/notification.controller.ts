@@ -128,6 +128,7 @@ function parseNotificationFilters(query: Request["query"]): ListNotificationFilt
     type: parseOptionalString(query.type),
     sourceType: parseOptionalString(query.sourceType),
     limit: parseLimit(query.limit),
+    offset: parseOffset(query.offset),
     // F6 — sino (padrão exclude), filtro "Silenciadas" da central (only) e nada-se-perde (include).
     muted: parseEnum(query.muted, NOTIFICATION_MUTED_FILTERS, "muted"),
   };
@@ -148,6 +149,15 @@ function parseEnum<TValue extends string>(
 function parseOptionalString(value: unknown): string | undefined {
   const normalized = typeof value === "string" ? value.trim() : "";
   return normalized || undefined;
+}
+
+function parseOffset(value: unknown): number | undefined {
+  if (value === undefined) return undefined;
+  const parsed = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : NaN;
+  if (!Number.isSafeInteger(parsed) || parsed < 0) {
+    throw new NotificationError(400, "NOTIFICATION_FILTER_INVALID", "invalid_offset", "offset must be a non-negative integer.");
+  }
+  return parsed;
 }
 
 function parseLimit(value: unknown): number | undefined {

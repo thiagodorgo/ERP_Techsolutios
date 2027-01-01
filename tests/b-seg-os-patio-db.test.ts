@@ -1,7 +1,7 @@
 import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import test, { after } from "node:test";
+import test, { after, beforeEach } from "node:test";
 
 import { requestJson } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
@@ -51,6 +51,12 @@ if (!connectionString) {
   let mundoPromise: Promise<Mundo> | undefined;
   let harness: SessaoRealHarness | undefined;
   const mundo = () => (mundoPromise ??= montar());
+  beforeEach(async () => {
+    // O operador do caixa também cadastra MFA (D-DONO-0101): cada pessoa nova usa três pedidos.
+    // Os casos de alcance são independentes; não acumulam o balde HTTP dos casos anteriores.
+    // O servidor novo mantém banco, sessões reais e todos os limites de produção.
+    if (harness) await harness.religarServidor();
+  });
   after(async () => {
     await mundoPromise?.catch(() => undefined);
     if (harness) await desmontarSessaoReal(harness);

@@ -115,6 +115,7 @@ const VOCAB: Record<string, { u: string[]; q: string[]; none?: boolean }> = {
   "create/read/update/delete/publish": { u: ["create", "read", "update", "publish"], q: [] },
   "read/complete-by-scope": { u: ["read"], q: ["complete"] },
   "create/answer/complete-by-scope": { u: ["read", "create"], q: ["answer", "complete"] },
+  "create/answer/complete/acknowledge-by-scope": { u: ["read", "create"], q: ["answer", "complete", "acknowledge"] },
   "read/answer-by-scope": { u: ["read"], q: ["answer"] },
   "answer-assigned": { u: ["read"], q: ["answer", "complete", "acknowledge"] },
   "material-view": { u: [], q: ["material-view"] },
@@ -133,7 +134,7 @@ const VOCAB: Record<string, { u: string[]; q: string[]; none?: boolean }> = {
   "budget-check": { u: ["read"], q: [] },
   "stock-driven-request": { u: ["read", "create"], q: [] },
   "tenant-finance-admin": { u: ["FULLADMIN"], q: [] },
-  "manager-view": { u: ["FULLREAD"], q: [] },
+  "manager-view": { u: ["manager-read"], q: [] },
   "stock-cost-view": { u: [], q: ["stock-cost-view"] },
   "finance-scoped": { u: ["read"], q: [] },
   "inventory-scoped": { u: ["read"], q: [] },
@@ -298,7 +299,11 @@ const ROWS: Record<string, RowSpec> = {
   },
   Finance: {
     family: [...FIN.flatMap((f) => fam(f, RCU)), ...fam("financial_period", ["read", "close", "reopen"])],
-    act: { read: [...FIN.map((f) => `${f}:read`), "financial_period:read"] },
+    act: {
+      read: [...FIN.map((f) => `${f}:read`), "financial_period:read"],
+      // D-DONO-0101-FROTA-TABELA-APROVADA: Extrato nao integra o padrao do Gestor.
+      "manager-read": [...FIN.filter((f) => f !== "professional_statements").map((f) => `${f}:read`), "financial_period:read"],
+    },
     FULL: [...FIN.flatMap((f) => fam(f, RCU)), "financial_period:read", "financial_period:close"],
     FULLADMIN: [...FIN.flatMap((f) => fam(f, RCU)), ...fam("financial_period", ["read", "close", "reopen"])],
     FULLREAD: [...FIN.map((f) => `${f}:read`), "financial_period:read"],
@@ -473,7 +478,7 @@ const ALLOWLIST_QUALIFICADAS: readonly AllowEntry[] = [
   {
     line: 44,
     role: "operator",
-    perms: ["checklist_runs:update", "checklist_runs:complete"],
+    perms: ["checklist_runs:update", "checklist_runs:complete", "checklist_runs:acknowledge"],
     pendencia: "P-SAN3-04A-CHECKLIST-POR-ESCOPO-ESCRITORIO",
   },
   {
@@ -644,6 +649,10 @@ test("[§4.4] DELIBERATE_REVOCATIONS: lista nomeada, cada item ausente do papel 
       "legacy_complement_manage_fiscal_documents → fiscal_documents:cancel",
       "legacy_complement_notify_presentations → parties:update",
       "legacy_unit_authority_manager → charging:settle",
+      // D-DONO-0101-OPERADOR-DE-PATIO-SEM-CAIXA.
+      "legacy_yard_operator → charging:settle",
+      "legacy_yard_operator → screen:impound_settlement",
+      "legacy_yard_operator → screen:patios.cash",
       "manager → checklist_runs:acknowledge",
       "manager → checklist_runs:update",
       "platform_admin → charging:cash_out", // B-CAIXA-SAIDAS
@@ -664,6 +673,10 @@ test("[§4.4] DELIBERATE_REVOCATIONS: lista nomeada, cada item ausente do papel 
     assert.equal(catalogo.has(r.permission), true, `${r.permission} não existe no catálogo — revogação órfã`);
     const permissions = new Set<string>(ROLE_PERMISSIONS[r.role as keyof typeof ROLE_PERMISSIONS]);
     assert.equal(permissions.has(r.permission), false, `${r.role} ainda tem ${r.permission} no catálogo`);
+    if (r.role === "legacy_yard_operator") {
+      assert.equal(r.decision, "D-DONO-0101-OPERADOR-DE-PATIO-SEM-CAIXA");
+      continue;
+    }
     assert.match(r.decision, /B-(?:SAN3-04a|LEG-M03-01|LEG-M07-04|LEG-M08-05P|SEG-PERM-NOVA-BLOQUEADA|CAIXA-SAIDAS)/, "cada revogação carrega a decisão que a nomeia");
   }
   assert.match(lista.find((r) => r.role === "legacy_complement_notify_presentations" && r.permission === "parties:update")?.decision ?? "", /^B-LEG-M08-05P /, "a revogação do complemento carrega a decisão do 05P");

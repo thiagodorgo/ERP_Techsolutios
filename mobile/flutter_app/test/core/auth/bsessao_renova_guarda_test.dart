@@ -38,6 +38,9 @@ void main() {
         'http_client.dart': 2,
         'auth_notifier.dart': 1,
         'listen_http_client.dart': 1,
+        // D-DONO-0101: a porta web de campo tem sessão própria, só em memória;
+        // este cliente serve apenas à entrada e à renovação dela.
+        'field_web_session.dart': 1,
       });
     },
   );
@@ -48,6 +51,8 @@ void main() {
       expect(contarEmLib(RegExp(r'\bcreateAuthenticatedHttpClient\(')), {
         'http_client.dart': 1,
         'session_http_client.dart': 1,
+        // D-DONO-0101: o cliente autenticado da porta web, com renovação.
+        'field_web_session.dart': 1,
       });
     },
   );

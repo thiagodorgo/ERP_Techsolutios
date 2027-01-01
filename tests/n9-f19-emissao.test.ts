@@ -121,6 +121,41 @@ test("DPS v2 repete a nota sem reenviar nem consumir o próximo número", async 
   assert.equal(second.document.dpsNumber, "2");
 });
 
+for (const version of [undefined, 2]) {
+test(`P-NFSE-REPETICAO-ANTIGA v${version ?? 1}: nota nacional antiga pelo bruto repete sem alterar valor nem reservar outra`, async () => {
+  const f = await fixture();
+  await f.setLink(f.classification.id);
+  const { document } = version === 2 ? await f.service.issue(f.actor, f.target, f.attempt) : await f.repo.reserve({
+    ...f.target, tenantId: f.actor.tenantId, actorId: f.actor.userId, clientActionId: f.attempt.clientActionId,
+    classification: f.classification, taxRule: f.taxRule, issuerSetting: f.issuerSetting, now: new Date(),
+    recipient: {
+      role: "OWNER", partyId: f.owner.partyId, displayName: "Tomador original", documentType: "CPF", documentKey: "39053344705",
+      street: "Rua Sintética", number: "1", neighborhood: "Centro", city: "São Paulo", state: "SP", postalCode: "01310000", ibgeCode: municipio,
+    },
+  });
+  f.repo.applyActionAtomically(f.actor.tenantId, document.id, () => true, (row) => ({ ...row, status: "CONFIRMED", dispatchState: "DONE", number: "ANTIGA" }));
+  Object.assign(f.charge, { totalAmount: "120.00", grossTotalAmount: "150.00" });
+  const saved = await f.repo.findById(f.actor.tenantId, document.id);
+  assert.deepEqual(await f.service.issue(f.actor, f.target, f.attempt), { document: saved, replayed: true });
+  const recovered = await f.service.issueEligibility(f.actor, f.target, f.attempt);
+  assert.equal(recovered.status, "reserved");
+  if (recovered.status === "reserved") assert.deepEqual(recovered.document, saved);
+  assert.equal((await f.repo.listByProcessIds(f.actor.tenantId, [f.target.processId])).length, 1);
+  assert.deepEqual(await f.service.dispatchNextPending(f.actor.tenantId), { outcome: "idle" });
+  assert.equal(f.requests.length, 0);
+  assert.equal((await f.repo.findById(f.actor.tenantId, document.id))?.totalAmount, "150.00");
+  Object.assign(f.charge, { grossTotalAmount: "160.00" });
+  await assert.rejects(f.service.issue(f.actor, f.target, f.attempt), { reason: "idempotency_conflict" });
+  Object.assign(f.charge, { grossTotalAmount: "150.00" });
+  f.repo.applyActionAtomically(f.actor.tenantId, document.id, () => true, (row) => ({ ...row, status: "UNKNOWN" }));
+  await assert.rejects(f.service.issue(f.actor, f.target, f.attempt), { reason: "idempotency_conflict" });
+  if (version === 2) {
+    f.repo.applyActionAtomically(f.actor.tenantId, document.id, () => true, (row) => ({ ...row, status: "CONFIRMED" }));
+    await assert.rejects(f.service.issue(f.actor, f.target, { ...f.attempt, reissue: true }), { reason: "idempotency_conflict" });
+  }
+});
+}
+
 test("DPS sem versão repete a nota quando a cobrança e o tomador conferem", async () => {
   const f = await fixture();
   const { document } = await f.repo.reserve({

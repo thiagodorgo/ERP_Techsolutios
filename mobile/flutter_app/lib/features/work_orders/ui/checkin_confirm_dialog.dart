@@ -124,17 +124,14 @@ class _PlateDialogState extends State<_PlateDialog> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      canConfirmWithoutDigits
-                          ? 'Confirmar chegada'
-                          : 'Confirmar veículo',
+                      'Confirmar chegada',
                       style: Theme.of(context).textTheme.titleSmall,
                     ),
-                    Text(
-                      canConfirmWithoutDigits
-                          ? 'Serviço sem placa: confirme que você chegou ao local.'
-                          : 'Informe os 2 últimos dígitos da placa do veículo',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
+                    if (!canConfirmWithoutDigits)
+                      Text(
+                        '2 últimos caracteres da placa',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
                   ],
                 ),
               ),
@@ -142,45 +139,46 @@ class _PlateDialogState extends State<_PlateDialog> {
           ),
           const SizedBox(height: 12),
           // GPS chip
-          AnimatedContainer(
-            duration: const Duration(milliseconds: 200),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: widget.gpsOk
-                  ? context.psCores.sucessoFundo
-                  : context.psCores.erroFundo,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  widget.gpsOk ? Icons.gps_fixed : Icons.gps_off_outlined,
-                  size: 14,
-                  color: context.psCores.textoSobreEstado(
-                    widget.gpsOk
-                        ? context.psCores.sucesso
-                        : context.psCores.erro,
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    widget.gpsOk
-                        ? 'GPS ligado'
-                        : 'Ative o GPS para confirmar que chegou ao local',
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: context.psCores.textoSobreEstado(
-                        widget.gpsOk
-                            ? context.psCores.sucesso
-                            : context.psCores.erro,
-                      ),
-                      fontWeight: FontWeight.w600,
+          if (!widget.gpsOk)
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: widget.gpsOk
+                    ? context.psCores.sucessoFundo
+                    : context.psCores.erroFundo,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    widget.gpsOk ? Icons.gps_fixed : Icons.gps_off_outlined,
+                    size: 14,
+                    color: context.psCores.textoSobreEstado(
+                      widget.gpsOk
+                          ? context.psCores.sucesso
+                          : context.psCores.erro,
                     ),
                   ),
-                ),
-              ],
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      widget.gpsOk
+                          ? 'GPS ligado'
+                          : 'GPS desligado · ative para confirmar',
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: context.psCores.textoSobreEstado(
+                          widget.gpsOk
+                              ? context.psCores.sucesso
+                              : context.psCores.erro,
+                        ),
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
           if (!canConfirmWithoutDigits) ...[
             const SizedBox(height: 14),
             // 2-digit input
@@ -209,6 +207,7 @@ class _PlateDialogState extends State<_PlateDialog> {
                     onChanged: (_) => setState(() {}),
                     decoration: InputDecoration(
                       counterText: '',
+                      labelText: '2 últimos caracteres',
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(8),
                         borderSide: BorderSide(
@@ -251,7 +250,7 @@ class _PlateDialogState extends State<_PlateDialog> {
                 const SizedBox(width: 4),
                 Expanded(
                   child: Text(
-                    'Os dígitos não conferem com a placa do veículo.',
+                    'Placa não confere · confira os caracteres',
                     style: Theme.of(context).textTheme.labelSmall?.copyWith(
                       color: context.psCores.erro,
                     ),

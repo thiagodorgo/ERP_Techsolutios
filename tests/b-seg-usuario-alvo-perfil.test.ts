@@ -72,6 +72,7 @@ test("T-USR-50 aparelhos e trilha", async () => {
     operatorProfileId: profile.id, capturedAt: new Date(), deviceModel: profile.id,
   }));
   const telemetry = new TelemetryService({
+    inReadTransaction: async (_tenantId: string, work: (repository: unknown) => Promise<unknown>) => work({}),
     listAppConnects: async () => events,
   } as unknown as ConstructorParameters<typeof TelemetryService>[0], async () => service);
   const missing = await telemetry.getTrack(actor, { professionalId: randomUUID() }).catch(error => error);

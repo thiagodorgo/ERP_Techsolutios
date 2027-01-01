@@ -8,6 +8,7 @@ import '../../../shared/theme/ps_cores.dart';
 import '../../../shared/theme/ps_letra.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
+import '../../../shared/ui/ps_componentes.dart';
 import '../../../shared/ui/mobile_kit.dart';
 import '../../work_orders/domain/work_order_conclusion.dart';
 import '../data/commissions_by_patio.dart' as commission;
@@ -73,12 +74,10 @@ class _CommissionsScreenState extends ConsumerState<CommissionsScreen> {
         body: _CommissionsFrame(
           onRefresh: null,
           children: [
-            EmptyState(
+            PsEmptyState(
               icon: Icons.cloud_off_outlined,
               title: 'Sem conexão',
-              message:
-                  'As comissões aparecem quando o aparelho voltar à internet. '
-                  'Elas não ficam guardadas no aparelho.',
+              message: null,
               action: OutlinedButton(
                 style: OutlinedButton.styleFrom(
                   minimumSize: const Size(64, 44),
@@ -144,11 +143,12 @@ class _CommissionsFrame extends StatelessWidget {
         children: [
           MobileScreenHeader(
             title: 'Finanças',
-            subtitle: 'Sua comissão em cada pátio',
-            trailing: IconButton(
-              onPressed: onRefresh,
-              icon: const Icon(Icons.refresh),
-              tooltip: 'Atualizar as comissões',
+            trailing: Semantics(
+              label: 'Atualizar as comissões',
+              child: IconButton(
+                onPressed: onRefresh,
+                icon: const Icon(Icons.refresh),
+              ),
             ),
           ),
           const FinanceSectionSwitch(current: FinanceSection.commissions),
@@ -262,9 +262,6 @@ class _CommissionPatioBlockState extends ConsumerState<CommissionPatioBlock> {
         content = const _BlockMessage(
           icon: Icons.cloud_off_outlined,
           title: 'Sem conexão',
-          message:
-              'As comissões deste pátio aparecem quando o aparelho voltar à '
-              'internet.',
         );
       } else {
         subtitle = 'Carregando…';
@@ -296,9 +293,7 @@ class _CommissionPatioBlockState extends ConsumerState<CommissionPatioBlock> {
           content = _BlockMessage(
             icon: Icons.error_outline,
             title: 'Não foi possível carregar as comissões deste pátio',
-            message:
-                'Os outros pátios continuam na tela. Tente de novo em '
-                'instantes.',
+
             action: OutlinedButton(
               style: OutlinedButton.styleFrom(minimumSize: const Size(64, 44)),
               onPressed: state.loading
@@ -312,7 +307,6 @@ class _CommissionPatioBlockState extends ConsumerState<CommissionPatioBlock> {
           content = const _BlockMessage(
             icon: Icons.info_outline,
             title: 'Comissões não disponíveis neste pátio.',
-            message: 'Este pátio não acompanha comissões pelo sistema.',
           );
         case commission.CommissionPatioBlockStatus.forbidden:
           subtitle = 'Atualizado às ${commissionClock(state.loadedAt!)}';
@@ -322,8 +316,6 @@ class _CommissionPatioBlockState extends ConsumerState<CommissionPatioBlock> {
           content = const _BlockMessage(
             icon: Icons.lock_outline,
             title: 'Você não tem acesso às comissões deste pátio.',
-            message:
-                'Fale com o administrador do pátio se isso estiver errado.',
           );
       }
     }
@@ -343,7 +335,9 @@ class _CommissionPatioBlockState extends ConsumerState<CommissionPatioBlock> {
           _PatioHeader(
             name: block.patio.name,
             subtitle: subtitle,
-            isCurrent: block.entry.isCurrent,
+            isCurrent:
+                block.entry.isCurrent &&
+                (ref.watch(commissionPatiosProvider)?.length ?? 0) > 1,
           ),
           const SizedBox(height: 12),
           content,
@@ -376,9 +370,6 @@ class _CommissionPatioBlockState extends ConsumerState<CommissionPatioBlock> {
           const _BlockMessage(
             icon: Icons.receipt_long_outlined,
             title: 'Nenhuma comissão ainda',
-            message:
-                'Quando um atendimento seu gerar comissão neste pátio, ela '
-                'aparece aqui.',
           ),
         ],
       );
@@ -430,16 +421,21 @@ class _CommissionPatioBlockState extends ConsumerState<CommissionPatioBlock> {
         ),
         if (months.isNotEmpty) ...[
           const SizedBox(height: 12),
-          MobileSectionLabel('Últimos ${months.length} meses'),
-          _MonthBars(
-            patioId: _patioId,
-            months: months,
-            selectedIndex: filter != null && !filter.fromIndicator
-                ? filter.index
-                : null,
-            onTap: _toggleBar,
+          MobileSectionLabel(
+            months.length == 1 ? 'Este mês' : 'Últimos ${months.length} meses',
           ),
-          const SizedBox(height: 4),
+          // Uma barra só não compara nada: o valor já está logo acima.
+          if (months.length > 1) ...[
+            _MonthBars(
+              patioId: _patioId,
+              months: months,
+              selectedIndex: filter != null && !filter.fromIndicator
+                  ? filter.index
+                  : null,
+              onTap: _toggleBar,
+            ),
+            const SizedBox(height: 4),
+          ],
           _MonthCaption(summary: months[captionIndex]),
         ],
         const SizedBox(height: 12),
@@ -561,25 +557,23 @@ class _PatioHeader extends StatelessWidget {
 }
 
 class _BlockMessage extends StatelessWidget {
-  const _BlockMessage({
-    required this.icon,
-    required this.title,
-    required this.message,
-    this.action,
-  });
+  const _BlockMessage({required this.icon, required this.title, this.action});
 
   final IconData icon;
   final String title;
-  final String message;
   final Widget? action;
 
   @override
   Widget build(BuildContext context) {
-    return EmptyState(
-      icon: icon,
-      title: title,
-      message: message,
-      action: action,
+    return Center(
+      child: SingleChildScrollView(
+        child: PsEmptyState(
+          icon: icon,
+          title: title,
+          message: null,
+          action: action,
+        ),
+      ),
     );
   }
 }
@@ -787,12 +781,18 @@ class _FilterChip extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 6),
-        InputChip(
-          label: Text(label),
-          onPressed: onClear,
-          onDeleted: onClear,
-          deleteButtonTooltipMessage: 'Tirar o filtro',
-          tooltip: 'Tirar o filtro',
+        Semantics(
+          label: 'Tirar o filtro',
+          container: true,
+          button: true,
+          onTap: onClear,
+          excludeSemantics: true,
+          child: InputChip(
+            label: Text(label),
+            onPressed: onClear,
+            onDeleted: onClear,
+            deleteButtonTooltipMessage: '',
+          ),
         ),
       ],
     );

@@ -289,13 +289,10 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        find.text('Não foi possível atualizar os modelos de checklist agora.'),
+        find.text('Não foi possível atualizar. Tente de novo.'),
         findsOneWidget,
       );
-      expect(
-        find.text('Toque para tentar atualizar novamente'),
-        findsOneWidget,
-      );
+      expect(find.text('Tentar de novo'), findsOneWidget);
     });
   });
 
@@ -354,7 +351,7 @@ void main() {
         await tester.pump();
 
         final btn = tester.widget<FilledButton>(
-          find.widgetWithText(FilledButton, 'Concluir checklist'),
+          find.widgetWithText(FilledButton, 'Concluir vistoria'),
         );
         expect(btn.onPressed, isNull);
       },
@@ -375,7 +372,7 @@ void main() {
         await tester.pump();
 
         final btn = tester.widget<FilledButton>(
-          find.widgetWithText(FilledButton, 'Concluir checklist'),
+          find.widgetWithText(FilledButton, 'Concluir vistoria'),
         );
         expect(btn.onPressed, isNotNull);
       },
@@ -397,7 +394,7 @@ void main() {
       await tester.drag(find.byType(ListView), const Offset(0, -800));
       await tester.pump();
 
-      await tester.tap(find.widgetWithText(FilledButton, 'Concluir checklist'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Concluir vistoria'));
       await tester.pumpAndSettle();
 
       final actions = await actionStore.load();
@@ -546,7 +543,7 @@ void main() {
         await tester.tap(checklistButton);
         await tester.pumpAndSettle();
 
-        expect(find.text('Checklists da OS'), findsOneWidget);
+        expect(find.text('Vistorias da OS'), findsOneWidget);
         expect(find.text('Checklist de Instalacao'), findsOneWidget);
       },
     );

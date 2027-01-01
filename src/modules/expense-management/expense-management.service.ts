@@ -13,6 +13,7 @@ import {
 } from "./expense-management.repository.js";
 import {
   ExpenseManagementError,
+  ExpenseVehicleOutOfReachError,
   FIELD_EXPENSE_CATEGORIES,
   FIELD_EXPENSE_REVIEW_STATUSES,
   fieldExpenseCategory,
@@ -293,6 +294,8 @@ export class ExpenseManagementService {
       });
     } catch (error) {
       if (error instanceof SyncActionAlreadyClaimedError) return this.resolveAfterLostClaim(actor, prepared);
+      // Nada foi gravado e a chave segue livre: o aparelho guarda o gasto, e reenviar a mesma ação vale quando a viatura entrar no alcance.
+      if (error instanceof ExpenseVehicleOutOfReachError) return syncResult(prepared, "conflict", undefined, false, "invalid_vehicle_reference");
       throw mapTransientSyncFailure(error);
     }
   }

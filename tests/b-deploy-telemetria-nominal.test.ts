@@ -10,9 +10,13 @@ import { deriveScreenPermissions } from "../src/modules/navigation/screen-access
 import { getMenuForCurrentUser } from "../src/modules/navigation/navigation.service.js";
 
 const keys = ["screen:telemetry.rastreamento", "screen:telemetry.quilometragem"];
-test("F8: telas de localização não são herdadas por nenhum papel", () => {
+const hasLocationDefault = (role: string, screen: string): boolean =>
+  (screen === keys[0]
+    ? ["tenant_admin", "manager", "operator", "field_dispatcher", "auditor"]
+    : ["tenant_admin", "manager", "auditor"]).includes(role);
+test("F8 / decisão 01/01: localização segue exatamente os perfis aprovados", () => {
   for (const [role, permissions] of Object.entries(ROLE_PERMISSIONS)) {
-    for (const key of keys) assert.equal(permissions.includes(key as never), false, `${role}: ${key}`);
+    for (const key of keys) assert.equal(permissions.includes(key as never), hasLocationDefault(role, key), `${role}: ${key}`);
   }
 });
 test("F8: papéis legados não sugerem telas de localização, e as chaves seguem válidas no catálogo", () => {
@@ -114,7 +118,7 @@ for (const path of ["/telemetry/track", "/telemetry/km"]) {
   });
 }
 
-test("F8: a liberação nominal continua abrindo as telas de localização, só para quem a recebeu", async () => {
+test("F8: a liberação nominal continua complementando os padrões aprovados", async () => {
   for (const key of ["super_admin", "platform_admin", "tenant_admin", "manager", "legacy_yard_operator"]) {
     for (const granted of [true, false]) {
       const service = new PersistentAuthorizationService(
@@ -126,9 +130,10 @@ test("F8: a liberação nominal continua abrindo as telas de localização, só 
         })) },
         () => new Date("2026-12-20T12:00:00Z"),
         async () => ["vehicles", "telemetry"],
+        async () => ({ organizationWide: true }),
       );
       const { permissions } = await service.resolveForActor({ tenantId: randomUUID(), userId: randomUUID() });
-      for (const permission of keys) assert.equal((permissions as readonly string[]).includes(permission), granted, `${key} ${permission}`);
+      for (const permission of keys) assert.equal((permissions as readonly string[]).includes(permission), granted || hasLocationDefault(key, permission), `${key} ${permission}`);
     }
   }
 });
@@ -194,6 +199,7 @@ for (const role of ["tenant_admin", "manager", "field_dispatcher", "auditor"] as
               }] : [] },
               () => new Date("2027-01-01T00:00:00Z"),
               async () => ["vehicles", "telemetry"],
+              async () => ({ organizationWide: true }),
             );
             const resolved = await authorization.resolveForActor({ tenantId, userId });
             const context = { tenantId, userId, roles: [role], permissions: resolved.permissions };
@@ -201,12 +207,13 @@ for (const role of ["tenant_admin", "manager", "field_dispatcher", "auditor"] as
               assert.equal(tenant, tenantId);
               return fleet && contracted;
             });
-            const opens = fleet && contracted && granted;
+            const permitted = granted || hasLocationDefault(role, screen);
+            const opens = fleet && contracted && permitted;
             const label = JSON.stringify({ fleet, contracted, granted });
             assert.equal(result.status, opens ? 200 : 403, label);
             assert.equal(result.reads, opens ? 1 : 0, label);
             if (opens) assert.deepEqual(result.body, { data: [] });
-            else assert.equal(result.body?.error?.reason, granted ? "tracking_not_contracted" : "permission_required", label);
+            else assert.equal(result.body?.error?.reason, permitted ? "tracking_not_contracted" : "permission_required", label);
           }
         }
       }

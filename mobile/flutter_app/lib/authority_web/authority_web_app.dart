@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -22,6 +23,10 @@ class AuthorityWebApp extends ConsumerWidget {
       AppThemeMode.highContrast => ErpMobileTheme.highContrast(),
     };
     return MaterialApp.router(
+      // Calendário, menus de texto e avisos do sistema em português.
+      locale: const Locale('pt', 'BR'),
+      supportedLocales: const [Locale('pt', 'BR')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
       // O título da aba fica no histórico do navegador: só a marca, nunca dado.
       title: patiosulNome,
       theme: theme,

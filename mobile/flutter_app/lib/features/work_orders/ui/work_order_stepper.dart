@@ -34,20 +34,33 @@ class WorkOrderStepper extends StatelessWidget {
     return Semantics(
       container: true,
       label: 'Progresso da execução',
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          for (final step in steps)
-            Expanded(
-              child: _StepCell(
-                step: step,
-                scheme: scheme,
-                onTap: (onStepTap != null && step.isDone)
-                    ? () => onStepTap!(step)
-                    : null,
-              ),
-            ),
-        ],
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          // Com a letra maior, duas fileiras, como na faixa de etapas comum
+          // (`CampoPassos`).
+          final grande =
+              MediaQuery.textScalerOf(context).scale(PsLetra.legenda) >
+              PsLetra.rotulo;
+          final colunas = grande && steps.length > 3
+              ? (steps.length + 1) ~/ 2
+              : steps.length;
+          return Wrap(
+            runSpacing: 8,
+            children: [
+              for (final step in steps)
+                SizedBox(
+                  width: constraints.maxWidth / colunas,
+                  child: _StepCell(
+                    step: step,
+                    scheme: scheme,
+                    onTap: (onStepTap != null && step.isDone)
+                        ? () => onStepTap!(step)
+                        : null,
+                  ),
+                ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -85,7 +98,7 @@ class _StepCell extends StatelessWidget {
       borderRadius: BorderRadius.circular(8),
       child: Padding(
         key: Key('wo-step-${step.index}'),
-        padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+        padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 1),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -109,15 +122,20 @@ class _StepCell extends StatelessWidget {
                     ),
             ),
             const SizedBox(height: 4),
-            Text(
-              step.label,
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                color: labelColor,
-                fontWeight: step.isActive ? FontWeight.w700 : FontWeight.w600,
-                fontSize: PsLetra.legenda,
+            // Quebra só entre palavras; nunca no meio de uma.
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                step.label.replaceAll(' ', '\n'),
+                textAlign: TextAlign.center,
+                softWrap: false,
+                semanticsLabel: step.label,
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: labelColor,
+                  fontWeight: step.isActive ? FontWeight.w700 : FontWeight.w600,
+                  fontSize: PsLetra.legenda,
+                  letterSpacing: 0,
+                ),
               ),
             ),
           ],

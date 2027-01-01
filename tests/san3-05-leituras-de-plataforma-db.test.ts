@@ -101,6 +101,9 @@ const SUPERFICIE: ReadonlyMap<string, Superficie> = new Map([
   [`PATCH ${P}/billing/plans/:planId`, S("SEM-FORCE", ["subscription_plans", "subscription_plan_versions"], "catálogo global")],
   [`POST ${P}/billing/plans/:planId/versions`, S("SEM-FORCE", ["subscription_plans", "subscription_plan_versions"], "catálogo global; a ressincronização condicional tem prova própria no B-ASS-02")],
   [`GET ${P}/tenants/:tenantId/vehicle-connect/:environment`, S("FORCE-POR-TENANT", ["platform_payout_share_rates", "vehicle_connect_binding_versions"], "percentual e vínculo da conta sob withTenantRls")],
+  // Modo do mapa do app por grupo econômico: configuração global, só do administrador da plataforma.
+  [`GET ${P}/mobile-navigation`, S("SEM-FORCE", ["economic_groups", "economic_group_navigation_settings"], "configuração global por grupo econômico")],
+  [`PUT ${P}/mobile-navigation/:groupId`, S("SEM-FORCE", ["economic_groups", "economic_group_navigation_settings", "platform_audit_logs"], "grava o modo do grupo e a auditoria global na mesma transação")],
   [`GET ${P}/vehicle-margins`, S("FORCE-POR-TENANT", ["platform_payout_share_rates", "impound_manual_settlements", "impound_processes"], "recebido por fora de uma organização, sob withTenantRls")],
   [`GET ${P}/billing/tenants/:tenantId/subscription`, S("FORCE-POR-TENANT", ["tenant_subscriptions", "tenant_subscription_addons"], "withTenantRls")],
   [`GET ${P}/billing/tenants/:tenantId/subscription/history`, S("FORCE-POR-TENANT", ["tenant_subscriptions", "tenant_subscription_addons"], "withTenantRls")],
@@ -212,6 +215,8 @@ const JOBS: ReadonlyMap<string, EtiquetaJob> = new Map([
   ["auction.lot-dispatch.send", "FORA-DA-SUPERFICIE"],
   ["auction.lot-dispatch.consume-outbox", "FORA-DA-SUPERFICIE"],
   ["commissions.reconcile", "FORA-DA-SUPERFICIE"],
+  // A limpeza do último ponto do carro apaga organização por organização, sob o contexto dela (b-mapa-carro-parado-db).
+  ["vehicle-positions.cleanup", "FORA-DA-SUPERFICIE"],
 ]);
 
 type Cenario = {
@@ -1763,7 +1768,7 @@ if (!connectionString) {
         const foraDaSuperficie = [...JOBS].filter(([, etiqueta]) => etiqueta === "FORA-DA-SUPERFICIE");
         // 4 → 8 no B-ASS-08b: os 4 jobs do canal de cobrança (billing.*), cada um com cenário executado nos dois papéis.
         assert.equal(forceEnumerados.length, 8);
-        assert.equal(foraDaSuperficie.length, 14, "os demais jobs pertencem à pendência B-ARNES-2");
+        assert.equal(foraDaSuperficie.length, 15, "os demais jobs pertencem à pendência B-ARNES-2");
         assert.deepEqual(Object.keys(sup.jobs).sort(), forceEnumerados, "jobs FORCE enumerados != diferenciais executados sob super");
         assert.deepEqual(Object.keys(efe.jobs).sort(), forceEnumerados, "jobs FORCE enumerados != diferenciais executados sob efêmero");
         for (const chave of forceEnumerados) assert.deepEqual(canonico(efe.jobs[chave]), canonico(sup.jobs[chave]), chave);

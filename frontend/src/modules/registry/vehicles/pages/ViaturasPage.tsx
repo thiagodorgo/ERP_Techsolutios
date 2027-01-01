@@ -203,14 +203,14 @@ export function ViaturasPage() {
   const header = (
     <PageHeader
       kicker="Cadastros"
-      title="Viaturas"
+      title="Veículos"
       subtitle="Cadastro central da frota da organização — placa, modelo, tipo e situação operacional."
       actions={
         canRead ? (
           <>
             {canCreate ? (
               <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
-                <Plus size={15} aria-hidden /> Nova viatura
+                <Plus size={15} aria-hidden /> Novo veículo
               </button>
             ) : null}
           </>
@@ -262,14 +262,14 @@ export function ViaturasPage() {
       </div>
 
       {items.length > 0 ? (
-        <Card title="Viaturas por pátio de base">
+        <Card title="Veículos por pátio de base">
           {yards.source === "fallback" ? (
             <p role="status" className="pat-cell-muted">Não foi possível carregar os pátios; o gráfico por pátio fica indisponível.</p>
           ) : yards.loading ? (
             <Skeleton lines={3} />
           ) : (
             <ProportionBars
-              ariaLabel="Viaturas por pátio de base"
+              ariaLabel="Veículos por pátio de base"
               pressedKey={listFilter?.kind === "yard" ? listFilter.key : null}
               onSelect={(key) => applyFilter(listFilter?.kind === "yard" && listFilter.key === key ? null : { kind: "yard", key })}
               items={[...yardCounts]
@@ -284,7 +284,7 @@ export function ViaturasPage() {
       <FilterChip label={filterLabel} onClear={() => applyFilter(null)} />
 
       <Card
-        title="Viaturas cadastradas"
+        title="Veículos cadastrados"
         action={
           <span className="pat-vehicles-count">
             {dense.total} registro(s)
@@ -326,7 +326,7 @@ export function ViaturasPage() {
           <StatePanel
             tone="empty"
             embedded
-            title={listFilter || dense.hasActiveFilters ? "Nenhuma viatura neste filtro" : "Nenhuma viatura cadastrada"}
+            title={listFilter || dense.hasActiveFilters ? "Nenhum veículo neste filtro" : "Nenhum veículo cadastrado"}
             detail={listFilter || dense.hasActiveFilters ? "Tire o filtro ou ajuste a busca para ver outras viaturas." : "Cadastre a primeira viatura para começar a operar."}
           />
         ) : null}

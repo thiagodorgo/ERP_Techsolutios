@@ -728,7 +728,7 @@ void main() {
 
     h.router.go('/profile');
     await tester.pumpAndSettle();
-    expect(find.text('Conta e organização'), findsOneWidget);
+    expect(find.text('Privacidade'), findsOneWidget);
     expect(find.text('Trocar de organização'), findsNothing);
     _semTermoTecnico(tester, 'Perfil');
   });

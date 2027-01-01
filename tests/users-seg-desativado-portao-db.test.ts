@@ -216,8 +216,8 @@ if (!connectionString) {
   test("T3 — vínculo removido: o token da organização desvinculada é recusado; o da organização de casa segue", async () => {
     const h = await harness();
     const email = `t3-${Date.now()}-${Math.random().toString(16).slice(2)}@example.com`;
-    const orgA = await novaOrganizacao(h, "t3a", { email, password: "SenhaT3CasaA!1", roleKey: "operator" });
-    const orgB = await novaOrganizacao(h, "t3b", { email, password: "SenhaT3OrgB!1", roleKey: "operator" });
+    const orgA = await novaOrganizacao(h, "t3a", { email, password: "SenhaT3CasaA!1", roleKey: "inventory" });
+    const orgB = await novaOrganizacao(h, "t3b", { email, password: "SenhaT3OrgB!1", roleKey: "inventory" });
     const sessaoA = await entrar(h, { tenantId: orgA.tenantId, email, password: orgA.password });
     const relink = await requestJson(h.baseUrl, "/api/v1/auth/identity-links", {
       method: "POST",

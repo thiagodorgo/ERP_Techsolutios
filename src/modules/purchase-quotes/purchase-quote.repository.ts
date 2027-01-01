@@ -176,7 +176,7 @@ export class InMemoryPurchaseQuoteRepository implements PurchaseQuoteRepository,
       items: toItems(input.items),
     };
     this.quotes.set(quote.id, quote);
-    this.approvals.setPurchaseCreator(quote.tenant_id, "purchase_quote", quote.id, quote.requested_by);
+    this.approvals.setPurchaseCreator(quote.tenant_id, "purchase_quote", quote.id, quote.requested_by, quote.yard_id);
     return clone(quote);
   }
 
@@ -194,6 +194,7 @@ export class InMemoryPurchaseQuoteRepository implements PurchaseQuoteRepository,
       updated_at: at,
     };
     this.quotes.set(quote.id, next);
+    this.approvals.setPurchaseCreator(next.tenant_id, "purchase_quote", next.id, next.requested_by, next.yard_id);
     return clone(next);
   }
 

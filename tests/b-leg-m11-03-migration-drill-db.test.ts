@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { splitStatements } from "../scripts/migration-transaction-guard.mjs";
 import { fileURLToPath } from "node:url";
 
 import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
@@ -15,6 +16,8 @@ const PREFIX = "20261201190000_add_user_permission_grants";
 const migration = fs.readFileSync(path.join(ROOT, "prisma", "migrations", PREFIX, "migration.sql"), "utf8");
 const FAQ_PREFIX = "20261201210000_add_faq_and_reference_documents";
 const faqMigration = fs.readFileSync(path.join(ROOT, "prisma", "migrations", FAQ_PREFIX, "migration.sql"), "utf8");
+const FINANCE_PROCESS_READ_PREFIX = "20270120470100_finance_process_read";
+const financeProcessReadMigration = fs.readFileSync(path.join(ROOT, "prisma", "migrations", FINANCE_PROCESS_READ_PREFIX, "migration.sql"), "utf8");
 const permissionMigrationNames = fs
   .readdirSync(path.join(ROOT, "prisma", "migrations"), { withFileTypes: true })
   .filter((entry) => entry.isDirectory() && entry.name >= PREFIX)
@@ -42,8 +45,16 @@ const migratedLegacyRolePermissions = (): Map<string, Set<string>> => {
   const knownScreenPermissions = new Set<string>();
 
   for (const statement of permissionMigrations.flatMap((source) =>
-    source.split("\n").filter((line) => !line.trimStart().startsWith("--")).join("\n").split(";"),
+    splitStatements(source).map(({ text }) => text),
   )) {
+    if (/^DO\s/.test(statement.trim())) continue;
+    // D-DONO-0101: a matriz do pacote também concede os acréscimos dos perfis antigos.
+    if (statement.includes("INSERT INTO d01_caixaop_grants")) {
+      for (const row of statement.matchAll(/\('([^']+)',\s*'([^']+)'\)/g)) {
+        if (legacyRoles.has(row[1]!)) permissionsByRole.get(row[1]!)!.add(row[2]!);
+      }
+      continue;
+    }
     // Limpeza de papel LOCAL da organização não muda o papel global, que é o que o catálogo descreve.
     if (/\bDELETE FROM role_permissions/.test(statement) && /r\.tenant_id IS NOT NULL/.test(statement)) continue;
     const arrayTargets =
@@ -241,15 +252,18 @@ test("B-LEG-M11-03 migration drill: revogação é lógica e validade é consist
 test("B-LEG-M11-03/M03-01 migration drill: catálogo runtime e migrações sequenciais coincidem", () => {
   const migrated = migratedLegacyRolePermissions();
   applyAdditiveLegacyRolePermissions(migrated, faqMigration);
+  applyAdditiveLegacyRolePermissions(migrated, financeProcessReadMigration);
 
   for (const role of LEGACY_ACCESS_ROLE_KEYS) {
     assert.deepEqual(
-      [
-        ...LEGACY_ACCESS_ROLE_PERMISSIONS[role],
+      [...new Set([
+        ...LEGACY_ACCESS_ROLE_PERMISSIONS[role].filter((key) => role !== "legacy_yard_operator" || !["screen:registry.providerVehicles", "screen:registry.guincheiros"].includes(key)),
+        // O pacote da Frota acrescentou Veículos e a vistoria ao operador de pátio.
+        ...(role === "legacy_yard_operator" ? ["vehicles:read", "screen:registry.vehicles", "impound:yard_checklist_create", "checklist_runs:acknowledge", "checklist_runs:update", "checklist_runs:complete"] : []),
         // Triagem e a tela Órgãos e unidades são suplemento M09 no catálogo final, não na base dos perfis fixos.
         // A vistoria de coleta pela web (D-DONO-2912-VISTORIA-COLETA-WEB-TRES-REGRAS) também entra como suplemento.
         ...ROLE_PERMISSIONS[role].filter((key) => ["authority_removals:read", "authority_removals:receive", "screen:registry.authorityUnits", "checklist_runs:execute_collection_exception"].includes(key)),
-      ].sort(),
+      ])].sort(),
       [...(migrated.get(role) ?? [])].sort(),
       `perfil divergente: ${role}`,
     );

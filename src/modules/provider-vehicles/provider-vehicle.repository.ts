@@ -89,7 +89,7 @@ export class InMemoryProviderVehicleRepository implements ProviderVehicleReposit
   async list(input: ListProviderVehicleInput): Promise<ListProviderVehicleResult> {
     const actor = { tenantId: input.tenantId, userId: input.actorUserId };
     const parentVisible = await this.parentFilter(actor);
-    const yardVisible = await memoryYardFilter(actor);
+    const yardVisible = await memoryYardFilter(actor, input.actorReach);
     const now = input.now ?? new Date();
     let filtered = this.sorted()
       .filter((v) => v.tenantId === input.tenantId)
@@ -125,11 +125,11 @@ export class InMemoryProviderVehicleRepository implements ProviderVehicleReposit
     };
   }
 
-  async findVisibleById(actor: ChildActor, vehicleId: string, _reach: EffectiveUserAccessScope, _readable: ReadableBranchResourceScope): Promise<ProviderVehicle | undefined> {
+  async findVisibleById(actor: ChildActor, vehicleId: string, reach: EffectiveUserAccessScope, _readable: ReadableBranchResourceScope): Promise<ProviderVehicle | undefined> {
     const row = await this.findById(actor.tenantId, vehicleId);
     if (!row) return undefined;
     const parentVisible = await this.parentFilter(actor);
-    const yardVisible = await memoryYardFilter(actor);
+    const yardVisible = await memoryYardFilter(actor, reach);
     return parentVisible(row.supplierId) && yardVisible(row.yardId) ? row : undefined;
   }
 
@@ -272,10 +272,9 @@ async function memoryReach(actor: ChildActor): Promise<EffectiveUserAccessScope>
   return { ...reach, yardIds: new Set([...reach.yardIds, ...derived]) };
 }
 
-// Leitura: quem é de um pátio não vê reboque de outro. Motorista vinculado segue o vínculo dele com o prestador.
-async function memoryYardFilter(actor: ChildActor): Promise<(yardId: string | undefined) => boolean> {
+// Leitura: preserva o contrato de produção, inclusive sem pátio e o vínculo de motorista.
+async function memoryYardFilter(actor: ChildActor, reach: EffectiveUserAccessScope): Promise<(yardId: string | undefined) => boolean> {
   if (await getMemorySupplierRepositoryForTests().isLinkedDriver(actor)) return () => true;
-  const reach = await memoryReach(actor);
   return (yardId) => yardId === undefined || canAccessRequiredYard(reach, yardId);
 }
 

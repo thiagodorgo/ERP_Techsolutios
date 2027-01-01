@@ -1,4 +1,5 @@
 import { env } from "../../config/env.js";
+import { canAccessScopedResource, resolveEffectiveActorAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import {
   createDefaultNotificationService,
   createMemoryNotificationService,
@@ -42,6 +43,7 @@ export class ApprovalService {
     private readonly notifications?: NotificationService,
     private readonly readScope?: ApprovalReadScope,
     private readonly allowLegacyInclusionSelfApproval?: AllowLegacyInclusionSelfApproval,
+    private readonly purchaseScopes?: UserAccessScopeReader,
   ) {}
 
   async request(input: RequestOperationalApprovalInput): Promise<OperationalApproval> {
@@ -58,7 +60,7 @@ export class ApprovalService {
       tenantId: actor.tenantId,
       workOrderId: optionalText(query.work_order_id ?? query.workOrderId),
     });
-    const entityVisible = approvals.filter((approval) => canReadApprovalEntity(actor, approval));
+    const entityVisible = await this.withinPurchaseYards(actor, approvals.filter((approval) => canReadApprovalEntity(actor, approval)));
     if (!canRead) return this.withRecordNumbers(actor, await this.withinYards(actor, entityVisible)); // OS-PATIO:aprovacao-lista
     const visible: OperationalApproval[] = [];
     for (const approval of entityVisible) if (approval.workOrderId && (await canRead(approval.workOrderId))) visible.push(approval);
@@ -70,6 +72,7 @@ export class ApprovalService {
     const approval = await this.repository.findById(actor.tenantId, approvalId);
     if (!approval) throw approvalNotFoundError();
     if (!canReadApprovalEntity(actor, approval)) throw approvalNotFoundError();
+    if ((await this.withinPurchaseYards(actor, [approval])).length === 0) throw approvalNotFoundError();
     if (canRead && !(approval.workOrderId && (await canRead(approval.workOrderId)))) throw approvalNotFoundError(); // B-WO-LEITURA:aprovacao-detalhe
     if (!canRead && (await this.withinYards(actor, [approval])).length === 0) throw approvalNotFoundError(); // OS-PATIO:aprovacao-detalhe
     return { ...approval, recordNumber: await this.recordNumberFor(actor, approval.workOrderId) };
@@ -124,6 +127,24 @@ export class ApprovalService {
     const workOrderIds = [...new Set(approvals.flatMap((approval) => approval.workOrderId ?? []))];
     const readable = workOrderIds.length > 0 ? await this.readScope?.readableWorkOrderIds(actor, workOrderIds) : undefined;
     return readable ? approvals.filter((approval) => !approval.workOrderId || readable.has(approval.workOrderId)) : approvals;
+  }
+
+  // Compras usam o pátio GRAVADO do documento e o mesmo alcance canônico das suas portas específicas.
+  // A decisão começa em get(): fora do alcance não grava decisão, trilha nem aviso.
+  private async withinPurchaseYards(actor: ApprovalActorContext, approvals: readonly OperationalApproval[]): Promise<readonly OperationalApproval[]> {
+    if (!approvals.some(row => row.entityType === "purchase_order" || row.entityType === "purchase_quote")) return approvals;
+    const reader = this.purchaseScopes ?? await defaultPurchaseScopes();
+    const scope = await resolveEffectiveActorAccessScope(reader, actor);
+    const visible: OperationalApproval[] = [];
+    for (const approval of approvals) {
+      if (approval.entityType !== "purchase_order" && approval.entityType !== "purchase_quote") {
+        visible.push(approval);
+        continue;
+      }
+      const document = await this.repository.findEntityYard(actor.tenantId, approval.entityType, approval.entityId);
+      if (document && canAccessScopedResource(scope, { yardId: document.yardId })) visible.push(approval);
+    }
+    return visible;
   }
 
   approve(actor: ApprovalActorContext, approvalId: string, body: Record<string, unknown>, context?: ApprovalAuditContext) {
@@ -212,6 +233,11 @@ export class ApprovalService {
     if (current.entityType === "purchase_quote" && !actor.permissions.includes("purchase_quotes:approve")) {
       throw new ApprovalError(403, "FORBIDDEN", "purchase_quote_approve_required", "Você não tem permissão para decidir esta cotação de compra.");
     }
+    // D-DONO-0101: Financeiro só entra quando existir o limite de gasto persistido.
+    // O gestor do grupo já usa tenant_admin na organização; manager não identifica o gestor pai.
+    if (current.entityType === "purchase_quote" && !actor.roles.includes("tenant_admin")) {
+      throw new ApprovalError(403, "FORBIDDEN", "purchase_quote_spending_limit_required", "Até existir o limite de gasto, a cotação é decidida pelo administrador ou gestor do grupo.");
+    }
 
     if (current.status !== "pending_approval") {
       throw new ApprovalError(
@@ -275,6 +301,15 @@ function decisionNotice(approval: OperationalApproval): CreateNotificationInput 
     idempotencyKey: `${approval.id}:${approval.status}`,
     metadata: { approval_id: approval.id, status: approval.status },
   };
+}
+
+async function defaultPurchaseScopes(): Promise<UserAccessScopeReader> {
+  if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
+    return (await import("../core-saas/services/user-access-scope.service.js")).getMemoryUserAccessScopeStoreForTests();
+  }
+  const { prisma } = await import("../../database/prisma.js");
+  const { RlsUserAccessScopeRepository } = await import("../core-saas/repositories/user-access-scope.repository.js");
+  return new RlsUserAccessScopeRepository(prisma);
 }
 
 const memoryRepository = getMemoryApprovalRepository();

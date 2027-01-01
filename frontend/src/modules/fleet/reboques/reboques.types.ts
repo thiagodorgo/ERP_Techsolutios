@@ -77,6 +77,8 @@ export type ReboquesData = {
   readonly pagination: ReboquesPagination;
   readonly source: ReboquesSource;
   readonly fallbackReason?: string;
+  /** Só falha temporária permite conservar a última leitura do mesmo contexto. */
+  readonly retryable?: boolean;
 };
 
 export type ReboquesFilters = {

@@ -629,21 +629,14 @@
       "method": "GET",
       "routeTemplate": "/api/v1/inventory-items",
       "sourceFile": "frontend/src/modules/inventory/inventory.service.ts",
-      "reason": "PurchaseDraftModal.tsx:57 só consulta com inventory_items:read. Ligar esta tela abriria a leitura a quem é do sistema antigo e não tem nenhuma das telas já ligadas (rbac.middleware.ts, holdsLinkedScreen)."
+      "reason": "PurchaseDraftModal.tsx:60 só consulta com inventory_items:read. Ligar esta tela abriria a leitura a quem é do sistema antigo e não tem nenhuma das telas já ligadas (rbac.middleware.ts, holdsLinkedScreen)."
     },
     {
       "screenId": "fleet.purchase-orders",
       "method": "GET",
       "routeTemplate": "/api/v1/suppliers",
       "sourceFile": "frontend/src/modules/registry/suppliers/suppliers.service.ts",
-      "reason": "PurchaseDraftModal.tsx:55 só consulta com suppliers:read. Ligar esta tela abriria a leitura a quem é do sistema antigo e não tem nenhuma das telas já ligadas (rbac.middleware.ts, holdsLinkedScreen)."
-    },
-    {
-      "screenId": "fleet.purchase-orders",
-      "method": "GET",
-      "routeTemplate": "/api/v1/yards",
-      "sourceFile": "frontend/src/modules/patios/yards/yards.service.ts",
-      "reason": "PurchaseDraftModal.tsx:56 só consulta com yard:read. Ligar esta tela abriria a leitura a quem é do sistema antigo e não tem nenhuma das telas já ligadas (rbac.middleware.ts, holdsLinkedScreen)."
+      "reason": "PurchaseDraftModal.tsx:58 lista os fornecedores para escolher na compra, com suppliers:read ou a criação de pedido ou cotação (o servidor devolve só o recorte de escolha). Ligar esta tela abriria a leitura a quem é do sistema antigo e não tem nenhuma das telas já ligadas (rbac.middleware.ts, holdsLinkedScreen)."
     },
     {
       "screenId": "operations.dispatches",
@@ -819,6 +812,90 @@
       "routeTemplate": "/api/v1/notifications/unread-count",
       "sourceFile": "frontend/src/modules/notifications/notification.adapter.ts",
       "reason": "Chamada da moldura AppShell, igual em toda tela: contagem do sino (AppShell.tsx:103). Ligar esta tela abriria a leitura a quem é do sistema antigo e não tem nenhuma das telas já ligadas (rbac.middleware.ts, holdsLinkedScreen)."
+    },
+    {
+      "screenId": "fleet.purchase-quotes",
+      "method": "GET",
+      "routeTemplate": "/api/v1/approvals/pending",
+      "sourceFile": "frontend/src/modules/work-orders/approval.service.ts",
+      "reason": "Chamada da moldura AppShell, igual em toda tela: contagem de aprovações do menu (AppShell.tsx:104). Ligar esta tela abriria a leitura a quem é do sistema antigo e não tem nenhuma das telas já ligadas (rbac.middleware.ts, holdsLinkedScreen)."
+    },
+    {
+      "screenId": "fleet.purchase-quotes",
+      "method": "GET",
+      "routeTemplate": "/api/v1/group-panel/scope",
+      "sourceFile": "frontend/src/modules/group-panel/group-panel.service.ts",
+      "reason": "Chamada da moldura AppShell, igual em toda tela: decide se o Painel do grupo entra no menu (AppShell.tsx:54)."
+    },
+    {
+      "screenId": "fleet.purchase-quotes",
+      "method": "GET",
+      "routeTemplate": "/api/v1/notifications/unread-count",
+      "sourceFile": "frontend/src/modules/notifications/notification.adapter.ts",
+      "reason": "Chamada da moldura AppShell, igual em toda tela: contagem do sino (AppShell.tsx:103). Ligar esta tela abriria a leitura a quem é do sistema antigo e não tem nenhuma das telas já ligadas (rbac.middleware.ts, holdsLinkedScreen)."
+    },
+    {
+      "screenId": "fleet.purchase-quotes",
+      "method": "GET",
+      "routeTemplate": "/api/v1/suppliers",
+      "sourceFile": "frontend/src/modules/registry/suppliers/suppliers.service.ts",
+      "reason": "PurchaseDraftModal.tsx:58 lista os fornecedores para escolher na compra, com suppliers:read ou a criação de pedido ou cotação (o servidor devolve só o recorte de escolha). Ligar esta tela abriria a leitura a quem é do sistema antigo e não tem nenhuma das telas já ligadas (rbac.middleware.ts, holdsLinkedScreen)."
+    },
+    {
+      "screenId": "fleet.purchase-quotes",
+      "method": "GET",
+      "routeTemplate": "/api/v1/inventory-items",
+      "sourceFile": "frontend/src/modules/inventory/inventory.service.ts",
+      "reason": "PurchaseDraftModal.tsx:60 só consulta com inventory_items:read. Ligar esta tela abriria a leitura a quem é do sistema antigo e não tem nenhuma das telas já ligadas (rbac.middleware.ts, holdsLinkedScreen)."
+    },
+    {
+      "screenId": "fleet.purchase-orders",
+      "method": "POST",
+      "routeTemplate": "/api/v1/purchase-quotes",
+      "sourceFile": "frontend/src/modules/fleet/purchasing/purchase-quotes.service.ts",
+      "reason": "PurchaseOrdersPage.tsx:146,244 só monta a aba Cotações com purchase_quotes:read e a tela screen:fleet.purchase-quotes; o servidor exige a mesma tela em /purchase-quotes (purchase-quote.routes.ts:39)."
+    },
+    {
+      "screenId": "fleet.purchase-orders",
+      "method": "GET",
+      "routeTemplate": "/api/v1/purchase-quotes/:quoteId",
+      "sourceFile": "frontend/src/modules/fleet/purchasing/purchase-quotes.service.ts",
+      "reason": "PurchaseOrdersPage.tsx:146,244 só monta a aba Cotações com purchase_quotes:read e a tela screen:fleet.purchase-quotes; o servidor exige a mesma tela em /purchase-quotes (purchase-quote.routes.ts:39)."
+    },
+    {
+      "screenId": "fleet.purchase-orders",
+      "method": "PATCH",
+      "routeTemplate": "/api/v1/purchase-quotes/:quoteId",
+      "sourceFile": "frontend/src/modules/fleet/purchasing/purchase-quotes.service.ts",
+      "reason": "PurchaseOrdersPage.tsx:146,244 só monta a aba Cotações com purchase_quotes:read e a tela screen:fleet.purchase-quotes; o servidor exige a mesma tela em /purchase-quotes (purchase-quote.routes.ts:39)."
+    },
+    {
+      "screenId": "fleet.purchase-orders",
+      "method": "POST",
+      "routeTemplate": "/api/v1/purchase-quotes/:quoteId/approve",
+      "sourceFile": "frontend/src/modules/fleet/purchasing/purchase-quotes.service.ts",
+      "reason": "PurchaseOrdersPage.tsx:146,244 só monta a aba Cotações com purchase_quotes:read e a tela screen:fleet.purchase-quotes; o servidor exige a mesma tela em /purchase-quotes (purchase-quote.routes.ts:39)."
+    },
+    {
+      "screenId": "fleet.purchase-orders",
+      "method": "POST",
+      "routeTemplate": "/api/v1/purchase-quotes/:quoteId/reject",
+      "sourceFile": "frontend/src/modules/fleet/purchasing/purchase-quotes.service.ts",
+      "reason": "PurchaseOrdersPage.tsx:146,244 só monta a aba Cotações com purchase_quotes:read e a tela screen:fleet.purchase-quotes; o servidor exige a mesma tela em /purchase-quotes (purchase-quote.routes.ts:39)."
+    },
+    {
+      "screenId": "fleet.purchase-orders",
+      "method": "POST",
+      "routeTemplate": "/api/v1/purchase-quotes/:quoteId/share",
+      "sourceFile": "frontend/src/modules/fleet/purchasing/purchase-quotes.service.ts",
+      "reason": "PurchaseOrdersPage.tsx:146,244 só monta a aba Cotações com purchase_quotes:read e a tela screen:fleet.purchase-quotes; o servidor exige a mesma tela em /purchase-quotes (purchase-quote.routes.ts:39)."
+    },
+    {
+      "screenId": "fleet.purchase-orders",
+      "method": "POST",
+      "routeTemplate": "/api/v1/purchase-quotes/:quoteId/share/revoke",
+      "sourceFile": "frontend/src/modules/fleet/purchasing/purchase-quotes.service.ts",
+      "reason": "PurchaseOrdersPage.tsx:146,244 só monta a aba Cotações com purchase_quotes:read e a tela screen:fleet.purchase-quotes; o servidor exige a mesma tela em /purchase-quotes (purchase-quote.routes.ts:39)."
     }
   ]
 }

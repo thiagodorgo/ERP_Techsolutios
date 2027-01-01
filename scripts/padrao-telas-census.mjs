@@ -129,6 +129,10 @@ function fonte(arquivo, texto) {
 // O frontend usa estes contratos de domínio diretamente. O censo visita os
 // destinos e continua reprovando qualquer ligação externa que não esteja declarada.
 const CONTRATOS_COMPARTILHADOS = new Map([
+  // Lista fechada das telas da Frota por perfil, a mesma do servidor.
+  ["frontend/src/layouts/appSidebarNav.ts", new Map([
+    ["../../../src/modules/core-saas/permissions/fleet-profile-policy", "src/modules/core-saas/permissions/fleet-profile-policy.ts"],
+  ])],
   ["frontend/src/modules/checklists/checklist-collection.ts", new Map([
     ["../../../../src/modules/checklists/checklist.types", "src/modules/checklists/checklist.types.ts"],
   ])],
@@ -379,7 +383,7 @@ export const SEM_TITULO_VISIVEL = ["/operations/map"];
 // B-PADRAO-ONDAS-WEB 3G — paradas honestas: telas só com aviso, sem fonte de dado nenhuma (o teste
 // padrao-ondas-onda3g prova). Não há o que carregar, falhar, envelhecer ou recusar (o acesso é da rota).
 export const PARADAS_HONESTAS = [
-  "/platform/plans-modules", "/platform/audit", "/platform/apis", "/platform/settings",
+  "/platform/plans-modules", "/platform/audit", "/platform/apis",
 ];
 export const CODIGOS_DE_DADOS = ["sem-acesso", "desatualizado", "erro", "carregando"];
 export const CODIGOS_DE_LAYOUT = ["header-ausente", "header-proprio", "header-copiado", "acoes-na-linha", "kpi-popup", "lista-sem-detalhe"];

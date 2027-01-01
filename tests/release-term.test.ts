@@ -118,7 +118,8 @@ test("T-F2a-01: resposta tem só a allowlist do termo", async () => {
   assert.deepEqual(Object.keys(data.letterhead), ["source", "branchId", "hasLogo", "address", "phone", "email"]);
   assert.deepEqual(Object.keys(data.vehicle), ["enteredDate", "enteredTime", "origin", "removalDocumentNumber", "typeName", "plate", "brand", "model", "color", "chassis", "renavam", "ownerName", "ownerDocument"]);
   assert.deepEqual(Object.keys(data.recipient), ["name", "document", "documentKind", "phone"]);
-  assert.deepEqual(Object.keys(data.yard), ["addressLine", "neighborhood", "cityState", "city"]);
+  assert.deepEqual(Object.keys(data.yard), ["addressLine", "neighborhood", "cityState", "city", "timeZone"]);
+  assert.equal(data.yard.timeZone, "America/Sao_Paulo");
   assert.deepEqual(Object.keys(data.amount), ["receivedTotal", "paidAt", "releasedAt"]);
 });
 
@@ -151,7 +152,7 @@ test("T-F2a-03: outra organização e processo inexistente têm corpo idêntico 
 });
 
 test("T-F2a-04: papel sem impound:read é negado no middleware", async () => {
-  const got = await getTerm(f.x1, ORG_A, "finance");
+  const got = await getTerm(f.x1, ORG_A, "inventory");
   assert.equal(got.status, 403);
   assert.equal(got.body.error.reason, "permission_required");
 });

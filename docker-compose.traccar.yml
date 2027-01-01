@@ -34,6 +34,9 @@ services:
       TRACCAR_INGEST_PORT: "3200"
       TRACCAR_INSTANCE_KEY: erp-dev
       TRACCAR_FORWARD_SECRET_CURRENT: ${TRC_FORWARD_SECRET:?TRC_FORWARD_SECRET obrigatorio (o demo sorteia a cada rodada)}
+      # SÓ VALIDAÇÃO LOCAL: libera a camada de carros para a viatura sintética deste overlay. Em produção a variável
+      # nasce ausente (desligada) e ligá-la é ato do dono; nunca a declare no docker-compose.prod.yml.
+      ERP_VEHICLE_TRACKING_ENABLED: "true"
     ports: !override
       - "127.0.0.1:${TRC_API_PORT:-3102}:3000"
 

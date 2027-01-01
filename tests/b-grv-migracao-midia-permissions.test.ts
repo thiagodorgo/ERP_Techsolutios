@@ -25,6 +25,10 @@ function persistent(roleKeys: readonly string[], allowKeys: readonly string[]) {
         effect: "allow" as const, starts_at: new Date("2026-01-01T00:00:00.000Z"), expires_at: null, revoked_at: null, permission: { key },
       })),
     },
+    undefined,
+    undefined,
+    // A comparação integral usa alcance da organização; sem ele, a Frota fecha áreas sem pátio.
+    async () => ({ organizationWide: true }),
   ).resolveForActor({ tenantId: "00000000-0000-4000-8000-000000000001", userId: "00000000-0000-4000-8000-000000000002" });
 }
 

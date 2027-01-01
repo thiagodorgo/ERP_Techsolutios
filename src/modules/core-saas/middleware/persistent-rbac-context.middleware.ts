@@ -3,6 +3,7 @@ import type { NextFunction, Request, Response } from "express";
 
 import { env } from "../../../config/env.js";
 import { isTransientDbError } from "../../../database/transient-db-error.js";
+import { readEffectiveReachInTx } from "../access-scope/effective-reach.js";
 import type { Permission } from "../permissions/catalog.js";
 import type { PersistentAuthorizationResult } from "../services/persistent-authorization.service.js";
 import type { AuthenticatedActor as CoreAuthenticatedActor } from "../types/core-saas.types.js";
@@ -202,6 +203,9 @@ export function createPersistentAuthorizationResolver(
           },
         },
         ignoreIndividualGrants ? undefined : new UserPermissionGrantRepository(tx),
+        undefined,
+        undefined,
+        actor => readEffectiveReachInTx(tx, actor),
       );
 
       return service.resolveForActor(input, { includeTargetState });

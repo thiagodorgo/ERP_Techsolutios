@@ -23,6 +23,7 @@ class TowIntakeForm extends StatefulWidget {
     required this.busy,
     this.safeError,
     this.queueHeader,
+    this.embedded = false,
     this.onReturnAfterAcceptance,
     super.key,
   });
@@ -36,6 +37,7 @@ class TowIntakeForm extends StatefulWidget {
   final bool busy;
   final String? safeError;
   final Widget? queueHeader;
+  final bool embedded;
   final VoidCallback? onReturnAfterAcceptance;
 
   @override
@@ -127,6 +129,8 @@ class _TowIntakeFormState extends State<TowIntakeForm> {
     );
 
     return ListView(
+      shrinkWrap: widget.embedded,
+      physics: widget.embedded ? const NeverScrollableScrollPhysics() : null,
       key: const ValueKey(
         'tow-intake-single-layout',
       ), // EM-M1003-B-R5:single-layout
@@ -136,8 +140,8 @@ class _TowIntakeFormState extends State<TowIntakeForm> {
             Text(
               // O código já costuma vir como "OS-1234".
               widget.workOrderCode.startsWith('OS')
-                  ? 'Pré-entrada · ${widget.workOrderCode}'
-                  : 'Pré-entrada · OS ${widget.workOrderCode}',
+                  ? widget.workOrderCode
+                  : 'OS ${widget.workOrderCode}',
               style: textTheme.titleMedium?.copyWith(
                 fontWeight: FontWeight.w700,
                 color: scheme.onSurface,
@@ -148,28 +152,15 @@ class _TowIntakeFormState extends State<TowIntakeForm> {
           const MobileNoticeBanner(
             key: Key('tow-intake-retained-revision'),
             icon: Icons.info_outline,
-            message:
-                'A organização aceitou a pré-entrada e a OS foi '
-                'concluída. A revisão abaixo ficou salva neste aparelho '
-                'e não foi enviada.',
+            message: 'OS concluída · revisão guardada apenas neste aparelho',
             tone: PillTone.warning,
-          )
-        else
-          Text(
-            'Dados do veículo rebocado e dos envolvidos. Fica salvo no aparelho '
-            'e é enviado quando houver conexão.',
-            style: textTheme.bodySmall?.copyWith(
-              color: scheme.onSurfaceVariant,
-            ),
           ),
         if (widget.offline && !closed) ...[
           const SizedBox(height: 12),
           const NetworkStatusBanner(
             key: ValueKey('tow-intake-offline'),
             status: NetworkStatus.offline,
-            offlineMessage:
-                'Sem conexão. O que você fizer fica salvo no aparelho e é '
-                'enviado quando o sinal voltar.',
+            offlineMessage: 'Sem conexão · fica guardado no aparelho',
           ),
         ],
         if (widget.pendingSync) ...[
@@ -177,9 +168,7 @@ class _TowIntakeFormState extends State<TowIntakeForm> {
           const MobileNoticeBanner(
             key: Key('tow-intake-enqueued'),
             icon: Icons.cloud_upload_outlined,
-            message:
-                'Pré-entrada na fila. Ela será enviada em segundo plano. '
-                'Os campos não podem ser alterados até lá.',
+            message: 'Pré-entrada a enviar · aguarde para editar',
             tone: PillTone.warning,
           ),
         ],
@@ -190,10 +179,6 @@ class _TowIntakeFormState extends State<TowIntakeForm> {
             status: SyncStatus.failed,
             message: widget.safeError!,
           ),
-        ],
-        if (!closed) ...[
-          const SizedBox(height: 12),
-          _RequiredHint(missing: missing),
         ],
         const SizedBox(height: 12),
         _SectionTitle(title: 'Veículo rebocado'),
@@ -350,13 +335,7 @@ class _TowIntakeFormState extends State<TowIntakeForm> {
           ),
         if (!closed && missing.isNotEmpty) ...[
           const SizedBox(height: 8),
-          Text(
-            'Faltam campos obrigatórios para enviar.',
-            textAlign: TextAlign.center,
-            style: textTheme.bodySmall?.copyWith(
-              color: scheme.onSurfaceVariant,
-            ),
-          ),
+          _RequiredHint(missing: missing),
         ],
         const SizedBox(height: 16),
       ],
@@ -396,16 +375,15 @@ class _RequiredHint extends StatelessWidget {
     return CampoCartaoTom(
       key: const Key('tow-intake-required'),
       tom: CampoTom.erro,
-      builder: (_) => const Padding(
-        padding: EdgeInsets.all(12),
+      builder: (_) => Padding(
+        padding: const EdgeInsets.all(12),
         child: Row(
           children: [
-            Icon(Icons.info_outline),
-            SizedBox(width: 8),
+            const Icon(Icons.info_outline),
+            const SizedBox(width: 8),
             Expanded(
               child: Text(
-                'Preencha os campos obrigatórios (marcados com *) para enviar a '
-                'pré-entrada.',
+                'Falta: ${missing.map((field) => const {'drvNumber': 'número da DRV', 'vehicle.plate': 'placa', 'vehicle.brand': 'marca', 'vehicle.model': 'modelo', 'vehicle.color': 'cor', 'driver.name': 'motorista', 'owner.name': 'proprietário'}[field] ?? field).join(', ')}',
               ),
             ),
           ],

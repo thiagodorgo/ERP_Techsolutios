@@ -306,6 +306,20 @@ void main() {
     expect(world.port.readCalls, 0);
     expect(world.port.requestCalls, 0);
     expect(world.store.statusCalls, 0);
+    expect(world.queue.pendingReads, 0);
+    expect(world.queue.actionReads, 0);
+  });
+
+  test('T23 o espião conta os dois leitores e preserva a fila', () async {
+    final queue = CountingGateQueue();
+    final action = gateWorkAction('b129-t23-contador', 'work_order');
+    await queue.enqueue(action);
+    expect(queue.pendingReads, 0);
+    expect(queue.actionReads, 0);
+    expect(await queue.pendingForTenant(action.tenantId), [action]);
+    expect(queue.pendingReads, 1);
+    expect(await queue.actionsForTenant(action.tenantId), [action]);
+    expect(queue.actionReads, 1);
   });
 
   testWidgets('T24 o splash dentro da janela cai na forma neutra', (

@@ -75,8 +75,6 @@ export function LoginPage() {
   const [failure, setFailure] = useState<SecondFactorVerificationError["failure"] | null>(null);
   const [enrollment, setEnrollment] = useState<{ id: number; details: SecondFactorEnrollment } | null>(null);
   const nextEnrollmentId = useRef(0);
-  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
-  const [completedSession, setCompletedSession] = useState<AuthSession | null>(null);
   const [recovering, setRecovering] = useState(false);
   const [recoveryBusy, setRecoveryBusy] = useState(false);
   const [recoveryError, setRecoveryError] = useState("");
@@ -172,9 +170,9 @@ export function LoginPage() {
     setError("");
     try {
       const result = await confirmForcedEnrollment(challenge.challengeToken, code);
-      setCompletedSession(result.session);
-      setRecoveryCodes(result.recoveryCodes);
       setEnrollment(null);
+      storeCompletedSecondFactorSession(result.session);
+      window.location.assign(await signedInDestination(result.session));
     } catch (currentError) {
       setFailure(currentError instanceof SecondFactorVerificationError ? currentError.failure : null);
       setError(currentError instanceof Error ? currentError.message : "Não foi possível confirmar agora. Tente de novo.");
@@ -192,8 +190,6 @@ export function LoginPage() {
   function resetSecondFactor() {
     setChallenge(null);
     setEnrollment(null);
-    setRecoveryCodes([]);
-    setCompletedSession(null);
     setChallengeExpiresAt(null);
     setFailure(null);
     setError("");
@@ -235,7 +231,7 @@ export function LoginPage() {
         <div className="ps-login__cartao">
           {challenge?.purpose === "verify" ? (
             <SecondFactorStep busy={loading} error={error} onConfirm={confirmSecondFactor} onBack={resetSecondFactor} />
-          ) : challenge?.purpose === "enroll" && (enrollment || recoveryCodes.length > 0 || failure === "expired") ? (
+          ) : challenge?.purpose === "enroll" && (enrollment || failure === "expired") ? (
             <SecondFactorEnrollmentStep
               key={enrollment?.id}
               enrollment={enrollment?.details ?? null}
@@ -243,15 +239,9 @@ export function LoginPage() {
               error={error}
               failure={failure}
               expiresAt={challengeExpiresAt}
-              recoveryCodes={recoveryCodes}
               onConfirm={confirmEnrollment}
               onBack={resetSecondFactor}
               onExpired={expireEnrollment}
-              onFinish={() => {
-                if (!completedSession) return;
-                storeCompletedSecondFactorSession(completedSession);
-                void signedInDestination(completedSession).then((path) => window.location.assign(path));
-              }}
             />
           ) : challenge?.purpose === "enroll" && challenge.origin === "tenant_switch" ? (
             <SecondFactorPasswordStep busy={loading} error={error} onContinue={startEnrollmentFromSwitch} onBack={resetSecondFactor} />

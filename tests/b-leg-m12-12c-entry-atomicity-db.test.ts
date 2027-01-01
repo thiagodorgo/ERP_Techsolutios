@@ -282,6 +282,21 @@ if (!connectionString) {
     assert.deepEqual(await counts(org.tenantId), { processes: 0, charges: 0, events: 0 });
   });
 
+  for (const [quantity, reason, field] of [
+    ["10000000000.00", "informed_quantity_out_of_range", "quantity"],
+    ["9999999999.99", "total_amount_out_of_range", "totalAmount"],
+  ] as const) {
+    test(`T-P12-DB: abertura recusa ${reason} com campo e 0/0/0 pela rota`, { timeout: CASE_TIMEOUT_MS }, async () => {
+      current = makeService();
+      const org = await seedOrg();
+      const response = await post(org, entry(org, { charge_items: [additionalItem(org, { quantity })] }));
+      assert.equal(response.status, 422, JSON.stringify(response.body));
+      assert.equal(response.body.error?.reason, reason);
+      assert.equal(response.body.error?.field, field);
+      assert.deepEqual(await counts(org.tenantId), { processes: 0, charges: 0, events: 0 });
+    });
+  }
+
   test("T-D5: entered_at no futuro ⇒ 422 entry_date_in_future (field enteredAt) e 0 linhas nas três tabelas", { timeout: CASE_TIMEOUT_MS }, async () => {
     current = makeService();
     const org = await seedOrg();

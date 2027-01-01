@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -19,6 +20,7 @@ import '../core/telemetry/telemetry_providers.dart';
 import '../core/theme/theme_mode_notifier.dart';
 import '../shared/brand/patiosul_brand.dart';
 import '../shared/theme/erp_mobile_theme.dart';
+import '../shared/ui/camera_blocked_notice.dart';
 
 class ErpMobileApp extends ConsumerStatefulWidget {
   // O ponto de entrada usa const, então a falta do define falha na compilação.
@@ -245,6 +247,10 @@ class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
     };
 
     return MaterialApp.router(
+      // Calendário, menus de texto e avisos do sistema em português.
+      locale: const Locale('pt', 'BR'),
+      supportedLocales: const [Locale('pt', 'BR')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
       title: patiosulNome,
       theme: theme,
       themeMode: ThemeMode.light,
@@ -254,7 +260,10 @@ class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
       routerConfig: router,
       builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
         value: theme.appBarTheme.systemOverlayStyle!,
-        child: child!,
+        child: CameraBlockedNotice(
+          navigatorKey: router.routerDelegate.navigatorKey,
+          child: child!,
+        ),
       ),
     );
   }

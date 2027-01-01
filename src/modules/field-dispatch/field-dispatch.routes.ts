@@ -2,13 +2,16 @@ import { Router, type RequestHandler, type Response } from "express";
 
 import type { Permission } from "../core-saas/permissions/catalog.js";
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
-import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
+import { requirePermission, requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import type { ICoreSaasService } from "../core-saas/services/core-saas-service.interface.js";
 import { createUserNameResolver } from "../core-saas/users/user-name-resolver.js";
 import { FieldDispatchController, type FieldDispatchServiceResolver } from "./field-dispatch.controller.js";
 import { createDefaultFieldDispatchService } from "./field-dispatch.service.js";
+import { toFieldDispatchDto } from "./field-dispatch.dto.js";
+import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
+import { readRouteParam } from "../core-saas/routes/http.js";
 
 type ControllerResult = {
   readonly status?: number;
@@ -83,6 +86,14 @@ export function createFieldDispatchRouter(
     }),
   );
 
+  router.patch("/operations/dispatches/:dispatchId/vehicle", requirePermission("field_dispatch:create"), handleAsyncRoute(async (request, response) => {
+    const actor = requireTenantContext(request);
+    const service = await resolveService();
+    const { dispatch, changed } = await service.changeVehicle(actor, readRouteParam(request.params.dispatchId), request.body ?? {});
+    if (changed) await recordRequestAuditBestEffort(request, { action: "field_dispatch.vehicle_changed", resourceType: "field_dispatch", resourceId: dispatch.id,
+      outcome: "success", severity: "info", metadata: { towVehicleId: dispatch.towVehicleId } });
+    response.json({ data: toFieldDispatchDto((await service.decorateTowVehicles(actor, [dispatch]))[0]!) });
+  }));
   return router;
 }
 

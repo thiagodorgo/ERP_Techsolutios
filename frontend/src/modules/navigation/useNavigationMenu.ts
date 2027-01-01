@@ -25,6 +25,7 @@ const emptyMenu: MenuSnapshot = {
   allowedScreenIds: [],
   screenRoutes: [],
   allowedScreenPermissions: [],
+  effectivePermissions: [],
 };
 
 const loadingMenu: MenuSnapshot = { ...emptyMenu, loading: true };
@@ -38,10 +39,11 @@ export function useNavigationMenu(options: UseNavigationMenuOptions = {}): Navig
   const userId = session?.user.id;
   const sessionId = session?.sessionId;
   const token = session?.accessToken;
+  const authorizationKey = JSON.stringify([session?.user.backendRoles, session?.user.permissions]);
   const waitingForContext = !!sessionTenantId && sessionTenantId !== tenantId;
   const request = useMemo(
-    () => ({ scope, enabled, tenantId, sessionTenantId, userId, sessionId, token, isAuthenticated }),
-    [scope, enabled, tenantId, sessionTenantId, userId, sessionId, token, isAuthenticated],
+    () => ({ scope, enabled, tenantId, sessionTenantId, userId, sessionId, token, isAuthenticated, authorizationKey }),
+    [scope, enabled, tenantId, sessionTenantId, userId, sessionId, token, isAuthenticated, authorizationKey],
   );
   const fallback = useMemo<MenuSnapshot>(() => ({
     ...emptyMenu,

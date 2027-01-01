@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "id": "zzzzzz-trem-app-0101-mapa-t13",
+  "reason": "Mapa operacional de 01/01: posição e trajeto dos carros e carro fixo do técnico. Autorizado pelo orquestrador em 01/01 (23 acessos, no head 4df2ddbac), pela regra de 26/12.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/integrations/traccar/vehicle-last-position.repository.ts\tVehicleLastPositionRepository.saveIfNewer\ttx\tRAW-SQL($executeRaw)\tvehicle_last_positions\tPARAMETRO(tx)\t×1",
+      "reason": "Última posição do carro: grava só na organização do vínculo do rastreador, na transação da entrada, e recusa organização diferente."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/field-location/vehicle-position-access.ts\t-.read\ttx.tenantSubscription\ttenantSubscription.findFirst\ttenant_subscriptions\tPARAMETRO(tx)\t×1",
+      "reason": "Contrato da organização para ver carros: lê só a assinatura e os adicionais dela, sob o contexto dela."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/field-location/vehicle-position-access.ts\t-.read\ttx.tenantSubscription\ttenantSubscription.findFirst.select.addons\ttenant_subscription_addons\tPARAMETRO(tx)\t×1",
+      "reason": "Contrato da organização para ver carros: lê só a assinatura e os adicionais dela, sob o contexto dela."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/telemetry/vehicle-track.repository.ts\tVehicleTrackRepository.list\ttx\tRAW-SQL($queryRaw)\tfield_operator_locations\tPARAMETRO(tx de callback de read)\t×1",
+      "reason": "Trajeto do carro: dentro do contexto da organização da sessão e limitado aos pátios que a pessoa alcança."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/telemetry/vehicle-track.repository.ts\tVehicleTrackRepository.list\ttx\tRAW-SQL($queryRaw)\ttraccar_ingress_receipts\tPARAMETRO(tx de callback de read)\t×1",
+      "reason": "Trajeto do carro: dentro do contexto da organização da sessão e limitado aos pátios que a pessoa alcança."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/telemetry/vehicle-track.repository.ts\tVehicleTrackRepository.list\ttx.vehicle\tvehicle.findFirst\tvehicles\tPARAMETRO(tx de callback de read)\t×1",
+      "reason": "Trajeto do carro: dentro do contexto da organização da sessão e limitado aos pátios que a pessoa alcança."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/telemetry/vehicle-track.repository.ts\tVehicleTrackRepository.options\ttx.vehicle\tvehicle.findMany\tvehicles\tPARAMETRO(tx de callback de read)\t×1",
+      "reason": "Trajeto do carro: dentro do contexto da organização da sessão e limitado aos pátios que a pessoa alcança."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/vehicle-assignments/vehicle-assignment-prisma.repository.ts\tPrismaVehicleAssignmentRepository.closeOpenByOperator\ttx\tRAW-SQL($executeRaw)\tvehicle_operator_assignments\tPARAMETRO(tx)\t×1",
+      "reason": "Carro fixo do técnico: dentro do contexto da organização da sessão; trava e encerra só o vínculo do carro e da pessoa pedidos."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/vehicle-assignments/vehicle-assignment-prisma.repository.ts\tPrismaVehicleAssignmentRepository.lockVehicle\ttx\tRAW-SQL($queryRaw)\tmaintenance_orders\tPARAMETRO(tx)\t×1",
+      "reason": "Carro fixo do técnico: dentro do contexto da organização da sessão; trava e encerra só o vínculo do carro e da pessoa pedidos."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/vehicle-assignments/vehicle-assignment-prisma.repository.ts\tPrismaVehicleAssignmentRepository.lockVehicle\ttx\tRAW-SQL($queryRaw)\tvehicles\tPARAMETRO(tx)\t×1",
+      "reason": "Carro fixo do técnico: dentro do contexto da organização da sessão; trava e encerra só o vínculo do carro e da pessoa pedidos."
+    }
+  ]
+}

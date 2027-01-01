@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isTransientDbError } from "../../database/transient-db-error.js";
 import { isCollectionInspection } from "../checklists/collection-instruments.js";
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
 import { publicErrorMessage } from "../../infra/logging/public-error.js";
@@ -943,6 +944,9 @@ function actionErrorResult(
   action: MobileChecklistAction,
   error: unknown,
 ): MobileChecklistActionResult {
+  if (isTransientDbError(error)) {
+    throw routeError(503, "SERVICE_UNAVAILABLE", "sync_busy", "O sistema está ocupado. Tente de novo em instantes.");
+  }
   // B-O6R-07c-b1 (`D2-07c` = (d)) — quem JÁ FOI técnico da OS e não é mais: a ação NÃO é aplicada e volta em
   // `conflicts[]` (o app a tira da fila de reenvio e mostra na tela de conflito), à espera de um superior
   // (`B-O6R-07c-b2`). Quem nunca foi técnico cai no `rejected` abaixo, com o mesmo `not_assigned_to_actor`.

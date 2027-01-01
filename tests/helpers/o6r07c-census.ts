@@ -422,6 +422,9 @@ export function classificar(c3: any, s3: any, snap: Instantaneo | null): Classif
     "src/modules/maintenance-orders/maintenance-order.service.ts: posted.competencia !== incurredPeriod",
     "src/modules/telemetry/telemetry.dto.ts: part.type === type",
     "src/utils/local-calendar.ts: p.type === type",
+    // Expediente do carro: partes da data do Intl e dia da semana; não há ação de lote móvel aqui.
+    "src/modules/field-location/vehicle-position-name.ts: p.type === key",
+    "src/modules/field-location/vehicle-position-name.ts: workHours.days.includes(day)",
     "src/modules/suppliers/supplier-access-scope.ts: link.type === expectedType",
     "src/modules/suppliers/supplier-access-scope.ts: actual === expected",
     "src/modules/suppliers/supplier-access-scope.ts: ((expected as { readonly in: readonly string[] }).in).includes(actual)",

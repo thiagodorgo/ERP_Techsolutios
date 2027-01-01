@@ -13,20 +13,21 @@ import type {
 const EMPTY_PAGINATION = { limit: 20, offset: 0, total: 0 } as const;
 
 // D-007: nunca fabricar linhas. Modo mock → dataset vazio; erro real → fallback vazio.
-export async function listVehiclesFromApi(context: VehiclesApiContext, params: Partial<VehiclesFilters> = {}): Promise<VehiclesData> {
+export async function listVehiclesFromApi(context: VehiclesApiContext, params: Partial<VehiclesFilters> = {}, purpose: "registry" | "fleet" = "registry"): Promise<VehiclesData> {
   if (isMockMode()) {
     return { items: [], pagination: { ...EMPTY_PAGINATION }, source: "mock" };
   }
 
   try {
-    const response = await apiRequest<unknown>(`/vehicles${buildQuery(params)}`, context);
+    const path = purpose === "fleet" ? "/vehicles/options" : "/vehicles";
+    const response = await apiRequest<unknown>(`${path}${buildQuery(params)}`, context);
     return adaptVehiclesResponse(response, "api");
   } catch {
     return {
       items: [],
       pagination: { ...EMPTY_PAGINATION },
       source: "fallback",
-      fallbackReason: "Não foi possível consultar a API de Viaturas.",
+      fallbackReason: "Não foi possível consultar os veículos.",
     };
   }
 }

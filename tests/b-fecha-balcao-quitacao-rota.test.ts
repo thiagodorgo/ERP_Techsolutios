@@ -42,6 +42,6 @@ test("previa: quem tem as duas chaves e o mesmo conjunto de quem quita", () => {
   const matrix = ROLE_PERMISSIONS as Record<string, readonly string[]>;
   const holders = Object.keys(matrix).filter((role) => matrix[role]!.includes("charging:settle") && matrix[role]!.includes("screen:impound_settlement"));
   assert.deepEqual(holders.sort(), [
-    "legacy_release_operator", "legacy_unit_manager", "legacy_yard_supervisor", "manager", "platform_admin", "super_admin", "tenant_admin",
+    "finance", "legacy_finance", "legacy_release_operator", "legacy_unit_manager", "legacy_yard_supervisor", "manager", "operator", "platform_admin", "super_admin", "tenant_admin",
   ]);
 });

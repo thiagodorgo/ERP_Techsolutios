@@ -33,6 +33,19 @@ export function guardarSegredoTotp(email: string, secret: string): void {
   writeFileSync(ARQUIVO_TOTP, JSON.stringify({ ...lerSegredos(), [email]: secret }), "utf8");
 }
 
+// Confirmado o cadastro, a tela troca de documento e o navegador descarta o corpo da resposta. Ele é lido na passagem,
+// antes de chegar à tela, e segue intacto para ela.
+// A rota fica registrada: com `times: 1` o Playwright desliga a interceptação enquanto a tela troca de documento.
+export async function guardarCorpoDaConfirmacao(page: Page): Promise<() => unknown> {
+  let corpo: unknown;
+  await page.route("**/api/v1/auth/mfa/challenge/confirm", async (route) => {
+    const resposta = await route.fetch();
+    corpo = await resposta.json();
+    await route.fulfill({ response: resposta });
+  });
+  return () => corpo;
+}
+
 export function esquecerSegredoTotp(email: string): void {
   const segredos = lerSegredos();
 
@@ -77,7 +90,7 @@ export async function cadastrarSegundoFatorPorApi(
 }
 
 // O ajudante de DUAS ETAPAS: o login de quem é obrigado ao 2º fator devolve 401 com o passe do desafio;
-// a segunda etapa roda PELA INTERFACE (cadastro + código + "Guardei meus códigos", ou só o código) e a
+// a segunda etapa roda PELA INTERFACE (cadastro + código, ou só o código) e a
 // resposta devolvida é a da etapa que CONCLUI o login — por isso o `expect(...).toBe(200)` do caso segue.
 export async function entrarPelaTelaComSegundoFator(
   page: Page,
@@ -103,14 +116,15 @@ export async function entrarPelaTelaComSegundoFator(
       (resposta) => resposta.url().endsWith("/api/v1/auth/mfa/challenge/confirm") && resposta.request().method() === "POST",
     );
 
+    const corpoDaConfirmacao = await guardarCorpoDaConfirmacao(page);
     await page.getByRole("button", { name: "Confirmar", exact: true }).click();
 
     const resposta = await confirmacao;
 
     guardarSegredoTotp(email, secret);
-    await expect(page.getByText("Guarde seus códigos", { exact: true })).toBeVisible();
-    await page.getByLabel("Guardei meus códigos").check();
-    await page.getByRole("button", { name: "Entrar", exact: true }).click();
+    expect(corpoDaConfirmacao()).toMatchObject({ data: { recovery_codes: [] } });
+    await expect(page).toHaveURL(/\/(?:select-context|platform\/[^?#]+)$/);
+    await expect(page.getByLabel("Guardei meus códigos")).toHaveCount(0);
 
     return resposta;
   }

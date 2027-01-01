@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "d01-patsrv-rbac",
+  "reason": "Registra somente as seis concessões autorizadas para a vistoria de chegada dos dois operadores. Alcance por organização e pátio e negações individuais continuam conferidos pelo servidor.",
+  "decisionRef": "D-DONO-0101-MAPA-DUAS-OPCOES-E-OPERADOR-DE-PATIO; resposta expressa de retomada d01-patsrv em 01/01/2027",
+  "operations": [
+    { "kind": "grant", "role": "operator", "permission": "impound:yard_checklist_create", "after": null },
+    { "kind": "grant", "role": "operator", "permission": "checklist_runs:acknowledge", "after": "impound:yard_checklist_create" },
+    { "kind": "grant", "role": "legacy_yard_operator", "permission": "impound:yard_checklist_create", "after": "screen:tenant.accessProfiles", "supersedes": "b-leg-m02-04-saida-web" },
+    { "kind": "grant", "role": "legacy_yard_operator", "permission": "checklist_runs:acknowledge", "after": "impound:yard_checklist_create" },
+    { "kind": "grant", "role": "legacy_yard_operator", "permission": "checklist_runs:update", "after": "checklist_runs:acknowledge", "supersedes": "b-leg-m02-04-saida-web" },
+    { "kind": "grant", "role": "legacy_yard_operator", "permission": "checklist_runs:complete", "after": "checklist_runs:update", "supersedes": "b-leg-m02-04-saida-web" }
+  ]
+}

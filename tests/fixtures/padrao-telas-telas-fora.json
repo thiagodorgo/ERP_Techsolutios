@@ -1,6 +1,6 @@
 {
   "geradoPor": "scripts/padrao-telas-census.mjs",
-  "rotasTotal": 126,
+  "rotasTotal": 127,
   "telas": {
     "/accept-invitation": [
       "desatualizado"
@@ -52,6 +52,10 @@
     ],
     "/fleet/purchase-orders": [
       "estado-antigo"
+    ],
+    "/fleet/purchase-quotes": [
+      "sem-acesso",
+      "desatualizado"
     ],
     "/telemetria/quilometragem": [
       "estilo-local"

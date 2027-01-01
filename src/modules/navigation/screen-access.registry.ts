@@ -217,6 +217,8 @@ export const TENANT_SCREEN_PERMISSION_KEYS = SCREEN_ACCESS_CATALOG
 const NOMINAL_ONLY_SCREEN_KEYS: ReadonlySet<string> = new Set<string>([
   "screen:telemetry.rastreamento", "screen:telemetry.quilometragem",
   ...FLEET_SCREEN_PERMISSION_KEYS,
+  // O padrão de Frota vem da tabela de perfis; uma ação usada pelo aplicativo não cria uma tela web.
+  "screen:registry.guincheiros",
   ...Object.keys(FINANCE_SUBSCREEN_READ),
   "screen:registry.authorityCredentials",
   "screen:registry.providerVehicles",
@@ -344,6 +346,8 @@ export const SCREEN_EMBEDDED_OPERATIONS: Readonly<Record<string, readonly string
   "finance.cheques": [FINANCIAL_ACCOUNT_LIST, FINANCIAL_ACCOUNT_DETAIL],
   "finance.receivables": ["GET /api/v1/financial-titles/next-document", FINANCIAL_ACCOUNT_LIST],
   "finance.payables": ["GET /api/v1/financial-titles/next-document", FINANCIAL_ACCOUNT_LIST],
+  "fleet.purchase-orders": ["GET /api/v1/yards"],
+  "fleet.purchase-quotes": ["GET /api/v1/yards"],
   "inventory.items": ["GET /api/v1/inventory-items/consumption-ranking"],
 };
 

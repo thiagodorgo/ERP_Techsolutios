@@ -171,3 +171,14 @@ async function createPrismaVehicleService(): Promise<VehicleService> {
 
   return new VehicleService(repository);
 }
+
+/** A viatura existe na organização e está no alcance de quem pede? Só a recusa do cadastro vira `false`; outro erro propaga. */
+export async function isVehicleWithinReach(actor: VehicleActorContext, vehicleId: string): Promise<boolean> {
+  try {
+    await (await createDefaultVehicleService()).getVisible(actor, vehicleId);
+    return true;
+  } catch (error) {
+    if (error instanceof VehicleError) return false;
+    throw error;
+  }
+}

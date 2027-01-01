@@ -445,7 +445,7 @@ test("[isolamento] vehicle_id de outra organizacao retorna 400 invalid_vehicle_r
   });
 });
 
-test("[rbac] operador cria (201); finance e auditor sem create retornam 403; viewer/anonimo 403", async () => {
+test("[rbac] Frota por perfil: financeiro cria; operador, auditor, viewer e anônimo não criam", async () => {
   await withMaintenanceApi(async ({ baseUrl, seed }) => {
     const vehicleId = await createVehicle(baseUrl, seed.tenantA, seed.managerA, "OOO1O11");
     const body = { vehicle_id: vehicleId, type: "preventiva", description: "RBAC.", supplier: "Oficina de teste", budget_due_date: "2027-02-20" };
@@ -477,8 +477,8 @@ test("[rbac] operador cria (201); finance e auditor sem create retornam 403; vie
       headers: authHeaders(seed.tenantA, seed.financeA, "finance"),
     });
 
-    assert.equal(asOperator.status, 201, JSON.stringify(asOperator.body));
-    assert.equal(asFinance.status, 403);
+    assert.equal(asOperator.status, 403, JSON.stringify(asOperator.body));
+    assert.equal(asFinance.status, 201, JSON.stringify(asFinance.body));
     assert.equal(asAuditor.status, 403);
     assert.equal(asViewer.status, 403);
     assert.equal(anonymous.status, 403);
@@ -832,7 +832,7 @@ test("[CA-08] POST oficina sem chave é 403 e não altera a manutenção", async
     const vehicleId = await createVehicle(baseUrl, seed.tenantA, seed.managerA, "WSA1A11");
     const order = await createMaintenance(baseUrl, seed.tenantA, seed.managerA, { vehicle_id: vehicleId, description: "Oficina" });
     const response = await requestJson(baseUrl, `/api/v1/maintenance-orders/${order.id}/workshop`, {
-      method: "POST", headers: authHeaders(seed.tenantA, seed.managerA, "manager"), body: { status: "confirmed" },
+      method: "POST", headers: authHeaders(seed.tenantA, seed.auditorA, "auditor"), body: { status: "confirmed" },
     });
     assert.equal(response.status, 403);
     assert.equal(response.body.error.reason, "permission_required");

@@ -92,11 +92,12 @@ export class InMemoryNotificationRepository implements NotificationRepository {
   }
 
   async listByRecipient(input: Omit<NotificationInboxList, "hiddenSourceTypes"> & InMemoryInboxScope): Promise<readonly Notification[]> {
+    const offset = input.unbounded ? 0 : (input.filters?.offset ?? 0);
     return [...this.notifications.values()]
       .filter((notification) => isVisibleInInbox(notification, input))
       .filter((notification) => matchesFilters(notification, input.filters))
-      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
-      .slice(0, input.unbounded ? undefined : (input.filters?.limit ?? 50));
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || a.id.localeCompare(b.id))
+      .slice(offset, input.unbounded ? undefined : offset + (input.filters?.limit ?? 50));
   }
 
   async countUnread(input: InMemoryInboxScope): Promise<number> {

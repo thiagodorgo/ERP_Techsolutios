@@ -236,9 +236,9 @@ test("B-LEG-M02-15c T-M02-HIST-GET (acessos): gates read+read_yard+impound:read 
   try {
     const endpoint = endpointFor(context.baseUrl, PROCESS_OK);
 
-    // Sem `impound:read` (finance tem as chaves do acervo, mas não a do processo) → 403.
-    const finance = await fetch(endpoint, { headers: { ...context.headersFor(context.userOrg), "x-role": "finance" } });
-    assert.equal(finance.status, 403, "finance sem impound:read");
+    // D-DONO-0101: Financeiro passou a ler; a interseção da fixture retira só a leitura do processo.
+    const finance = await fetch(endpoint, { headers: { ...context.headersFor(context.userOrg), "x-role": "finance", "x-permissions": "legacy_archive:read,legacy_archive:read_yard" } });
+    assert.equal(finance.status, 403, "Financeiro com impound:read retirado na fixture");
 
     // Sem `legacy_archive:read_yard` → 403, mesmo com as outras duas.
     const noYard = await fetch(endpoint, {

@@ -9,7 +9,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -18,6 +17,8 @@ import '../../../core/bootstrap/bootstrap_session.dart';
 import '../../../core/network/api_error.dart';
 import '../../../core/network/connectivity_repository.dart';
 import '../../../core/permissions/permission_resolver.dart';
+import '../../../core/bootstrap/app_entry_provider.dart';
+import 'abrir_no_gps_button.dart';
 import '../../../core/sync/auto_sync_coordinator.dart';
 import '../../../core/sync/sync_providers.dart';
 import '../../../core/sync/sync_queue_repository.dart';
@@ -383,27 +384,22 @@ class DispatchPill extends StatelessWidget {
   return switch (view.state) {
     FieldDispatchViewState.awaiting => (
       'Aguardando sua resposta',
-      'Recebida ${_dayWord(dispatch!.createdAt, now)} às $received. '
-          'Sem prazo: responda quando puder.',
+      'Recebida às $received',
     ),
     FieldDispatchViewState.queued => (
       view.decision == FieldDispatchDecision.decline
           ? 'Recusa guardada neste aparelho'
           : 'Aceite guardado neste aparelho',
-      'Ainda não chegou à central. Vai ser enviado quando a conexão voltar.',
+      'A enviar',
     ),
-    FieldDispatchViewState.sending => (
-      'Enviando sua resposta…',
-      'Aguarde a confirmação da central.',
-    ),
+    FieldDispatchViewState.sending => ('Enviando sua resposta…', ''),
     FieldDispatchViewState.accepted => (
       'OS aceita às ${processedAt ?? actionAt ?? _hhmm(dispatch?.acceptedAt ?? now)}',
-      'A central já recebeu a sua resposta.',
+      '',
     ),
     FieldDispatchViewState.declined => (
       'OS recusada às ${processedAt ?? actionAt ?? '--:--'}',
-      'A central recebeu o motivo. Esta OS sai da sua lista na próxima '
-          'atualização.',
+      'Motivo enviado',
     ),
     FieldDispatchViewState.assignmentChangedPendingReview => (
       'Sua resposta não foi aplicada',
@@ -440,13 +436,6 @@ String _hhmm(DateTime at) {
       '${local.minute.toString().padLeft(2, '0')}';
 }
 
-String _dayWord(DateTime at, DateTime now) {
-  final a = at.toLocal();
-  final n = now.toLocal();
-  if (a.year == n.year && a.month == n.month && a.day == n.day) return 'hoje';
-  return 'em ${a.day.toString().padLeft(2, '0')}/${a.month.toString().padLeft(2, '0')}';
-}
-
 class _DecisionBody extends StatelessWidget {
   const _DecisionBody({
     required this.view,
@@ -468,29 +457,7 @@ class _DecisionBody extends StatelessWidget {
     final (title, subtitle) = stateTexts(view, now: now);
     final order = view.workOrder;
     final dispatch = view.dispatch;
-    final tracking = switch (dispatch?.trackingStatus) {
-      FieldDispatchTrackingStatus.active when offline || view.stale => (
-        'Rastreamento desatualizado',
-        DispatchTone.warning,
-      ),
-      FieldDispatchTrackingStatus.active => (
-        'Rastreamento ativo',
-        DispatchTone.success,
-      ),
-      FieldDispatchTrackingStatus.stale => (
-        'Rastreamento desatualizado',
-        DispatchTone.warning,
-      ),
-      FieldDispatchTrackingStatus.unavailable => (
-        'Rastreamento indisponível',
-        DispatchTone.neutral,
-      ),
-      FieldDispatchTrackingStatus.finished => (
-        'Rastreamento encerrado',
-        DispatchTone.neutral,
-      ),
-      null => null,
-    };
+    final towVehicleLabel = dispatch?.towVehicleLabel;
     final minutes = loadedAt == null
         ? 0
         : now.difference(loadedAt!).inMinutes.clamp(0, 9999);
@@ -503,9 +470,7 @@ class _DecisionBody extends StatelessWidget {
             key: Key('dispatch-offline'),
             icon: Icons.cloud_off_outlined,
             tone: DispatchTone.neutral,
-            message:
-                'Sem conexão: a sua resposta fica guardada no aparelho e vai '
-                'quando a internet voltar.',
+            message: 'Sem conexão · resposta guardada no aparelho',
           ),
         if (view.stale)
           const _Notice(
@@ -521,47 +486,50 @@ class _DecisionBody extends StatelessWidget {
             tone: DispatchTone.danger,
             message: actionError!,
           ),
-        Semantics(
-          liveRegion: true,
-          child: _Card(
-            key: Key('dispatch-state-${view.state.name}'),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(_stateIcon(view.state), color: cs.primary, size: 22),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        style: TextStyle(
-                          fontSize: PsLetra.tituloCartao,
-                          fontWeight: FontWeight.w700,
-                          color: cs.onSurface,
+        if (view.state == FieldDispatchViewState.awaiting)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text(subtitle, style: TextStyle(color: cs.onSurfaceVariant)),
+          )
+        else
+          Semantics(
+            liveRegion: true,
+            child: _Card(
+              key: Key('dispatch-state-${view.state.name}'),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(_stateIcon(view.state), color: cs.primary, size: 22),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          style: TextStyle(
+                            fontSize: PsLetra.tituloCartao,
+                            fontWeight: FontWeight.w700,
+                            color: cs.onSurface,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        subtitle,
-                        style: TextStyle(
-                          fontSize: PsLetra.rotulo,
-                          height: 1.35,
-                          color: cs.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
+                        if (subtitle.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            subtitle,
+                            style: TextStyle(
+                              fontSize: PsLetra.rotulo,
+                              height: 1.35,
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-        ),
-        if (tracking != null)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: DispatchPill(label: tracking.$1, tone: tracking.$2),
           ),
         if (view.state == FieldDispatchViewState.assignmentChangedPendingReview)
           _Notice(
@@ -574,22 +542,25 @@ class _DecisionBody extends StatelessWidget {
                 'fica guardado no aparelho para a central revisar. O app não '
                 'tenta de novo sozinho.',
           ),
-        if (view.state == FieldDispatchViewState.accepted)
-          const _Notice(
-            key: Key('dispatch-accepted-note'),
-            icon: Icons.info_outline,
-            tone: DispatchTone.info,
-            message:
-                'Aceitar não inicia o deslocamento. Quando sair, toque em '
-                'Iniciar atendimento na OS.',
-          ),
         const SizedBox(height: 10),
         _OsCard(order: order),
+        const SizedBox(height: 12),
+        if (towVehicleLabel?.trim().isNotEmpty == true)
+          _Card(
+            child: Text(
+              towVehicleLabel!,
+              key: const Key('dispatch-tow-vehicle'),
+              style: TextStyle(
+                color: cs.onSurface,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
         if (order != null) ...[
           const SizedBox(height: 10),
-          _VehicleCard(order: order),
-          const SizedBox(height: 10),
           _PlaceCard(order: order),
+          const SizedBox(height: 10),
+          _VehicleCard(order: order),
         ],
         if (dispatch?.observation != null) ...[
           const SizedBox(height: 10),
@@ -598,17 +569,6 @@ class _DecisionBody extends StatelessWidget {
             title: 'Observação da central',
             child: Text(
               dispatch!.observation!,
-              style: TextStyle(fontSize: PsLetra.corpo, color: cs.onSurface),
-            ),
-          ),
-        ],
-        if (order?.slaDueAt != null) ...[
-          const SizedBox(height: 10),
-          _Section(
-            title: 'SLA',
-            child: Text(
-              'Atender até ${_dayWord(order!.slaDueAt!, now)} às '
-              '${_hhmm(order.slaDueAt!)}',
               style: TextStyle(fontSize: PsLetra.corpo, color: cs.onSurface),
             ),
           ),
@@ -627,7 +587,7 @@ class _DecisionBody extends StatelessWidget {
         ],
         const SizedBox(height: 12),
         Text(
-          'Atualizado há $minutes min · atualiza sozinho a cada 15 min',
+          'Atualizado há $minutes min',
           key: const Key('dispatch-updated'),
           textAlign: TextAlign.center,
           style: TextStyle(
@@ -674,14 +634,16 @@ class _OsCard extends StatelessWidget {
                 ),
               ),
               const Spacer(),
-              DispatchPill(
-                label: o.priority.label,
-                tone:
-                    o.priority == WorkOrderPriority.critical ||
-                        o.priority == WorkOrderPriority.high
-                    ? DispatchTone.danger
-                    : DispatchTone.neutral,
-              ),
+              if (o.priority == WorkOrderPriority.high ||
+                  o.priority == WorkOrderPriority.critical)
+                DispatchPill(
+                  label: o.priority.label,
+                  tone:
+                      o.priority == WorkOrderPriority.critical ||
+                          o.priority == WorkOrderPriority.high
+                      ? DispatchTone.danger
+                      : DispatchTone.neutral,
+                ),
             ],
           ),
           const SizedBox(height: 6),
@@ -716,20 +678,29 @@ class _VehicleCard extends StatelessWidget {
   Widget build(BuildContext context) {
     // Sem ícone: só os campos (referência aprovada). Antes da chegada, a placa sai mascarada.
     final fields = <(String, String)>[
-      ('Placa', order.attendedVehiclePlateForDisplay ?? '—'),
-      ('Tipo', order.serviceType?.label ?? '—'),
-      ('Modelo', order.attendedVehicleModel ?? '—'),
-      ('Cor', order.attendedVehicleColor ?? '—'),
+      if (order.attendedVehiclePlateForDisplay?.trim().isNotEmpty == true)
+        ('Placa', order.attendedVehiclePlateForDisplay!),
+      if (order.attendedVehicleModel?.trim().isNotEmpty == true)
+        ('Modelo', order.attendedVehicleModel!),
+      if (order.attendedVehicleColor?.trim().isNotEmpty == true)
+        ('Cor', order.attendedVehicleColor!),
     ];
+    if (fields.isEmpty) return const SizedBox.shrink();
     return _Section(
       key: const Key('dispatch-vehicle'),
       title: 'Veículo',
-      child: GridView.count(
-        crossAxisCount: 2,
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        childAspectRatio: 3.4,
-        children: [for (final f in fields) _Field(label: f.$1, value: f.$2)],
+      child: LayoutBuilder(
+        builder: (context, constraints) => Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            for (final f in fields)
+              SizedBox(
+                width: (constraints.maxWidth - 12) / 2,
+                child: _Field(label: f.$1, value: f.$2),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -746,7 +717,7 @@ class _PlaceCard extends StatelessWidget {
     final scheduled = order.scheduledAt;
     return _Section(
       key: const Key('dispatch-place'),
-      title: 'Local e agendamento',
+      title: 'Local',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -754,6 +725,11 @@ class _PlaceCard extends StatelessWidget {
             order.serviceAddress,
             style: TextStyle(fontSize: PsLetra.corpo, color: cs.onSurface),
           ),
+          if (order.slaDueAt != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text('Prazo: até ${_hhmm(order.slaDueAt!)}'),
+            ),
           if (scheduled != null)
             Padding(
               padding: const EdgeInsets.only(top: 4),
@@ -770,26 +746,10 @@ class _PlaceCard extends StatelessWidget {
           const SizedBox(height: 6),
           Align(
             alignment: Alignment.centerLeft,
-            child: TextButton.icon(
+            child: AbrirNoGpsBotao(
               key: const Key('dispatch-open-gps'),
-              style: TextButton.styleFrom(minimumSize: const Size(64, 48)),
-              onPressed: () async {
-                // Sem plugin de navegação no app: copia o endereço para colar no app de navegação
-                // (P-APP-ACEITE-ABRIR-GPS).
-                await Clipboard.setData(
-                  ClipboardData(text: order.serviceAddress),
-                );
-                if (!context.mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text(
-                      'Endereço copiado. Cole no app de navegação do aparelho.',
-                    ),
-                  ),
-                );
-              },
-              icon: const Icon(Icons.near_me_outlined, size: 18),
-              label: const Text('Abrir no GPS'),
+              wo: order,
+              mostrarNavegar: false,
             ),
           ),
         ],
@@ -800,7 +760,7 @@ class _PlaceCard extends StatelessWidget {
 
 // ── Rodapé ───────────────────────────────────────────────────────────────────
 
-class _Footer extends StatelessWidget {
+class _Footer extends ConsumerWidget {
   const _Footer({
     required this.view,
     required this.busy,
@@ -814,8 +774,18 @@ class _Footer extends StatelessWidget {
   final VoidCallback onDecline;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final cs = Theme.of(context).colorScheme;
+    final session = ref.watch(bootstrapSessionProvider).asData?.value;
+    final canExecute =
+        session != null &&
+        ref
+            .watch(mobileScreenAccessProvider)
+            .allows(MobileScreen.towExecution) &&
+        const PermissionResolver().has(
+          session.permissions,
+          'work_orders:status',
+        );
     final shape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(10),
     );
@@ -824,33 +794,35 @@ class _Footer extends StatelessWidget {
       FieldDispatchViewState.awaiting when view.dispatch != null => Row(
         children: [
           Expanded(
-            child: OutlinedButton.icon(
+            flex: 2,
+            child: OutlinedButton(
               key: const Key('dispatch-decline'),
               style: OutlinedButton.styleFrom(
                 minimumSize: const Size.fromHeight(48),
+                padding: const EdgeInsets.symmetric(horizontal: 8),
                 shape: shape,
                 foregroundColor: context.psCores.erro,
                 side: BorderSide(color: context.psCores.erro),
                 textStyle: bold,
               ),
               onPressed: busy ? null : onDecline,
-              icon: const Icon(Icons.close, size: 20),
-              label: const Text('Recusar'),
+              child: const Text('Recusar', maxLines: 1, softWrap: false),
             ),
           ),
           const SizedBox(width: 10),
           Expanded(
-            flex: 2,
+            flex: 3,
             child: FilledButton.icon(
               key: const Key('dispatch-accept'),
               style: FilledButton.styleFrom(
                 minimumSize: const Size.fromHeight(48),
+                padding: const EdgeInsets.symmetric(horizontal: 8),
                 shape: shape,
                 textStyle: bold,
               ),
               onPressed: busy ? null : onAccept,
               icon: const Icon(Icons.check, size: 20),
-              label: const Text('Aceitar OS'),
+              label: const Text('Aceitar OS', maxLines: 1, softWrap: false),
             ),
           ),
         ],
@@ -881,13 +853,15 @@ class _Footer extends StatelessWidget {
           key: const Key('dispatch-open-os'),
           style: FilledButton.styleFrom(
             minimumSize: const Size.fromHeight(48),
+            padding: const EdgeInsets.symmetric(horizontal: 8),
             shape: shape,
             textStyle: bold,
           ),
-          onPressed: () =>
-              context.go('/work-orders/${view.workOrder!.localId}'),
+          onPressed: () => context.go(
+            '/work-orders/${view.workOrder!.localId}${canExecute ? '/execute' : ''}',
+          ),
           icon: const Icon(Icons.assignment_outlined, size: 20),
-          label: const Text('Abrir a OS'),
+          label: const Text('Abrir atendimento'),
         ),
       FieldDispatchViewState.assignmentChangedPendingReview ||
       FieldDispatchViewState.notApplied => Text(
@@ -900,6 +874,7 @@ class _Footer extends StatelessWidget {
         key: const Key('dispatch-back-to-list'),
         style: OutlinedButton.styleFrom(
           minimumSize: const Size.fromHeight(48),
+          padding: const EdgeInsets.symmetric(horizontal: 8),
           shape: shape,
           textStyle: bold,
         ),

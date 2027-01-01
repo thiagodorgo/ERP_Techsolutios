@@ -72,16 +72,12 @@ Widget _barra(BootstrapSession session) => MaterialApp(
 
 void main() {
   group('B-SAN3-19 · sem papel cru', () {
-    testWidgets('home — cabeçalho e cartão dizem "Técnico de Campo"', (
-      tester,
-    ) async {
+    testWidgets('home — o cabeçalho diz "Técnico de Campo"', (tester) async {
       await tester.pumpWidget(_home());
       await tester.pumpAndSettle();
 
-      // O cabeçalho diz "função · tenant"; o cartão diz função e e-mail.
+      // O cabeçalho diz "função · tenant"; função e e-mail ficam no Perfil.
       expect(find.text('Técnico de Campo · Guinchos Brasil'), findsOneWidget);
-      expect(find.text('Técnico de Campo'), findsOneWidget);
-      expect(find.text('tecnico@tenant.demo'), findsOneWidget);
       expect(find.textContaining('field_technician'), findsNothing);
     });
 

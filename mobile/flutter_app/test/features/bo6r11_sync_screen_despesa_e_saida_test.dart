@@ -122,10 +122,10 @@ void main() {
       ]);
       await _pump(t, store);
 
-      expect(find.text('Aguardando envio'), findsNWidgets(3));
-      expect(find.text('Erro'), findsNothing);
+      expect(find.text('A enviar'), findsNWidgets(4));
+      expect(find.text('Não enviado'), findsNothing);
       expect(find.text('Pendente'), findsNothing);
-      expect(find.text('Sincronizando'), findsNothing);
+      expect(find.text('Enviando'), findsNothing);
       expect(_keyStartsWith('stalled-card-'), findsNothing);
       final redCards = t
           .widgetList<Card>(find.byType(Card))
@@ -145,9 +145,9 @@ void main() {
       ]);
       await _pump(t, store);
 
-      expect(_kpi(t, 'Pendentes'), 3);
-      expect(_kpi(t, 'Erros'), 0);
-      expect(find.text('3 pendente(s)'), findsOneWidget);
+      expect(_kpi(t, 'A enviar'), 3);
+      expect(find.text('Erros'), findsNothing);
+      expect(find.text('3 a enviar'), findsOneWidget);
       expect(find.textContaining('erro(s)'), findsNothing);
     });
 
@@ -200,7 +200,7 @@ void main() {
       expect(
         find.descendant(
           of: card,
-          matching: find.textContaining('não foi confirmado em 5 tentativas'),
+          matching: find.textContaining('não enviado; guardado no aparelho.'),
         ),
         findsOneWidget,
       );
@@ -282,8 +282,8 @@ void main() {
         expect(find.byKey(const Key('stalled-card-os1')), findsNothing);
         expect(find.text('Descartado'), findsOneWidget);
         expect(find.byIcon(Icons.remove_circle_outline), findsOneWidget);
-        expect(find.text('Sincronizado'), findsNothing);
-        expect(_kpi(t, 'Sincronizados'), 0);
+        expect(find.text('Enviado'), findsNothing);
+        expect(find.text('Enviados'), findsNothing);
         expect(find.text(syncDiscardedSafeError), findsOneWidget);
       },
     );
@@ -338,14 +338,14 @@ void main() {
       expect(
         find.descendant(
           of: find.byKey(const Key('conflict-card-c2')),
-          matching: find.textContaining('o gestor alterou este item'),
+          matching: find.textContaining('Alterado na central.'),
         ),
         findsOneWidget,
       );
       expect(find.byKey(const Key('conflict-keep-mine-c1')), findsOneWidget);
       expect(find.byKey(const Key('conflict-use-server-c1')), findsOneWidget);
       expect(find.text('Minha versão'), findsNWidgets(2));
-      expect(find.text('Versão do gestor'), findsNWidgets(2));
+      expect(find.text('Da central'), findsNWidgets(2));
     });
 
     testWidgets('w9. OS failed/2 mostra o erro na linha, sem cartão', (
@@ -364,7 +364,7 @@ void main() {
       await _pump(t, store);
 
       expect(_keyStartsWith('stalled-card-'), findsNothing);
-      expect(find.text('Erro'), findsOneWidget);
+      expect(find.text('Não enviado'), findsOneWidget);
       expect(find.text('Falha de conexão. Tente novamente.'), findsOneWidget);
     });
 
@@ -374,9 +374,9 @@ void main() {
       ]);
       await _pump(t, store);
 
-      expect(find.text('Sincronização'), findsOneWidget);
+      expect(find.text('Envios'), findsOneWidget);
       expect(find.text('Ordens de Serviço'), findsOneWidget);
-      expect(find.text('Sincronização automática'), findsOneWidget);
+      expect(find.text('Envio automático'), findsOneWidget);
       expect(find.textContaining('Servico'), findsNothing);
       expect(find.textContaining('versao'), findsNothing);
       expect(find.textContaining('Auto sync'), findsNothing);

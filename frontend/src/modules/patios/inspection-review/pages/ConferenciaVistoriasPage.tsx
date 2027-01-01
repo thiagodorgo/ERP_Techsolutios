@@ -188,10 +188,10 @@ export function ConferenciaVistoriasPage() {
   });
 
   const columns: readonly DenseColumn<InspectionReviewRow>[] = [
-    { key: "vehicle", header: "Veículo", sortable: true, width: "22%", render: (row) => <strong>{vehicleLine(row)}</strong> },
-    { key: "type", header: "Tipo", width: "10%", render: (row) => row.vehicleTypeName ?? "—" },
-    { key: "yard", header: "Pátio", width: "13%", render: (row) => row.yardName ?? "Sem pátio" },
-    { key: "enteredAt", header: "Entrada", sortable: true, tabular: true, width: "9%", render: (row) => formatEntryDate(row.enteredAt) },
+    { key: "vehicle", header: "Veículo", sortable: true, width: "20%", render: (row) => <strong>{vehicleLine(row)}</strong> },
+    { key: "type", header: "Tipo", width: "8%", render: (row) => row.vehicleTypeName ?? "—" },
+    { key: "yard", header: "Pátio", width: "12%", render: (row) => row.yardName ?? "Sem pátio" },
+    { key: "enteredAt", header: "Entrada", sortable: true, tabular: true, width: "10%", render: (row) => formatEntryDate(row.enteredAt) },
     {
       key: "entryPhotos",
       header: "Fotos de entrada",
@@ -209,11 +209,11 @@ export function ConferenciaVistoriasPage() {
         </span>
       ),
     },
-    { key: "exitPhotos", header: "Fotos de saída", sortable: true, tabular: true, width: "9%", render: (row) => String(row.exitPhotos.stored) },
+    { key: "exitPhotos", header: "Fotos de saída", sortable: true, tabular: true, width: "12%", render: (row) => String(row.exitPhotos.stored) },
     {
       key: "removalDocument",
       header: "Documento",
-      width: "10%",
+      width: "11%",
       render: (row) =>
         row.hasRemovalDocument ? <StatusPill label="Anexado" bg={OK.bg} fg={OK.fg} sm /> : <StatusPill label="Falta" bg={WARN.bg} fg={WARN.fg} sm />,
     },

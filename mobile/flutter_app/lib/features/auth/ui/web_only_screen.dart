@@ -119,6 +119,11 @@ class _WebOnlyScreenState extends ConsumerState<WebOnlyScreen> {
     if (mounted) ref.invalidate(webOnlyPendingProvider);
   }
 
+  void _retry() {
+    ref.invalidate(bootstrapSessionProvider);
+    ref.invalidate(appEntryProvider);
+  }
+
   @override
   Widget build(BuildContext context) {
     final pending = ref.watch(webOnlyPendingProvider).value;
@@ -129,7 +134,16 @@ class _WebOnlyScreenState extends ConsumerState<WebOnlyScreen> {
         if (a.lastSafeError case final String reason) reason,
     };
     final cores = context.psCores;
-    final webOnly = ref.watch(appWebOnlyProvider);
+    final bootstrap = ref.watch(bootstrapSessionProvider);
+    // O servidor não respondeu: não é recusa, e a pessoa precisa poder tentar.
+    final semResposta =
+        ref.watch(appEntryProvider).value?.allowed == null &&
+        bootstrap.hasError;
+    // Sem resposta e sem nada guardado, só resta tentar de novo ou sair.
+    final temEnvio =
+        !semResposta ||
+        (pending != null && pending.actions.length + pending.photos > 0);
+    final webOnly = !semResposta && ref.watch(appWebOnlyProvider);
 
     // Sem a barra de abas do técnico: daqui só se envia e se sai.
     return Scaffold(
@@ -138,10 +152,16 @@ class _WebOnlyScreenState extends ConsumerState<WebOnlyScreen> {
           padding: const EdgeInsets.all(24),
           children: [
             const SizedBox(height: 48),
-            Icon(Icons.computer_outlined, size: 56, color: cores.acao),
+            Icon(
+              semResposta ? Icons.cloud_off_outlined : Icons.computer_outlined,
+              size: 56,
+              color: semResposta ? cores.erro : cores.acao,
+            ),
             const SizedBox(height: 16),
             Text(
-              webOnly
+              semResposta
+                  ? 'Erro ao carregar sistema'
+                  : webOnly
                   ? 'Seu perfil usa o sistema pela web'
                   : 'Nenhuma tela inicial disponível',
               textAlign: TextAlign.center,
@@ -153,14 +173,28 @@ class _WebOnlyScreenState extends ConsumerState<WebOnlyScreen> {
             ),
             const SizedBox(height: 8),
             Text(
-              webOnly
-                  ? 'Entre pelo computador. Este aplicativo é do técnico de campo.'
+              semResposta
+                  ? 'Verifique sua conexão e tente novamente.'
+                  : webOnly
+                  ? 'Entre pelo computador.'
                   : 'Você pode enviar o trabalho guardado neste aparelho.',
               textAlign: TextAlign.center,
               style: TextStyle(color: cores.textoMudo),
             ),
             const SizedBox(height: 24),
-            if (pending != null)
+            if (semResposta) ...[
+              FilledButton.icon(
+                key: const Key('web-only-retry'),
+                onPressed: bootstrap.isLoading ? null : _retry,
+                icon: const Icon(Icons.refresh),
+                label: const Text('Tentar novamente'),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(48),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+            if (pending != null && temEnvio)
               Text(
                 switch (pending.actions.length + pending.photos) {
                   0 => 'Nada a enviar',
@@ -182,16 +216,18 @@ class _WebOnlyScreenState extends ConsumerState<WebOnlyScreen> {
                 style: TextStyle(color: cores.erro),
               ),
             ],
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              key: const Key('web-only-send'),
-              onPressed: sending || offline ? null : _send,
-              icon: const Icon(Icons.sync),
-              label: Text(sending ? 'Enviando…' : 'Enviar agora'),
-              style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(48),
+            if (temEnvio) ...[
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                key: const Key('web-only-send'),
+                onPressed: sending || offline ? null : _send,
+                icon: const Icon(Icons.sync),
+                label: Text(sending ? 'Enviando…' : 'Enviar agora'),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(48),
+                ),
               ),
-            ),
+            ],
             if (offline) ...[
               const SizedBox(height: 8),
               Text(

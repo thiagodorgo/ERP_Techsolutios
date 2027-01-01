@@ -58,11 +58,13 @@
       "legacy_unit_manager"
     ],
     "GET /api/v1/yard-cash-sessions": [
+      "legacy_finance",
       "legacy_release_operator",
       "legacy_unit_manager",
       "legacy_yard_supervisor"
     ],
     "GET /api/v1/yard-cash-sessions/:cashSessionId": [
+      "legacy_finance",
       "legacy_release_operator",
       "legacy_unit_manager",
       "legacy_yard_supervisor"
@@ -76,11 +78,13 @@
       "legacy_yard_supervisor"
     ],
     "GET /api/v1/yard-cash-sessions/history": [
+      "legacy_finance",
       "legacy_release_operator",
       "legacy_unit_manager",
       "legacy_yard_supervisor"
     ],
     "GET /api/v1/yard-cash-sessions/movements": [
+      "legacy_finance",
       "legacy_release_operator",
       "legacy_unit_manager",
       "legacy_yard_supervisor"
@@ -121,6 +125,7 @@
       "legacy_finance"
     ],
     "POST /api/v1/impound-processes/:processId/charges/settle": [
+      "legacy_finance",
       "legacy_release_operator",
       "legacy_unit_manager",
       "legacy_yard_supervisor"
@@ -212,6 +217,7 @@
       "legacy_yard_supervisor"
     ],
     "POST /api/v1/yard-cash-sessions/:cashSessionId/close": [
+      "legacy_finance",
       "legacy_release_operator",
       "legacy_unit_manager",
       "legacy_yard_supervisor"
@@ -239,6 +245,7 @@
       "legacy_yard_supervisor"
     ],
     "POST /api/v1/yard-cash-sessions/open": [
+      "legacy_finance",
       "legacy_release_operator",
       "legacy_unit_manager",
       "legacy_yard_supervisor"
@@ -255,17 +262,22 @@
   "abremPerfisSomados": [
     "GET /api/v1/field-locations/history",
     "GET /api/v1/financial-titles/next-document",
+    "GET /api/v1/fines/payable-review",
     "GET /api/v1/fiscal/documents/report",
+    "GET /api/v1/fuel-logs/fleet-consumption",
+    "GET /api/v1/fuel-logs/payable-review",
     "GET /api/v1/impound-processes/entry-charge-preview",
     "GET /api/v1/impound-processes/entry-charge-suggestion",
     "GET /api/v1/impound-processes/entry-options",
     "GET /api/v1/impound-processes/spot-options",
+    "GET /api/v1/insurance-policies/payable-review",
     "GET /api/v1/legacy-archive/records",
     "GET /api/v1/legacy-archive/summary",
     "GET /api/v1/legacy-import/issues",
     "GET /api/v1/legacy-import/rollback/current",
     "GET /api/v1/legacy-import/user-reactivations",
     "GET /api/v1/legacy-import/user-reactivations/:reconciliationId",
+    "GET /api/v1/maintenance-orders/payable-review",
     "GET /api/v1/payouts",
     "GET /api/v1/payouts/:payoutId",
     "GET /api/v1/payouts/summary",
@@ -279,6 +291,10 @@
     "GET /api/v1/service-catalog/:serviceId",
     "GET /api/v1/tariffs",
     "GET /api/v1/tariffs/:tariffId",
+    "GET /api/v1/telemetry/km",
+    "GET /api/v1/telemetry/track",
+    "GET /api/v1/telemetry/vehicle-options",
+    "GET /api/v1/telemetry/vehicle-track",
     "GET /api/v1/work-orders/vehicle-options",
     "GET /api/v1/yard-cash-sessions",
     "GET /api/v1/yard-cash-sessions/:cashSessionId",
@@ -378,6 +394,7 @@
     "GET /api/v1/financial-titles",
     "GET /api/v1/financial-titles/:financialTitleId",
     "GET /api/v1/financial-titles/next-document",
+    "GET /api/v1/fines/payable-review",
     "GET /api/v1/fiscal/documents",
     "GET /api/v1/fiscal/documents/:id/print",
     "GET /api/v1/fiscal/documents/daily-summary",
@@ -385,6 +402,8 @@
     "GET /api/v1/fleet-cards",
     "GET /api/v1/fleet-cards/invoices",
     "GET /api/v1/fleet-cards/invoices/titles",
+    "GET /api/v1/fuel-logs/fleet-consumption",
+    "GET /api/v1/fuel-logs/payable-review",
     "GET /api/v1/geographic-codes",
     "GET /api/v1/geographic-codes/:codeId",
     "GET /api/v1/holidays",
@@ -409,6 +428,7 @@
     "GET /api/v1/impound-processes/exit-aggregates",
     "GET /api/v1/impound-processes/spot-options",
     "GET /api/v1/impound-processes/yard-transfers",
+    "GET /api/v1/insurance-policies/payable-review",
     "GET /api/v1/inventory-items",
     "GET /api/v1/inventory-items/:itemId",
     "GET /api/v1/inventory-items/:itemId/custody-summary",
@@ -422,6 +442,7 @@
     "GET /api/v1/legacy-import/rollback/current",
     "GET /api/v1/legacy-import/user-reactivations",
     "GET /api/v1/legacy-import/user-reactivations/:reconciliationId",
+    "GET /api/v1/maintenance-orders/payable-review",
     "GET /api/v1/mobile/checklists/available",
     "GET /api/v1/notifications",
     "GET /api/v1/notifications/scheduled/central",
@@ -460,7 +481,11 @@
     "GET /api/v1/teams/:teamId",
     "GET /api/v1/telemetry/access",
     "GET /api/v1/telemetry/devices",
+    "GET /api/v1/telemetry/km",
     "GET /api/v1/telemetry/refusals",
+    "GET /api/v1/telemetry/track",
+    "GET /api/v1/telemetry/vehicle-options",
+    "GET /api/v1/telemetry/vehicle-track",
     "GET /api/v1/tenant/checklist-components",
     "GET /api/v1/tenant/checklists",
     "GET /api/v1/tenant/checklists/templates",
@@ -478,7 +503,6 @@
     "GET /api/v1/yard-cash-sessions/cash-outs/pending",
     "GET /api/v1/yard-cash-sessions/history",
     "GET /api/v1/yard-cash-sessions/movements",
-    "GET /api/v1/yards",
     "GET /api/v1/yards/:yardId",
     "GET /api/v1/yards/:yardId/areas",
     "GET /api/v1/yards/:yardId/occupancy",
@@ -608,6 +632,8 @@
     "screen:registry.priceTables :: POST /api/v1/price-tables",
     "screen:registry.providerVehicles :: GET /api/v1/provider-vehicles",
     "screen:registry.providerVehicles :: PATCH /api/v1/provider-vehicles/:vehicleId",
+    "screen:registry.suppliers :: GET /api/v1/suppliers",
+    "screen:registry.suppliers :: GET /api/v1/suppliers/:supplierId",
     "screen:tenant.legacyArchive :: GET /api/v1/legacy-archive/records",
     "screen:tenant.legacyArchiveAccessLog :: GET /api/v1/legacy-archive/records",
     "screen:tenant.legacyArchiveMedia :: GET /api/v1/legacy-archive/records",

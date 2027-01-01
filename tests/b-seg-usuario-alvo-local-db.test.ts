@@ -207,7 +207,7 @@ if (!connectionString) {
     readonly gestorY1: Actor; // manager restrito ao pátio 1
     readonly gestorOrg: Actor; // manager ORGANIZATION (controle positivo)
     readonly opA: string; // técnico do pátio 1, consentido, ponto mobile
-    readonly opB: Actor; // técnico do pátio 2, FORA do alcance do gestorY1, ponto traccar (isento de consentimento)
+    readonly opB: Actor; // técnico do pátio 2, FORA do alcance do gestorY1, consentido, ponto mobile
   };
 
   async function mundo(h: Harness, tag: string): Promise<Mundo> {
@@ -217,11 +217,11 @@ if (!connectionString) {
     const patio2 = await novoPatio(h, tenantId, `Pátio 2 ${tag}`);
 
     const gestorId = await newUser(h, tenantId, `${tag}-gestor-y1`);
-    await grantRole(h, tenantId, gestorId, "manager", ["field_location:read", "field_location:history", "work_orders:read"]);
+    await grantRole(h, tenantId, gestorId, "manager", ["field_location:read", "field_location:history", "screen:telemetry.rastreamento", "work_orders:read"]);
     await gravarEscopo(h, tenantId, gestorId, "YARD", patio1);
 
     const orgId = await newUser(h, tenantId, `${tag}-gestor-org`);
-    await grantRole(h, tenantId, orgId, "operator", ["field_location:read", "field_location:history", "work_orders:read"]);
+    await grantRole(h, tenantId, orgId, "operator", ["field_location:read", "field_location:history", "screen:telemetry.rastreamento", "work_orders:read"]);
     await gravarEscopo(h, tenantId, orgId, "ORGANIZATION");
 
     const opA = await newUser(h, tenantId, `${tag}-op-a`);
@@ -231,9 +231,19 @@ if (!connectionString) {
     await novoPonto(h, tenantId, opA, "mobile", -23.51, -46.61, "2026-12-01T10:00:00Z");
 
     const opBId = await newUser(h, tenantId, `${tag}-op-b`);
-    await grantRole(h, tenantId, opBId, "finance", ["field_location:send", "field_location:read", "field_location:history"]);
+    await grantRole(h, tenantId, opBId, "finance", ["field_location:send", "field_location:read", "field_location:history", "screen:telemetry.rastreamento"]);
+    // Financeiro não tem Rastreamento no perfil aprovado: liberação é por pessoa,
+    // não um acréscimo no papel. Preserva o controle do próprio histórico.
+    const trackingScreen = await h.admin.permission.findUniqueOrThrow({ where: { key: "screen:telemetry.rastreamento" } });
+    await h.admin.userPermissionGrant.create({ data: {
+      tenant_id: tenantId, user_id: opBId, permission_id: trackingScreen.id,
+      effect: "allow", starts_at: new Date("2020-01-01T00:00:00Z"),
+      reason: "Consulta individual do próprio histórico na fixture",
+      created_by: gestorId, updated_by: gestorId,
+    } });
     await gravarEscopo(h, tenantId, opBId, "YARD", patio2);
-    await novoPonto(h, tenantId, opBId, "traccar", -22.91, -43.21, "2026-12-01T11:00:00Z");
+    await novoPerfilConsentido(h, tenantId, opBId);
+    await novoPonto(h, tenantId, opBId, "mobile", -22.91, -43.21, "2026-12-01T11:00:00Z");
 
     return {
       tenantId,
@@ -260,7 +270,7 @@ if (!connectionString) {
     const h = await harness();
     const m = await mundo(h, "t42");
 
-    // (a) últimas do gestor Y1: só A. O ponto traccar de B (mais recente) não aparece, e o corpo não
+    // (a) últimas do gestor Y1: só A. O ponto de B (mais recente) não aparece, e o corpo não
     // traz nem o id nem a coordenada de B.
     const ultimas = await get(h, m.gestorY1, LATEST);
     assert.equal(ultimas.status, 200, JSON.stringify(ultimas.body));
@@ -301,7 +311,8 @@ if (!connectionString) {
     const m = await mundo(h, "t42iso");
     const outraOrg = await newTenant(h, "t42outra");
     const opZ = await newUser(h, outraOrg, "t42-op-z");
-    await novoPonto(h, outraOrg, opZ, "traccar", -21.11, -44.44, "2026-12-01T12:00:00Z");
+    await novoPerfilConsentido(h, outraOrg, opZ);
+    await novoPonto(h, outraOrg, opZ, "mobile", -21.11, -44.44, "2026-12-01T12:00:00Z");
 
     const ultimas = await get(h, m.gestorY1, LATEST);
     assert.equal(ultimas.status, 200, JSON.stringify(ultimas.body));
@@ -319,7 +330,7 @@ if (!connectionString) {
     const m = await mundo(h, "t42limite");
     // Cinco registros mais recentes de B preenchem o take=5 do Prisma para limit=1.
     for (let i = 0; i < 5; i++) {
-      await novoPonto(h, m.tenantId, m.opB.userId, "traccar", -22.91, -43.21,
+      await novoPonto(h, m.tenantId, m.opB.userId, "mobile", -22.91, -43.21,
         `2026-12-02T10:00:0${i}Z`);
     }
     const limitada = await get(h, m.gestorY1, `${LATEST}?limit=1`);
@@ -399,6 +410,7 @@ if (!connectionString) {
         "DELETE FROM work_orders WHERE tenant_id = $1::uuid",
         "DELETE FROM operator_profiles WHERE tenant_id = $1::uuid",
         "DELETE FROM audit_logs WHERE tenant_id = $1::uuid",
+        "DELETE FROM user_permission_grants WHERE tenant_id = $1::uuid",
         "DELETE FROM user_access_scopes WHERE tenant_id = $1::uuid",
         "DELETE FROM yards WHERE tenant_id = $1::uuid",
         "DELETE FROM branches WHERE tenant_id = $1::uuid",

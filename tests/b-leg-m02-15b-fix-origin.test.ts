@@ -22,6 +22,12 @@ const RECORD_ID = "33333333-3333-4333-8333-333333333333";
 const SHA_A = "a".repeat(64);
 const SHA_B = "b".repeat(64);
 
+test("T-P12-04: o corpo da dúvida arquivada usa o papel de texto já existente", () => {
+  assert.equal(legacyAttachmentPieceRole({ sourceTable: "duvidas", sourceColumn: "dv_obs", kind: "legacy_base64" }), "message_body");
+  assert.throws(() => legacyAttachmentPieceRole({ sourceTable: "duvidas", sourceColumn: "outra_coluna", kind: "legacy_base64" }), /historical_attachment_role_unknown/);
+  assert.throws(() => legacyAttachmentPieceRole({ sourceTable: "outra_tabela", sourceColumn: "dv_obs", kind: "legacy_base64" }), /historical_attachment_role_unknown/);
+});
+
 test("T-R5-U1: piece role follows the column semantics", () => {
   for (const kind of ["legacy_base64", "signature", "photo"]) {
     assert.equal(legacyAttachmentPieceRole({ sourceTable: "vistoriacarro", sourceColumn: "vi_assinatura", kind }), "signature", `assinatura com ${kind}`);

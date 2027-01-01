@@ -89,17 +89,17 @@ async function renderViaturas(permissions: readonly string[]): Promise<string> {
 test("viaturas page renderiza cabecalho, acao de criar e estado vazio (D-007)", async () => {
   const html = await renderViaturas(["vehicles:read", "vehicles:create", "vehicles:update"]);
 
-  assert.match(html, /Viaturas/);
-  assert.match(html, /Nova viatura/);
-  assert.match(html, /Nenhuma viatura cadastrada/);
+  assert.match(html, /Veículos/);
+  assert.match(html, /Novo veículo/);
+  assert.match(html, /Nenhum veículo cadastrado/);
   // D-007: modo mock nao fabrica linhas.
   assert.doesNotMatch(html, /RTA1B23|veh-1/);
 });
 
-test("viaturas page esconde 'Nova viatura' sem permissao de criacao", async () => {
+test("viaturas page esconde 'Novo veículo' sem permissao de criacao", async () => {
   const html = await renderViaturas(["vehicles:read"]);
 
-  assert.match(html, /Viaturas/);
-  assert.match(html, /Nenhuma viatura cadastrada/);
-  assert.doesNotMatch(html, /Nova viatura/);
+  assert.match(html, /Veículos/);
+  assert.match(html, /Nenhum veículo cadastrado/);
+  assert.doesNotMatch(html, /Novo veículo/);
 });

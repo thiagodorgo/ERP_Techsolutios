@@ -61,6 +61,7 @@ const SCREENS: Readonly<Record<string, string>> = {
   "registry.parties": "Pessoas", "registry.pois": "Pontos de interesse", "registry.priceTables": "Tabelas de preço",
   "registry.providerVehicles": "Viaturas de fornecedores", "registry.serviceCatalog": "Serviços", "registry.suppliers": "Fornecedores",
   "registry.tags": "Etiquetas", "registry.tariffs": "Tarifas", "registry.teams": "Equipes", "registry.vehicleTypes": "Tipos de veículo",
+  "reports.financialTitles": "Contas a receber e a pagar",
   "telemetry.acessos": "Acessos do aplicativo", "telemetry.dispositivos": "Dispositivos", "telemetry.quilometragem": "Quilometragem",
   "telemetry.rastreamento": "Rastreamento", "telemetry.recusas": "Recusas",
   "tenant.accessProfiles": "Perfis de acesso", "tenant.audit": "Auditoria", "tenant.auditWeb": "Auditoria na web",

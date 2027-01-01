@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-aj-compras-rbac",
+  "reason": "Pedidos de compra e Cotações vêm no perfil de quem trabalha com eles: Gestor e Estoque pedem, o administrador decide, Financeiro e Auditor consultam. O Estoque escolhe fornecedor e pátio no pedido sem receber as leituras dos dois cadastros. O Operador do escritório não tem Pedidos de compra. Financeiro sem aprovação até existir o limite de gasto.",
+  "decisionRef": "D-DONO-0101-VIATURAS-E-COMPRAS-NO-PERFIL; D-DONO-0101-COTACAO-QUEM-PEDE-E-APROVA; D-DONO-0101-FROTA-TABELA-APROVADA",
+  "operations": [
+    {"kind":"catalog-only","key":"screen:fleet.purchase-quotes","after":"screen:fleet.purchase-orders"},
+    {"kind":"grant","role":"tenant_admin","permission":"screen:fleet.purchase-quotes","after":"presentation:void"},
+    {"kind":"grant","role":"tenant_admin","permission":"purchase_quotes:read","after":"screen:fleet.purchase-quotes"},
+    {"kind":"grant","role":"tenant_admin","permission":"purchase_quotes:create","after":"purchase_quotes:read"},
+    {"kind":"grant","role":"tenant_admin","permission":"purchase_quotes:share","after":"purchase_quotes:create"},
+    {"kind":"grant","role":"tenant_admin","permission":"purchase_quotes:approve","after":"purchase_quotes:share"},
+    {"kind":"grant","role":"tenant_admin","permission":"screen:fleet.purchase-orders","after":"maintenance_orders:update"},
+    {"kind":"grant","role":"tenant_admin","permission":"purchase_orders:update","after":"screen:fleet.purchase-orders"},
+    {"kind":"grant","role":"tenant_admin","permission":"purchase_orders:receive","after":"purchase_orders:update"},
+    {"kind":"grant","role":"manager","permission":"screen:fleet.purchase-orders","after":"impound:hold"},
+    {"kind":"grant","role":"manager","permission":"screen:fleet.purchase-quotes","after":"screen:fleet.purchase-orders"},
+    {"kind":"grant","role":"manager","permission":"purchase_quotes:read","after":"screen:fleet.purchase-quotes"},
+    {"kind":"grant","role":"manager","permission":"purchase_quotes:create","after":"purchase_quotes:read"},
+    {"kind":"grant","role":"manager","permission":"purchase_quotes:share","after":"purchase_quotes:create"},
+    {"kind":"grant","role":"finance","permission":"screen:fleet.purchase-orders","after":"document_types:manage"},
+    {"kind":"grant","role":"finance","permission":"screen:fleet.purchase-quotes","after":"screen:fleet.purchase-orders"},
+    {"kind":"grant","role":"finance","permission":"purchase_quotes:read","after":"screen:fleet.purchase-quotes"},
+    {"kind":"grant","role":"inventory","permission":"screen:fleet.purchase-orders","after":"checklist_runs:read"},
+    {"kind":"grant","role":"inventory","permission":"screen:fleet.purchase-quotes","after":"screen:fleet.purchase-orders"},
+    {"kind":"grant","role":"inventory","permission":"purchase_quotes:read","after":"screen:fleet.purchase-quotes"},
+    {"kind":"grant","role":"inventory","permission":"purchase_quotes:create","after":"purchase_quotes:read"},
+    {"kind":"grant","role":"inventory","permission":"purchase_quotes:share","after":"purchase_quotes:create"},
+    {"kind":"grant","role":"auditor","permission":"screen:fleet.purchase-orders","after":"maintenance_orders:read"},
+    {"kind":"grant","role":"auditor","permission":"screen:fleet.purchase-quotes","after":"purchase_orders:read"},
+    {"kind":"grant","role":"auditor","permission":"purchase_quotes:read","after":"screen:fleet.purchase-quotes"}
+  ]
+}

@@ -962,7 +962,7 @@ export function adaptReleaseTerm(response: unknown): ReleaseTerm | null {
       documentKind: recipient.documentKind === "FOREIGN" ? "FOREIGN" : "CPF_CNPJ",
       phone: text(recipient, "phone"),
     },
-    yard: { addressLine: text(yard, "addressLine"), neighborhood: text(yard, "neighborhood"), cityState: text(yard, "cityState"), city: text(yard, "city") },
+    yard: { addressLine: text(yard, "addressLine"), neighborhood: text(yard, "neighborhood"), cityState: text(yard, "cityState"), city: text(yard, "city"), ...(instant(yard, "timeZone") ? { timeZone: text(yard, "timeZone") } : {}) },
     amount: { receivedTotal: nullableText(amount, "receivedTotal"), paidAt: instant(amount, "paidAt"), releasedAt: instant(amount, "releasedAt") },
     charges: charges
       ? {

@@ -11,7 +11,8 @@ const SCREENS = [
   "modules/patios/processes", "modules/patios/requests", "modules/process-reports", "modules/dispatch", "modules/fleet/guincheiros",
   "modules/fleet/reboques", "modules/registry/authority-credentials", "modules/registry/authority-units", "modules/users",
 ];
-const FORBIDDEN = [/legacy-import/, /applyLegacy\w*/, /reconcileLegacy\w*/, /["'`]\/legacy-(?:import|load|reconciliation)/];
+// `platform:legacy-import` é a chave de permissão da tela de acessos, não um carregador.
+const FORBIDDEN = [/(?<!["'`]platform:)legacy-import/, /applyLegacy\w*/, /reconcileLegacy\w*/, /["'`]\/legacy-(?:import|load|reconciliation)/];
 
 const filesOf = (dir: string): string[] => readdirSync(dir).flatMap((name) => {
   const path = join(dir, name);
@@ -29,6 +30,8 @@ test("M09-06a T-A08: tela não cria segundo carregador M09", () => {
 
 test("M09-06a T-A08: a guarda reconhece importação de tipo, chamada de carga e rota", () => {
   assert.equal(violations('import type { x } from "../../../../../src/modules/legacy-import/importers/m09.import";').length, 1);
+  assert.equal(violations('import { x } from "../platform/legacy-import/x";').length, 1);
+  assert.equal(violations('"platform:legacy-import": "x"').length, 0);
   assert.equal(violations("await applyLegacyM09Foundation(rows);").length, 1);
   assert.equal(violations("await reconcileLegacyProcesses();").length, 1);
   assert.equal(violations('apiRequest("/legacy-load")').length, 1);

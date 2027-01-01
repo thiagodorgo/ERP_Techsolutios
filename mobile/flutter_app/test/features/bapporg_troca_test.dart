@@ -989,6 +989,7 @@ void main() {
         'lib/core/auth/auth_repository.dart: Future<AuthSession> switchTenant({',
         'lib/core/auth/tenant_switch_orchestrator.dart: // Nenhum código de `lib/` fora deste arquivo chama `switchTenant(` do',
         'lib/core/auth/tenant_switch_orchestrator.dart: await _ref.read(authStateProvider.notifier).switchTenant(tenantId);',
+        'lib/field_web/field_web_session.dart: final next = await _repository.switchTenant(',
       ]);
     });
 
@@ -1340,6 +1341,11 @@ bool _switchSiteAllowed(_SwitchSite s) {
   if (s.file == 'lib/core/auth/auth_notifier.dart') {
     return s.line == 'Future<void> switchTenant(String tenantId) async {' ||
         s.line.contains('await repo.switchTenant(');
+  }
+  // D-DONO-0101: a porta web de campo não tem fila nem arquivo local para
+  // proteger; a sessão dela, só em memória, fecha os clientes na troca.
+  if (s.file == 'lib/field_web/field_web_session.dart') {
+    return s.line == 'final next = await _repository.switchTenant(';
   }
   return false;
 }

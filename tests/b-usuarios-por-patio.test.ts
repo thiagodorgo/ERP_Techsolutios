@@ -76,7 +76,7 @@ test("a rota só tira liberação da pessoa da URL, e não chega ao serviço com
   const { id: tenantId } = registro.createTenant({ name: "Organização" });
   const pessoa = (nome: string, papel: "tenant_admin" | "operator") => registro.createUser({ tenantId, name: nome, email: `${nome}@example.com`, roles: [papel] });
   const [admin, ana, bia] = [pessoa("admin", "tenant_admin"), pessoa("ana", "operator"), pessoa("bia", "operator")];
-  const ator = { tenantId, userId: admin.id, roles: ["tenant_admin"], permissions: [] } as never;
+  const ator = { tenantId, userId: admin.id, roles: ["tenant_admin"], permissions: ["users.manage", "customers:read"] } as never;
   const deBia = registro.upsertUserPermissionGrant({ tenantId, userId: bia.id, permission: "customers:read", effect: "deny", reason: "motivo" }, ator);
   const adaptador = new MemoryCoreSaasAdapter(registro);
   const chamadas: unknown[][] = [];
@@ -123,7 +123,7 @@ test("o serviço em memória não revoga liberação sem userId: a omissão é r
   const { id: tenantId } = registro.createTenant({ name: "Organização" });
   const pessoa = (nome: string, papel: "tenant_admin" | "operator") => registro.createUser({ tenantId, name: nome, email: `${nome}@example.com`, roles: [papel] });
   const [admin, bia] = [pessoa("admin", "tenant_admin"), pessoa("bia", "operator")];
-  const ator = { tenantId, userId: admin.id, roles: ["tenant_admin"], permissions: [] } as never;
+  const ator = { tenantId, userId: admin.id, roles: ["tenant_admin"], permissions: ["users.manage", "customers:read"] } as never;
   const deBia = registro.upsertUserPermissionGrant({ tenantId, userId: bia.id, permission: "customers:read", effect: "deny", reason: "motivo" }, ator);
   const adaptador = new MemoryCoreSaasAdapter(registro);
 

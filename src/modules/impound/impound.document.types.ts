@@ -152,6 +152,7 @@ export type RepairPresentationDocumentSubject = {
 // variante judicial do termo velho (A-imp): títulos/textos fixos + dados do ato na ordem do molde.
 export type JudicialReleaseDocumentSubject = {
   readonly yardName?: string;
+  readonly timeZone?: string;
   readonly vehiclePlate?: string;
   readonly vehicleBrand?: string;
   readonly vehicleModel?: string;

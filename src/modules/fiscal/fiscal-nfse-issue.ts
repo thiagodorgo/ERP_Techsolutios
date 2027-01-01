@@ -53,7 +53,7 @@ export async function findIssueReplay(
   input: ScopedNfseIssue,
   document: FiscalDocument,
   recovery: boolean,
-  loadCharge: () => Promise<Pick<FiscalLedgerCharge, "totalAmount" | "currency" | "kind" | "fiscalOrigin"> | undefined>,
+  loadCharge: () => Promise<Pick<FiscalLedgerCharge, "totalAmount" | "grossTotalAmount" | "currency" | "kind" | "fiscalOrigin"> | undefined>,
 ): Promise<FiscalDocument> {
   await input.assertYard(document.yardId);
   const attempt = input.attempt!;
@@ -69,8 +69,12 @@ export async function findIssueReplay(
   if (document.dpsId) {
     const charge = await loadCharge();
     const snapshot = document.serviceSnapshot;
+    // A nota antiga confirmada pode ter saído pelo bruto, antes da leitura líquida. Repetir só a devolve:
+    // não muda o valor congelado, não cria outra nota e preserva todas as conferências da tentativa.
+    const legacyGrossReplay = charge && document.status === "CONFIRMED"
+      && document.totalAmount === charge.grossTotalAmount;
     if (!charge || document.currency !== charge.currency
-      || document.totalAmount !== charge.totalAmount
+      || (!legacyGrossReplay && document.totalAmount !== charge.totalAmount)
       || (snapshot.chargeKind !== undefined && snapshot.chargeKind !== charge.kind)
       || (snapshot.chargeServiceCatalogId !== undefined
         && snapshot.chargeServiceCatalogId !== (charge.fiscalOrigin?.serviceCatalogId ?? null))) {

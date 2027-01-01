@@ -9451,6 +9451,10 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 .ui-proportion-bars__fill { height: 100%; border-radius: 99px; display: block; }
 .ui-proportion-bars__value { font-weight: 800; font-family: var(--font-mono); font-size: 11px; color: var(--text-strong); text-align: right; white-space: nowrap; min-width: 88px; flex-shrink: 0; }
 [data-screen="conferencia-vistorias"] .ui-proportion-bars__value { font-family: var(--font-sans); font-variant-numeric: tabular-nums; }
+/* PR 734-V3: reservar espaço para o ícone e permitir o título inteiro mesmo em colunas estreitas. */
+[data-screen="conferencia-vistorias"] .pat-ab-table thead th { white-space: normal; }
+[data-screen="conferencia-vistorias"] .dense-sort-btn { white-space: normal; }
+[data-screen="conferencia-vistorias"] .dense-sort-btn > span { min-width: 0; overflow-wrap: anywhere; }
 /* fix-pr734 V3 — a busca da Conferência de vistorias cabe o texto inteiro ("Buscar por placa, chassi, fabricante, modelo ou cor…": 368 px de texto + 44 px de recuo, com folga) a 1440 e a 924 px. */
 [data-screen="conferencia-vistorias"] .pat-page-header__actions .ui-search { min-width: 27.5rem; }
 @media (max-width: 768px) { [data-screen="conferencia-vistorias"] .pat-page-header__actions .ui-search { min-width: 0; } }
@@ -14242,4 +14246,18 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
   .saidas-table-scroll .pat-ab-table col { width: auto !important; }
   .saidas-table-scroll .pat-ab-table col:first-child { width: 80px !important; }
   .saidas-table-scroll .pat-ab-table col:last-child { width: 24px !important; }
+}
+
+
+/* Montagem: mesmos cartões e linha indicadora; fontes disponíveis também arrastam. */
+.ckb-ed-pal-item[draggable="true"] { cursor: grab; }
+[draggable="true"][data-assembly-dragging="true"] { cursor: grabbing; opacity: 0.45; }
+.assembly-drag-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }

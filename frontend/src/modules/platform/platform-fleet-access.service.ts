@@ -5,12 +5,13 @@ import { ApiError, apiData, apiRequest } from "../../services/api/client";
 // GET/PUT/DELETE /platform/tenants/:tenantId/fleet-access. O servidor é quem decide; a tela só mostra o que ele
 // devolve. Falha de leitura é erro (nunca lista vazia).
 
-/** As 11 telas que só o Admin da Plataforma libera (espelho de `PLATFORM_ONLY_SCREEN_KEYS` do servidor). */
+/** Telas do controle nominal da plataforma; o padrão de perfil é calculado pelo servidor. */
 export const FLEET_ACCESS_SCREENS = [
-  { key: "screen:registry.vehicles", label: "Viaturas", module: "vehicles" },
+  { key: "screen:registry.vehicles", label: "Veículos", module: "vehicles" },
   { key: "screen:fleet.fuel", label: "Abastecimento", module: "vehicles" },
   { key: "screen:fleet.maintenance", label: "Manutenção", module: "vehicles" },
   { key: "screen:fleet.purchase-orders", label: "Pedidos de compra", module: "vehicles" },
+  { key: "screen:fleet.purchase-quotes", label: "Cotações", module: "vehicles" },
   { key: "screen:fleet.fines", label: "Multas", module: "vehicles" },
   { key: "screen:fleet.insurance", label: "Seguros", module: "vehicles" },
   { key: "screen:fleet.damages", label: "Danos", module: "vehicles" },
@@ -21,7 +22,7 @@ export const FLEET_ACCESS_SCREENS = [
 ] as const;
 
 export const VEHICLES_SCREEN = "screen:registry.vehicles";
-/** Telas que escolhem a viatura: sem a tela de Viaturas abrem com o seletor vazio (E-5 do plano). */
+/** Telas que escolhem veículo pela projeção resumida, sem exigir o cadastro completo. */
 export const SCREENS_THAT_PICK_VEHICLE: readonly string[] = [
   "screen:fleet.fuel",
   "screen:fleet.maintenance",

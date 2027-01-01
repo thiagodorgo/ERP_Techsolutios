@@ -4,6 +4,7 @@ import test from "node:test";
 import React from "react";
 import { renderToString } from "react-dom/server";
 
+import { renderWithoutAccess } from "./helpers/render-with-access";
 import { PLATFORM_HONEST_STOP as APIS_STOP, PlatformApisPage } from "../src/modules/platform/pages/PlatformApisPage";
 import { PLATFORM_HONEST_STOP as AUDIT_STOP, PlatformAuditPage } from "../src/modules/platform/pages/PlatformAuditPage";
 import { PLATFORM_HONEST_STOP as PLANS_STOP, PlatformPlansModulesPage } from "../src/modules/platform/pages/PlatformPlansModulesPage";
@@ -43,7 +44,7 @@ test("T26 Planos e Módulos não anuncia preço ou oferta sem backend", () => {
 });
 
 test("T27 Configurações explica que nenhuma opção persistida existe", () => {
-  const html = renderToString(<PlatformSettingsPage />);
+  const html = renderWithoutAccess(<PlatformSettingsPage />);
   assert.match(html, /Configurações globais ainda não disponíveis/);
   assert.doesNotMatch(html, /365 dias|MFA obrigatório|Salvar alterações|<input/);
 });

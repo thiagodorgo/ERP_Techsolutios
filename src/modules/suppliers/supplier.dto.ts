@@ -22,6 +22,14 @@ export function toSupplierDto(supplier: Supplier) {
   };
 }
 
+/** Só o que o seletor precisa: resposta de quem chega à lista por compras, sem `suppliers:read`. */
+export function toSupplierChoiceListDto(result: ListSupplierResult) {
+  return {
+    items: result.items.map(({ id, name, isActive }) => ({ id, name, isActive })),
+    pagination: { limit: result.limit, offset: result.offset, total: result.total },
+  };
+}
+
 export function toSupplierListDto(result: ListSupplierResult) {
   return {
     items: result.items.map((supplier) => ({

@@ -1,3 +1,4 @@
+import { readAllApiPages } from "../../services/api/read-all-api-pages";
 // F7b Estoque avançado — camada de rede da contagem cíclica (/cycle-counts).
 // Segue o padrão do inventory.service: mock → vazio; erro de listagem → fallback vazio.
 // As mutações (abrir/registrar/fechar/cancelar) PROPAGAM o erro para a UI tratar (422/403).
@@ -22,13 +23,13 @@ import type { InventoryApiContext } from "./inventory.types";
 
 const EMPTY_PAGINATION = { limit: 20, offset: 0, total: 0 } as const;
 
-export async function listCycleCountsFromApi(context: InventoryApiContext, params: Partial<CycleCountsFilters> = {}): Promise<CycleCountsData> {
+export async function listCycleCountsFromApi(context: InventoryApiContext, params: Partial<CycleCountsFilters> = {}, options: { readonly allPages?: boolean } = {}): Promise<CycleCountsData> {
   if (isMockMode()) {
     return { items: [], pagination: { ...EMPTY_PAGINATION }, source: "mock" };
   }
 
   try {
-    const response = await apiRequest<unknown>(`/cycle-counts${buildCycleCountsQuery(params)}`, context);
+    const response = await (options.allPages ? readAllApiPages<unknown> : apiRequest<unknown>)(`/cycle-counts${buildCycleCountsQuery(params)}`, context);
     return adaptCycleCountsResponse(response, "api");
   } catch (error) {
     return {

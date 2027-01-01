@@ -37,7 +37,7 @@ export function useFines(filters: FinesFilters) {
     if (background) setIsRefreshing(true);
     else setLoading(true);
     setError(null);
-    const nextData = await listFinesFromApi(context, filters);
+    const nextData = await listFinesFromApi(context, filters, { allPages: true });
     // A recusa vale até uma leitura boa: a queda que vier depois dela não devolve a lista antiga à tela.
     if (current !== sequence.current) return;
     setLoaded((previous) => {

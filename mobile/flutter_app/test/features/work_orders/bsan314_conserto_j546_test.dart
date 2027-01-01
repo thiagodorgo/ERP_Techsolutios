@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:erp_techsolutions_mobile/core/bootstrap/app_entry_provider.dart';
+import 'package:erp_techsolutions_mobile/core/location/gps_service.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/evidence/evidence_blob_store_contract.dart';
@@ -275,6 +276,7 @@ Widget _app(
   );
   return ProviderScope(
     overrides: [
+      gpsAvailableProvider.overrideWith((_) async => false),
       // A execução do guincho abre a seção "Vistorias" só com o acesso de
       // vistoria do guincho; o arnês deste teste monta a tela direto (sem o
       // roteador do app), então o portão entra aqui, aberto.
@@ -351,8 +353,7 @@ Rect _material(WidgetTester t, Finder of) =>
     t.getRect(find.descendant(of: of, matching: find.byType(Material)).first);
 
 const _avisoNaoVerificada =
-    'Sem sinal, o aparelho não confirma se esta OS tem vistoria de entrega. '
-    'Se tiver, a conclusão só é aceita depois dela.';
+    'Entrega não verificada · conecte-se para atualizar';
 const _desatualizado =
     'Não foi possível atualizar as vistorias agora. Os dados podem estar '
     'desatualizados.';
@@ -377,8 +378,12 @@ void main() {
       expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(find.text('Vistorias'), findsOneWidget);
       expect(_inDeliveryCard('Não iniciada'), findsOneWidget);
-      expect(find.text('Concluir OS'), findsWidgets);
-      expect(_concluir(t).onPressed, isNull, reason: 'a trava segue');
+      expect(find.text('Concluir OS'), findsNothing);
+      expect(
+        find.text('Cheguei no pátio'),
+        findsOneWidget,
+        reason: 'a conclusão espera a entrega',
+      );
 
       // A pré-carga desiste: a tela continua de pé e avisa que os dados podem
       // estar desatualizados (estado 10 da opção A).
@@ -429,7 +434,8 @@ void main() {
       await t.pumpAndSettle();
       expect(_inDeliveryCard('Não iniciada'), findsOneWidget);
       expect(_inDeliveryCard('Abrir vistoria de entrega'), findsOneWidget);
-      expect(_concluir(t).onPressed, isNull);
+      expect(find.text('Concluir OS'), findsNothing);
+      expect(find.text('Cheguei no pátio'), findsOneWidget);
     });
   });
 
@@ -475,10 +481,7 @@ void main() {
       await _pump(t, repo);
 
       expect(
-        find.text(
-          'Sem conexão. O que você fizer fica salvo no aparelho e é enviado '
-          'quando o sinal voltar.',
-        ),
+        find.text('Sem conexão · fica guardado no aparelho'),
         findsOneWidget,
       );
       expect(_inDeliveryCard('Salvo no aparelho'), findsOneWidget);
@@ -487,7 +490,7 @@ void main() {
         findsNothing,
       );
       expect(
-        find.text('Alterações locais aguardando sincronização com o servidor.'),
+        find.text('Sem conexão · fica guardado no aparelho'),
         findsOneWidget,
       );
       expect(find.text(_desatualizado), findsNothing);
@@ -511,9 +514,7 @@ void main() {
 
       expect(_inDeliveryCard('Na fila'), findsOneWidget);
       final aviso = find.text(
-        'A vistoria de entrega e a conclusão da OS ficam na fila. Quando o '
-        'sinal voltar, a entrega é enviada primeiro e a OS conclui logo '
-        'depois.',
+        'Há vistoria ainda não enviada. Ela fica guardada no aparelho.',
       );
       expect(aviso, findsOneWidget);
       expect(
@@ -557,12 +558,12 @@ void main() {
         expect(
           _inCard(
             'bsan314-fase-coleta',
-            find.text('Vistoria de veículo leve\n3 de 3 obrigatórios'),
+            find.text('Vistoria de coleta · concluída'),
           ),
           findsOneWidget,
         );
         expect(
-          _inDeliveryCard('Vistoria de veículo leve\n1 de 3 obrigatórios'),
+          _inDeliveryCard('faltam 2'),
           findsOneWidget,
           reason: 'o opcional respondido não conta',
         );
@@ -774,7 +775,7 @@ void main() {
         'Próxima ação',
         'Evidências',
         'Registrar evidência',
-        'Alterações locais aguardando sincronização com o servidor.',
+        'Enviando o que falta',
       ]) {
         expect(find.text(texto), findsOneWidget, reason: texto);
       }
@@ -791,8 +792,8 @@ void main() {
       await t.ensureVisible(registrar);
       await t.tap(registrar);
       await t.pumpAndSettle();
-      expect(find.text('Registro de evidência'), findsOneWidget);
-      expect(find.text('Nenhuma evidência ainda'), findsOneWidget);
+      expect(find.text('Fotos e documentos'), findsOneWidget);
+      expect(find.text('Nada anexado'), findsOneWidget);
     });
   });
 
@@ -817,8 +818,8 @@ void main() {
     await t.ensureVisible(registrar);
     await t.tap(registrar);
     await t.pumpAndSettle();
-    expect(find.text('Registro de evidência'), findsOneWidget);
-    await t.tap(find.text('Anexar evidência'));
+    expect(find.text('Fotos e documentos'), findsOneWidget);
+    await t.tap(find.text('Anexar'));
     await t.pumpAndSettle();
     await t.tap(find.text('Galeria'));
     await t.pump(const Duration(milliseconds: 350));
@@ -854,10 +855,11 @@ void main() {
       await _pump(t, repo, theme: ErpMobileTheme.light());
 
       expect(t.takeException(), isNull);
-      expect(find.text('Localização operacional'), findsOneWidget);
+      expect(find.text('Localização operacional'), findsNothing);
+      expect(find.text('Localização desligada'), findsOneWidget);
       expect(
         find.text('Nenhuma localização registrada nesta OS.'),
-        findsOneWidget,
+        findsNothing,
       );
       expect(find.text('Abrir mapa'), findsNothing);
       expect(find.text('Aceitar captura manual'), findsNothing);
@@ -875,13 +877,13 @@ void main() {
       );
       await t.pumpAndSettle();
       await t.scrollUntilVisible(
-        find.text('Localização operacional'),
+        find.byKey(const ValueKey('rota-patio')),
         200,
         scrollable: find.byType(Scrollable).first,
       );
       await t.pumpAndSettle();
       expect(t.takeException(), isNull);
-      expect(find.text('Sem registro'), findsOneWidget);
+      expect(find.byKey(const ValueKey('rota-patio')), findsOneWidget);
       expect(find.text('Abrir mapa'), findsNothing);
     });
   }
@@ -898,7 +900,7 @@ void main() {
           await guinchoApp(GuinchoCenario.of('rota'), theme: temaDe(tema)),
         );
         await t.pumpAndSettle();
-        await t.ensureVisible(find.text('Localização operacional'));
+        await t.ensureVisible(find.byKey(const ValueKey('rota-patio')));
         await t.pumpAndSettle();
         expect(find.text('Abrir mapa'), findsNothing);
         await capturar(t, 'eacampo-2812-execucao-${tema.name}', pixelRatio: 1);

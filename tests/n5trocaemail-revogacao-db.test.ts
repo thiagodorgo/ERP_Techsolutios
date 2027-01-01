@@ -46,7 +46,7 @@ const login = (email: string, password: string, tenantId?: string) => post("/aut
 
 test("S1: convite aberto no e-mail velho não cria senha depois da troca; novo convite entra pelo e-mail novo", async () => {
   const velho = `errado-${S}@example.test`, novo = `certo-${S}@example.test`;
-  const u = await novoUsuario(h, org.tenantId, "s1");
+  const u = await novoUsuario(h, org.tenantId, "s1", "viewer");
   await h.admin.localAuthCredential.deleteMany({ where: { user_id: u.userId } }); // pessoa convidada ainda sem senha
   await h.admin.user.update({ where: { id: u.userId }, data: { email: velho } });
   await sec.issueInvitation(org.tenantId, u.userId, adm.userId);
@@ -89,7 +89,7 @@ test("S1b: criada pela rota com convite aberto no e-mail errado — aceitar o co
 });
 
 test("S2: recuperação aberta no e-mail antigo não troca a senha depois da confirmação; o dono segue entrando", async () => {
-  const u = await novoUsuario(h, org.tenantId, "s2");
+  const u = await novoUsuario(h, org.tenantId, "s2", "viewer");
   const novo = `certo2-${S}@example.test`;
   await sec.requestPasswordRecovery(org.tenantId, u.email);
   const rec = ultimo("recup");

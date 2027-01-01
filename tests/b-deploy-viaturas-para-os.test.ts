@@ -79,7 +79,15 @@ test("T-22 aplicativo completo mantém a Frota fechada para operador", async () 
       assert.equal(mixedResult.status, 200, "operador combinado com perfil antigo");
       const options = await fetch(`${url}/work-orders/vehicle-options`, { headers: auth });
       assert.equal(options.status, 200);
-      for (const path of ["/vehicles", "/vehicles/00000000-0000-4000-8000-000000000001", "/fuel-logs", "/maintenance-orders", "/fines", "/insurance-policies", "/damages", "/purchase-orders", "/professional-statements"]) {
+      // D-DONO-0101-FROTA-TABELA-APROVADA: o escritório consulta a lista e a ficha da viatura; não grava, e o resto segue fechado.
+      for (const [method, path, status] of [
+        ["GET", "/vehicles", 200], ["GET", "/vehicles/00000000-0000-4000-8000-000000000001", 404],
+        ["POST", "/vehicles", 403], ["PATCH", "/vehicles/00000000-0000-4000-8000-000000000001", 403],
+      ] as const) {
+        const response = await fetch(`${url}${path}`, { method, headers: auth });
+        assert.equal(response.status, status, `${method} ${path}`);
+      }
+      for (const path of ["/fuel-logs", "/maintenance-orders", "/fines", "/insurance-policies", "/damages", "/purchase-orders", "/professional-statements"]) {
         const response = await fetch(`${url}${path}`, { headers: auth });
         assert.equal(response.status, 403, path);
       }

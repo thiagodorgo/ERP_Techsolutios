@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
 import { elements, installMiniDom, propsOf, text, type MiniDomElement } from "./helpers/mini-dom";
+import { pagedList } from "./helpers/paged-list";
 
 // F3 — completar (só as OS antigas, sem pátio) e trocar o pátio da OS, MONTADOS, com um servidor de mentira que segue o
 // contrato. Dados sintéticos.
@@ -77,8 +78,8 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     reads.push(url.search);
     const pending = url.searchParams.get("yard") === "none";
     if (pending && antigas === null) return reply(403, { error: { code: "FORBIDDEN", reason: "yard_filter_requires_whole_company", message: "x" } });
-    const items = pending && antigas ? [antiga] : [];
-    return reply(200, { items, pagination: { limit: 20, offset: 0, total: pending ? (antigas ?? 0) : 0 } });
+    const items = pending ? Array.from({ length: antigas ?? 0 }, (_, index) => (index ? { ...antiga, id: `${antiga.id}-${index}` } : antiga)) : [];
+    return reply(200, pagedList(url, items));
   }
   return reply(200, { data: [], items: [], pagination: { limit: 20, offset: 0, total: 0 } });
 }) as typeof fetch;
@@ -222,6 +223,7 @@ test("T-9d tela: no conflito, relê a OS e mantém o que foi digitado", async ()
 });
 
 const BLOCO = "OS antigas sem pátio";
+const limitOf = (search: string) => new URLSearchParams(search).get("limit");
 
 test("T-9e tela: o bloco mostra o total do servidor e filtra; com zero antigas, ou sem a empresa inteira, não aparece", async () => {
   for (const [nome, total] of [["zero antigas", 0], ["sem a empresa inteira", null]] as const) {
@@ -235,9 +237,9 @@ test("T-9e tela: o bloco mostra o total do servidor e filtra; com zero antigas, 
   const m = await mount(<WorkOrdersPage />);
   const bloco = one(m, (el) => el.localName === "button" && String(el.getAttribute("aria-label")).startsWith(BLOCO), "bloco");
   assert.ok(String(bloco.getAttribute("aria-label")).startsWith(`${BLOCO}: 3 `), "o total, não o tamanho da página");
-  assert.ok(reads.some((search) => search.includes("yard=none") && search.includes("limit=1")));
+  assert.ok(reads.some((search) => search.includes("yard=none") && limitOf(search) === "1"));
   reads = [];
   await click(bloco);
-  assert.ok(reads.some((search) => search.includes("yard=none") && !search.includes("limit=1")), `lista filtrada: ${reads.join(" ")}`);
+  assert.ok(reads.some((search) => search.includes("yard=none") && limitOf(search) !== "1"), `lista filtrada: ${reads.join(" ")}`);
   await m.unmount();
 });

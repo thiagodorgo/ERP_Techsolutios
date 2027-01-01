@@ -26,7 +26,7 @@ import {
 
 const purchasePermissions: Permission[] = [
   "purchase_orders:read", "purchase_orders:create", "purchase_orders:update", "purchase_orders:approve",
-  "screen:fleet.purchase-orders", "purchase_quotes:read", "purchase_quotes:create", "purchase_quotes:approve", "work_orders:approve",
+  "screen:fleet.purchase-orders", "screen:fleet.purchase-quotes", "purchase_quotes:read", "purchase_quotes:create", "purchase_quotes:approve", "work_orders:approve",
 ];
 
 async function world(t: TestContext) {
@@ -34,8 +34,10 @@ async function world(t: TestContext) {
   const tenantId = randomUUID();
   const yardId = randomUUID();
   const repository = getMemoryApprovalRepository();
-  const approvals = await createDefaultApprovalService();
   const scopes = new Map<string, PersistedUserAccessScope[]>();
+  const approvals = new ApprovalService(repository, undefined, undefined, undefined, {
+    listByUserForTenant: async (userId: string) => scopes.get(userId) ?? [],
+  });
   const roles = new Map<string, Role>();
   const actor = (role: Role = "tenant_admin", yard?: string | null) => {
     const userId = randomUUID();

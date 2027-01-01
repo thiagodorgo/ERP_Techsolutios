@@ -10,6 +10,7 @@ import '../domain/authority_session.dart';
 import '../state/authority_auth_notifier.dart';
 import '../state/authority_removals_controller.dart';
 import 'authority_layout.dart';
+import 'authority_location_notice.dart';
 import '../../../shared/theme/ps_letra.dart';
 
 /// "Perfil": órgão, aviso de localização (quando exigido), o tema pessoal e
@@ -42,8 +43,7 @@ class AuthorityProfileScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 8),
               const Text(
-                'O que ainda não foi enviado fica guardado e vai quando você '
-                'entrar de novo neste aparelho.',
+                'Pedidos guardados · entre de novo neste aparelho para enviar.',
               ),
               const SizedBox(height: 16),
               PsPrimaryButton(
@@ -79,17 +79,15 @@ class AuthorityProfileScreen extends ConsumerWidget {
             Card(
               child: ListTile(
                 leading: const Icon(Icons.domain),
-                title: const Text('Autoridade'),
-                subtitle: Text(session.authorityName),
+                title: Text(session.authorityName),
               ),
             ),
             if (session.locationNoticeRequired) ...[
               const SizedBox(height: 8),
               const Card(
-                child: ListTile(
-                  leading: Icon(Icons.location_on_outlined),
-                  title: Text('Aviso de localização'),
-                  subtitle: Text('Leia o aviso antes de pedir a remoção.'),
+                child: Padding(
+                  padding: EdgeInsets.all(16),
+                  child: AuthorityLocationNotice(),
                 ),
               ),
             ],
@@ -99,8 +97,7 @@ class AuthorityProfileScreen extends ConsumerWidget {
             const PsEmptyState(
               icon: Icons.lock_outline,
               title: 'Acesso não permitido',
-              message:
-                  'Sua credencial não pode ver o perfil. Fale com o pátio.',
+              message: 'Fale com o pátio para ver o perfil.',
             ),
           const SizedBox(height: 16),
           if (!queue) ...[

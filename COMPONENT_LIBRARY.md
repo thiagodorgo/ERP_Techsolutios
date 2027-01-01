@@ -160,3 +160,17 @@ Initial shared component library for React and Flutter, aligned with the ERP Tec
 This library is the baseline. Detailed per-module page/component mapping should be extended by the React and Flutter specialized skills and later decomposed into project documentation when module-level definition matures.
 
 - `AnalyticCard` (`frontend/src/components/patterns/AnalyticCard.tsx`): cartão analítico com título, universo opcional e conteúdo. Extraído da lista de OS; usado por OS e Acervo. Classes `pat-an-card` existentes.
+
+
+## Montagem com arrastar — `useAssemblyDrag`
+
+`frontend/src/components/useAssemblyDrag.tsx` é a peça comum para inserir itens disponíveis e reordenar itens existentes. Primeiro uso: `ChecklistEditorPage` (Checklists → Montagem → Editar). Não acrescenta pacote nem altera o desenho.
+
+- `enabled` deve reunir permissão, carregamento, disponibilidade do catálogo e trava do domínio; a ação de domínio revalida no drop.
+- `positions` enumera os destinos `{ section, beforeId }`; `beforeId: null` significa fim da seção, inclusive vazia.
+- `sourceProps({ kind: "available" | "existing", id })` equipa a fonte. Os tipos `application/x-erp-assembly-available` e `application/x-erp-assembly-existing` são distintos. Só um arraste iniciado nesta instância é aceito; texto e arquivos externos não viram itens.
+- `targetProps(antes, depois?)` equipa o destino: com dois destinos, a metade superior indica antes e a inferior depois. No drop a posição é recalculada pelo alvo real, sem reaproveitar um hover antigo. Em contêineres com destino final, calcula também o próximo cartão nos intervalos, usando `data-assembly-item` gerado pela fonte existente. Equipar também seções vazias e a linha indicadora.
+- `position` alimenta a linha indicadora existente; `data-assembly-dragging` permite cursor e destaque da fonte. `AssemblyDragAnnouncement` anuncia o estado sem alterar a composição visual.
+- `onPlace` recebe fonte e posição. Item disponível passa pela MESMA função do clique, com posição opcional, preservando regras, seleção e alteração a salvar; existente passa pela reordenação do domínio.
+- Teclado: clique, Enter/Espaço nativos e botões ↑/↓ continuam funcionando. Shift+Espaço escolhe o item; ↑/↓, Home/End posicionam entre seções; Enter/Espaço soltam; Escape cancela. A fonte deve ser focável ou conter um botão de rótulo. Ao combinar props de fonte e alvo, preservar o `onKeyDown` da fonte.
+- Soltar fora cancela pelo `onDragEnd`. Trava ou perda de permissão desliga e cancela o gesto. Não persistir nada até o usuário salvar pelo fluxo já existente.

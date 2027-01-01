@@ -1,7 +1,7 @@
 import { Router, type Response } from "express";
 
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
-import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
+import { requireAnyPermission, requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { YardController, type YardServiceResolver } from "./yard.controller.js";
@@ -30,9 +30,10 @@ export function createYardRouter(
   router.use(createPersistentRbacContextMiddleware());
 
   // Pátios
+  // Quem cria pedido de compra ou cotação escolhe o pátio aqui, no próprio alcance, sem receber as telas de Pátios (`yard:read`).
   router.get(
     "/yards",
-    requirePermission(YARD_PERMISSIONS.read),
+    requireAnyPermission([YARD_PERMISSIONS.read, "purchase_orders:create", "purchase_quotes:create"]),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.list(request));
     }),
