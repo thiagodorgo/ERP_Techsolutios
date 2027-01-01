@@ -61,7 +61,13 @@ for (const entry of cases) {
       { code: "P2010", meta: { code: "55P03" } },
     ]) {
       const calls: string[] = [];
-      await assert.rejects(entry.run(body, failingService(error, calls)), (failure: unknown) => {
+      const attempt = entry.run(body, failingService(error, calls)).then((result) => {
+        console.log(`P2028 ${entry.name}: resposta recebida`, {
+          summary: result.summary, reasons: result.rejected.map((item) => item.error?.reason),
+        });
+        return result;
+      });
+      await assert.rejects(attempt, (failure: unknown) => {
         let status = 0;
         let response: unknown;
         sendRouteError({
@@ -107,7 +113,10 @@ test("P-SYNC-P2028 lote: reenvio preserva a ação anterior e não duplica o efe
     payload: { work_order_id: id, status: "in_progress" },
   })) };
   await assert.rejects(
-    syncMobileWorkOrderActions(actor, body, async () => service as never),
+    syncMobileWorkOrderActions(actor, body, async () => service as never).then((result) => {
+      console.log("P2028 lote: resposta recebida", { summary: result.summary, reasons: result.rejected.map((item) => item.error?.reason) });
+      return result;
+    }),
     (error: unknown) => (error as { statusCode?: number }).statusCode === 503,
   );
   busy = false;
