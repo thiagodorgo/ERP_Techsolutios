@@ -32,7 +32,7 @@ export function useMaintenanceOrders(filters: MaintenanceOrdersFilters) {
     if (background) setIsRefreshing(true);
     else setLoading(true);
     setError(null);
-    const nextData = await listMaintenanceOrdersFromApi(context, filters);
+    const nextData = await listMaintenanceOrdersFromApi(context, filters, { allPages: true });
     // A recusa vale até uma leitura boa: a queda que vier depois dela não devolve a lista antiga à tela.
     setData((previous) => (nextData.source === "fallback" && previous.refused ? { ...nextData, refused: true } : nextData));
     if (nextData.source === "fallback") setError(nextData.fallbackReason ?? "Fallback local ativo.");

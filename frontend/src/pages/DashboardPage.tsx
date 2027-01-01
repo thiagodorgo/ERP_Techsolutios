@@ -87,7 +87,7 @@ function DashboardContent() {
       return;
     }
     setWorkOrders((current) => current ?? { status: "loading", items: [], loaded: 0, serverTotal: 0, partial: false });
-    void listWorkOrdersFromApi(context, {}).then((result) => {
+    void listWorkOrdersFromApi(context, {}, { allPages: true }).then((result) => {
       const status: BlockStatus = result.forbidden ? "forbidden" : result.source === "fallback" ? "error" : "ready";
       const loaded = status === "ready" ? result.items.length : 0;
       const serverTotal = status === "ready" ? Math.max(result.pagination.total, loaded) : 0;

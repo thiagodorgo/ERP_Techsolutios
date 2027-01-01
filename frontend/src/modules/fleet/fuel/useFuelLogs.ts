@@ -32,7 +32,7 @@ export function useFuelLogs(filters: FuelLogsFilters) {
     if (background) setIsRefreshing(true);
     else setLoading(true);
     setError(null);
-    const nextData = await listFuelLogsFromApi(context, filters);
+    const nextData = await listFuelLogsFromApi(context, filters, { allPages: true });
     setData(nextData);
     if (nextData.source === "fallback") setError(nextData.fallbackReason ?? "Fallback local ativo.");
     setLoading(false);

@@ -1,3 +1,4 @@
+import { readAllApiPages } from "../../../services/api/read-all-api-pages";
 import { isMockMode } from "../../../config/env";
 import { saoPauloDay, saoPauloDayBoundary } from "../../../lib/sao-paulo-day";
 import { ApiError, apiRequest } from "../../../services/api/client";
@@ -60,10 +61,10 @@ export function entriesListPath(filters: FinancialEntriesFilters, offset = 0): s
   return `/financial-entries?${params}`;
 }
 
-export async function listFinancialEntries(context: FinanceApiContext, filters: FinancialEntriesFilters, offset = 0): Promise<FinancialEntriesData> {
+export async function listFinancialEntries(context: FinanceApiContext, filters: FinancialEntriesFilters, offset = 0, allPages = false): Promise<FinancialEntriesData> {
   if (isMockMode()) return { items: [], pagination: { limit: 0, offset: 0, total: 0 }, source: "mock" };
   try {
-    return adaptFinancialEntriesResponse(await apiRequest<unknown>(entriesListPath(filters, offset), context), "api");
+    return adaptFinancialEntriesResponse(await (allPages ? readAllApiPages<unknown> : apiRequest<unknown>)(entriesListPath(filters, offset), context), "api");
   } catch {
     return { items: [], pagination: { limit: 0, offset: 0, total: 0 }, source: "fallback", fallbackReason: "Não foi possível consultar o extrato." };
   }
@@ -97,7 +98,7 @@ export async function listStatementEntries(
   filters: FinancialEntriesFilters,
   focusId: string | null,
 ): Promise<StatementEntries> {
-  const data = await listFinancialEntries(context, filters);
+  const data = await listFinancialEntries(context, filters, 0, true);
   if (!focusId || data.source !== "api") return data;
 
   const matchesStatement = (entry: FinancialEntry) =>

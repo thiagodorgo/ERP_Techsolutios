@@ -1,3 +1,4 @@
+import { readAllApiPages } from "../../../services/api/read-all-api-pages";
 import { isMockMode } from "../../../config/env";
 import { ApiError, apiRequest } from "../../../services/api/client";
 import { listWorkOrdersFromApi } from "../../work-orders/work-orders.service";
@@ -65,7 +66,8 @@ export async function listDispatchesFromApi(
   }
 
   try {
-    const response = await apiRequest<unknown>(`/operations/dispatches${buildQuery(params, options.pagination, options.includeSummary)}`, context);
+    const read = options.pagination ? apiRequest<unknown> : readAllApiPages<unknown>;
+    const response = await read(`/operations/dispatches${buildQuery(params, options.pagination, options.includeSummary)}`, context);
     const data = adaptDispatchesResponse(response, "api");
     const items = options.enrich === false ? data.items : await enrichWithWorkOrdersIfAllowed(context, data.items);
     return { ...data, items };
@@ -156,7 +158,7 @@ async function enrichWithWorkOrdersIfAllowed(context: DispatchesApiContext, item
   if (!context.permissions?.includes("work_orders:read")) return [...items];
 
   try {
-    const workOrders = await listWorkOrdersFromApi(context, {});
+    const workOrders = await listWorkOrdersFromApi(context, {}, { allPages: true });
     return enrichDispatchesWithWorkOrders(items, workOrders.items);
   } catch {
     return [...items];

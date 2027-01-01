@@ -82,7 +82,7 @@ export function useServiceQuoteReferences(): ServiceQuoteReferences {
       const [catalog, clients, orders] = await Promise.all([
         readAllPages((page) => listServiceCatalogFromApi(context, { ...REF_FILTERS, ...page })),
         readAllPages((page) => listCustomersFromApi(context, { ...REF_FILTERS, ...page })),
-        listWorkOrdersFromApi(context, {}),
+        listWorkOrdersFromApi(context, {}, { allPages: true }),
       ]);
       if (cancelled) return;
       setServices(catalog.items.map((service) => ({ id: service.id, label: service.name })));

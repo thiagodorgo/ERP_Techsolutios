@@ -11,9 +11,8 @@ import { CHEQUE_STATUSES, type Cheque, type ChequeDirection, type ChequeFilters,
 //
 // "Pendentes" (N-02 da crítica r2): a lista do servidor filtra a situação por IGUALDADE a um valor só, e pendente quer
 // dizer registrado OU depositado. A tela pede as duas situações ao servidor (2 consultas, cada uma com o seu total) e
-// mostra as duas contagens lado a lado, sem somar no navegador. Os filtros "vinculados a título" e "sem título" não
-// existem no servidor: a tela os aplica sobre os pendentes CARREGADOS e diz isso na própria lista (`complete` =
-// carregou todos).
+// mostra as duas contagens lado a lado, sem somar no navegador. Todas as páginas das duas situações são lidas
+// antes dos filtros de vínculo; falha posterior invalida o conjunto, sem publicar uma lista pela metade.
 
 export type ChequeListFilter = {
   readonly status: ChequeStatus | "pending" | null;
@@ -39,7 +38,7 @@ export type ChequeList = {
   /** Total do servidor para o filtro (no modo "pendentes", `null`: veja `pendingTotals`). */
   readonly total: number | null;
   readonly pendingTotals: { readonly registered: number; readonly deposited: number } | null;
-  /** No modo "pendentes": as duas situações vieram inteiras (nenhuma passou de 100). */
+  /** No modo "pendentes": as duas situações foram lidas até o fim. */
   readonly complete: boolean;
   readonly loading: boolean;
   readonly failed: boolean;
@@ -60,7 +59,7 @@ function baseFilters(filter: ChequeListFilter): ChequeFilters {
 
 type Loaded = { readonly items: readonly Cheque[]; readonly total: number | null; readonly pendingTotals: ChequeList["pendingTotals"]; readonly complete: boolean };
 
-export function useCheques(filter: ChequeListFilter, page: { readonly offset: number; readonly limit: number }, options: { readonly enabled: boolean }) {
+export function useCheques(filter: ChequeListFilter, page: { readonly offset: number; readonly limit: number }, options: { readonly enabled: boolean; readonly allPages?: boolean }) {
   const { context, ready } = useFinanceApiContext();
   const [data, setData] = useState<Loaded>({ items: [], total: 0, pendingTotals: null, complete: true });
   const [loading, setLoading] = useState(true);
@@ -71,7 +70,7 @@ export function useCheques(filter: ChequeListFilter, page: { readonly offset: nu
   // B-GRV-TELA-TROCA-DE-REGISTRO (F2, CA-09): só a leitura mais nova vale. A resposta atrasada de um filtro anterior não
   // altera lista, erro, data, aviso de desatualização nem carregamento; perder o contexto invalida o que está em voo.
   const listGate = useRef(createLatestRequestGate()).current;
-  const key = JSON.stringify({ filter, page });
+  const key = JSON.stringify({ filter, page, allPages: options.allPages === true });
   // G1 (voto j1 c1, CA-09): a recarga relê o recorte ATUAL na hora da chamada — a conclusão de uma gravação pode
   // acontecer depois de o filtro já ter trocado, e o `refresh` capturado por um fechamento antigo (a recarga
   // pós-escrita da tela, `ChequesPage.afterWrite`) não pode reler o filtro anterior e sobrescrever a lista atual;
@@ -92,13 +91,13 @@ export function useCheques(filter: ChequeListFilter, page: { readonly offset: nu
       }
       const ticket = listGate.begin();
       if (!background) setLoading(true);
-      const { filter: f, page: p } = JSON.parse(currentKey) as { filter: ChequeListFilter; page: { offset: number; limit: number } };
+      const { filter: f, page: p, allPages } = JSON.parse(currentKey) as { filter: ChequeListFilter; page: { offset: number; limit: number }; allPages: boolean };
       let next: Loaded | null = null;
       let failedWith: ChequesData | null = null;
       if (f.status === "pending") {
         const [registered, deposited] = await Promise.all([
-          listCheques(context, { ...baseFilters(f), status: "registered", limit: SERVER_MAX }),
-          listCheques(context, { ...baseFilters(f), status: "deposited", limit: SERVER_MAX }),
+          listCheques(context, { ...baseFilters(f), status: "registered", limit: SERVER_MAX }, true),
+          listCheques(context, { ...baseFilters(f), status: "deposited", limit: SERVER_MAX }, true),
         ]);
         const bad = [registered, deposited].find((part) => part.source === "fallback");
         if (bad) failedWith = bad;
@@ -112,7 +111,7 @@ export function useCheques(filter: ChequeListFilter, page: { readonly offset: nu
           };
         }
       } else {
-        const result = await listCheques(context, { ...baseFilters(f), ...(f.status ? { status: f.status } : {}), limit: p.limit, offset: p.offset });
+        const result = await listCheques(context, { ...baseFilters(f), ...(f.status ? { status: f.status } : {}), limit: p.limit, offset: p.offset }, allPages);
         if (result.source === "fallback") failedWith = result;
         else next = { items: byLink(result.items, f.link), total: result.pagination.total, pendingTotals: null, complete: true };
       }

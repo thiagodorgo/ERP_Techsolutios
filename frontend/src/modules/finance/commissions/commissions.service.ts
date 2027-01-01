@@ -1,3 +1,4 @@
+import { readAllApiPages } from "../../../services/api/read-all-api-pages";
 import { isMockMode } from "../../../config/env";
 import { ApiError, apiRequest } from "../../../services/api/client";
 import {
@@ -70,7 +71,7 @@ export async function fetchCommissionCalculations(
   if (isMockMode()) return emptyCalculations("mock");
 
   try {
-    const response = await apiRequest<unknown>(buildCalculationsPath("all", filters), context);
+    const response = await readAllApiPages<unknown>(buildCalculationsPath("all", filters), context);
     return adaptCommissionCalculationsResponse(response, "api");
   } catch (error) {
     return { ...emptyCalculations("fallback", CALCULATIONS_FALLBACK), refused: isRefusal(error) };
@@ -88,7 +89,7 @@ export async function fetchMyCommissionCalculations(
   if (isMockMode()) return emptyCalculations("mock");
 
   try {
-    const response = await apiRequest<unknown>(buildCalculationsPath("own", filters), context);
+    const response = await readAllApiPages<unknown>(buildCalculationsPath("own", filters), context);
     return adaptCommissionCalculationsResponse(response, "api");
   } catch (error) {
     return { ...emptyCalculations("fallback", CALCULATIONS_FALLBACK), refused: isRefusal(error) };

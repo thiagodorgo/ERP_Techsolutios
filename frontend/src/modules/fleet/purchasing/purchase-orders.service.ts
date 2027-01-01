@@ -1,3 +1,4 @@
+import { readAllApiPages } from "../../../services/api/read-all-api-pages";
 import { apiRequest } from "../../../services/api/client";
 import type { DraftPurchase, PurchaseDraftPayload } from "./purchase-draft.types";
 
@@ -63,7 +64,7 @@ export function canReceiveItem(item: PurchaseOrderItem): boolean {
 }
 
 export async function listPurchaseOrders(context: PurchaseOrderContext): Promise<PurchaseOrderRow[]> {
-  const response = await apiRequest<unknown>("/purchase-orders?limit=100", context);
+  const response = await readAllApiPages<unknown>("/purchase-orders?limit=100", context);
   const payload = response as { items?: PurchaseOrderRow[]; data?: { items?: PurchaseOrderRow[] } };
   return payload.items ?? payload.data?.items ?? [];
 }

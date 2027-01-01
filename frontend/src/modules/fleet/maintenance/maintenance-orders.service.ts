@@ -1,3 +1,4 @@
+import { readAllApiPages } from "../../../services/api/read-all-api-pages";
 import { isMockMode } from "../../../config/env";
 import { ApiError, apiRequest } from "../../../services/api/client";
 import {
@@ -26,14 +27,14 @@ const EMPTY_PAGINATION = { limit: 20, offset: 0, total: 0 } as const;
 // D-007: nunca fabricar linhas. Modo mock → dataset vazio; erro real → fallback vazio.
 export async function listMaintenanceOrdersFromApi(
   context: MaintenanceOrdersApiContext,
-  params: Partial<MaintenanceOrdersFilters> = {},
+  params: Partial<MaintenanceOrdersFilters> = {}, options: { readonly allPages?: boolean } = {},
 ): Promise<MaintenanceOrdersData> {
   if (isMockMode()) {
     return { items: [], pagination: { ...EMPTY_PAGINATION }, source: "mock" };
   }
 
   try {
-    const response = await apiRequest<unknown>(`/maintenance-orders${buildQuery(params)}`, context);
+    const response = await (options.allPages ? readAllApiPages<unknown> : apiRequest<unknown>)(`/maintenance-orders${buildQuery(params)}`, context);
     return adaptMaintenanceOrdersResponse(response, "api");
   } catch (error) {
     return {

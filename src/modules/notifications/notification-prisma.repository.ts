@@ -75,10 +75,8 @@ export class PrismaNotificationRepository implements NotificationRepository {
         ...(input.filters?.type ? { type: input.filters.type } : {}),
         ...(input.filters?.sourceType ? { source_type: input.filters.sourceType } : {}),
       },
-      orderBy: {
-        created_at: "desc",
-      },
-      ...(input.unbounded ? {} : { take: input.filters?.limit ?? 50 }),
+      orderBy: [{ created_at: "desc" }, { id: "asc" }],
+      ...(input.unbounded ? {} : { take: input.filters?.limit ?? 50, skip: input.filters?.offset ?? 0 }),
     });
 
     return notifications.map(mapNotificationRecord);

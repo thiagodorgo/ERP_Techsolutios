@@ -67,7 +67,7 @@ export class PrismaGeographicCodeRepository implements GeographicCodeRepository 
     const [items, total] = await Promise.all([
       this.client.geographicCode.findMany({
         where,
-        orderBy: [{ name: "asc" }, { code: "asc" }],
+        orderBy: [{ name: "asc" }, { code: "asc" }, { version: "asc" }, { id: "asc" }],
         take: input.limit,
         skip: input.offset,
       }),

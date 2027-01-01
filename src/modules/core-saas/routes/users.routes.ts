@@ -108,6 +108,19 @@ const readProtectedGroupManagers: ProtectedGroupManagerResolver = async (viewer,
   return withTenantRls(client, viewer.tenantId, (tx) => listProtectedGroupManagerIds(tx, viewer, targetUserIds));
 };
 
+function parseUsersListPage(query: Request["query"]): { limit: number; offset: number } {
+  const read = (name: "limit" | "offset", fallback: number): number => {
+    const value = query[name];
+    if (value === undefined) return fallback;
+    const parsed = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : NaN;
+    if (!Number.isSafeInteger(parsed) || parsed < (name === "limit" ? 1 : 0) || (name === "limit" && parsed > 100)) {
+      throw new CoreSaasError(400, "BAD_REQUEST", `invalid_${name}`, "A paginação de usuários é inválida.");
+    }
+    return parsed;
+  };
+  return { limit: read("limit", 20), offset: read("offset", 0) };
+}
+
 export function createUsersRouter(
   service: ICoreSaasService,
   resolveEmailChangeService: typeof getEmailChangeService = getEmailChangeService,
@@ -169,20 +182,27 @@ export function createUsersRouter(
     requirePermission("users.read"),
     handleAsyncRoute(async (request, response) => {
       const actor = requireTenantContext(request);
+      const { limit, offset } = parseUsersListPage(request.query);
       const everyone = await service.listUsersForTenant(actor.tenantId);
       const reach = await resolveUsersReach({ tenantId: actor.tenantId, actorUserId: actor.userId, userIds: everyone.map((user) => user.id) });
       const wholeCompany = reach.actorScope.organizationWide;
-      const visible = everyone.filter((user) => canReadUserTarget(reach.actorScope, reach.scopeOf(user.id), isSamePerson(user.id, actor.userId))); // USR-PATIO:lista
+      const visible = everyone.filter((user) => canReadUserTarget(reach.actorScope, reach.scopeOf(user.id), isSamePerson(user.id, actor.userId)))
+        .sort((left, right) => left.name.localeCompare(right.name, "pt-BR") || left.id.localeCompare(right.id)); // USR-PATIO:lista
+      const search = typeof request.query.search === "string" ? request.query.search.trim().toLocaleLowerCase("pt-BR") : "";
+      const matching = search
+        ? visible.filter((user) => [user.name, user.email].some((value) => value.toLocaleLowerCase("pt-BR").includes(search)))
+        : visible;
+      const pageVisible = matching.slice(offset, offset + limit);
       const manageableByReach = (user: User): boolean => canManageUserTarget(reach.actorScope, reach.scopeOf(user.id), isSamePerson(user.id, actor.userId));
       // B-USUARIO-CONVITE-EMAIL (d1) — a lista diz a verdade sobre a proteção do gestor de grupo: quem a MESMA regra da
       // recusa (group-manager-guard) recusaria com 403 `target_not_manageable` não recebe o ato (manageable=false).
       // Consulta em lote só com os ids que o alcance já tornaria gerenciáveis (no máximo a página); falha na leitura
       // fecha: não oferece o ato para nenhum deles. Nenhuma permissão muda e nenhum ato novo é permitido.
-      const manageableIds = visible.filter(manageableByReach).map((user) => user.id);
+      const manageableIds = pageVisible.filter(manageableByReach).map((user) => user.id);
       const protectedGroupManagers = await resolveProtectedGroupManagers(authenticatedWriter(request), manageableIds).catch(
         () => new Set(manageableIds), // falha na leitura = botão não oferecido
       );
-      const users = visible.map((user) => ({ ...user, manageable: manageableByReach(user) && !protectedGroupManagers.has(user.id) }));
+      const users = pageVisible.map((user) => ({ ...user, manageable: manageableByReach(user) && !protectedGroupManagers.has(user.id) }));
       const scopeCandidates = users
         .filter((user) => user.manageable && (wholeCompany || !isSamePerson(user.id, actor.userId)))
         .map(({ id }) => id);
@@ -196,7 +216,7 @@ export function createUsersRouter(
         ? await service.listUsersWithSecondFactor(actor.tenantId, [...secondFactorReaders]).catch(() => undefined)
         : undefined;
       const secondFactorEnabled = secondFactorIds === undefined ? undefined : new Set(secondFactorIds);
-      const visibleIds = new Set(users.map((user) => user.id));
+      const visibleIds = new Set(visible.map((user) => user.id));
       const pendingInvitationIds = new Set(await service.listPendingInvitationUserIds(actor.tenantId));
       // B-USUARIO-CONVITE-EMAIL F5/Q6 (D-DONO-2712-CONVITE-VENCIDO-NA-LISTA) — vencido sem senha própria, em lote
       // só com os ids já visíveis depois do recorte de leitura; o reenvio segue com a sua autorização vigente.
@@ -228,6 +248,7 @@ export function createUsersRouter(
           invitationPending: user.status === "active" && pendingInvitationIds.has(user.id),
           invitationExpired: user.status === "active" && expiredInvitationIds.has(user.id),
         })),
+        pagination: { total: matching.length, limit, offset },
         viewer: {
           wholeCompany,
           assignableRoles: assignableRolesFor(actor.roles),

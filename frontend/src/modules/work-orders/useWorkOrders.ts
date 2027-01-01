@@ -39,7 +39,7 @@ export function useWorkOrders(filters: WorkOrdersFilters) {
     const seq = ++requestSeq.current;
     if (background) setIsRefreshing(true);
     else setLoading(true);
-    const result = await listWorkOrdersFromApi(context, filters);
+    const result = await listWorkOrdersFromApi(context, filters, { allPages: true });
     if (seq !== requestSeq.current) return;
     setState((prev) => nextListState(prev, result, background));
     if (result.source !== "fallback") setLoadedFor(filters);
