@@ -99,7 +99,7 @@ DetalheOsViewProps _detalheProps(WorkOrder wo, {DateTime? slaDueAt}) =>
       wo: wo,
       now: DateTime(2026, 11, 21, 14),
       onBack: () {},
-      onMap: () {},
+
       acao: DetalheOsAcao.verHistorico,
       historico: const [],
       localizacao: const SizedBox.shrink(),

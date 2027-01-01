@@ -310,6 +310,8 @@ final _semAcento = RegExp(
 
 /// O detalhe pela vista, com o dado que o B-GUI-D1 traz (veículo e prazo).
 Widget _vista({
+  ThemeData? theme,
+  double scale = 1,
   DetalheOsVeiculo? vehicle,
   DateTime? sla,
   String? phone = '(31) 90000-0000',
@@ -325,7 +327,7 @@ Widget _vista({
     ),
     now: now,
     onBack: () {},
-    onMap: () {},
+
     acao: DetalheOsAcao.iniciar,
     onAcao: () {},
     historico: const [],
@@ -335,7 +337,13 @@ Widget _vista({
   );
   return MaterialApp.router(
     debugShowCheckedModeBanner: false,
-    theme: ErpMobileTheme.light(),
+    theme: theme ?? ErpMobileTheme.light(),
+    builder: (context, child) => MediaQuery(
+      data: MediaQuery.of(
+        context,
+      ).copyWith(textScaler: TextScaler.linear(scale)),
+      child: child!,
+    ),
     routerConfig: GoRouter(
       initialLocation: '/work-orders/$_wo',
       routes: [
@@ -375,7 +383,6 @@ void main() {
           'detalhe-os-etapas',
           'detalhe-os-local',
           'detalhe-os-prazo',
-          'detalhe-os-contato',
           'detalhe-os-veiculo',
           'detalhe-os-barra',
         ].map((k) => _topo(t, k)).toList();
@@ -391,8 +398,9 @@ void main() {
           ),
           findsNothing,
         );
-        expect(find.text('Janela até 12:00 · 1h48 restante'), findsOneWidget);
-        expect(find.text('17/11 · 10:00–12:00'), findsOneWidget);
+        expect(find.text('Prazo 10:00–12:00 · falta 1h48'), findsOneWidget);
+        expect(find.text('17/11 · 10:00–12:00'), findsNothing);
+        expect(find.text('SLA'), findsNothing);
       },
     );
 
@@ -446,7 +454,8 @@ void main() {
       expect(find.byKey(const Key('detalhe-os')), findsOneWidget);
       expect(find.byKey(const Key('detalhe-os-veiculo')), findsNothing);
       expect(find.byKey(const Key('detalhe-os-prazo')), findsNothing);
-      expect(find.byKey(const Key('detalhe-os-contato')), findsOneWidget);
+      expect(find.byKey(const Key('detalhe-os-contato')), findsNothing);
+      expect(find.byKey(const Key('detalhe-os-telefone')), findsOneWidget);
       _semInvencao(t);
     });
 
@@ -756,11 +765,15 @@ void main() {
       await naoFoiPossivel(t, m);
     });
 
-    testWidgets('"Não foi possível iniciar" no detalhe', (t) async {
+    testWidgets('L1-24 ação fica no atendimento aberto pelo detalhe', (
+      t,
+    ) async {
       _telaAlta(t);
       final m = _Mundo(_order(WorkOrderStatus.enRoute));
       await t.pumpWidget(m.app());
       await t.pumpAndSettle();
+      expect(find.byKey(const Key('checkin-block')), findsNothing);
+      await _tocar(t, find.byKey(const Key('checkin-continue')));
       await naoFoiPossivel(t, m);
     });
 
@@ -1061,14 +1074,14 @@ void main() {
         slaDueAt: sla,
         now: DateTime(2026, 11, 17, 11, 8),
       )!;
-      expect(a.texto, 'Janela até 12:00 · 52 min restantes');
+      expect(a.texto, 'Prazo 10:00–12:00 · falta 52 min');
       expect(a.tone, PillTone.warning);
       final b = detalheOsPrazo(
         wo,
         slaDueAt: sla,
         now: DateTime(2026, 11, 17, 12, 25),
       )!;
-      expect(b.texto, 'Janela até 12:00 · vencida há 25 min');
+      expect(b.texto, 'Prazo vencido há 25 min');
       expect(b.vencido, isTrue);
       expect(detalheOsPrazo(wo, slaDueAt: null, now: DateTime(2026)), isNull);
     });
@@ -1087,6 +1100,37 @@ void main() {
       await loadRoboto();
       await loadMaterialIcons();
     });
+
+    for (final entry in {
+      'claro': ErpMobileTheme.light(),
+      'escuro': ErpMobileTheme.dark(),
+      'contraste': ErpMobileTheme.highContrast(),
+    }.entries) {
+      for (final scale in [1.0, 1.5]) {
+        testWidgets('L1 captura detalhe ${entry.key} $scale', skip: skip, (
+          t,
+        ) async {
+          fixarTela(t, const Size(390, 812));
+          await t.pumpWidget(
+            RepaintBoundary(
+              key: capturaKey,
+              child: _vista(
+                vehicle: _nivus,
+                sla: DateTime(2026, 11, 17, 12),
+                theme: entry.value,
+                scale: scale,
+              ),
+            ),
+          );
+          await t.pumpAndSettle();
+          expect(t.takeException(), isNull);
+          await capturar(
+            t,
+            'detalhe-${entry.key}-390-${(scale * 100).round()}',
+          );
+        });
+      }
+    }
 
     testWidgets('detalhe-os (o app de hoje)', skip: skip, (t) async {
       fixarTela(t, aparelho);

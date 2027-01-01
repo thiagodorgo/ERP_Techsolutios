@@ -213,7 +213,7 @@ void main() {
                 now: _dia,
                 slaDueAt: _dia.add(const Duration(hours: 1)),
                 onBack: () {},
-                onMap: () {},
+
                 acao: DetalheOsAcao.iniciar,
                 historico: const [],
                 localizacao: const SizedBox.shrink(),
