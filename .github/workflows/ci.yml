@@ -692,6 +692,71 @@ jobs:
           path: ${{ runner.temp }}/authority-web-screenshots
           if-no-files-found: ignore
 
+  # Entrada de campo separada da autoridade e do aplicativo Android.
+  field-web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      API_BASE_URL: https://api.example.invalid
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.47.5
+          channel: stable
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Prepare field web
+        working-directory: mobile/flutter_app
+        run: flutter pub get
+      - name: Test field entry and refusals
+        working-directory: mobile/flutter_app
+        run: >-
+          flutter test --no-pub --concurrency=2 --reporter expanded test/field_web
+          --dart-define=ERP_ENV=dev --dart-define=ERP_AUTH_MODE=remote
+          --dart-define=API_BASE_URL=http://127.0.0.1:3811
+      - name: Build field web
+        working-directory: mobile/flutter_app
+        run: |
+          flutter build web --release --no-pub -t lib/main_field_web.dart --csp --no-web-resources-cdn \
+            --dart-define=ERP_ENV=production --dart-define=ERP_AUTH_MODE=remote \
+            --dart-define=API_BASE_URL="$API_BASE_URL"
+          node lib/field_web/prepare_bundle.mjs
+      - name: Check field web compiler inputs and bundle
+        working-directory: mobile/flutter_app
+        run: node --test test/field_web/field_web_bundle.test.mjs
+
+      - name: Assemble and inspect field web security image
+        run: |
+          context="$RUNNER_TEMP/field-web"
+          mkdir -p "$context/build"
+          cp mobile/flutter_app/web_server/{Dockerfile,nginx.conf.template,security-headers.conf.template} "$context/"
+          cp -R mobile/flutter_app/build/web "$context/build/web"
+          docker build --tag field-web:ci \
+            --build-arg AUTHORITY_WEB_ORIGIN=https://field.example.invalid \
+            --build-arg "API_BASE_URL=$API_BASE_URL" \
+            --build-arg "PORTAL_BASE_URL=$API_BASE_URL" "$context"
+          docker run --rm field-web:ci sh -ec '
+            nginx
+            headers="$(wget -S -O /dev/null http://127.0.0.1:8080/ 2>&1)"
+            printf "%s\n" "$headers" | grep -F "HTTP/1.1 200"
+            printf "%s\n" "$headers" | grep -F "Cache-Control: no-store"
+            printf "%s\n" "$headers" | grep -F "Content-Security-Policy:"
+            printf "%s\n" "$headers" | grep -F "Referrer-Policy: no-referrer"
+            printf "%s\n" "$headers" | grep -F "X-Content-Type-Options: nosniff"
+            if missing="$(wget -S -O /dev/null http://127.0.0.1:8080/ausente 2>&1)"; then exit 1; fi
+            printf "%s\n" "$missing" | grep -F "404 Not Found"
+            printf "%s\n" "$missing" | grep -F "Content-Security-Policy:"
+          '
+      - name: Upload field web bundle for browser review
+        uses: actions/upload-artifact@v4
+        with:
+          name: field-web-bundle
+          path: mobile/flutter_app/build/web/
+          if-no-files-found: error
+
   # B-SAN3-10-E2E-CI (item 42) — os testes de navegador (Playwright) no portão obrigatório. Plano v2 §3.1 e Emendas 2.1
   # e 2.2. Sem `if:` no job, sem `continue-on-error`, sem segredo, sem artefato. O canário TEM de falhar, e pelo
   # sentinela; a suíte inteira roda sem filtro, sem pulo e sem flaky, e o guarda confere o relatório contra o disco
