@@ -579,7 +579,6 @@ export function NovoProcessoModal({
       </Field>
       <Field
         error={fieldError("uopId")}
-        tag={branchOptions.uops.length === 1 && form.uopId === branchOptions.uops[0].id ? <Badge tone="default">única do pátio</Badge> : null}
       >
         <Select
           label="UOP"
