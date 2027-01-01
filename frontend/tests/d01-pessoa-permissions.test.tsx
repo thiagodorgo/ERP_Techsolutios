@@ -14,6 +14,55 @@ const { PermissionProvider, PermissionSnapshotProvider, usePermissions } = await
 const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
 const { mockSession } = await import("../src/mocks/auth/context");
 
+for (const mode of ["view", "use"] as const) {
+  test(`C01-1 · tela aberta pelo perfil permite conceder ${mode}`, async () => {
+    const { UserScreenAccessDialog } = await import("../src/modules/users/components/UserScreenAccessDialog");
+    const posts: Record<string, unknown>[] = [];
+    globalThis.fetch = async (_input, init) => {
+      if (init?.method === "POST") posts.push(JSON.parse(String(init.body)));
+      return Response.json({ data: { target: { state: "active" }, modules: [], screens: [{
+        screenId: "telemetry.rastreamento", label: "Rastreamento", moduleLabel: "Telemetria",
+        adjustable: true, default: "open", result: "open", adjustment: "none", adjustmentId: null,
+        adjustmentExpiresAt: null, blockedByAction: false, canGrantView: true, canGrantUse: true,
+        canBlock: true, canRestore: true, requiresExpiration: false,
+      }] } });
+    };
+    const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+    const root = createRoot(container as unknown as Element);
+    const find = (predicate: (el: MiniDomElement) => boolean) => elements(container, predicate)[0];
+    try {
+      await React.act(async () => root.render(React.createElement(UserScreenAccessDialog, {
+        user: { id: "target", name: "Operador", email: "operator@example.test", roles: ["operator"], status: "active", createdAt: "2027-01-01T00:00:00Z" },
+        context: { tenantId: "organization" }, canAdjust: true, onClose: () => undefined,
+      })));
+      const row = find((el) => el.localName === "tr" && el.getAttribute("aria-label")?.startsWith("Rastreamento ·") === true);
+      assert.ok(row);
+      await React.act(async () => row.click());
+      const action = find((el) => el.localName === "select" && elements(el, (option) => option.localName === "option" && propsOf(option).value === "allow").length > 0);
+      assert.ok(action, "tela já aberta precisa oferecer liberação Ver/Usar além de bloquear");
+      await React.act(async () => (propsOf(action).onChange as (event: unknown) => void)({ target: { value: "allow" } }));
+      const access = find((el) => el.localName === "select" && elements(el, (option) => option.localName === "option" && propsOf(option).value === mode).length > 0);
+      assert.ok(access, "escolha de modalidade alcançável");
+      await React.act(async () => (propsOf(access).onChange as (event: unknown) => void)({ target: { value: mode } }));
+      const reason = find((el) => el.localName === "input" && (propsOf(el).type ?? "text") === "text");
+      await React.act(async () => (propsOf(reason).onChange as (event: unknown) => void)({ target: { value: "Ajuste individual do trabalho" } }));
+      const form = find((el) => el.localName === "form");
+      await React.act(async () => (propsOf(form).onSubmit as (event: unknown) => void)({ preventDefault() {} }));
+      const confirm = find((el) => el.localName === "button" && text(el) === "Confirmar");
+      assert.ok(confirm);
+      await React.act(async () => confirm.click());
+      assert.equal(posts.length, 1);
+      assert.equal(posts[0].permission, "screen:telemetry.rastreamento");
+      assert.equal(posts[0].effect, "allow");
+      assert.equal(posts[0].accessMode, mode);
+      assert.equal(posts[0].expiresAt, null);
+    } finally {
+      await React.act(async () => root.unmount());
+      dom.doc.body.removeChild(container);
+    }
+  });
+}
+
 function Decision() {
   const { can } = usePermissions();
   return React.createElement("span", null, `${can("inventory_items:read") ? "VER" : "SEM LEITURA"} / ${can("inventory_items:create") ? "GRAVAR" : "SEM ESCRITA"}`);
