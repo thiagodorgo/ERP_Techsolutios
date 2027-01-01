@@ -402,13 +402,6 @@ class _BrandCard extends StatelessWidget {
                     color: context.psCores.texto,
                   ),
                 ),
-                Text(
-                  'Plataforma de operação em campo',
-                  style: TextStyle(
-                    fontSize: PsLetra.rotulo,
-                    color: context.psCores.textoMudo,
-                  ),
-                ),
               ],
             ),
           ),

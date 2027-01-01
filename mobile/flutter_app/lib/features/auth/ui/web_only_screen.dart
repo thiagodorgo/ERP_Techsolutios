@@ -176,7 +176,7 @@ class _WebOnlyScreenState extends ConsumerState<WebOnlyScreen> {
               semResposta
                   ? 'Verifique sua conexão e tente novamente.'
                   : webOnly
-                  ? 'Entre pelo computador. Este aplicativo é do técnico de campo.'
+                  ? 'Entre pelo computador.'
                   : 'Você pode enviar o trabalho guardado neste aparelho.',
               textAlign: TextAlign.center,
               style: TextStyle(color: cores.textoMudo),

@@ -25,6 +25,7 @@ class ErpScaffold extends StatelessWidget {
     this.actions = const <Widget>[],
     this.floatingActionButton,
     this.showAppBar = true,
+    this.onBack,
     super.key,
   });
 
@@ -36,6 +37,7 @@ class ErpScaffold extends StatelessWidget {
   final List<Widget> actions;
   final Widget? floatingActionButton;
   final bool showAppBar;
+  final VoidCallback? onBack;
 
   @override
   Widget build(BuildContext context) {
@@ -75,7 +77,11 @@ class ErpScaffold extends StatelessWidget {
               : SystemUiOverlayStyle.light),
       child: Scaffold(
         appBar: showAppBar
-            ? AppBar(title: Text(title ?? ''), actions: actions)
+            ? AppBar(
+                leading: onBack == null ? null : BackButton(onPressed: onBack),
+                title: Text(title ?? ''),
+                actions: actions,
+              )
             : null,
         floatingActionButton: floatingActionButton,
         body: body,

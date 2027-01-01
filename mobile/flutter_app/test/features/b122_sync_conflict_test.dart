@@ -36,7 +36,13 @@ SyncAction _conflict(String id, {String type = 'work_order.status_update'}) =>
 Widget _wrap(InMemorySyncActionStore store) {
   final router = GoRouter(
     initialLocation: '/sync',
-    routes: [GoRoute(path: '/sync', builder: (_, _) => const SyncScreen())],
+    routes: [
+      GoRoute(
+        path: '/',
+        builder: (_, _) => const Scaffold(body: Text('Início de teste')),
+      ),
+      GoRoute(path: '/sync', builder: (_, _) => const SyncScreen()),
+    ],
   );
   return ProviderScope(
     overrides: [
@@ -53,6 +59,70 @@ Widget _wrap(InMemorySyncActionStore store) {
 }
 
 void main() {
+  testWidgets('L5 Envios aberto como raiz volta ao início', (t) async {
+    await t.pumpWidget(_wrap(InMemorySyncActionStore()));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Voltar'));
+    await t.pumpAndSettle();
+    expect(find.text('Início de teste'), findsOneWidget);
+  });
+  testWidgets('L5 Envios vazio não exibe blocos zerados', (t) async {
+    await t.pumpWidget(_wrap(InMemorySyncActionStore()));
+    await t.pumpAndSettle();
+    expect(find.text('Envios'), findsOneWidget);
+    expect(find.text('Tudo enviado'), findsOneWidget);
+    expect(find.text('Erros'), findsNothing);
+    expect(find.text('Conflitos'), findsNothing);
+    expect(find.text('Enviados'), findsNothing);
+    expect(find.text('Enviar agora'), findsOneWidget);
+  });
+  testWidgets('L5 um erro exibe só seu bloco', (t) async {
+    await t.pumpWidget(
+      _wrap(
+        InMemorySyncActionStore([
+          _conflict('erro').copyWith(status: SyncStatus.failed, retryCount: 0),
+        ]),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(find.text('Erros'), findsOneWidget);
+    expect(find.text('Conflitos'), findsNothing);
+    expect(find.text('Enviados'), findsNothing);
+    expect(find.text('1 erro'), findsOneWidget);
+    expect(find.text('Não enviado'), findsOneWidget);
+  });
+  testWidgets('L5 três legados têm um aviso e três ações por item', (t) async {
+    final store = InMemorySyncActionStore([
+      for (var i = 0; i < 3; i++)
+        SyncAction(
+          clientActionId: 'legado-$i',
+          tenantId: 'tenant-demo',
+          type: InventorySyncActionTypes.materialAdd,
+          payload: const {},
+          status: SyncStatus.pending,
+          createdAt: DateTime.utc(2026),
+        ),
+    ]);
+    t.view.physicalSize = const Size(390, 1600);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    await t.pumpWidget(_wrap(store));
+    await t.pumpAndSettle();
+    expect(
+      find.text('3 registros sem dono. Assuma se foi você.'),
+      findsOneWidget,
+    );
+    for (var i = 0; i < 3; i++) {
+      expect(find.byKey(Key('legacy-card-legado-$i')), findsOneWidget);
+      expect(find.byKey(Key('legacy-assume-legado-$i')), findsOneWidget);
+      expect(find.byKey(Key('legacy-discard-legado-$i')), findsOneWidget);
+    }
+    await t.tap(find.byKey(const Key('legacy-assume-legado-0')));
+    await t.pumpAndSettle();
+    expect((await store.load()).first.userId, 'u-b122');
+    expect((await store.load()).length, 3);
+  });
   // ── Group 1: resolvedor puro ─────────────────────────────────────────────
   group('B-122 resolveConflictAction', () {
     test('1. keepMine volta para pending e limpa erros/retry', () {
@@ -131,7 +201,7 @@ void main() {
 
       expect(find.byKey(const Key('conflict-card-c1')), findsOneWidget);
       expect(find.text('Minha versão'), findsOneWidget);
-      expect(find.text('Versão do gestor'), findsOneWidget);
+      expect(find.text('Da central'), findsOneWidget);
     });
 
     testWidgets('5. "Minha versao" resolve para pending e some o card', (

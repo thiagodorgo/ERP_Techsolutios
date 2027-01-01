@@ -369,12 +369,14 @@ class PolicyViolationBanner extends StatelessWidget {
                   color: context.psCores.textoSobreEstado(context.psCores.erro),
                 ),
                 SizedBox(width: 8),
-                Text(
-                  'Violação de política',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w800,
-                    color: context.psCores.textoSobreEstado(
-                      context.psCores.erro,
+                Expanded(
+                  child: Text(
+                    'Conferir antes de enviar',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      color: context.psCores.textoSobreEstado(
+                        context.psCores.erro,
+                      ),
                     ),
                   ),
                 ),
@@ -400,7 +402,7 @@ class PolicyViolationBanner extends StatelessWidget {
   static String _violationLabel(String code) => switch (code) {
     'category_limit_exceeded' => 'Acima do limite',
     'receipt_required' => 'Recibo obrigatório',
-    _ => 'Violação de política',
+    _ => 'Conferir antes de enviar',
   };
 }
 

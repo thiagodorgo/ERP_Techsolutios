@@ -508,12 +508,28 @@ class LocationConsentView extends StatelessWidget {
     onTap: () => props.onOpenRow('registro'),
   );
 
+  Widget _blockDetail() {
+    if (props.openRow != 'registro' && props.openRow != 'gps') {
+      return const SizedBox.shrink();
+    }
+    final rows = props.rows.where((row) => row.id == props.openRow);
+    if (rows.isEmpty) return const SizedBox.shrink();
+    return LocationConsentRowDetail(
+      key: Key('consent-block-detail-${props.openRow}'),
+      row: rows.first,
+      onClose: () => props.onToggleRow(rows.first.id),
+    );
+  }
+
   Widget _usageList(PsCores c) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       const LocationConsentUsageLabel(),
       LocationConsentUsageList(
-        rows: props.rows,
+        rows: [
+          for (final row in props.rows)
+            if (row.id != 'registro' && row.id != 'gps') row,
+        ],
         openRow: props.openRow,
         onToggle: props.onToggleRow,
         checkRows: checkRows,
@@ -592,7 +608,7 @@ class LocationConsentView extends StatelessWidget {
     final usageList = _usageList(c);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [intro, statusBlocks, actions, usageList],
+      children: [intro, statusBlocks, _blockDetail(), actions, usageList],
     );
   }
 
@@ -619,6 +635,7 @@ class LocationConsentView extends StatelessWidget {
             ],
           ),
         ),
+        _blockDetail(),
         const SizedBox(height: 10),
         MobileNoticeBanner(
           key: const Key('consent-b-organization-banner'),

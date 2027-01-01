@@ -76,7 +76,7 @@ class DiagnosticoAppTela extends StatelessWidget {
             '$acoesPendentes ações · $acoesComFalha com falha',
             CampoTom.erro,
           )
-        : CampoSelo('$acoesPendentes ações pendentes', CampoTom.atencao);
+        : CampoSelo('$acoesPendentes a enviar', CampoTom.atencao);
     final con = switch (situacao == CampoSituacao.offline
         ? DiagnosticoConexao.semConexao
         : conexao) {

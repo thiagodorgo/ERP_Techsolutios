@@ -185,25 +185,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       onSubmit: _doLogin,
                       onForgot: _showForgotPasswordDialog,
                     ),
-                  const SizedBox(height: 16),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        Icons.lock_outline,
-                        size: 13,
-                        color: context.psCores.textoMudo,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        'Conexão segura',
-                        style: TextStyle(
-                          fontSize: PsLetra.legenda,
-                          color: context.psCores.textoMudo,
-                        ),
-                      ),
-                    ],
-                  ),
                   if (kIsDevMode && !kIsRemoteAuth) ...[
                     const SizedBox(height: 24),
                     OutlinedButton.icon(
@@ -315,13 +296,6 @@ class _BrandCard extends StatelessWidget {
                     fontSize: PsLetra.rotulo,
                     fontWeight: FontWeight.w800,
                     color: context.psCores.texto,
-                  ),
-                ),
-                Text(
-                  'Plataforma de operação em campo',
-                  style: TextStyle(
-                    fontSize: PsLetra.rotulo,
-                    color: context.psCores.textoMudo,
                   ),
                 ),
               ],
@@ -564,21 +538,11 @@ class _EscolhaCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Escolha a organização',
+            'Escolha onde entrar',
             style: TextStyle(
               fontSize: PsLetra.tituloTela,
               fontWeight: FontWeight.w800,
               color: context.psCores.texto,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Sua senha vale em ${choices.length} organizações. Toque na '
-            'organização em que quer entrar.',
-            style: TextStyle(
-              fontSize: PsLetra.rotulo,
-              height: 1.4,
-              color: context.psCores.textoMudo,
             ),
           ),
           const SizedBox(height: 10),

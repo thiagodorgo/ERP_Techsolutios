@@ -621,7 +621,7 @@ void main() {
       );
 
       expect(find.text('Ordens de Serviço'), findsOneWidget);
-      expect(find.text('1 conflito(s)'), findsOneWidget);
+      expect(find.text('1 conflito'), findsOneWidget);
       expect(find.text('Conflito'), findsOneWidget);
     });
   });

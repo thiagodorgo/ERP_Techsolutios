@@ -20,7 +20,6 @@ import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_re
 import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_list_screen.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
-import 'package:erp_techsolutions_mobile/shared/theme/ps_letra.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/mobile_kit.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -271,10 +270,8 @@ void main() {
         }
         await settleGate(tester);
         expect(gateRoute(container), '/login');
-        final apoio = tester.widget<Text>(
-          find.text('Plataforma de operação em campo'),
-        );
-        expect(apoio.style?.fontSize, PsLetra.rotulo);
+        expect(find.text('Plataforma de operação em campo'), findsNothing);
+        expect(find.text('Pátio Sul'), findsWidgets);
 
         // Um layout: o login mostra o mesmo, seja qual for o tema guardado.
         final layout = _texts(tester);
