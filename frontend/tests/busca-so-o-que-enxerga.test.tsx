@@ -93,7 +93,7 @@ function menuOf(session: Session, enabledModules: readonly string[]) {
 }
 
 function permissionSnapshot(menu: ReturnType<typeof menuOf>) {
-  return { allowedScreenPermissions: menu.permissions.filter((key) => key.startsWith("screen:")), loading: false, error: null, refetch: async () => {} };
+  return { effectivePermissions: [...menu.permissions], allowedScreenPermissions: menu.permissions.filter((key) => key.startsWith("screen:")), loading: false, error: null, refetch: async () => {} };
 }
 
 function open(path: string, session: Session, menu: ReturnType<typeof menuOf>, platform: boolean): boolean {

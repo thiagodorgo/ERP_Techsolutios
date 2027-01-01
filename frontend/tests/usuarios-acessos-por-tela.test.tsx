@@ -48,7 +48,7 @@ async function mount(role = "tenant_admin", manageable = true, failPost?: { stat
         row("patios.cash", "Caixa do pátio"),
         row("patios.payouts", "Repasses", { adjustment: "disabled", adjustmentId: "g1" }),
         row("patios.map", "Mapa", { adjustable: false, default: "open", result: "open" }),
-      ] } });
+      ].map((screen) => manageable ? screen : { ...screen, canGrantView: false, canGrantUse: false, canBlock: false, canRestore: false }) } });
     }
     if (url === "/users/operador/permission-grants" && init?.method === "POST") {
       posts.push(JSON.parse(String(init.body)));

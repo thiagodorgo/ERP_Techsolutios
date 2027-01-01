@@ -1,3 +1,4 @@
+import { fixtureMenuMetadata } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -193,7 +194,7 @@ test("paleta descarta registros de uma página que saiu durante a consulta", asy
 const item = (label: string): PaletteItem => ({ id: label, label, open: () => undefined });
 const stock: PaletteSource = () => [item("Estoque atual")];
 const staticDestinations: readonly CommandDestination[] = [{ label: "Registro de atividades", path: "/atividades", group: "" }];
-const navigation = { allowedScreenPermissions: [], loading: false, error: null, refetch: async () => undefined };
+const navigation = { get effectivePermissions() { return fixtureMenuMetadata().effectivePermissions; }, allowedScreenPermissions: [], loading: false, error: null, refetch: async () => undefined };
 
 function RegisteredScreen({ source }: { source: PaletteSource | null }) {
   usePaletteSource(source);

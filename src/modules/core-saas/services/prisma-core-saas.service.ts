@@ -1264,9 +1264,9 @@ function permissionGrantAuditSnapshot(row: PermissionGrantRow) {
   };
 }
 
-function validatePermissionGrantInput(input: UpsertUserPermissionGrantInput): Required<
-  Omit<UpsertUserPermissionGrantInput, "expiresAt">
-> & { readonly expiresAt: Date | null } {
+function validatePermissionGrantInput(input: UpsertUserPermissionGrantInput): Omit<
+  UpsertUserPermissionGrantInput, "startsAt" | "expiresAt"
+> & { readonly startsAt: Date; readonly expiresAt: Date | null } {
   assertTenantId(input.tenantId);
   const permission = input.permission.trim();
   const reason = input.reason.trim();

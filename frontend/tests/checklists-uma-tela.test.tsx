@@ -49,7 +49,7 @@ async function renderTela(permissions: readonly string[], path: string): Promise
       React.createElement(AuthProvider, null,
         React.createElement(TenantProvider, null,
           // As duas telas liberadas pelo menu do servidor: quem decide a aba aqui é a permissão de ação.
-          React.createElement(PermissionSnapshotProvider, { navigation: { allowedScreenPermissions: ["screen:operations.checklists", "screen:tenant.checklists"], loading: false, error: null, refetch: async () => undefined }, children: React.createElement(ChecklistsPage) })))),
+          React.createElement(PermissionSnapshotProvider, { navigation: { effectivePermissions: [...permissions], allowedScreenPermissions: ["screen:operations.checklists", "screen:tenant.checklists"], loading: false, error: null, refetch: async () => undefined }, children: React.createElement(ChecklistsPage) })))),
   );
 }
 

@@ -69,7 +69,7 @@ test("T-WEB-1 · ações efetivas da navegação substituem ações antigas do l
   globalThis.fetch = async () => new Response(JSON.stringify({ data: [] }), { status: 200, headers: { "content-type": "application/json" } });
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(container as unknown as Element);
-  const render = async (effectivePermissions: string[], loading = false) => {
+  const render = async (effectivePermissions?: string[], loading = false) => {
     await React.act(async () => root.render(React.createElement(AuthProvider, null,
       React.createElement(TenantProvider, null, React.createElement(PermissionSnapshotProvider, {
         navigation: { effectivePermissions, allowedScreenPermissions: [], loading, error: null, refetch: async () => undefined },
@@ -81,6 +81,8 @@ test("T-WEB-1 · ações efetivas da navegação substituem ações antigas do l
     assert.equal(text(container), "VER / SEM ESCRITA");
     await render([]);
     assert.equal(text(container), "SEM LEITURA / SEM ESCRITA");
+    await render(undefined);
+    assert.equal(text(container), "SEM LEITURA / SEM ESCRITA", "resposta sem ações efetivas não reabre o login antigo");
     await render(["inventory_items:read", "inventory_items:create"], true);
     assert.equal(text(container), "SEM LEITURA / SEM ESCRITA");
   } finally {
@@ -132,6 +134,32 @@ test("T-WEB-2 · diálogo existente envia Ver/Usar e módulo, sem prazo fora de 
     assert.equal(posts[0].accessMode, "use");
     assert.equal(posts[0].moduleKey, "telemetry");
     assert.equal(posts[0].expiresAt, null);
+  } finally {
+    await React.act(async () => root.unmount());
+    dom.doc.body.removeChild(container);
+  }
+});
+
+test("T-WEB-5 · capacidade individual do gestor vale com alcance geral não gerenciável", async () => {
+  globalThis.fetch = async () => Response.json({ data: { target: { state: "active" }, modules: [], screens: [{
+    screenId: "telemetry.rastreamento", label: "Rastreamento", moduleLabel: "Telemetria", moduleKeys: ["telemetry"],
+    adjustable: true, default: "closed", adjustment: "none", adjustmentId: null, adjustmentExpiresAt: null,
+    result: "closed", blockedByAction: false, canGrantView: true, canGrantUse: true, canBlock: true,
+    canRestore: true, requiresExpiration: false,
+  }] } });
+  const { UserScreenAccessDialog } = await import("../src/modules/users/components/UserScreenAccessDialog");
+  const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+  const root = createRoot(container as unknown as Element);
+  try {
+    await React.act(async () => root.render(React.createElement(UserScreenAccessDialog, {
+      user: { id: "manager", name: "Gestor do grupo", email: "manager@example.test", roles: ["tenant_admin"], status: "active", createdAt: "2027-01-01T00:00:00Z" },
+      context: { tenantId: "organization" }, canAdjust: false, onClose: () => undefined,
+    })));
+    const row = elements(container, (el) => el.localName === "tr" && el.getAttribute("aria-label")?.startsWith("Rastreamento ·") === true)[0];
+    assert.ok(row);
+    await React.act(async () => row.click());
+    assert.equal(elements(container, (el) => el.localName === "form").length, 1, "a capacidade calculada pelo servidor autoriza o formulário");
+    assert.doesNotMatch(text(container), /Seu perfil só consulta/);
   } finally {
     await React.act(async () => root.unmount());
     dom.doc.body.removeChild(container);

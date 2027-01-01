@@ -52,7 +52,7 @@ export function PermissionSnapshotProvider({ children, navigation }: { children:
       // Ações e telas usam a decisão efetiva do servidor, incluindo Ver, Usar e negações.
       // Resposta com metadados incompletos fecha as ações. Sem metadados, o shell não abre navegação da organização.
       const platformActor = session?.user.backendRoles?.some((role) => role === "platform_admin" || role === "super_admin") || session?.user.roles.includes("Super Admin");
-      const source = platformActor ? session?.user.permissions ?? [] : navigation.effectivePermissions ?? (navigation.hasMetadata ? [] : session?.user.permissions ?? []);
+      const source = platformActor ? session?.user.permissions ?? [] : navigation.effectivePermissions ?? [];
       const permissions = !platformActor && (screenAccessLoading || screenAccessError) ? [] : [
         ...new Set(source.filter((permission) => !permission.startsWith("screen:"))),
         ...allowedScreenPermissions,

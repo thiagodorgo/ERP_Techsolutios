@@ -156,14 +156,15 @@ function ScreenDetail({ row, canAdjust, modules, onSubmit }: {
   const [confirming, setConfirming] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const mayAct = canAdjust && (action === "restore" ? row.canRestore : action === "deny" ? row.canBlock : row.canGrantView || row.canGrantUse) === true;
+  // A capacidade específica inclui a exceção do gestor; manageable é só o alcance geral da lista.
+  const mayAct = (action === "restore" ? row.canRestore : action === "deny" ? row.canBlock : row.canGrantView || row.canGrantUse) === true;
   const scopeOptions = modules.filter((item) => row.moduleKeys?.includes(item.key)
     && (action === "deny" ? item.canBlock : accessMode === "view" ? item.canGrantView : item.canGrantUse));
   const selectedModule = scopeOptions.find((item) => item.key === moduleKey);
   const requiresExpiration = selectedModule?.requiresExpiration ?? row.requiresExpiration === true;
-  const note = !canAdjust ? "Seu perfil só consulta o acesso desta pessoa."
-    : !row.adjustable ? "Esta tela segue o perfil da pessoa e não aceita ajuste individual."
-      : !mayAct ? "Você só pode liberar o que já possui. Para ampliar ou alterar o próprio acesso, peça ao gestor do grupo."
+  const note = !row.adjustable ? "Esta tela segue o perfil da pessoa e não aceita ajuste individual."
+      : !mayAct ? !canAdjust ? "Seu perfil só consulta o acesso desta pessoa."
+        : "Você só pode liberar o que já possui. Para ampliar ou alterar o próprio acesso, peça ao gestor do grupo."
         : row.blockedByAction ? "Escolha Ver ou Usar para liberar também a operação desta tela." : null;
   const expiresAt = action === "allow" && until ? new Date(`${until}T23:59:59`) : null;
 
