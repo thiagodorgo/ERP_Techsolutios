@@ -49,6 +49,16 @@ class FixSourceFake implements NavFixSource {
   Stream<NavFix> watch() => controller.stream;
 }
 
+class _EventTurn {
+  Future<void> pump() => Future<void>(() {});
+}
+
+void _sessionTest(
+  String name,
+  Future<void> Function(_EventTurn) body, {
+  Timeout? timeout,
+}) => test(name, () => body(_EventTurn()), timeout: timeout);
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late VoiceFake voice;
@@ -70,7 +80,7 @@ void main() {
     );
   }
 
-  testWidgets('acesa só navegando; saída e chegada liberam tudo', (t) async {
+  _sessionTest('acesa só navegando; saída e chegada liberam tudo', (t) async {
     reset();
     expect(screen.awake, isFalse);
     expect(fixes.controller.hasListener, isFalse);
@@ -86,7 +96,7 @@ void main() {
     expect(screen.awake, isFalse);
   }, timeout: const Timeout(Duration(seconds: 30)));
 
-  testWidgets('minimizado libera tela e mantém GPS; encerrar cancela GPS', (
+  _sessionTest('minimizado libera tela e mantém GPS; encerrar cancela GPS', (
     t,
   ) async {
     reset();
@@ -107,7 +117,7 @@ void main() {
     expect(screen.awake, isFalse);
   }, timeout: const Timeout(Duration(seconds: 30)));
 
-  testWidgets('erro de sinal avisa e fluxo encerrado solta recursos', (
+  _sessionTest('erro de sinal avisa e fluxo encerrado solta recursos', (
     t,
   ) async {
     reset();
@@ -122,7 +132,7 @@ void main() {
     expect(voice.stopped, 1);
   }, timeout: const Timeout(Duration(seconds: 30)));
 
-  testWidgets('erro ao ativar e erro no motor sempre liberam tela', (t) async {
+  _sessionTest('erro ao ativar e erro no motor sempre liberam tela', (t) async {
     reset();
     screen.failEnable = true;
     await expectLater(session.start(), throwsStateError);
@@ -152,7 +162,7 @@ void main() {
     expect(warnings.single, contains('Navegação interrompida'));
   }, timeout: const Timeout(Duration(seconds: 30)));
 
-  testWidgets('falha no stop da voz ainda libera a tela', (t) async {
+  _sessionTest('falha no stop da voz ainda libera a tela', (t) async {
     reset();
     await session.start();
     voice.failStop = true;
@@ -161,7 +171,7 @@ void main() {
     expect(fixes.controller.hasListener, isFalse);
   }, timeout: const Timeout(Duration(seconds: 30)));
 
-  testWidgets('sair enquanto enable aguarda não reativa tela nem GPS', (
+  _sessionTest('sair enquanto enable aguarda não reativa tela nem GPS', (
     t,
   ) async {
     reset();
@@ -175,7 +185,9 @@ void main() {
     expect(fixes.controller.hasListener, isFalse);
   }, timeout: const Timeout(Duration(seconds: 30)));
 
-  testWidgets('voz lenta não atrasa desligar tela nem cancelar GPS', (t) async {
+  _sessionTest('voz lenta não atrasa desligar tela nem cancelar GPS', (
+    t,
+  ) async {
     reset();
     await session.start();
     voice.stopping = Completer<void>();

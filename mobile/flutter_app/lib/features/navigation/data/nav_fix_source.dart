@@ -12,6 +12,8 @@ abstract class NavFixSource {
   Stream<NavFix> watch();
 }
 
+typedef NavSignalTimerFactory = Timer Function(Duration, void Function());
+
 /// O consumidor mostra este aviso e mantém o último desenho como histórico;
 /// não recebe uma coordenada sintética para alimentar o motor.
 class NavSignalUnavailable implements Exception {
@@ -27,13 +29,16 @@ class GeolocatorNavFixSource implements NavFixSource {
     required this.consentStore,
     this.signalTimeout = const Duration(seconds: 15),
     DateTime Function()? clock,
+    NavSignalTimerFactory? timerFactory,
     this.platform = TargetPlatform.android,
-  }) : clock = clock ?? DateTime.now;
+  }) : clock = clock ?? DateTime.now,
+       timerFactory = timerFactory ?? Timer.new;
 
   final GeolocatorLocationPort port;
   final LocationConsentStore consentStore;
   final Duration signalTimeout;
   final DateTime Function() clock;
+  final NavSignalTimerFactory timerFactory;
   final TargetPlatform platform;
 
   geo.LocationSettings get settings {
@@ -117,7 +122,7 @@ class GeolocatorNavFixSource implements NavFixSource {
           return;
         }
         changes?.addListener(consentChanged);
-        watchdog = Timer.periodic(signalTimeout, (_) => warn());
+        watchdog = timerFactory(signalTimeout, warn);
         if (port is LocationGateGeolocatorPort) {
           service = (port as LocationGateGeolocatorPort)
               .serviceStatusStream()
@@ -154,7 +159,7 @@ class GeolocatorNavFixSource implements NavFixSource {
               }
               warned = false;
               watchdog?.cancel();
-              watchdog = Timer.periodic(signalTimeout, (_) => warn());
+              watchdog = timerFactory(signalTimeout, warn);
               controller.add(
                 NavFix(
                   point: NavPoint(position.latitude, position.longitude),

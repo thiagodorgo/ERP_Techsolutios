@@ -76,11 +76,41 @@ geo.Position position(DateTime at, {double accuracy = 5, double lat = -23.5}) =>
       speedAccuracy: 1,
     );
 
+class _EventTurn {
+  Future<void> pump() => Future<void>(() {});
+}
+
+void _streamTest(
+  String name,
+  Future<void> Function(_EventTurn) body, {
+  Timeout? timeout,
+}) => test(name, () => body(_EventTurn()), timeout: timeout);
+
+class _SignalTimer implements Timer {
+  _SignalTimer(this.callback);
+  final void Function() callback;
+  bool _active = true;
+  int _tick = 0;
+  void fire() {
+    if (!_active) return;
+    _active = false;
+    _tick++;
+    callback();
+  }
+
+  @override
+  void cancel() => _active = false;
+  @override
+  bool get isActive => _active;
+  @override
+  int get tick => _tick;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final now = DateTime.utc(2027);
 
-  testWidgets('fix real conserva coordenadas, hora, precisão e movimento', (
+  _streamTest('fix real conserva coordenadas, hora, precisão e movimento', (
     t,
   ) async {
     final port = LocationFake();
@@ -112,7 +142,7 @@ void main() {
   }, timeout: const Timeout(Duration(seconds: 30)));
 
   for (final block in ['consentimento', 'permissão', 'serviço']) {
-    testWidgets('sem $block não abre sensor nem pede permissão', (t) async {
+    _streamTest('sem $block não abre sensor nem pede permissão', (t) async {
       final port = LocationFake();
       final consent = ConsentFake();
       if (block == 'consentimento') consent.accepted = false;
@@ -133,19 +163,25 @@ void main() {
     }, timeout: const Timeout(Duration(seconds: 30)));
   }
 
-  testWidgets('sinal perdido, inválido ou antigo avisa sem inventar fix', (
+  _streamTest('sinal perdido, inválido ou antigo avisa sem inventar fix', (
     t,
   ) async {
     final port = LocationFake();
+    late _SignalTimer watchdog;
     final errors = <Object>[];
     final fixes = <NavFix>[];
     final sub = GeolocatorNavFixSource(
       port: port,
       consentStore: ConsentFake(),
       clock: () => now,
+      timerFactory: (duration, callback) {
+        expect(duration, const Duration(seconds: 15));
+        return watchdog = _SignalTimer(callback);
+      },
     ).watch().listen(fixes.add, onError: errors.add);
     await t.pump();
-    await t.pump(const Duration(seconds: 15));
+    watchdog.fire();
+    await t.pump();
     expect(errors, hasLength(1));
     expect(fixes, isEmpty);
     port.updates.add(position(now));
@@ -166,7 +202,7 @@ void main() {
     await sub.cancel();
   }, timeout: const Timeout(Duration(seconds: 30)));
 
-  testWidgets('revogação cancela sensor mesmo sem chegar nova posição', (
+  _streamTest('revogação cancela sensor mesmo sem chegar nova posição', (
     t,
   ) async {
     final port = LocationFake();
@@ -186,7 +222,7 @@ void main() {
     await sub.cancel();
   }, timeout: const Timeout(Duration(seconds: 30)));
 
-  testWidgets('sair durante consulta não deixa sensor abrir depois', (t) async {
+  _streamTest('sair durante consulta não deixa sensor abrir depois', (t) async {
     final port = LocationFake()..checking = Completer<geo.LocationPermission>();
     final sub = GeolocatorNavFixSource(
       port: port,
