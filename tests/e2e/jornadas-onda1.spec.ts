@@ -147,10 +147,10 @@ test("liberação por autoridade percorrida de ponta a ponta", async ({ page }) 
   await test.step("Relê o processo liberado, a dívida quitada e a liberação concluída", async () => {
     const relido = await comBanco(async (prisma, tenantId) => ({
       processo: await prisma.impoundProcess.findFirstOrThrow({ where: { tenant_id: tenantId, id: processId }, select: { status: true } }),
-      liberacoes: await prisma.impoundRelease.findMany({ where: { tenant_id: tenantId, process_id: processId }, select: { status: true } }),
+      liberacoes: await prisma.impoundRelease.findMany({ where: { tenant_id: tenantId, process_id: processId }, select: { status: true, recipient_name: true, authority_reference: true, authority_document_id: true } }),
       emAberto: await prisma.processCharge.count({ where: { tenant_id: tenantId, process_id: processId, settled_at: null } }),
     }));
-    expect(relido).toEqual({ processo: { status: "RELEASED" }, liberacoes: [{ status: "COMPLETED" }], emAberto: 0 });
+    expect(relido).toEqual({ processo: { status: "RELEASED" }, liberacoes: [{ status: "COMPLETED", recipient_name: "Quem Retira", authority_reference: "OF-123/2026", authority_document_id: documentId }], emAberto: 0 });
   });
 });
 
@@ -299,6 +299,13 @@ test("financeiro do dia a dia percorrido de ponta a ponta", async ({ page }) => 
   await test.step("O extrato e o saldo da conta trazem as duas entradas", async () => {
     const extrato = await exigir(200, "GET", `/financial-accounts/${conta.id}/statement`);
     expect(extrato).toMatchObject({ total: 2, closingBalanceCents: 12_000 });
+    const entradas = await comBanco((prisma, tenantId) => prisma.financialEntry.findMany({
+      where: { tenant_id: tenantId, account_id: conta.id, title_id: titulo.id, deleted_at: null },
+      select: { amount: true, direction: true },
+    }));
+    expect(entradas.map((entrada) => ({ amount: Number(entrada.amount), direction: entrada.direction })))
+      .toEqual(expect.arrayContaining([{ amount: 50, direction: "in" }, { amount: 70, direction: "in" }]));
+    expect(entradas).toHaveLength(2);
   });
 
   await test.step("Título recebido não se exclui; título em aberto, sim", async () => {
