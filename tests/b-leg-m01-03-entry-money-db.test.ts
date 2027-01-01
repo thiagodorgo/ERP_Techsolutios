@@ -1,3 +1,4 @@
+import { checkEntryCap, entryCapCases, entryCapDates } from "./helpers/entry-daily-cap.js";
 import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import "dotenv/config";
 
@@ -251,8 +252,10 @@ if (!connectionString) {
   // (ImpoundService sobre RlsPrismaImpoundRepository) é UMA transação: processo, evento de correção, estornos,
   // diárias retroativas, eventos financeiros, head/hash e âncoras em audit_logs mudam juntos ou nada muda. O
   // retrato é lido pelo client FORA da transação abortada; comparar só o total não basta.
-  test("B-LEG-M01-03 DB (AT1–AT4): correção da entrada é atômica com a reconciliação das diárias", async () => {
+  test("B-LEG-M01-03 DB (AT1–AT4): correção da entrada é atômica com a reconciliação das diárias", async (t) => {
     const { createPrismaClient } = await import("../src/database/pg-connection.js");
+    const { withTenantRls } = await import("../src/database/rls.js");
+    const { closeDailiesInReleaseTransaction } = await import("../src/modules/charging/charge.accrual.service.js");
     const { RlsPrismaImpoundRepository } = await import("../src/modules/impound/impound-prisma.repository.js");
     const { ImpoundService } = await import("../src/modules/impound/impound.service.js");
     const { PrismaChargeRepository, RlsPrismaChargeRepository } = await import("../src/modules/charging/charge-prisma.repository.js");
@@ -295,19 +298,19 @@ if (!connectionString) {
       const yard = await client.yard.create({ data: { tenant_id: tenant.id, branch_id: await insertFilialSql(client, tenant.id), name: `Pátio AT ${suffix}`, address: "Rua Sintética, 2" } });
       // Tarifa publicada genérica (sem filial, escopo ou categoria): a que a reconciliação retroativa resolve DENTRO da tx.
       const priceTable = await client.priceTable.create({ data: { tenant_id: tenant.id, name: `Tabela AT ${suffix}`, status: "published" } });
-      await client.tariff.create({ data: { tenant_id: tenant.id, price_table_id: priceTable.id, service_catalog_id: serviceCatalog.id, name: "Diária", billing_mode: "DAILY", unit_price: "10.00", origin: "test" } });
+      const tariff = await client.tariff.create({ data: { tenant_id: tenant.id, price_table_id: priceTable.id, service_catalog_id: serviceCatalog.id, name: "Diária", billing_mode: "DAILY", unit_price: "10.00", origin: "test" } });
       const creator = { tenantId: tenant.id, userId: requesterUser.id, roles: ["manager"], permissions: ["impound:read", "impound:create"] };
       const requester = { tenantId: tenant.id, userId: requesterUser.id, roles: ["manager"], permissions: ["impound:read", "impound:update", "impound:correct_entry_date"] };
       const approver = { tenantId: tenant.id, userId: approverUser.id, roles: ["manager"], permissions: ["late_entry:grant"] };
       await impound.grantLateEntry(approver as never, { requester_user_id: requesterUser.id, reason: "Documento recebido após conferência" });
 
-      async function createProcessAt(entry: Date, asOf: Date): Promise<string> {
+      async function createProcessAt(entry: Date, asOf?: Date): Promise<string> {
         const process = await impound.create(creator as never, withSeededVehicleType(creator, {
           owner_name: "Proprietario de teste", vehicle_plate: `T${randomUUID().slice(0, 6).toUpperCase()}`, vehicle_brand: "Fiat", vehicle_model: "Uno", vehicle_color: "Prata", removal_document_number: `REM-AT-${randomUUID().slice(0, 8)}`,
           yard_id: yard.id, profile_id: profile.id, origin_authority: "Autoridade solicitante", vehicle_unidentified: true, unidentified_reason: "Aguardando vistoria de recepção",
         }));
         await client.impoundProcess.updateMany({ where: { tenant_id: tenant.id, id: process.id }, data: { entered_at: entry, status: "ACTIVE_CUSTODY" } });
-        await charging.accrueProcess(tenant.id, process.id, asOf);
+        if (asOf) await charging.accrueProcess(tenant.id, process.id, asOf);
         return process.id;
       }
 
@@ -404,11 +407,97 @@ if (!connectionString) {
       const afterRetry = await snapshot(at1);
       await impound.update(requester as never, at1, correctLater);
       assert.deepEqual(await snapshot(at1), afterRetry, "AT4: repetir a mesma correção não cria linha nem evento");
+
+      for (const scenario of entryCapCases) {
+        await t.test(`T-CAP-LEG: ${scenario.name}`, async () => {
+          const dates = entryCapDates(scenario);
+          const processId = await createProcessAt(dates.entry);
+          if (scenario.legacy) {
+            const batch = await client.legacyImportBatch.create({ data: {
+              tenant_id: tenant.id, source_snapshot: processId, extractor_version: "1",
+              transformer_version: "1", dictionary_version: "1", scope: "archive",
+            } });
+            const source = {
+              tenant_id: tenant.id, source_system: "patio_legacy", source_table: "veiculos",
+              source_key: processId, import_batch_id: batch.id,
+            };
+            await client.legacyRecordMap.create({ data: {
+              ...source, source_key_normalized: processId, target_model: "ImpoundProcess",
+              target_id: processId, relation_type: "1:1",
+            } });
+            await client.legacyBilledPeriodCheck.create({ data: {
+              tenant_id: tenant.id, impound_process_id: processId, status: "confirmed", checked_by: requesterUser.id,
+              legacy_billed_through: dates.through, other_charges: "none", other_charge_ids: [],
+            } });
+            if (scenario.paid) {
+              await client.historicalRecord.create({ data: {
+                ...source, record_class: "historical", period_state: "closed", payload_schema_version: "veiculos@1",
+                payload: { ve_data_pagto: dates.through.toISOString().slice(0, 10) },
+              } });
+            }
+          }
+          const book = await checkEntryCap(scenario, dates, {
+            tenantId: tenant.id, processId, actorId: requesterUser.id, chargeRepo: chargeRepository, chargeService: charging,
+            accrue: () => withTenantRls(client, tenant.id, (tx) => closeDailiesInReleaseTransaction({
+              tenantId: tenant.id, processId, occurredAt: dates.cutoff,
+            }, tx, undefined, true), { timeout: 60_000 }),
+            lowerTariff: () => client.tariff.update({ where: { id: tariff.id }, data: { unit_price: "5.00" } }),
+            correct: async (date) => (await impound.update(requester as never, processId, {
+              entered_at: date.toISOString(), entry_date_reason: "Correção documental",
+            })).enteredAt,
+            verify: async () => (await impound.verify(requester as never, processId)).valid,
+            total: () => totalOf(processId),
+          });
+          if (scenario.cheaper) await client.tariff.update({ where: { id: tariff.id }, data: { unit_price: "10.00" } });
+          if (process.env.ENTRY_CAP_BOOKS) console.log("CAP_BOOK", scenario.name, JSON.stringify(book));
+        });
+      }
+
+      await t.test("T-CAP-DB: antecipar entrada com 180 diárias e desconto mantém 180", async () => {
+        const cutoff = new Date();
+        cutoff.setUTCHours(3, 0, 0, 0);
+        cutoff.setUTCDate(cutoff.getUTCDate() - 1);
+        const entry = new Date(cutoff);
+        entry.setUTCDate(entry.getUTCDate() - 180);
+        const processId = await createProcessAt(entry);
+        const accrueBatch = () => withTenantRls(
+          client,
+          tenant.id,
+          (tx) => closeDailiesInReleaseTransaction({ tenantId: tenant.id, processId, occurredAt: cutoff }, tx, undefined, true),
+          { timeout: 60_000 },
+        );
+        assert.deepEqual(await accrueBatch(), { examined: true, accrued: 180, errors: 0 });
+
+        const list = () => chargeRepository.listCharges({ tenantId: tenant.id, processId });
+        const last = (await list()).find((line) => line.periodSeq === 180)!;
+        const discount = await chargeRepository.createManualCharge({
+          tenantId: tenant.id, processId, kind: "ADJUSTMENT", description: "Desconto autorizado",
+          quantity: "1.00", unitAmount: "1.00", totalAmount: "-1.00", currency: "BRL",
+          adjustmentOfChargeId: last.id, occurredAt: cutoff, actorId: requesterUser.id,
+        });
+        const before = (await snapshot(processId)).charges;
+        entry.setUTCDate(entry.getUTCDate() - 1);
+        const corrected = await impound.update(requester as never, processId, {
+          entered_at: entry.toISOString(), entry_date_reason: "Correção documental",
+        });
+
+        assert.equal(corrected.enteredAt?.toISOString(), entry.toISOString());
+        const ledger = await list();
+        assert.equal(ledger.filter((line) => line.kind === "DAILY" && dailyNetCents(line.id, ledger) > 0).length, 180);
+        assert.equal(dailyNetCents(last.id, ledger), 0, "o último dia saiu do período, com o desconto dele");
+        assert.equal(ledger.find((line) => line.id === discount.id)?.totalAmount, "-1.00");
+        assert.equal(await totalOf(processId), "1800.00"); // 180 × 10
+        const after = (await snapshot(processId)).charges as unknown[][];
+        assert.equal(after.length, before.length + 2, "a diária nova e um estorno");
+        for (const row of before as unknown[][]) assert.deepEqual(after.find(([id]) => id === row[0]), row, "nenhuma linha gravada muda");
+        assert.deepEqual(await accrueBatch(), { examined: true, accrued: 0, errors: 0 });
+        assert.deepEqual((await snapshot(processId)).charges, after);
+      });
     } finally {
       if (tenantId) {
         await client.$transaction(async (tx) => {
           await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
-          for (const table of ["custody_events", "process_charges", "daily_accrual_runs", "impound_late_entry_grants", "impound_processes", "vehicle_types", "tariffs", "price_tables", "yards", "audit_logs", "jurisdiction_profiles", "service_catalog", "user_access_scopes", "users"]) {
+          for (const table of ["legacy_billed_period_checks", "legacy_record_maps", "historical_records", "legacy_import_batches", "custody_events", "process_charges", "daily_accrual_runs", "impound_late_entry_grants", "impound_processes", "vehicle_types", "tariffs", "price_tables", "yards", "audit_logs", "jurisdiction_profiles", "service_catalog", "user_access_scopes", "users"]) {
             await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = '${tenantId}'::uuid`);
           }
           await tx.$executeRawUnsafe(`DELETE FROM branches WHERE tenant_id = '${tenantId}'::uuid`);

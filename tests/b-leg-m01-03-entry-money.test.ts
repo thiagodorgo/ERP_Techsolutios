@@ -1,3 +1,4 @@
+import { checkEntryCap, entryCapCases, entryCapDates, shiftDay } from "./helpers/entry-daily-cap.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -18,6 +19,95 @@ import { getMemoryPriceTableRepositoryForTests } from "../src/modules/price-tabl
 
 const SP = "America/Sao_Paulo";
 
+for (const days of [100, 179, 180, 181]) {
+  for (const discount of [false, true]) {
+    test(`T-CAP: antecipar entrada após ${days} dias, ${discount ? "com" : "sem"} desconto`, async (t) => {
+      const entry = new Date("2026-01-02T03:00:00.000Z");
+      const asOf = new Date(entry);
+      asOf.setUTCDate(asOf.getUTCDate() + days - 1);
+      t.mock.timers.enable({ apis: ["Date"], now: asOf });
+      resetImpoundRuntimeForTests();
+      resetChargeRuntimeForTests();
+
+      const tenantId = randomUUID();
+      const profileId = randomUUID();
+      const impoundRepo = getMemoryImpoundRepositoryForTests();
+      const chargeRepo = getMemoryChargeRepositoryForTests();
+      chargeRepo.setProfileForTests(tenantId, profileId, {
+        scope: "YARD", model: "CALENDAR", cap: "SIX_MONTHS", dailyServiceCatalogId: "svc-daily",
+      });
+      const process = await impoundRepo.openFromRemovalAtomic({
+        tenantId, serviceOrderId: randomUUID(), profileId, originAuthority: "Autoridade de teste",
+        unidentifiedReason: "Aguardando vistoria", completedAt: entry, actorId: undefined,
+      });
+      await impoundRepo.applyTransition({
+        tenantId, processId: process.id, expectedFrom: "IN_REMOVAL", to: "RECEPTION",
+        setEnteredAt: true, setFrozenAt: false,
+        event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: entry, actorId: undefined },
+      });
+      chargeRepo.setTimezoneForTests(tenantId, process.id, SP);
+      await seedDailyTariff(tenantId, "svc-daily", 10);
+
+      const charging = createChargeServiceWithResolver(fixedResolver(10));
+      const actor = chargeActor(tenantId);
+      const list = () => chargeRepo.listCharges({ tenantId, processId: process.id });
+      assert.deepEqual(
+        await charging.accrueProcess(tenantId, process.id, asOf),
+        { examined: true, accrued: Math.min(days, 180), errors: 0 },
+      );
+      const original = await list();
+      const last = original.find((line) => line.periodSeq === Math.min(days, 180))!;
+
+      const adjustment = discount ? await charging.createManual(
+        { ...actor, permissions: ["charging:create", "charging:read"] }, process.id, {
+          kind: "ADJUSTMENT", unit_amount: "1.00", total_amount: "-1.00",
+          description: "Desconto autorizado", adjustment_of_charge_id: last.id,
+        },
+      ) : undefined;
+
+      const impound = createMemoryImpoundService();
+      const requester: ImpoundActorContext = {
+        tenantId, userId: randomUUID(), roles: ["manager"],
+        permissions: ["impound:read", "impound:update", "impound:correct_entry_date"],
+      };
+      const approver: ImpoundActorContext = {
+        tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["late_entry:grant"],
+      };
+      const correct = async () => {
+        await impound.grantLateEntry(approver, { requester_user_id: requester.userId, reason: "Conferência documental" });
+        await impound.update(requester, process.id, { entered_at: "2026-01-01", entry_date_reason: "Correção documental" });
+      };
+
+      const expectedCount = Math.min(days + 1, 180);
+      // No teto, o último dia sai do período e leva o desconto dele: 180 × 10 = 1800,00. Abaixo do teto, ele fica:
+      // 101 × 10 − 1 = 1009,00 e 180 × 10 − 1 = 1799,00.
+      const discountStays = discount && days < 180;
+      const expectedTotal = (expectedCount * 10 - Number(discountStays)).toFixed(2);
+      await correct();
+      assert.equal((await impoundRepo.findProcessById(tenantId, process.id))?.enteredAt?.toISOString(), "2026-01-01T03:00:00.000Z");
+
+      const corrected = await list();
+      const statement = await charging.getStatement(actor, process.id, asOf, asOf.toISOString().slice(0, 10));
+      const positiveDailies = (lines: typeof corrected) =>
+        lines.filter((line) => line.kind === "DAILY" && dailyNetCents(line.id, lines) > 0);
+      assert.deepEqual(
+        { dailyWithBalance: positiveDailies(corrected).length, total: statement.total },
+        { dailyWithBalance: expectedCount, total: expectedTotal },
+      );
+      assert.deepEqual(statement.projection?.lines, [], "a projeção também respeita as vagas consumidas");
+      for (const line of original) assert.deepEqual(corrected.find((other) => other.id === line.id), line);
+      if (adjustment) {
+        assert.equal(dailyNetCents(last.id, corrected), discountStays ? 900 : 0);
+        assert.equal(corrected.find((line) => line.id === adjustment.id)?.totalAmount, "-1.00");
+      }
+
+      await correct();
+      assert.deepEqual(await charging.accrueProcess(tenantId, process.id, asOf), { examined: true, accrued: 0, errors: 0 });
+      assert.deepEqual(await list(), corrected, "repetir a correção e a acumulação preserva o livro");
+    });
+  }
+}
+
 function makeTariff(unitPrice: number): Tariff {
   const now = new Date();
   return { id: randomUUID(), tenantId: "tenant", priceTableId: randomUUID(), name: "Diária", unitPrice, currency: "BRL", origin: "test", status: "active", isActive: true, createdAt: now, updatedAt: now };
@@ -31,9 +121,9 @@ function chargeActor(tenantId: string): ChargeActorContext {
 
 // Semeia a tarifa real do resolver de memória (usado por createDefaultChargeService no caminho do
 // ImpoundService.update) para que a reconciliação da data ANTERIOR consiga acumular as diárias faltantes.
-async function seedDailyTariff(tenantId: string, serviceCatalogId: string, unitPrice: number): Promise<void> {
+async function seedDailyTariff(tenantId: string, serviceCatalogId: string, unitPrice: number): Promise<Tariff> {
   const priceTable = await getMemoryPriceTableRepositoryForTests().create({ tenantId, name: `Tabela ${serviceCatalogId}`, currency: "BRL", version: 1, status: "published" });
-  await getMemoryTariffRepositoryForTests().create({ tenantId, priceTableId: priceTable.id, serviceCatalogId, name: "Diária", billingMode: "DAILY", unitPrice, currency: "BRL", origin: "test", status: "active" });
+  return getMemoryTariffRepositoryForTests().create({ tenantId, priceTableId: priceTable.id, serviceCatalogId, name: "Diária", billingMode: "DAILY", unitPrice, currency: "BRL", origin: "test", status: "active" });
 }
 
 // SEG-7-12-01 (VOLTA · dinheiro): a correção da data de entrada DEVE reconciliar as diárias já persistidas.
@@ -748,6 +838,7 @@ test("B-LEG-M01-03 (SEG-7-515-01): retroativo cobra tarifa especifica de entrada
 const ATOMIC_MARKER = "injected-entry-correction-failure";
 
 type AtomicCase = {
+  readonly tariff: Tariff;
   readonly tenantId: string;
   readonly processId: string;
   readonly impoundRepo: ReturnType<typeof getMemoryImpoundRepositoryForTests>;
@@ -758,14 +849,14 @@ type AtomicCase = {
   readonly asOf: Date;
 };
 
-async function setupAtomicCase(entryIso: string): Promise<AtomicCase> {
+async function setupAtomicCase(entryIso: string, capDates?: ReturnType<typeof entryCapDates>): Promise<AtomicCase> {
   resetImpoundRuntimeForTests();
   resetChargeRuntimeForTests();
   const tenantId = randomUUID();
   const profileId = randomUUID();
   const impoundRepo = getMemoryImpoundRepositoryForTests();
   const chargeRepo = getMemoryChargeRepositoryForTests();
-  chargeRepo.setProfileForTests(tenantId, profileId, { scope: "PUBLIC_AGREEMENT", model: "ROLLING_24H", cap: "UNLIMITED", dailyServiceCatalogId: "svc-daily" });
+  chargeRepo.setProfileForTests(tenantId, profileId, { scope: "PUBLIC_AGREEMENT", model: "ROLLING_24H", cap: capDates ? "SIX_MONTHS" : "UNLIMITED", dailyServiceCatalogId: "svc-daily" });
   const t0 = new Date(entryIso);
   const process = await impoundRepo.openFromRemovalAtomic({
     tenantId, serviceOrderId: randomUUID(), profileId, originAuthority: "Autoridade de teste", unidentifiedReason: "Aguardando vistoria", completedAt: t0, actorId: undefined,
@@ -780,16 +871,43 @@ async function setupAtomicCase(entryIso: string): Promise<AtomicCase> {
     event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: t0, actorId: undefined },
   });
   chargeRepo.setTimezoneForTests(tenantId, process.id, SP);
-  await seedDailyTariff(tenantId, "svc-daily", 10);
+  const tariff = await seedDailyTariff(tenantId, "svc-daily", 10);
   const chargeService = createChargeServiceWithResolver(fixedResolver(10));
-  const asOf = new Date("2026-01-06T03:00:00.000Z");
-  await chargeService.accrueProcess(tenantId, process.id, asOf, undefined);
+  const asOf = capDates?.cutoff ?? new Date("2026-01-06T03:00:00.000Z");
+  if (!capDates) await chargeService.accrueProcess(tenantId, process.id, asOf, undefined);
   const impoundService = createMemoryImpoundService();
   const requesterId = randomUUID();
   const requester: ImpoundActorContext = { tenantId, userId: requesterId, roles: ["manager"], permissions: ["impound:read", "impound:update", "impound:correct_entry_date"] };
   const approver: ImpoundActorContext = { tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["late_entry:grant"] };
   await impoundService.grantLateEntry(approver, { requester_user_id: requesterId, reason: "Documento recebido após conferência" });
-  return { tenantId, processId: process.id, impoundRepo, chargeRepo, chargeService, impoundService, requester, asOf };
+  return { tenantId, tariff, processId: process.id, impoundRepo, chargeRepo, chargeService, impoundService, requester, asOf };
+}
+
+for (const scenario of entryCapCases) {
+  test(`T-CAP-LEG: ${scenario.name}`, async (t) => {
+    const dates = entryCapDates(scenario);
+    t.mock.timers.enable({ apis: ["Date"], now: shiftDay(dates.cutoff, 1) });
+    const c = await setupAtomicCase(dates.entry.toISOString(), dates);
+    const { tenantId, processId, chargeRepo, chargeService, impoundService, requester, asOf } = c;
+    if (scenario.legacy) {
+      chargeRepo.setLegacyConferenceForTests(tenantId, processId, {
+        legacyMapped: true,
+        latest: { status: "confirmed", checkedAt: asOf, legacyBilledThrough: dates.through, otherCharges: "none" },
+        paidOn: scenario.paid ? dates.through.toISOString().slice(0, 10) : null,
+      });
+    }
+    const book = await checkEntryCap(scenario, dates, {
+      tenantId, processId, chargeRepo, chargeService, actorId: requester.userId,
+      accrue: () => chargeService.accrueProcess(tenantId, processId, asOf),
+      lowerTariff: () => getMemoryTariffRepositoryForTests().update({ tenantId, tariffId: c.tariff.id, unitPrice: 5 }),
+      correct: async (date) => (await impoundService.update(requester, processId, {
+        entered_at: date.toISOString(), entry_date_reason: "Correção documental",
+      })).enteredAt,
+      verify: async () => (await impoundService.verify(requester, processId)).valid,
+      total: async () => (await chargeService.getStatement(chargeActor(tenantId), processId, asOf)).total,
+    });
+    if (process.env.ENTRY_CAP_BOOKS) console.log("CAP_BOOK", scenario.name, JSON.stringify(book));
+  });
 }
 
 // Retrato COMPLETO do que a correção pode tocar: o processo inteiro (data, head/hash, carimbos), a cadeia de eventos

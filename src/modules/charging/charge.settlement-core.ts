@@ -12,7 +12,7 @@ import {
 } from "../impound-payments/impound-payment.online-money.js";
 import { ChargeError } from "./charge.types.js";
 import { buildAccrualParams, effectiveAsOf, computeDuePeriods, summarizeAccrual } from "./charge.accrual.js";
-import { chargePaidCents, dailyNetCents, dailyQueue, isExigibleCharge, summarizeOpenCharges } from "./charge.repository.js";
+import { chargePaidCents, dailiesLeavingQueue, dailyNetCents, dailyQueue, isExigibleCharge, summarizeOpenCharges } from "./charge.repository.js";
 import type {
   AccrualContext,
   EstornoInstruction,
@@ -482,7 +482,7 @@ export function computeReleaseChargeState(ctx: AccrualContext, lines: readonly P
     nDueNow = summaryNow.nDue - summaryNow.legacyCoveredCount;
     const freezeSummary = summarizeAccrual(buildAccrualParams(ctx, freezeAsOf));
     const nAccrueAtFreeze = freezeSummary.nAccrue;
-    const overAccruedUnpaid = dailies.slice(nAccrueAtFreeze).filter((daily) => daily.settledAt === undefined);
+    const overAccruedUnpaid = dailiesLeavingQueue(dailies, nAccrueAtFreeze, lines); // SAME_CHOICE_AS_THE_BOOK
     overAccruedDailyIds = overAccruedUnpaid.map((daily) => daily.id);
     nAccrueAtFreezeValue = nAccrueAtFreeze;
   }
