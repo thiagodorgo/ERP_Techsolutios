@@ -441,7 +441,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                               rightKeyName: 'use-server',
                               title: 'Conflito · ${_domainLabel(c.type)}',
                               body:
-                                  '${_actionLabel(c.type)}: alterado na central. Sua versão está no aparelho.',
+                                  '${_actionLabel(c.type)} — ${c.lastSafeError ?? 'Alterado na central.'} Sua versão está no aparelho.',
                               leftLabel: 'Minha versão',
                               rightLabel: 'Da central',
                               onLeft: () =>

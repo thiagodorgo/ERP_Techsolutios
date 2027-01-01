@@ -235,13 +235,16 @@ class ProfileScreen extends ConsumerWidget {
                                 error: (_, _) =>
                                     'Não foi possível conferir. Abra Envios.',
                               );
-                              return ListTile(
-                                title: const Text('Envios'),
-                                subtitle: Text(
-                                  '$resumo${autoSync.lastSyncAt == null ? '' : ' · às ${_fmtSyncAt(autoSync.lastSyncAt!)}'}',
+                              return Material(
+                                type: MaterialType.transparency,
+                                child: ListTile(
+                                  title: const Text('Envios'),
+                                  subtitle: Text(
+                                    '$resumo${autoSync.lastSyncAt == null ? '' : ' · às ${_fmtSyncAt(autoSync.lastSyncAt!)}'}',
+                                  ),
+                                  trailing: const Icon(Icons.chevron_right),
+                                  onTap: () => context.push('/sync'),
                                 ),
-                                trailing: const Icon(Icons.chevron_right),
-                                onTap: () => context.push('/sync'),
                               );
                             },
                           ),

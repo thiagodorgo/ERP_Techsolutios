@@ -338,14 +338,14 @@ void main() {
       expect(
         find.descendant(
           of: find.byKey(const Key('conflict-card-c2')),
-          matching: find.textContaining('o gestor alterou este item'),
+          matching: find.textContaining('Alterado na central.'),
         ),
         findsOneWidget,
       );
       expect(find.byKey(const Key('conflict-keep-mine-c1')), findsOneWidget);
       expect(find.byKey(const Key('conflict-use-server-c1')), findsOneWidget);
       expect(find.text('Minha versão'), findsNWidgets(2));
-      expect(find.text('Versão do gestor'), findsNWidgets(2));
+      expect(find.text('Da central'), findsNWidgets(2));
     });
 
     testWidgets('w9. OS failed/2 mostra o erro na linha, sem cartão', (

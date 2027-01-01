@@ -434,6 +434,10 @@ void main() {
       await tester.scrollUntilVisible(find.text('Envios'), 200.0);
       expect(find.text('Tudo enviado'), findsOneWidget);
       expect(find.text('Online'), findsNothing);
+      await tester.ensureVisible(
+        find.ancestor(of: find.text('Envios'), matching: find.byType(ListTile)),
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Envios'));
       await tester.pumpAndSettle();
       expect(find.text('Envios de teste'), findsOneWidget);
