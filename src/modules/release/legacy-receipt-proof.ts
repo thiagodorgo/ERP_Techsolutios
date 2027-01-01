@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 
 // CA-13 — a prova de pagamento do sistema antigo nunca diminui sozinha. A recarga troca o resumo vigente e guarda o
 // anterior em `historical_record_versions`. Aqui se lê o conjunto: o resumo vigente e as versões que a conferência
@@ -85,7 +85,23 @@ export async function readLegacyReceiptProofsTx(
   processIds: readonly string[],
 ): Promise<ReadonlyMap<string, LegacyReceiptProof>> {
   if (processIds.length === 0) return new Map();
-  const rows = await tx.$queryRaw<LegacyReceiptProofRow[]>`
+  const rows = await legacyReceiptProofRows(tenantId, processIds,
+    (strings, ...values) => tx.$queryRaw<LegacyReceiptProofRow[]>(strings, ...values));
+  return foldLegacyReceiptProofs(rows);
+}
+
+// Fragmento compartilhado: o estoque incorpora a mesma prova na consulta em lote.
+export function legacyReceiptProofRowsSql(tenantId: string, processIds: readonly string[] | Prisma.Sql): Prisma.Sql {
+  return legacyReceiptProofRows(tenantId, processIds, Prisma.sql);
+}
+
+function legacyReceiptProofRows<Result>(
+  tenantId: string,
+  processIds: readonly string[] | Prisma.Sql,
+  query: (strings: TemplateStringsArray, ...values: unknown[]) => Result,
+): Result {
+  const ids = Array.isArray(processIds) ? [...processIds] : processIds;
+  return query`
     WITH evidence AS (
       SELECT ip.id AS process_id, ip.tenant_id, hr.id AS record_id, hr.payload -> 'batchReceipt' AS receipt, latest.seen
       FROM impound_processes ip
@@ -99,7 +115,7 @@ export async function readLegacyReceiptProofsTx(
         WHERE lbc.tenant_id = ip.tenant_id AND lbc.impound_process_id = ip.id
         ORDER BY lbc.seq DESC LIMIT 1
       ) latest ON true
-      WHERE ip.tenant_id = ${tenantId}::uuid AND ip.id = ANY(${[...processIds]}::uuid[])
+      WHERE ip.tenant_id = ${tenantId}::uuid AND ip.id = ANY(${ids}::uuid[])
     )
     SELECT process_id, seen, NULL::bigint AS seq, receipt FROM evidence
     UNION ALL
@@ -109,7 +125,6 @@ export async function readLegacyReceiptProofsTx(
       AND version.historical_record_id = evidence.record_id
       AND version.payload_schema_version = 'conferencia_evidencia@1'
   `;
-  return foldLegacyReceiptProofs(rows);
 }
 
 const NO_PROOF: LegacyReceiptProof = { current: null, unresolved: [], lastVersion: null };

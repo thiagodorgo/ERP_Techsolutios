@@ -991,7 +991,7 @@ export function saleDebtSnapshot(context: AccrualContext, book: readonly Process
   if (computeReleaseChargeState(context, book, saleStopAt).dailyShortfall > 0) {
     throw new AuctionError(409, "AUCTION_GUARD_FAILED", "auction_daily_charges_missing", "Daily charges are still missing for this process; retry.");
   }
-  return centsToMoney(publicDueCents(book));
+  return centsToMoney(publicDueCents(book, context, saleStopAt));
 }
 
 // Deps compostas (auction DEPENDE de impound; jamais o contrário). Só os métodos usados — sem acoplar o resto. O

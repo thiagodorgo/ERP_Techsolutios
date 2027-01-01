@@ -1,3 +1,4 @@
+import { summarizeCappedCharges } from "../charging/charge.due.js";
 import { randomUUID } from "node:crypto";
 
 import { REPAIR_DAILY_SUSPENSION, type ActiveAuctionLot } from "./impound.types.js";
@@ -1909,13 +1910,14 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
 
   // Mesmo saldo do Prisma, lido na hora de gravar (a memória não tem trava: a leitura fica colada na escrita).
   private async readJudicialDebt(input: JudicialExitInput): Promise<{ readonly amount: string; readonly snapshot: JudicialExitInput["debtSnapshot"] }> {
-    const { computeReleaseChargeState, getMemoryChargeRepositoryForTests, publicDueCents } = await import("../charging/charge.service.js");
+    const { computeReleaseChargeState, getMemoryChargeRepositoryForTests } = await import("../charging/charge.service.js");
     const charges = getMemoryChargeRepositoryForTests();
     const context = await charges.loadAccrualContext(input.tenantId, input.processId);
     const lines = await charges.listCharges({ tenantId: input.tenantId, processId: input.processId });
+    const summary = summarizeCappedCharges(context, lines, input.recordedAt);
     return {
-      amount: centsToMoney(publicDueCents(lines)), // JUDICIAL_DEBT_AFTER_LOCK
-      snapshot: context && !context.legacyHold ? judicialDebtSnapshot(computeReleaseChargeState(context, lines, input.recordedAt)) : input.debtSnapshot,
+      amount: centsToMoney(summary.dueCents), // JUDICIAL_DEBT_AFTER_LOCK
+      snapshot: context && !context.legacyHold ? judicialDebtSnapshot(computeReleaseChargeState(context, lines, input.recordedAt), summary.totalCents) : input.debtSnapshot,
     };
   }
 
@@ -1928,7 +1930,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     const mayOwe = leavesOwing(input);
     const tow = await charges.reconcileRemovalToExit({ ...act, releaseId: exitId, occurredAt: input.recordedAt, readOnly: !mayOwe });
     const lines = await getMemoryChargeRepositoryForTests().listCharges(act);
-    const debt = summarizeExitDebt(lines, false);
+    const context = await getMemoryChargeRepositoryForTests().loadAccrualContext(input.tenantId, input.processId);
+    const debt = summarizeExitDebt(lines, false, context, input.recordedAt);
     if (debt.nothingPosted && !mayOwe) throw exitNoChargesPosted();
     const towDue = !mayOwe && tow.deltaCents > 0;
     if ((!debt.isSettled || towDue) && !mayOwe) throw exitDebtsUnsettled();
@@ -1943,7 +1946,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     const closing = await charges.accrueProcess(input.tenantId, input.processId, input.recordedAt, input.actorId);
     if (closing.errors > 0) throw exitChargesMissing();
     const lines = await getMemoryChargeRepositoryForTests().listCharges({ tenantId: input.tenantId, processId: input.processId });
-    const debt = summarizeExitDebt(lines, false);
+    const context = await getMemoryChargeRepositoryForTests().loadAccrualContext(input.tenantId, input.processId);
+    const debt = summarizeExitDebt(lines, false, context, input.recordedAt);
     assertConfirmedDebt(input.confirmedDebtAmount, debt.openAmount);
     return debt;
   }

@@ -1,3 +1,6 @@
+import { decideLegacyChargeBasis, legacyPaidOnOfPageSql, withReceiptFloor } from "../release/release-legacy-billed-period.js";
+import { foldLegacyReceiptProofs, legacyReceiptProofRowsSql } from "../release/legacy-receipt-proof.js";
+import { PROMOTION_LINK_RELATION, PROMOTION_TARGET_ENTITY_TYPE } from "../legacy-archive/legacy-archive-promotion.types.js";
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
@@ -134,11 +137,29 @@ export class PrismaReportRepository implements ReportRepository {
         }
       }
       const rows = await tx.$queryRaw<StockDbRow[]>`
+        WITH page AS (
+          SELECT ip.id, ip.tenant_id FROM impound_processes ip
+          LEFT JOIN yards y ON y.tenant_id = ip.tenant_id AND y.id = ip.yard_id
+          WHERE ${Prisma.join(conditions, " AND ")}
+        ), receipt_rows AS (${legacyReceiptProofRowsSql(input.tenantId, Prisma.sql`ARRAY(SELECT id FROM page)`)}),
+        receipt_proofs AS (
+          SELECT process_id, jsonb_agg(jsonb_build_object('seen', seen::text, 'seq', seq::text, 'receipt', receipt)) AS proofs
+          FROM receipt_rows GROUP BY process_id
+        ), paid AS (${legacyPaidOnOfPageSql()})
         SELECT ip.id AS process_id, ip.vehicle_plate, ip.vehicle_brand, ip.vehicle_model,
                ip.vehicle_type_id, vt.name AS vehicle_type_name,
                ip.yard_id, y.name AS yard_name, COALESCE(entry_y.timezone, 'America/Sao_Paulo') AS timezone,
                COALESCE(ip.branch_id, y.branch_id) AS branch_id, b.name AS branch_name,
-               ip.entered_at, ip.frozen_at,
+               ip.entered_at, ip.frozen_at, ip.daily_paid_stop_at,
+               (EXISTS (SELECT 1 FROM legacy_record_maps lrm
+                 WHERE lrm.tenant_id = ip.tenant_id AND lrm.target_id = ip.id
+                   AND lrm.source_system = 'patio_legacy' AND lrm.source_table = 'veiculos' AND lrm.target_model = 'ImpoundProcess')
+                OR EXISTS (SELECT 1 FROM historical_links hl
+                 WHERE hl.tenant_id = ip.tenant_id AND hl.target_entity_id = ip.id
+                   AND hl.target_entity_type = ${PROMOTION_TARGET_ENTITY_TYPE} AND hl.relation = ${PROMOTION_LINK_RELATION})) AS legacy_origin,
+               latest.status AS legacy_status, latest.checked_at AS legacy_checked_at, latest.created_at AS legacy_recorded_at,
+               latest.legacy_billed_through, latest.other_charges AS legacy_other_charges, paid.paid_on AS legacy_paid_on,
+               receipt_proofs.proofs AS legacy_receipt_rows,
                ip.regime_daily_model, ip.regime_daily_cap,
                ip.regime_daily_date_midnight_rule, ip.regime_daily_date_overnight_rule,
                ip.regime_daily_free_allowance, ip.regime_daily_quantity_cap,
@@ -146,6 +167,14 @@ export class PrismaReportRepository implements ReportRepository {
                (SELECT ts.value FROM tenant_settings ts
                  WHERE ts.tenant_id = ip.tenant_id AND ts.key = ${STOCK_CAP_DAYS_SETTING_KEY} LIMIT 1) AS cap_days_setting
         FROM impound_processes ip
+        JOIN page ON page.id = ip.id AND page.tenant_id = ip.tenant_id
+        LEFT JOIN paid ON paid.process_id = ip.id
+        LEFT JOIN receipt_proofs ON receipt_proofs.process_id = ip.id
+        LEFT JOIN LATERAL (
+          SELECT lbc.status, lbc.checked_at, lbc.created_at, lbc.legacy_billed_through, lbc.other_charges
+          FROM legacy_billed_period_checks lbc WHERE lbc.tenant_id = ip.tenant_id AND lbc.impound_process_id = ip.id
+          ORDER BY lbc.seq DESC LIMIT 1
+        ) latest ON true
         LEFT JOIN vehicle_types vt ON vt.tenant_id = ip.tenant_id AND vt.id = ip.vehicle_type_id
         LEFT JOIN yards y ON y.tenant_id = ip.tenant_id AND y.id = ip.yard_id
         LEFT JOIN yards entry_y ON entry_y.tenant_id = ip.tenant_id AND entry_y.id = ${ENTRY_YARD_ID_SQL}
@@ -164,6 +193,8 @@ export class PrismaReportRepository implements ReportRepository {
       `;
       const processes = rows.map((row): StockProcessRow => ({
         processId: row.process_id,
+        legacyBasis: stockLegacyBasis(row),
+        dailyPaidStopAt: row.daily_paid_stop_at ?? undefined,
         plate: row.vehicle_plate,
         brand: row.vehicle_brand,
         model: row.vehicle_model,
@@ -191,7 +222,7 @@ export class PrismaReportRepository implements ReportRepository {
       if (input.recorte === "estoque" && processes.length > 0) {
         const processIds = processes.map((row) => row.processId);
         const chargeRows = await tx.$queryRaw<StockChargeDbRow[]>`
-          SELECT id, tenant_id, process_id, kind, period_seq, quantity, unit_amount, total_amount,
+          SELECT id, tenant_id, process_id, kind, period_seq, ref_date, description, client_action_id, quantity, unit_amount, total_amount,
                  currency, adjustment_of_charge_id, paid_amount, settled_at, created_at, updated_at
           FROM process_charges
           WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ANY(${processIds}::uuid[])
@@ -491,7 +522,29 @@ function memoryRowInScope(row: FinancialReportRow, input: FinancialReportQuery):
 // B-LEG-M13-03 F1 — linhas de banco (Q1/Q2) do estoque em custódia e espelho das sementes em memória.
 const STOCK_AUCTION_STATUSES = new Set(["AUCTION_ELIGIBLE", "AUCTION_PREP", "LOTTED", "AUCTIONED", "AUCTION_CLOSED"]);
 
+function stockLegacyBasis(row: StockDbRow) {
+  const basis = decideLegacyChargeBasis(Number(row.legacy_origin), row.legacy_status && row.legacy_checked_at ? {
+    status: row.legacy_status, checkedAt: row.legacy_checked_at, recordedAt: row.legacy_recorded_at ?? undefined,
+    legacyBilledThrough: row.legacy_billed_through, otherCharges: row.legacy_other_charges,
+  } : null, row.legacy_paid_on);
+  if (!basis) return null;
+  const proof = foldLegacyReceiptProofs((row.legacy_receipt_rows ?? []).map((receipt) => ({
+    process_id: row.process_id, receipt: receipt.receipt,
+    seen: receipt.seen === null ? null : BigInt(receipt.seen), seq: receipt.seq === null ? null : BigInt(receipt.seq),
+  }))).get(row.process_id);
+  return withReceiptFloor(basis, proof);
+}
+
 type StockDbRow = {
+  readonly daily_paid_stop_at: Date | null;
+  readonly legacy_origin: boolean;
+  readonly legacy_status: string | null;
+  readonly legacy_checked_at: Date | null;
+  readonly legacy_recorded_at: Date | null;
+  readonly legacy_billed_through: Date | null;
+  readonly legacy_other_charges: string | null;
+  readonly legacy_paid_on: string | null;
+  readonly legacy_receipt_rows: readonly { seen: string | null; seq: string | null; receipt: unknown }[] | null;
   readonly process_id: string;
   readonly vehicle_plate: string | null;
   readonly vehicle_brand: string | null;
@@ -516,6 +569,9 @@ type StockDbRow = {
 };
 
 type StockChargeDbRow = {
+  readonly ref_date: Date | null;
+  readonly description: string | null;
+  readonly client_action_id: string | null;
   readonly id: string;
   readonly tenant_id: string;
   readonly process_id: string;
@@ -541,6 +597,9 @@ function mapStockCharge(record: StockChargeDbRow): ProcessCharge {
     processId: record.process_id,
     kind: record.kind as ProcessCharge["kind"],
     periodSeq: record.period_seq ?? undefined,
+    refDate: record.ref_date?.toISOString().slice(0, 10),
+    description: record.description ?? undefined,
+    clientActionId: record.client_action_id ?? undefined,
     quantity: toMoneyString(Number(record.quantity)),
     unitAmount: toMoneyString(Number(record.unit_amount)),
     totalAmount: toMoneyString(Number(record.total_amount)),

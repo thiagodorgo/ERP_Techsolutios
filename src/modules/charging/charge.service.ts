@@ -1,3 +1,4 @@
+import { overCapDailyIds, summarizeCappedCharges, type ChargeDueContext } from "./charge.due.js";
 import { getMemoryAuctionAccountingStoreForTests } from "../auction/auction-accounting.memory.js";
 import { randomUUID } from "node:crypto";
 
@@ -1161,11 +1162,11 @@ export class ChargeService {
   // linhas EXIGÍVEIS (REMOVAL/DAILY/ADDITIONAL) AINDA NÃO quitadas (settled_at NULL), cada uma somada aos seus
   // ADJUSTMENTs (dailyNetCents é genérico p/ qualquer encargo). Tudo quitado → 0,00. Centavo EXATO (sem float).
   // Veículo do sistema antigo em conferência traz `underReview`: o portal troca o valor por "Em conferência".
-  async getPublicSummary(tenantId: string, processId: string): Promise<{ totalDueCents: number; currency: string; underReview?: true }> {
+  async getPublicSummary(tenantId: string, processId: string, now: Date = new Date()): Promise<{ totalDueCents: number; currency: string; underReview?: true }> {
     const ctx = await this.repository.loadAccrualContext(tenantId, processId);
     const lines = await this.repository.listCharges({ tenantId, processId });
     const currency = lines.find((line) => line.kind !== "ADJUSTMENT")?.currency ?? lines[0]?.currency ?? "BRL";
-    return { totalDueCents: publicDueCents(lines), currency, ...(ctx?.legacyHold ? { underReview: true as const } : {}) };
+    return { totalDueCents: publicDueCents(lines, ctx, now), currency, ...(ctx?.legacyHold ? { underReview: true as const } : {}) };
   }
 
   // Ω5P PR-17 — READ-PORT do owner-portal (dossiê, débitos ITEMIZADOS §2.8 / RN-POR-02). A "memória de cálculo
@@ -1190,11 +1191,13 @@ export class ChargeService {
     readonly underReview?: true;
   }> {
     const lines = await this.repository.listCharges({ tenantId, processId });
+    const debtContext = await this.repository.loadAccrualContext(tenantId, processId);
+    const excluded = overCapDailyIds(debtContext, lines, now);
     const currency = lines.find((line) => line.kind !== "ADJUSTMENT")?.currency ?? lines[0]?.currency ?? "BRL";
     const kinds: ReadonlyArray<Exclude<ChargeKind, "ADJUSTMENT">> = ["REMOVAL", "DAILY", "ADDITIONAL"];
     const items: Array<{ kind: Exclude<ChargeKind, "ADJUSTMENT">; subtotalCents: number; count: number }> = [];
     for (const kind of kinds) {
-      const dueLines = lines.filter((line) => line.kind === kind && !line.settledAt);
+      const dueLines = lines.filter((line) => line.kind === kind && !line.settledAt && !excluded.has(line.id));
       const removalExitAdjustments = kind === "REMOVAL"
         ? lines.filter((line) => isRemovalExitAdjustment(line) && !line.settledAt)
         : [];
@@ -1210,7 +1213,7 @@ export class ChargeService {
     // TOTAL DEVIDO byte-idêntico ao da CONSULTA (getPublicSummary): MESMO clamp GLOBAL — max(0, Σ líquido de TODAS as
     // exigíveis). REUSA getPublicSummary; NUNCA soma subtotais clampados por-kind (com um kind de líquido negativo daria
     // REMOVAL +150,00 · ADDITIONAL −0,20 → 150,00 no dossiê × 149,80 na consulta — MÉDIA-1/R-omega5p-pr17).
-    const { totalDueCents: dueNowCents, underReview: legacyReview } = await this.getPublicSummary(tenantId, processId);
+    const { totalDueCents: dueNowCents, underReview: legacyReview } = await this.getPublicSummary(tenantId, processId, now);
     let totalDueCents = dueNowCents;
     let underReview = legacyReview;
     // capReached: reusa o motor de acumulação (mesma projeção do getStatement) — asOf congelado quando frozen.
@@ -1700,9 +1703,9 @@ function scanErrorReason(error: unknown): string {
   return error instanceof Error ? error.name : "error";
 }
 
-// A guia e o resumo público consultam o mesmo saldo em aberto da autorização de saída.
-export function publicDueCents(lines: readonly ProcessCharge[]): number {
-  return summarizeOpenCharges(lines).dueCents;
+// O contexto aplica o teto à dívida. A guia chama sem contexto para preservar o livro até a reconciliação.
+export function publicDueCents(lines: readonly ProcessCharge[], ctx?: ChargeDueContext, now: Date = new Date()): number {
+  return summarizeCappedCharges(ctx, lines, now).dueCents;
 }
 
 function centsToMoneyString(cents: number): string {

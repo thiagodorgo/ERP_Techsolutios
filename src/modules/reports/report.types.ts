@@ -214,6 +214,8 @@ export type StockReportQuery = {
 // Linha do conjunto com o contexto COMPLETO do motor de diárias (Emenda C747 F2), resolvido pelo
 // repositório em UMA consulta (Q1). branchId = COALESCE(process.branch_id, yard.branch_id).
 export type StockProcessRow = {
+  readonly legacyBasis?: import("../release/release-legacy-billed-period.js").LegacyChargeBasis | null;
+  readonly dailyPaidStopAt?: Date;
   readonly processId: string;
   readonly plate: string | null;
   readonly brand: string | null;

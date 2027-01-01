@@ -1,7 +1,8 @@
+import { summarizeCappedCharges, type ChargeDueContext } from "./charge.due.js";
 // B-LEG-M13-03 F1 — leitor READ-ONLY do relatório de estoque em custódia (plano §3.1 + Emenda C747
-// F2/F4). O relatório NUNCA reimplementa preço: o saldo integral é o MESMO publicDueCents que alimenta
-// o `balance` da guia de débitos e o resumo público; o saldo até o teto é a mesma aritmética restrita
-// às DAILY com period_seq <= capDays; os dias vêm do motor de diárias (summarizeAccrual.nDue no
+// F2/F4). O relatório usa o saldo devido da consulta pública, limitado ao teto legal do processo.
+// A coluna adicional aplica também o limite configurado para o estoque, pela fila de dias;
+// os dias vêm do motor de diárias (summarizeAccrual.nDue no
 // asOf = min(now, frozen_at), RN-DIA-04). Nada aqui escreve.
 import type { DailyCap, DailyModel } from "../jurisdiction/jurisdiction.types.js";
 import { buildAccrualParams, effectiveAsOf, summarizeAccrual, type AccrualSuspension } from "./charge.accrual.js";
@@ -58,16 +59,17 @@ export function stockDays(ctx: StockDaysContext, now: Date): number {
   }, asOf)).nDue;
 }
 
-// Saldo integral por processo (o que a guia de débitos cobra): o MESMO número do `balance` do
-// statement e do getPublicSummary (T-cruzado trava a igualdade byte a byte).
-export function stockIntegralDueCents(lines: readonly ProcessCharge[]): number {
-  return publicDueCents(lines);
+// Saldo devido do processo com o contexto do teto. A guia preserva as linhas ainda não reconciliadas;
+// a consulta pública e o estoque descontam a sobra sem escrever no livro.
+export function stockIntegralDueCents(lines: readonly ProcessCharge[], ctx?: ChargeDueContext, now: Date = new Date()): number {
+  return publicDueCents(lines, ctx, now);
 }
 
-// Saldo até o teto (coluna do relatório velho): o MESMO laço do publicDueCents, pulando as DAILY com
-// period_seq > capDays. O ADJUSTMENT que aponta uma DAILY excluída cai junto — o netting é por linha
-// (dailyNetCents) e o ajuste só entra pelo líquido da linha que aponta. Clamp global em 0, como no motor.
-export function stockCappedDueCents(lines: readonly ProcessCharge[], capDays: number): number {
+// Com contexto, a coluna usa a fila lógica e os dias do legado; period_seq é só o histórico físico.
+// A chamada sem contexto mantém a leitura antiga por ordinal para consumidores que só têm o livro.
+// O ajuste de uma diária excluída sai junto, pois o líquido é apurado pela linha que ele aponta.
+export function stockCappedDueCents(lines: readonly ProcessCharge[], capDays: number, ctx?: ChargeDueContext, now: Date = new Date()): number {
+  if (ctx) return summarizeCappedCharges(ctx, lines, now, capDays).dueCents;
   let cents = 0;
   for (const line of lines) {
     if (!isExigibleCharge(line)) continue;

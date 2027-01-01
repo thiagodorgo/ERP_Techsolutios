@@ -158,7 +158,7 @@ export function decideLegacyChargeBasis(
 // CA-13 — dia comprovadamente pago no sistema antigo nunca volta a ser devido, mesmo com a decisão em "nada cobrado" ou
 // com uma recarga que traga menos prova. O recibo só alarga `through` (cobertura diária); nunca vira parada de
 // pagamento ("quitou tudo"). A diária e o extrato do leilão passam por aqui.
-function withReceiptFloor(basis: LegacyChargeBasis, proof: LegacyReceiptProof | undefined): LegacyChargeBasis {
+export function withReceiptFloor(basis: LegacyChargeBasis, proof: LegacyReceiptProof | undefined): LegacyChargeBasis {
   const floor = legacyReceiptFloor(proof);
   if (basis.hold || floor === null || (basis.through !== null && floor <= basis.through)) return basis;
   return { ...basis, through: floor };
