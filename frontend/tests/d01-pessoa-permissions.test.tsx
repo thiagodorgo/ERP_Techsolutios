@@ -1,0 +1,95 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { elements, installMiniDom, MiniDomElement, propsOf, text } from "./helpers/mini-dom";
+
+process.env.VITE_USE_MOCKS = "false";
+const dom = installMiniDom();
+Object.defineProperty(globalThis, "HTMLElement", { configurable: true, value: MiniDomElement });
+const React = await import("react");
+(globalThis as { React?: typeof React }).React = React;
+const { createRoot } = await import("react-dom/client");
+const { AuthProvider } = await import("../src/providers/AuthProvider");
+const { TenantProvider } = await import("../src/providers/TenantProvider");
+const { PermissionSnapshotProvider, usePermissions } = await import("../src/providers/PermissionProvider");
+const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
+const { mockSession } = await import("../src/mocks/auth/context");
+
+function Decision() {
+  const { can } = usePermissions();
+  return React.createElement("span", null, `${can("inventory_items:read") ? "VER" : "SEM LEITURA"} / ${can("inventory_items:create") ? "GRAVAR" : "SEM ESCRITA"}`);
+}
+
+test("T-WEB-1 · ações efetivas da navegação substituem ações antigas do login", async () => {
+  dom.storage.clear();
+  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, permissions: ["inventory_items:create"] } });
+  globalThis.fetch = async () => new Response(JSON.stringify({ data: [] }), { status: 200, headers: { "content-type": "application/json" } });
+  const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+  const root = createRoot(container as unknown as Element);
+  const render = async (effectivePermissions: string[], loading = false) => {
+    await React.act(async () => root.render(React.createElement(AuthProvider, null,
+      React.createElement(TenantProvider, null, React.createElement(PermissionSnapshotProvider, {
+        navigation: { effectivePermissions, allowedScreenPermissions: [], loading, error: null, refetch: async () => undefined },
+        children: React.createElement(Decision),
+      })))));
+  };
+  try {
+    await render(["inventory_items:read"]);
+    assert.equal(text(container), "VER / SEM ESCRITA");
+    await render([]);
+    assert.equal(text(container), "SEM LEITURA / SEM ESCRITA");
+    await render(["inventory_items:read", "inventory_items:create"], true);
+    assert.equal(text(container), "SEM LEITURA / SEM ESCRITA");
+  } finally {
+    await React.act(async () => root.unmount());
+    dom.doc.body.removeChild(container);
+  }
+});
+
+test("T-WEB-2 · diálogo existente envia Ver/Usar e módulo, sem prazo fora de dinheiro", async () => {
+  const { UserScreenAccessDialog } = await import("../src/modules/users/components/UserScreenAccessDialog");
+  const posts: Record<string, unknown>[] = [];
+  globalThis.fetch = async (_input, init) => {
+    if (init?.method === "POST") posts.push(JSON.parse(String(init.body)));
+    return new Response(JSON.stringify({ data: { target: { state: "active" },
+      modules: [{ key: "inventory", label: "Estoque", canGrantView: true, canGrantUse: true, requiresExpiration: false }],
+      screens: [{ screenId: "inventory.items", label: "Estoque", moduleLabel: "Estoque", moduleKeys: ["inventory"],
+        adjustable: true, default: "closed", adjustment: "none", adjustmentId: null, adjustmentExpiresAt: null,
+        result: "closed", blockedByAction: false, canGrantView: true, canGrantUse: true, canBlock: true,
+        canRestore: true, requiresExpiration: false }],
+    } }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+  const root = createRoot(container as unknown as Element);
+  try {
+    await React.act(async () => root.render(React.createElement(UserScreenAccessDialog, {
+      user: { id: "target", name: "Operador", email: "operator@example.test", roles: ["operator"], status: "active", createdAt: "2027-01-01T00:00:00Z" },
+      context: { tenantId: "organization" }, canAdjust: true, onClose: () => undefined,
+    })));
+    const find = (predicate: (el: MiniDomElement) => boolean) => elements(container, predicate)[0];
+    const row = find((el) => el.localName === "tr" && el.getAttribute("aria-label")?.startsWith("Estoque ·") === true);
+    assert.ok(row);
+    await React.act(async () => row.click());
+    const mode = find((el) => el.localName === "select" && elements(el, (option) => option.localName === "option" && propsOf(option).value === "use").length > 0);
+    assert.ok(mode, "escolha Ver/Usar");
+    await React.act(async () => (propsOf(mode).onChange as (event: unknown) => void)({ target: { value: "use" } }));
+    const scope = find((el) => el.localName === "select" && elements(el, (option) => option.localName === "option" && propsOf(option).value === "inventory").length > 0);
+    assert.ok(scope, "módulo inteiro na tela existente");
+    await React.act(async () => (propsOf(scope).onChange as (event: unknown) => void)({ target: { value: "inventory" } }));
+    const reason = find((el) => el.localName === "input" && (propsOf(el).type ?? "text") === "text");
+    assert.ok(reason);
+    await React.act(async () => (propsOf(reason).onChange as (event: unknown) => void)({ target: { value: "Acesso para trabalho" } }));
+    const form = find((el) => el.localName === "form");
+    assert.ok(form);
+    await React.act(async () => (propsOf(form).onSubmit as (event: unknown) => void)({ preventDefault() {} }));
+    const confirm = find((el) => el.localName === "button" && text(el) === "Confirmar");
+    assert.ok(confirm, "prazo não financeiro é opcional");
+    await React.act(async () => confirm.click());
+    assert.equal(posts.length, 1);
+    assert.equal(posts[0].accessMode, "use");
+    assert.equal(posts[0].moduleKey, "inventory");
+    assert.equal(posts[0].expiresAt, null);
+  } finally {
+    await React.act(async () => root.unmount());
+    dom.doc.body.removeChild(container);
+  }
+});

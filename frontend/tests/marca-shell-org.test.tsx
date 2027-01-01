@@ -1,3 +1,4 @@
+import { fixtureMenuMetadata as individualGrantFixtureMetadata } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
@@ -174,7 +175,7 @@ test("T-S2 para cada um dos 6 perfis, o nav desenha os grupos e as rotas de buil
     try {
       // Quem não abre a rota não vê o item: o menu é o de buildSidebarNav depois da mesma decisão da busca.
       const session = { permissions: permissions, backendRoles, menu };
-      const expected = openableNav(nav.buildSidebarNav(roles, hidden, null, [], session), (key) => permissions.includes(key), session).map((group) => ({ label: group.label, paths: group.items.map((item) => item.path) }));
+      const expected = openableNav(nav.buildSidebarNav(roles, hidden, null, Object.keys(nav.MODULE_NAV), session), (key) => permissions.includes(key), session).map((group) => ({ label: group.label, paths: group.items.map((item) => item.path) }));
       assert.ok(expected.length > 0, `${kind}: o menu tem grupos`);
       assert.deepEqual(groupsOf(navOf(view.container)), expected, `${kind}: o nav é o buildSidebarNav`);
     } finally {
@@ -187,7 +188,7 @@ test("T-S3 um e só um item com aria-current='page', também no mapa (sem títul
   // A aba Cobranças só entra no menu com a chave de tela que o servidor devolve junto com o menu.
   t.mock.method(globalThis, "fetch", async (input: unknown) =>
     Response.json(String(input).endsWith("/navigation/menu")
-      ? { ...getMockNavigationMenu(), metadata: { allowedScreenPermissions: ["screen:finance.receivables"] } }
+      ? { ...getMockNavigationMenu(), metadata: { get effectivePermissions() { return individualGrantFixtureMetadata().effectivePermissions; }, allowedScreenPermissions: ["screen:finance.receivables"] } }
       : { data: [] }));
   const cases: ReadonlyArray<readonly [string, string]> = [
     ["/dashboard", "Dashboard"],

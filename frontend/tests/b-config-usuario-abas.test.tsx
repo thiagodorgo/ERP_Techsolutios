@@ -1,3 +1,4 @@
+import { fixtureMenuMetadata as individualGrantFixtureMetadata } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -300,7 +301,7 @@ test("Preferências: grava só o que mudou, e a tela inicial vale só para tela 
   setStoredAuthSession({ ...session, tenant: { id: "org-1", name: "Organização Exemplo" } });
   menu = {
     data: [{ id: "operations.workOrders", path: "/work-orders", label: "Ordens de Serviço", status: "implemented" }],
-    metadata: { allowedScreenPermissions: [] },
+    metadata: { get effectivePermissions() { return individualGrantFixtureMetadata().effectivePermissions; }, allowedScreenPermissions: [] },
   };
   const view = await openSection("Preferências de trabalho");
   try {
@@ -350,7 +351,7 @@ test("T-AC-TELA-INICIAL · a preferência segue os metadados efetivos do menu", 
   const data = [{ id: "operations.workOrders", label: "Ordens de Serviço", path: "/work-orders", status: "implemented" }];
   preferences = { startPage: "/work-orders" };
   try {
-    menu = { data, metadata: { allowedScreenPermissions: [] } };
+    menu = { data, metadata: { get effectivePermissions() { return individualGrantFixtureMetadata().effectivePermissions; }, allowedScreenPermissions: [] } };
     assert.equal(await resolveStartRoute(context, user, "/dashboard"), "/work-orders");
     menu = { data, metadata: {} };
     assert.equal(await resolveStartRoute(context, user, "/dashboard"), "/dashboard");

@@ -25,6 +25,7 @@ const emptyMenu: MenuSnapshot = {
   allowedScreenIds: [],
   screenRoutes: [],
   allowedScreenPermissions: [],
+  effectivePermissions: [],
 };
 
 const loadingMenu: MenuSnapshot = { ...emptyMenu, loading: true };

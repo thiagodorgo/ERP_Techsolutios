@@ -260,6 +260,8 @@ const G_RELATORIOS: NavGroup = { label: "RELATÓRIOS", items: [ENTRADAS_SAIDAS, 
 // um módulo concedido a um usuário insere os itens correspondentes na sidebar (via buildSidebarNav).
 // A autoridade de acesso é sempre o backend (route guards + tenantNavigation RBAC).
 export const MODULE_NAV: Readonly<Record<string, readonly NavItem[]>> = {
+  // As entradas existentes também podem ser individuais, sempre sob as guardas do servidor e da rota.
+  get outros() { return Object.values(NAV_BY_ROLE).flatMap((groups) => groups.flatMap((group) => group.items)); },
   painel: [DASHBOARD],
   os: [OS, APROVACOES],
   despacho: [DESPACHOS, MAPA],

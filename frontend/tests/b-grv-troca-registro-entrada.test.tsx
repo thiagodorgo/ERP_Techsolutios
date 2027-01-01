@@ -1,3 +1,4 @@
+import { fixtureMenuMetadata as individualGrantFixtureMetadata } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
@@ -101,7 +102,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const answer = await routes(call);
   if (answer) return answer;
   // A tela só abre o que o servidor concede: o menu declara as mesmas telas da pessoa.
-  if (call.path.startsWith("/navigation/menu")) return json(200, { data: getMockNavigationMenu().data, metadata: { allowedScreenPermissions: PERMISSIONS.filter((key) => key.startsWith("screen:")) } });
+  if (call.path.startsWith("/navigation/menu")) return json(200, { data: getMockNavigationMenu().data, metadata: { get effectivePermissions() { return individualGrantFixtureMetadata().effectivePermissions; }, allowedScreenPermissions: PERMISSIONS.filter((key) => key.startsWith("screen:")) } });
   if (call.method === "POST" && call.path === "/professional-statements") {
     if (call.screen && !call.token.startsWith(`tok-${call.screen}-`)) return json(409, { error: { code: "ORGANIZATION_CHANGED", reason: "screen_organization_mismatch", message: "x" } });
     saved.push(`${call.token}: ${call.body?.description}`);

@@ -1,3 +1,4 @@
+import { fixtureMenuMetadata as individualGrantFixtureMetadata } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test, { after } from "node:test";
@@ -31,7 +32,7 @@ let governed: string | null = null;
 globalThis.fetch = ((input: RequestInfo | URL) => {
   if (governed && String(input).includes("/navigation/menu")) {
     const item = { id: "rota-do-teste", label: "Rota do teste", path: governed, group: "operations", status: "implemented" };
-    return Promise.resolve(new Response(JSON.stringify({ data: [item], metadata: { governedPaths: [governed], allowedScreenPermissions: [...permissions] } }), { status: 200, headers: { "content-type": "application/json" } }));
+    return Promise.resolve(new Response(JSON.stringify({ data: [item], metadata: { get effectivePermissions() { return individualGrantFixtureMetadata().effectivePermissions; }, governedPaths: [governed], allowedScreenPermissions: [...permissions] } }), { status: 200, headers: { "content-type": "application/json" } }));
   }
   return new Promise<Response>(() => undefined);
 }) as typeof fetch;

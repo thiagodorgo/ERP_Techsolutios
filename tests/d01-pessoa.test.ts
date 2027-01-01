@@ -1,0 +1,128 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { PersistentAuthorizationService } from "../src/modules/core-saas/services/persistent-authorization.service.js";
+import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.service.js";
+import type { AuthenticatedActor } from "../src/modules/core-saas/types/core-saas.types.js";
+import { buildCommandDestinations } from "../frontend/src/components/command-palette/logic.js";
+import { getMenuForCurrentUser, getGovernedNavigationPaths } from "../src/modules/navigation/navigation.service.js";
+import { composeEffectiveScreenPermissions, SCREEN_ACCESS_CATALOG } from "../src/modules/navigation/screen-access.registry.js";
+import { resolvePermissionsForRoles, type Role } from "../src/modules/core-saas/permissions/catalog.js";
+import { CANONICAL_MODULE_KEYS } from "../src/modules/platform/platform-modules.service.js";
+
+const now = new Date("2027-01-01T08:00:00Z");
+const policy = { mode: "view", allow: ["inventory_items:read"], deny: ["inventory_items:create"] };
+async function resolve(overrides: Record<string, unknown> = {}, base = ["inventory_items:create"]) {
+  const grant = { effect: "allow", starts_at: new Date("2026-12-31"), expires_at: null, revoked_at: null,
+    permission: { key: "screen:inventory.items" }, access_policy: policy, ...overrides };
+  const service = new PersistentAuthorizationService(
+    { async listByUserForTenant() { return [{ role: { id: "r", key: "inventory" } }]; } },
+    { async listPermissionsByRoleId() { return base.map((key) => ({ permission: { key } })); } },
+    { async findStatusForTenant() { return { status: "active" }; } },
+    { async listByUserForTenant() { return [grant]; } }, () => now,
+  );
+  return service.resolveForActor({ tenantId: "tenant", userId: "person" });
+}
+
+test("T-01 · Ver concede leitura e impede escrita mesmo se o perfil escreve", async () => {
+  const result = await resolve();
+  assert.ok(result.permissions.includes("inventory_items:read"));
+  assert.ok(!result.permissions.includes("inventory_items:create"));
+});
+test("T-02 · prazo vencido e revogação retiram também as ações", async () => {
+  for (const overrides of [{ expires_at: now }, { revoked_at: now }, { starts_at: new Date("2028-01-01") }]) {
+    const result = await resolve(overrides, []);
+    assert.ok(!result.permissions.includes("inventory_items:read"));
+  }
+});
+test("T-03 · negação explícita vence a ação concedida", async () => {
+  const result = await resolve({ effect: "deny" }, []);
+  assert.ok(!result.permissions.includes("inventory_items:read"));
+});
+
+function fixture() {
+  const service = new CoreSaasRegistry();
+  const tenant = service.createTenant({ name: "Organização de teste" });
+  const user = service.createUser({ tenantId: tenant.id, name: "Administrador", email: "admin@example.test", roles: ["tenant_admin"] });
+  const target = service.createUser({ tenantId: tenant.id, name: "Operador", email: "operator@example.test", roles: ["operator"] });
+  const actor: AuthenticatedActor = { tenantId: tenant.id, userId: user.id, roles: ["tenant_admin"], permissions: ["users.manage", "inventory_items:read"], explicitPermissions: true };
+  return { service, tenant, user, target, actor };
+}
+test("T-04 · administrador não concede a si mesmo", () => {
+  const { service, tenant, user, actor } = fixture();
+  assert.throws(() => service.upsertUserPermissionGrant({ tenantId: tenant.id, userId: user.id, permission: "inventory_items:read", effect: "allow", reason: "Teste", expiresAt: new Date("2028-01-01") }, actor), /gestor do grupo/i);
+  assert.equal(service.listUserPermissionGrants(user.id, tenant.id).length, 0);
+});
+test("T-05 · administrador não concede o que não tem", () => {
+  const { service, tenant, target, actor } = fixture();
+  assert.throws(() => service.upsertUserPermissionGrant({ tenantId: tenant.id, userId: target.id, permission: "cheques:read", effect: "allow", reason: "Teste", expiresAt: new Date("2028-01-01") }, actor), /não possui/i);
+});
+test("T-06 · acesso sem dinheiro dispensa prazo", () => {
+  const { service, tenant, target, actor } = fixture();
+  const grant = service.upsertUserPermissionGrant({ tenantId: tenant.id, userId: target.id, permission: "inventory_items:read", effect: "allow", reason: "Teste" }, actor);
+  assert.equal(grant.expiresAt, null);
+});
+test("T-07 · dinheiro sem prazo não deixa registro nem histórico de concessão", () => {
+  const { service, tenant, target, actor } = fixture();
+  const before = service.getAuditEventsForTenant(tenant.id).length;
+  assert.throws(() => service.upsertUserPermissionGrant({ tenantId: tenant.id, userId: target.id, permission: "cheques:read", effect: "allow", reason: "Teste" }, { ...actor, permissions: ["users.manage", "cheques:read"] }), /prazo|expiration/i);
+  assert.equal(service.listUserPermissionGrants(target.id, tenant.id).length, 0);
+  assert.equal(service.getAuditEventsForTenant(tenant.id).length, before);
+});
+test("T-08 · pessoa de outra organização não recebe liberação", () => {
+  const { service, tenant, actor } = fixture();
+  const other = service.createTenant({ name: "Outra organização" });
+  const target = service.createUser({ tenantId: other.id, name: "Outra pessoa", email: "other@example.test", roles: ["operator"] });
+  assert.throws(() => service.upsertUserPermissionGrant({ tenantId: tenant.id, userId: target.id, permission: "inventory_items:read", effect: "allow", reason: "Teste", expiresAt: new Date("2028-01-01") }, actor), { statusCode: 404 });
+  assert.equal(service.listUserPermissionGrants(target.id, other.id).length, 0);
+});
+test("T-09 · ter a chave não transforma operador em administrador de acessos", () => {
+  const { service, tenant, target, actor } = fixture();
+  assert.throws(() => service.upsertUserPermissionGrant({ tenantId: tenant.id, userId: target.id, permission: "inventory_items:read", effect: "allow", reason: "Teste", expiresAt: new Date("2028-01-01") }, { ...actor, roles: ["operator"] }), /administrador|gestor/i);
+});
+test("T-10 · validade invertida é recusada", () => {
+  const { service, tenant, target, actor } = fixture();
+  assert.throws(() => service.upsertUserPermissionGrant({ tenantId: tenant.id, userId: target.id, permission: "inventory_items:read", effect: "allow", reason: "Teste", startsAt: new Date("2021-01-01"), expiresAt: new Date("2020-01-01") }, actor), /validade|validity/i);
+});
+test("T-11 · tela Ver captura leitura e bloqueio de escrita no registro individual", () => {
+  const { service, tenant, target, actor } = fixture();
+  const grant = service.upsertUserPermissionGrant({ tenantId: tenant.id, userId: target.id,
+    permission: "screen:inventory.items", effect: "allow", accessMode: "view", reason: "Consulta", expiresAt: new Date("2028-01-01") },
+    { ...actor, permissions: resolvePermissionsForRoles(["tenant_admin"]) });
+  assert.equal(grant.accessPolicy?.mode, "view");
+  assert.ok(grant.accessPolicy?.allow.includes("inventory_items:read"));
+  assert.ok(grant.accessPolicy?.deny.includes("inventory_items:create"));
+  assert.ok(!grant.accessPolicy?.allow.includes("inventory_items:create"));
+});
+test("T-12 · Usar captura somente ações que o autor possui", () => {
+  const { service, tenant, target, actor } = fixture();
+  const grant = service.upsertUserPermissionGrant({ tenantId: tenant.id, userId: target.id,
+    permission: "screen:inventory.items", effect: "allow", accessMode: "use", reason: "Operação", expiresAt: new Date("2028-01-01") },
+    { ...actor, permissions: ["users.manage", "screen:inventory.items", "screen:inventory.itemDetail", "inventory_items:read", "inventory_items:create"] });
+  assert.equal(grant.accessPolicy?.mode, "use");
+  assert.ok(grant.accessPolicy?.allow.includes("inventory_items:create"));
+  assert.ok(!grant.accessPolicy?.allow.includes("inventory_items:update"));
+  assert.deepEqual(service.getUserForTenant(target.id, tenant.id).roles, ["operator"]);
+});
+
+const simulations: readonly [string, Role, string, string, string][] = [
+  ["operador de pátio + financeiro", "legacy_yard_operator", "Gestor Operacional", "financial_entries:read", "/finance"],
+  ["operador de pátio + cheques", "legacy_yard_operator", "Gestor Operacional", "cheques:read", "/finance/cheques"],
+  ["operador de escritório + financeiro", "operator", "Operador", "financial_entries:read", "/finance"],
+  ["campo + usuários", "field_dispatcher", "Operação de Campo", "users.read", "/users"],
+  ["financeiro + pátios", "finance", "Financeiro", "yard:read", "/patios/patios"],
+  ["estoque + OS", "inventory", "Estoque", "work_orders:read", "/work-orders"],
+  ["administrador + cotação", "tenant_admin", "Administrador", "service_quotes:read", "/operations/quotes"],
+];
+for (const [label, role, uiRole, action, path] of simulations) {
+  test(`T-MENU · ${label}: menu e busca respeitam a liberação`, () => {
+    const permissions = composeEffectiveScreenPermissions([...resolvePermissionsForRoles([role]), action], CANONICAL_MODULE_KEYS);
+    const menu = getMenuForCurrentUser({ userId: "person", tenantId: "tenant", roles: [role], permissions, enabledModules: CANONICAL_MODULE_KEYS, organizationWide: true });
+    const session = { backendRoles: [role], permissions, menu: { items: menu, governedPaths: getGovernedNavigationPaths(), enabledModules: CANONICAL_MODULE_KEYS, allowedScreenIds: SCREEN_ACCESS_CATALOG.map(({ id }) => id), hasMetadata: true } };
+    const destinations = buildCommandDestinations([uiRole], (key) => permissions.includes(key), session);
+    assert.ok(destinations.some((item) => item.path === path), `${label}: ${path}`);
+  });
+}
+
+// O mesmo comando vermelho mede o provedor real da web; sem navegador ou banco.
+await import("../frontend/tests/d01-pessoa-permissions.test.js");
+

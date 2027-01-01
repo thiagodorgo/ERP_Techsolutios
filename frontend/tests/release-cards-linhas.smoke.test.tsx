@@ -1,3 +1,4 @@
+import { fixtureMenuMetadata as individualGrantFixtureMetadata } from "./helpers/fixture-menu";
 import { getMockNavigationMenu } from "../src/modules/navigation/navigation.mock";
 // B-LEG-M01-06b (EM-M0106-UMA-APARENCIA-2112) — T-31 e T-32: cartões que levam ao que resolver e linhas que abrem o
 // detalhe, lendo a mesma conta. Painel REAL com os provedores; só o fetch é dublê.
@@ -79,7 +80,7 @@ function serve(release: Record<string, unknown> = {}, vehicles: Vehicle[] = []):
     const method = init?.method ?? "GET";
     const url = new URL(String(input).replace(/^.*\/api\/v1/, ""), "http://x");
     const path = url.pathname;
-    if (method === "GET" && path === "/navigation/menu") return json(200, { data: getMockNavigationMenu().data, metadata: { allowedScreenPermissions: allowedScreens } });
+    if (method === "GET" && path === "/navigation/menu") return json(200, { data: getMockNavigationMenu().data, metadata: { get effectivePermissions() { return individualGrantFixtureMetadata().effectivePermissions; }, allowedScreenPermissions: allowedScreens } });
     const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
     server.calls.push(`${method} ${path}${url.search}`);
     if (method !== "GET") server.bodies.push({ path, body });

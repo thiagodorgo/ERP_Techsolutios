@@ -11,7 +11,7 @@ import {
   type RoleDefinition,
   validateRole,
 } from "../permissions/catalog.js";
-import { assertTenantMayGrant } from "../permissions/fleet-grant-authority.js";
+import { assertIndividualGrantActor, assertIndividualPermissionHeld, buildIndividualGrantPolicy, grantRequiresExpiration } from "../permissions/individual-grant-policy.js";
 import {
   CoreSaasError,
   FINANCIAL_ADJUSTMENT_ACTIONS,
@@ -653,24 +653,14 @@ export class CoreSaasRegistry {
       throw new CoreSaasError(400, "BAD_REQUEST", "unknown_permission", "Unknown permission.");
     }
     if (!reason) throw new CoreSaasError(400, "BAD_REQUEST", "grant_reason_required", "Reason is required.");
-    if (
-      input.effect === "allow" &&
-      expiresAt === null &&
-      (permission === "mobile:tow:intake" || permission === "work_orders:create" || permission === "auction:pickup_authorization_revoke") // concessões individuais permanentes
-    ) {
-      // Estas permissões individuais podem valer até a revogação.
-    } else if (input.effect === "allow" && expiresAt === null) {
-      throw new CoreSaasError(
-        400,
-        "BAD_REQUEST",
-        "allow_expiration_required",
-        "Allow grants require an expiration.",
-      );
+    if (input.effect === "allow" && expiresAt === null && grantRequiresExpiration(input)) {
+      throw new CoreSaasError(400, "BAD_REQUEST", "allow_expiration_required", "Allow grants involving money require an expiration.");
     }
     if (Number.isNaN(startsAt.getTime()) || (expiresAt && (Number.isNaN(expiresAt.getTime()) || expiresAt <= startsAt))) {
       throw new CoreSaasError(400, "BAD_REQUEST", "invalid_grant_validity", "Invalid grant validity.");
     }
-    assertTenantMayGrant(permission, input.effect);
+    assertIndividualGrantActor(actor, input.userId, false);
+    const accessPolicy = buildIndividualGrantPolicy({ ...input, permission }, actor, false);
     const key = `${input.tenantId}:${input.userId}:${permission}:${input.effect}`;
     const previous = this.permissionGrants.get(key);
     const now = new Date();
@@ -678,6 +668,7 @@ export class CoreSaasRegistry {
       id: previous?.id ?? nextId("upg", ++this.permissionGrantSequence),
       userId: input.userId,
       permission,
+      accessPolicy,
       effect: input.effect,
       startsAt,
       expiresAt,
@@ -699,7 +690,7 @@ export class CoreSaasRegistry {
     return grant;
   }
 
-  revokeUserPermissionGrant(grantId: string, tenantId: string, actor: AuthenticatedActor, userId?: string): void {
+  revokeUserPermissionGrant(grantId: string, tenantId: string, actor: AuthenticatedActor, userId?: string, reason?: string): void {
     if (actor.tenantId !== tenantId) throw accessDeniedAcrossTenants();
     const entry = [...this.permissionGrants.entries()].find(
       ([key, grant]) => key.startsWith(`${tenantId}:`) && grant.id === grantId && grant.revokedAt === null,
@@ -708,6 +699,11 @@ export class CoreSaasRegistry {
     // revogação responde como a liberação que não existe (fail-closed), nunca a de outra pessoa.
     if (!entry || entry[1].userId !== userId) throw notFound("grant_not_found", "Grant not found.");
     const [key, grant] = entry;
+    assertIndividualGrantActor(actor, grant.userId, false);
+    if (grant.effect === "deny") {
+      assertIndividualPermissionHeld(actor, grant.permission, false);
+      for (const permission of grant.accessPolicy?.deny ?? []) assertIndividualPermissionHeld(actor, permission, false);
+    }
     const revoked = { ...grant, revokedAt: new Date(), updatedAt: new Date() };
     this.permissionGrants.set(key, revoked);
     this.recordAudit({
@@ -717,6 +713,7 @@ export class CoreSaasRegistry {
       metadata: {
         before: memoryPermissionGrantAuditSnapshot(grant),
         after: memoryPermissionGrantAuditSnapshot(revoked),
+        restoreReason: reason ?? null,
       },
     });
   }
@@ -829,6 +826,7 @@ function memoryPermissionGrantAuditSnapshot(grant: UserPermissionGrant) {
     expiresAt: grant.expiresAt?.toISOString() ?? null,
     revoked: grant.revokedAt !== null,
     reason: grant.reason,
+    accessPolicy: grant.accessPolicy ?? null,
   };
 }
 

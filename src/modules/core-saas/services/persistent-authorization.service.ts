@@ -1,3 +1,4 @@
+import { readScreenGrantPolicy } from "../permissions/individual-grant-policy.js";
 import { deriveScreenPermissions } from "../../navigation/screen-access.registry.js";
 import {
   applyFinancialEntriesReverseBornBlock,
@@ -43,6 +44,7 @@ type RoleRepositoryLike = {
 };
 
 type UserPermissionGrantRecord = {
+  readonly access_policy?: unknown;
   readonly effect: string;
   readonly starts_at: Date;
   readonly expires_at: Date | null;
@@ -220,8 +222,18 @@ export class PersistentAuthorizationService {
         }
 
         const permission = grant.permission.key as Permission;
-        if (grant.effect === "allow" && !isAllowBlockedForAdmin(validRoles, permission)) allowed.add(permission);
-        if (grant.effect === "deny") denied.add(permission);
+        const policy = readScreenGrantPolicy(grant.access_policy);
+        if (grant.effect === "allow" && !isAllowBlockedForAdmin(validRoles, permission)) {
+          allowed.add(permission);
+          if (policy) {
+            for (const key of policy.allow) if (!isAllowBlockedForAdmin(validRoles, key)) allowed.add(key);
+            for (const key of policy.deny) denied.add(key);
+          }
+        }
+        if (grant.effect === "deny") {
+          denied.add(permission);
+          for (const key of policy?.deny ?? []) denied.add(key);
+        }
       }
 
       for (const permission of allowed) effective.add(permission);

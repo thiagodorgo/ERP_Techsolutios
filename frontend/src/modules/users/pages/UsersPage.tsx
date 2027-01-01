@@ -259,6 +259,7 @@ function UsersContent({ appearance }: { readonly appearance: Appearance }) {
 
   const canManage = can("users.manage");
   const isTenantAdmin = session?.user.backendRoles?.includes("tenant_admin") === true;
+  const canReadScreenAccess = session?.user.backendRoles?.some((role) => ["tenant_admin", "legacy_unit_manager", "legacy_unit_authority_manager"].includes(role)) === true;
   // B-USERS-CONCESSAO-PAINEL — dar ou tirar SÓ a "Visão da organização". Quem tem esta permissão e não cuida de usuários (o
   // gestor) vê só este controle, nunca o formulário. A tela esconde; quem decide é o servidor.
   const canGrantView = can("users:grant_organization_view");
@@ -310,7 +311,7 @@ function UsersContent({ appearance }: { readonly appearance: Appearance }) {
     ? items.find((user) => user.id === extrasTarget.id && user.manageable === true)
     : undefined;
   const [screenTarget, setScreenTarget] = useState<{ id: string; tenantId: string } | null>(null);
-  const screenUser = isTenantAdmin && screenTarget && screenTarget.tenantId === activeContext?.tenantId
+  const screenUser = canReadScreenAccess && screenTarget && screenTarget.tenantId === activeContext?.tenantId
     ? items.find((user) => user.id === screenTarget.id)
     : undefined;
   const [workOrderTargetId, setWorkOrderTargetId] = useState<{ id: string; tenantId: string } | null>(null);
@@ -673,7 +674,7 @@ function UsersContent({ appearance }: { readonly appearance: Appearance }) {
           </div>
         ) : null}
         <div className={appearance === "A" ? "pat-ab-detail-actions" : "pat-ab-detail-actions users-detail-actions"}>
-          {isTenantAdmin && activeContext?.tenantId ? (
+          {canReadScreenAccess && activeContext?.tenantId ? (
             <button type="button" className="pat-btn" onClick={() => setScreenTarget({ id: user.id, tenantId: activeContext.tenantId })}>Acessos por tela</button>
           ) : null}
           {isTenantAdmin && activeContext?.tenantId && user.manageable === true ? (

@@ -6,7 +6,7 @@ import { Alert, Button, Input, Modal, Select } from "../../../components/ui";
 import { ApiError } from "../../../services/api/client";
 import {
   adjustmentLabel, countScreens, matchesScreenFilter, openClosedLabel, SCREEN_FILTER_LABELS, screenAction,
-  screenRefusalMessage, type ScreenAccessRow, type ScreenAction, type ScreenFilter, type UserScreenAccess,
+  screenRefusalMessage, type ScreenAccessModule, type ScreenAccessRow, type ScreenAction, type ScreenFilter, type UserScreenAccess,
 } from "../screen-access.view-model";
 import { readUserScreenAccess, restoreUserScreenGrant, setUserScreenGrant } from "../users.service";
 import type { User, UsersApiContext } from "../users.types";
@@ -65,7 +65,7 @@ export function UserScreenAccessDialog({ user, context, canAdjust, onClose }: {
       <div className="acessos-tela">
         {state.status === "loading" ? <p role="status">Consultando os acessos…</p> : null}
         {state.status === "denied" ? (
-          <StatePanel tone="forbidden" title="Acesso não permitido" detail="Só o administrador da empresa consulta os acessos por tela." />
+          <StatePanel tone="forbidden" title="Acesso não permitido" detail="Você não pode consultar os acessos desta pessoa." />
         ) : null}
         {state.status === "error" ? (
           <StatePanel tone="error" title="Não foi possível consultar os acessos" detail="Verifique a conexão e tente de novo." actions={<StatePanelAction label="Tentar de novo" onClick={() => setRevision((value) => value + 1)} />} />
@@ -118,11 +118,11 @@ export function UserScreenAccessDialog({ user, context, canAdjust, onClose }: {
                         </tr>
                         {expanded ? (
                           <tr className="pat-ab-detail-row"><td colSpan={5} className="pat-ab-detail-cell">
-                            <ScreenDetail key={`${row.screenId}:${row.adjustment}`} row={row} canAdjust={canAdjust}
-                              onSubmit={async (action, reason, expiresAt) => {
+                            <ScreenDetail key={`${row.screenId}:${row.adjustment}`} row={row} canAdjust={canAdjust} modules={state.data.modules ?? []}
+                              onSubmit={async (action, reason, expiresAt, accessMode, moduleKey) => {
                                 const userId = user.id;
                                 if (action === "restore") await restoreUserScreenGrant(context, userId, row.adjustmentId as string, reason);
-                                else await setUserScreenGrant(context, userId, row.screenId, action, reason, expiresAt);
+                                else await setUserScreenGrant(context, userId, row.screenId, action, reason, expiresAt, accessMode, moduleKey);
                                 if (current.current.context !== context || current.current.userId !== userId) return;
                                 setSaved(`${ACTION_LABEL[action]} em “${row.label}” salvo. A pessoa precisa entrar de novo.`);
                                 setRevision((value) => value + 1);
@@ -142,27 +142,35 @@ export function UserScreenAccessDialog({ user, context, canAdjust, onClose }: {
   );
 }
 
-function ScreenDetail({ row, canAdjust, onSubmit }: {
+function ScreenDetail({ row, canAdjust, modules, onSubmit }: {
   readonly row: ScreenAccessRow;
+  readonly modules: readonly ScreenAccessModule[];
   readonly canAdjust: boolean;
-  readonly onSubmit: (action: ScreenAction, reason: string, expiresAt: string | null) => Promise<void>;
+  readonly onSubmit: (action: ScreenAction, reason: string, expiresAt: string | null, accessMode: "view" | "use", moduleKey?: string) => Promise<void>;
 }) {
   const action = screenAction(row);
   const [reason, setReason] = useState("");
   const [until, setUntil] = useState("");
+  const [accessMode, setAccessMode] = useState<"view" | "use">(row.canGrantView ? "view" : "use");
+  const [moduleKey, setModuleKey] = useState("");
   const [confirming, setConfirming] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const mayAct = canAdjust && (action === "restore" ? row.canRestore : action === "deny" ? row.canBlock : row.canGrantView || row.canGrantUse) === true;
+  const scopeOptions = modules.filter((item) => row.moduleKeys?.includes(item.key)
+    && (action === "deny" ? item.canBlock : accessMode === "view" ? item.canGrantView : item.canGrantUse));
+  const selectedModule = scopeOptions.find((item) => item.key === moduleKey);
+  const requiresExpiration = selectedModule?.requiresExpiration ?? row.requiresExpiration === true;
   const note = !canAdjust ? "Seu perfil só consulta o acesso desta pessoa."
     : !row.adjustable ? "Esta tela segue o perfil da pessoa e não aceita ajuste individual."
-      : row.blockedByAction ? "A tela está aberta no perfil, mas falta a permissão da operação. Ajuste o perfil da pessoa."
-        : null;
+      : !mayAct ? "Você só pode liberar o que já possui. Para ampliar ou alterar o próprio acesso, peça ao gestor do grupo."
+        : row.blockedByAction ? "Escolha Ver ou Usar para liberar também a operação desta tela." : null;
   const expiresAt = action === "allow" && until ? new Date(`${until}T23:59:59`) : null;
 
   function review(event: FormEvent) {
     event.preventDefault();
     if (!reason.trim()) return setError("Informe o motivo.");
-    if (action === "allow" && !(expiresAt && expiresAt.getTime() > Date.now())) return setError("Informe até quando a liberação vale.");
+    if (action === "allow" && ((requiresExpiration && !expiresAt) || (expiresAt && !(expiresAt.getTime() > Date.now())))) return setError("Informe até quando a liberação vale.");
     setError("");
     setConfirming(true);
   }
@@ -172,7 +180,7 @@ function ScreenDetail({ row, canAdjust, onSubmit }: {
     setSaving(true);
     setError("");
     try {
-      await onSubmit(action, reason.trim(), expiresAt?.toISOString() ?? null);
+      await onSubmit(action, reason.trim(), expiresAt?.toISOString() ?? null, accessMode, selectedModule?.key);
     } catch (failure) {
       setError(failure instanceof ApiError ? screenRefusalMessage(failure.status, failure.reason) : screenRefusalMessage(undefined, undefined));
       setConfirming(false);
@@ -184,10 +192,10 @@ function ScreenDetail({ row, canAdjust, onSubmit }: {
   return (
     <div className="acessos-tela__detalhe">
       {note ? <p className="pat-ab-detail-note">{note}</p> : null}
-      {canAdjust && action ? (
+      {mayAct && action ? (
         confirming ? (
           <div className="acessos-tela__confirmar">
-            <p>{ACTION_LABEL[action]} em “{row.label}”? Motivo: {reason.trim()}{expiresAt ? ` · vale até ${expiresAt.toLocaleDateString("pt-BR")}` : ""}.
+            <p>{ACTION_LABEL[action]} em “{selectedModule?.label ?? modules.find((item) => item.key === row.adjustmentModuleKey)?.label ?? row.label}”? Motivo: {reason.trim()}{expiresAt ? ` · vale até ${expiresAt.toLocaleDateString("pt-BR")}` : ""}.
               As sessões abertas da pessoa serão encerradas.</p>
             <Button type="button" variant="ghost" disabled={saving} onClick={() => setConfirming(false)}>Voltar</Button>
             <Button type="button" variant={action === "deny" ? "danger" : "primary"} disabled={saving} onClick={() => void confirm()}>
@@ -197,7 +205,20 @@ function ScreenDetail({ row, canAdjust, onSubmit }: {
         ) : (
           <form className="acessos-tela__form" onSubmit={review} noValidate>
             <Input label="Motivo" value={reason} onChange={(event) => setReason(event.target.value)} />
+            {action === "allow" ? (
+              <Select label="Acesso" value={accessMode} onChange={(event) => { setAccessMode(event.target.value as "view" | "use"); setModuleKey(""); }}>
+                {row.canGrantView ? <option value="view">Ver</option> : null}
+                {row.canGrantUse ? <option value="use">Usar</option> : null}
+              </Select>
+            ) : null}
+            {(action === "allow" || action === "deny") && scopeOptions.length > 0 ? (
+              <Select label="Aplicar em" value={moduleKey} onChange={(event) => setModuleKey(event.target.value)}>
+                <option value="">Esta tela</option>
+                {scopeOptions.map((item) => <option key={item.key} value={item.key}>Módulo: {item.label}</option>)}
+              </Select>
+            ) : null}
             {action === "allow" ? <Input label="Vale até" type="date" value={until} onChange={(event) => setUntil(event.target.value)} /> : null}
+            {action === "allow" ? <p className="pat-ab-detail-note">{requiresExpiration ? "Prazo obrigatório: este acesso envolve dinheiro." : "Prazo opcional para este acesso."}</p> : null}
             <Button type="submit" variant={action === "deny" ? "danger" : "primary"}>{ACTION_LABEL[action]}</Button>
           </form>
         )

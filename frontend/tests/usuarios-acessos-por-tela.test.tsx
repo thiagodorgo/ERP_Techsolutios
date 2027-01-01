@@ -21,7 +21,8 @@ const json = (data: unknown, status = 200) => new Response(JSON.stringify(data),
 // Molde da resposta real de readUserScreenAccess (src/modules/core-saas/routes/users-screen-access.ts).
 const row = (screenId: string, label: string, over: Record<string, unknown> = {}) => ({
   screenId, label, moduleLabel: "Pátios", adjustable: true, default: "closed", adjustment: "none", adjustmentId: null,
-  adjustmentExpiresAt: null, result: "closed", blockedByAction: false, ...over,
+  adjustmentExpiresAt: null, result: "closed", blockedByAction: false, canGrantView: true, canGrantUse: true,
+  canBlock: true, canRestore: true, requiresExpiration: true, moduleKeys: ["patios"], ...over,
 });
 
 async function mount(role = "tenant_admin", manageable = true, failPost?: { status: number; reason: string }) {

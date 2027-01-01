@@ -1,3 +1,4 @@
+import type { ScreenGrantPolicy } from "../permissions/individual-grant-policy.js";
 import type { Permission, Role } from "../permissions/catalog.js";
 import type { UserAccessScopeRequest } from "../access-scope/user-access-scope.js";
 
@@ -205,9 +206,12 @@ export type UserPermissionGrant = {
   readonly reason: string;
   readonly createdAt: Date;
   readonly updatedAt: Date;
+  readonly accessPolicy?: ScreenGrantPolicy | null;
 };
 
 export type UpsertUserPermissionGrantInput = {
+  readonly accessMode?: "view" | "use";
+  readonly moduleKey?: string;
   readonly tenantId: string;
   readonly userId: string;
   readonly permission: string;

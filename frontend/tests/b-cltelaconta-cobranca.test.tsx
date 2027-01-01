@@ -1,3 +1,4 @@
+import { fixtureMenuMetadata as individualGrantFixtureMetadata } from "./helpers/fixture-menu";
 import { getMockNavigationMenu } from "../src/modules/navigation/navigation.mock";
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
@@ -99,7 +100,7 @@ let createReply: () => Response = () => json(202, { intent: payment() });
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const path = new URL(String(input).replace(/^.*\/api\/v1/, ""), "http://x").pathname;
   const method = init?.method ?? "GET";
-  if (method === "GET" && path === "/navigation/menu") return json(200, { data: getMockNavigationMenu().data, metadata: { allowedScreenPermissions: allowedScreens } });
+  if (method === "GET" && path === "/navigation/menu") return json(200, { data: getMockNavigationMenu().data, metadata: { get effectivePermissions() { return individualGrantFixtureMetadata().effectivePermissions; }, allowedScreenPermissions: allowedScreens } });
   calls.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
   if (method === "GET" && path.endsWith("/online-payment")) return json(200, { data: { intent: live } });
   if (method === "GET" && path.endsWith("/online-payments")) return json(200, { data: history });

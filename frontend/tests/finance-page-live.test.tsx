@@ -1,3 +1,4 @@
+import { fixtureMenuMetadata as individualGrantFixtureMetadata } from "./helpers/fixture-menu";
 import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -2215,7 +2216,7 @@ test("[M13-01 01c] o relatório leva o recorte da lista nas três visões com a 
   const permissions = [...FINANCE, "reports:read", "reports:money:read"];
   // As chaves `screen:*` vêm do menu do servidor; sem a resposta dele a página cai na visão A.
   const menu: Override = (call) => call.url.startsWith("/navigation/menu")
-    ? json(200, { data: [{ id: "finance", label: "Financeiro", path: "/finance", scope: "tenant" }], metadata: { governedPaths: [], allowedScreenPermissions: FINANCE_SCREENS } })
+    ? json(200, { data: [{ id: "finance", label: "Financeiro", path: "/finance", scope: "tenant" }], metadata: { get effectivePermissions() { return individualGrantFixtureMetadata().effectivePermissions; }, governedPaths: [], allowedScreenPermissions: FINANCE_SCREENS } })
     : undefined;
   for (const appearance of ["A", "B", "C"] as const) {
     const probe = await mount({ appearance, url: "/finance?aba=rec", permissions, override: menu, sameTenant: true, reportMenu: "visible" });

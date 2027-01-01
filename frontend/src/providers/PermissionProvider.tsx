@@ -30,7 +30,7 @@ export function PermissionProvider({ children }: { children: ReactNode }) {
 }
 
 type PermissionNavigation = Pick<NavigationMenuState, "allowedScreenPermissions" | "loading" | "error" | "refetch">
-  & Partial<Pick<NavigationMenuState, "items" | "governedPaths" | "enabledModules" | "allowedScreenIds" | "screenRoutes" | "hasMetadata">>;
+  & Partial<Pick<NavigationMenuState, "items" | "governedPaths" | "enabledModules" | "allowedScreenIds" | "screenRoutes" | "hasMetadata" | "effectivePermissions">>;
 
 export function PermissionSnapshotProvider({ children, navigation }: { children: ReactNode; navigation: PermissionNavigation }) {
   const { session } = useAuth();
@@ -44,16 +44,16 @@ export function PermissionSnapshotProvider({ children, navigation }: { children:
     error: screenAccessError,
     refetch: retryScreenAccess,
   } = navigation;
-  const allowedScreenSet = useMemo(() => new Set(allowedScreenPermissions), [allowedScreenPermissions]);
+  const allowedScreenSet = useMemo(() => new Set(screenAccessLoading || screenAccessError ? [] : allowedScreenPermissions), [allowedScreenPermissions, screenAccessLoading, screenAccessError]);
 
   const value = useMemo<PermissionContextValue>(
     () => {
       const roles = [...new Set([...(session?.user.roles ?? []), ...(activeContext ? [activeContext.role] : [])])];
-      // As chaves de tela do login são trocadas pelo conjunto efetivo: `deny` some, derivação entra, `allow` não
-      // concede ação. As chaves de ação continuam vindo da sessão. Assim TODOS os consumidores de
-      // `permissions.includes("screen:X")` (menu, atalhos, abas, botões, guardas de rota) usam o mesmo predicado.
-      const permissions = [
-        ...new Set((session?.user.permissions ?? []).filter((permission) => !permission.startsWith("screen:"))),
+      // Ações e telas usam a decisão efetiva do servidor, incluindo Ver, Usar e negações.
+      // Resposta com metadados incompletos fecha as ações. Sem metadados, o shell não abre navegação da organização.
+      const source = navigation.effectivePermissions ?? (navigation.hasMetadata ? [] : session?.user.permissions ?? []);
+      const permissions = screenAccessLoading || screenAccessError ? [] : [
+        ...new Set(source.filter((permission) => !permission.startsWith("screen:"))),
         ...allowedScreenPermissions,
       ];
       const decision = { roles, permissions, allowedScreenPermissions: allowedScreenSet };

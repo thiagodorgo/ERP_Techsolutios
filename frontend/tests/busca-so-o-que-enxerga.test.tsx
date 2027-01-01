@@ -32,7 +32,7 @@ const { MemoryRouter, Outlet, Route, Routes } = await import("react-router-dom")
 const { App } = await import("../src/App");
 const { buildCommandDestinations, filterDestinations, openableNav } = await import("../src/components/command-palette/logic");
 const { canOpenDestination, platformDestinations } = await import("../src/components/command-palette/route-access");
-const { buildSidebarNav, computeHiddenNavPaths, MVP_NAV_PATHS } = await import("../src/layouts/appSidebarNav");
+const { MODULE_NAV, buildSidebarNav, computeHiddenNavPaths, MVP_NAV_PATHS } = await import("../src/layouts/appSidebarNav");
 const { platformMenuGroups } = await import("../src/navigation/platformNavigation");
 const { canPermission } = await import("../src/providers/permission-logic");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
@@ -127,7 +127,7 @@ function canOf(session: Session, menu: ReturnType<typeof menuOf>) {
 function menuPaths(session: Session, menu: ReturnType<typeof menuOf>, groupPanel: number) {
   const reportSession = { backendRoles: [session.role], permissions: menu.permissions, menu };
   const hidden = computeHiddenNavPaths(menu.items, menu.governedPaths, menu.permissions, [session.role]);
-  return buildSidebarNav(session.roles, hidden, groupPanel, [], reportSession).flatMap((group) => group.items.map((item) => item.path));
+  return buildSidebarNav(session.roles, hidden, groupPanel, Object.keys(MODULE_NAV), reportSession).flatMap((group) => group.items.map((item) => item.path));
 }
 
 test("o controle: a medição enxerga a guarda negando e abrindo", () => {
@@ -218,7 +218,7 @@ test("menu lateral: para cada perfil, só os itens cuja rota abre, pela mesma de
     const menu = menuOf(session, MODULES);
     const reportSession = { backendRoles: [role], permissions: menu.permissions, menu };
     const hidden = computeHiddenNavPaths(menu.items, menu.governedPaths, menu.permissions, [role]);
-    const before = buildSidebarNav(session.roles, hidden, 2, [], reportSession);
+    const before = buildSidebarNav(session.roles, hidden, 2, Object.keys(MODULE_NAV), reportSession);
     const after = openableNav(before, canOf(session, menu), reportSession);
     const paths = after.flatMap((group) => group.items.map((item) => item.path));
     removed += before.flatMap((group) => group.items).length - paths.length;
