@@ -189,7 +189,7 @@ function installFetch() {
 
 function seed(permissions: readonly string[] = PERMISSIONS, backendRole?: string) {
   dom.storage.clear();
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, permissions: [...permissions], ...(backendRole ? { backendRoles: [backendRole], roles: ["Financeiro" as const] } : {}) } });
+  setStoredAuthSession({ ...mockSession, ...(backendRole ? { tenant: { id: TENANT_ID, name: "Organização de Teste" } } : {}), user: { ...mockSession.user, permissions: [...permissions], ...(backendRole ? { backendRoles: [backendRole], roles: ["Financeiro" as const] } : {}) } });
   dom.storage.set(
     "erp-techsolutions.active-context",
     JSON.stringify({ tenantId: TENANT_ID, tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Operação", permissions, enabledModules: ["dashboard", "patios"], scope: "tenant" }),
