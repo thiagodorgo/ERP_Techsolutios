@@ -43,6 +43,20 @@ async function serverFixture(role: "manager" | "tenant_admin" = "manager") {
   return { base, headers, repository, otherTenant, close: () => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())) };
 }
 
+test("P-M11-08A-TESTE-FONTE-TROCADA: detalhe preserva a fonte pedida", async () => {
+  const fixture = await serverFixture("tenant_admin");
+  try {
+    const id = "30000000-0000-4000-8000-000000000011";
+    const headers = fixture.headers("legacy_archive:read,legacy_archive:read_people");
+    const get = (source: string) => fetch(`${fixture.base}/api/v1/legacy-archive/records/${id}?screen=people&source_table=${source}`, { headers });
+    const response = await get("usuarios");
+    assert.equal(response.status, 200);
+    const body = await response.json() as { data: { sourceTable: string } };
+    assert.equal(body.data.sourceTable, "usuarios");
+    assert.equal((await get("perfil")).status, 404, "o detalhe não troca a fonte selecionada");
+  } finally { await fixture.close(); }
+});
+
 test("T-02 people/usuarios e people/perfil entregam projeção e preservam original", async () => {
   const fixture = await serverFixture("tenant_admin");
   try {
