@@ -31,7 +31,7 @@ interface RequestRow {
 const columns = Prisma.sql`id, operation, connection_id, yard_ids, credential_kind,
         pending_ciphertext, pending_iv, pending_auth_tag, pending_key_version, value_mac, value_mac_key_version,
         state_hash, request_digest, reason, proposed_by, proposed_at, expires_at,
-        status, approval_basis, decided_by, decided_at, decision_reason`;
+        status, approval_basis, decided_by, decided_at, decision_reason, confirmer_designation_id`;
 
 function toRequest(row: RequestRow): ProviderChangeRequest {
   return {
