@@ -34,6 +34,9 @@ const _medidas = <String>{
   'maplibre_gl',
   // D-DONO-3012-APP-FILE-SELECTOR: escolher o PDF da evidência.
   'file_selector',
+  // D-DONO-0101: navegação do guincheiro com voz e tela acesa.
+  'flutter_tts',
+  'wakelock_plus',
 };
 
 Set<String> _dependenciasDiretas() {

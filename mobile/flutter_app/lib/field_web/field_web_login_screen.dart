@@ -8,6 +8,7 @@ import '../core/network/api_error.dart';
 import '../features/auth/auth_models.dart';
 import '../shared/brand/patiosul_brand.dart';
 import '../shared/theme/ps_cores.dart';
+import '../shared/theme/ps_letra.dart';
 import 'field_web_session.dart';
 
 String fieldWebLoginMessage(Object error) => switch (error) {
@@ -125,7 +126,7 @@ class _FieldWebLoginScreenState extends State<FieldWebLoginScreen> {
                           '$patiosulNome\nOperação de campo',
                           style: TextStyle(
                             fontWeight: FontWeight.w800,
-                            fontSize: 18,
+                            fontSize: PsLetra.tituloCartao,
                           ),
                         ),
                       ),

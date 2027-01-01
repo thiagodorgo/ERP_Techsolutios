@@ -18,6 +18,7 @@ import '../../features/checklists/ui/checklist_partes.dart';
 import '../../features/checklists/ui/collection_instruments_card.dart';
 import '../../features/checklists/ui/signature_pad.dart';
 import '../../features/checklists/ui/vehicle_asset_helper.dart';
+import '../../shared/theme/ps_cores.dart';
 import 'field_tow_web_api.dart';
 
 /// Reuses the browser picker and URL revocation; preserves the actual image MIME.
@@ -447,7 +448,7 @@ class _InspectionState extends State<FieldTowWebInspectionScreen> {
           Text(
             _error!,
             key: const Key('inspection-error'),
-            style: TextStyle(color: Theme.of(context).colorScheme.error),
+            style: TextStyle(color: context.psCores.erro),
           ),
         if (_confirmed != null)
           Text(_confirmed!, key: const Key('inspection-confirmed')),
@@ -653,7 +654,7 @@ class _InspectionState extends State<FieldTowWebInspectionScreen> {
         'Consulte a ciência e as divergências abaixo antes de concluir.',
       ),
       MobileChecklistFieldType.unsupported => const Text(
-        'Componente não suportado nesta versão. A conclusão permanece sujeita à validação do servidor.',
+        'Componente não suportado nesta versão.',
       ),
       _ => TextFormField(
         key: ValueKey('${widget.run.id}-${field.id}'),

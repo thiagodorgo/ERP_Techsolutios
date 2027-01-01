@@ -11,8 +11,9 @@ import '../../features/checklists/ui/checklist_partes.dart';
 import '../../features/work_orders/domain/field_dispatch_models.dart';
 import '../../features/work_orders/domain/tow_intake_draft.dart';
 import '../../features/work_orders/domain/work_order_models.dart';
-import '../../features/work_orders/ui/abrir_no_gps_button.dart';
+import '../../features/work_orders/ui/abrir_no_gps_simples.dart';
 import '../../features/work_orders/ui/tow_intake_form.dart';
+import '../../shared/theme/ps_cores.dart';
 import 'field_tow_web_api.dart';
 import 'field_tow_web_inspection_screen.dart';
 
@@ -227,9 +228,7 @@ class _TowHomeState extends State<_TowHome> {
                   child: Text(
                     _error!,
                     key: const Key('tow-web-error'),
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
+                    style: TextStyle(color: context.psCores.erro),
                   ),
                 ),
               if (_confirmation != null)
@@ -315,7 +314,8 @@ class _TowHomeState extends State<_TowHome> {
                     cor: order.attendedVehicleColor,
                   ),
                 Text(order.serviceAddress),
-                if (abrirGpsNoDetalhe(order.status)) AbrirNoGpsBotao(wo: order),
+                if (abrirGpsNoDetalhe(order.status))
+                  AbrirNoGpsSimples(wo: order),
                 if (widget.api.canExecute) ...[
                   if (order.status == WorkOrderStatus.dispatched)
                     FilledButton(
@@ -362,7 +362,7 @@ class _TowHomeState extends State<_TowHome> {
                         }.contains(r.status),
                   ),
                 )) ...[
-                  AbrirNoGpsBotao(wo: order, entrega: true),
+                  AbrirNoGpsSimples(wo: order, entrega: true),
                   if (widget.api.canExecute)
                     OutlinedButton(
                       onPressed: locked

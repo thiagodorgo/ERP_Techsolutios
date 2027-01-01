@@ -145,8 +145,11 @@ class FieldTowWebApi {
         .toList();
   });
 
-  Future<WorkOrder> order(String id) =>
-      online(() => DioWorkOrderRemoteApi(client).fetchWorkOrder(id));
+  /// A API devolve a OS sem organização; aqui ela é a da sessão aberta.
+  Future<WorkOrder> order(String id) => online(() async {
+    final order = await DioWorkOrderRemoteApi(client).fetchWorkOrder(id);
+    return order.copyWith(tenantId: session.activeTenant.tenantId);
+  });
 
   Future<List<FieldDispatchSummary>> dispatches() {
     require(canReadDispatch);
