@@ -1477,6 +1477,45 @@
     }
   },
   "internos": {
+    "mobileNavigationRoute": {
+      "classe": "INTERNO",
+      "exige": [
+        "leg",
+        "position",
+        "reason"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/mobile-navigation/navigation.service.ts",
+        "funcao": "route"
+      },
+      "tela": null,
+      "teste": "tests/d01-navsrv-http.test.ts",
+      "rotas": [
+        "POST /api/v1/mobile/work-orders/:workOrderId/navigation-route"
+      ],
+      "falta": null,
+      "motivo": "Calcula o trajeto de um chamado já existente para o guincheiro; não cria cadastro nem grava a posição recebida."
+    },
+    "economic_group_navigation_settings": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "Configuração da navegação de um grupo econômico já existente, alterada só pela plataforma; nasce desligada."
+    },
+    "tracking_retention_runs": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "Registro técnico de cada execução da guarda de 90 dias do rastreamento; só acrescenta."
+    },
     "auctionPaymentBatch": {
       "classe": "INTERNO",
       "exige": [

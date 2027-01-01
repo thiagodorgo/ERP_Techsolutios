@@ -111,6 +111,10 @@
   "classe": "MIDDLEWARE",
   "n": 1
  },
+ "MIDDLEWARE /api/v1/mobile/yard-fleet · (anônima)": {
+  "classe": "MIDDLEWARE",
+  "n": 1
+ },
  "MIDDLEWARE /api/v1/navigation · (anônima)": {
   "classe": "MIDDLEWARE",
   "n": 2
@@ -4547,13 +4551,17 @@
   "classe": "ROTEADOR",
   "n": 1
  },
+ "ROTEADOR /api/v1/mobile/yard-fleet": {
+  "classe": "ROTEADOR",
+  "n": 1
+ },
  "ROTEADOR /api/v1/navigation": {
   "classe": "ROTEADOR",
   "n": 1
  },
  "ROTEADOR /api/v1/platform": {
   "classe": "ROTEADOR",
-  "n": 2
+  "n": 3
  },
  "ROTEADOR /api/v1/platform/billing": {
   "classe": "ROTEADOR",

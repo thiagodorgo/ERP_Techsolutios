@@ -228,7 +228,7 @@ const boundedResponses = [
   ["linha longa", `220 ${"x".repeat(600)}\r\n`],
   ["resposta acumulada", `220-${"x".repeat(400)}\r\n`.repeat(200)],
 ] as const;
-boundedResponses.forEach(([name, reply]) => {
+for (const [name, reply] of boundedResponses) {
   test(`L4 SMTP: ${name} encerra a conexão com erro de protocolo`, async (t) => {
     const { plain } = setup(t);
     const sending = new TlsAuctionLotSmtpTransport(connectionConfig).send(connectionMail, new AbortController().signal);
@@ -243,4 +243,4 @@ boundedResponses.forEach(([name, reply]) => {
     assert.equal(destroyedByLimit, true);
     assert.deepEqual(plain.writes, []);
   });
-});
+}
