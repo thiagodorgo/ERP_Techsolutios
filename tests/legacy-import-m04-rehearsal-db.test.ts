@@ -26,9 +26,9 @@ const inventory = readFileSync(new URL("../docs/migracao-legado/inventario-esque
   });
 const sources = [...new Set(inventory.map(({ itemId }) => itemId.split(".")[0]!))];
 const rows: Record<string, M04SourceRow[]> = Object.fromEntries(sources.map((source) => [source, []]));
-rows.atendimento_seguradora = [{ sourceKey: "seguro-ficticio", row: { at_valor_cliente: "19,50" } }];
+rows.atendimento_seguradora = [{ sourceKey: "seguro-ficticio", row: { at_valor_cliente: "valor ilegivel" } }];
 rows.veiculos_custo = [{
-  sourceKey: "custo-ficticio", row: { vc_id: "88", vc_id_veic: "99", vc_valor: "12,00", vc_apagado: "N" },
+  sourceKey: "custo-ficticio", row: { vc_id: "88", vc_id_veic: "99", vc_valor: "valor ilegivel", vc_apagado: "N" },
 }];
 rows.financeiras = [{ sourceKey: "instituicao-ficticia", row: { fn_id: "instituicao-ficticia", fn_nome: "Instituição de ensaio" } }];
 
@@ -131,7 +131,7 @@ test("T-41–T-48 e T-53/T-54 negativos: carga M04 fictícia, retenções e dois
     assert.ok(finished[6].every(({ status, report_version }) => status === "blocked" && report_version === LEGACY_RECONCILIATION_M04_VERSION));
     const parity = finished[6].find(({ dimension }) => dimension === "parity");
     assert.deepEqual((parity?.result as { data?: { retentions?: unknown } })?.data?.retentions,
-      [{ reason: "status_desconhecido", count: 2 }]);
+      [{ reason: "valor_invalido", count: 2 }]);
     if (prefix) assert.ok(prefix[4].every(({ id }) => finished[4].some((row) => row.id === id)));
     await assert.rejects(runner.run(load, actor), /legacy_import_blocking_issues_open/);
     const replay = await admin.legacyImportBatch.findFirstOrThrow({ where: { tenant_id: tenantId, id: batch.id } });
@@ -164,7 +164,7 @@ test("T-41–T-48 e T-53/T-54 negativos: carga M04 fictícia, retenções e dois
     });
     const partialParity = (await reports.list(tenantId, partial.id)).find(({ dimension }) => dimension === "parity");
     assert.deepEqual((partialParity?.result as { data?: { retentions?: unknown } })?.data?.retentions,
-      [{ reason: "status_desconhecido", count: 1 }], "G2: só a espera da origem reapresentada entra no relatório");
+      [{ reason: "valor_invalido", count: 1 }], "G2: só a espera da origem reapresentada entra no relatório");
     assert.deepEqual(await retained(), finished[5]);
 
     return {

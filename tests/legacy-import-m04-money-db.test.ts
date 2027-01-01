@@ -291,7 +291,7 @@ test("T-57/T-67: conflito financeiro reverte a unidade e reaproveita a espera", 
 
 test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e preservam IDs entre operadores", async (t) => {
   const { admin, role, id, tenantId, where, operator, replayOperator, historicalAuthor, account,
-    input, inventory, rows, row, changeRow, actor, service, loadBlocked, snapshot } = await createMoneyFixture(t);
+    input, inventory, rows, row, changeRow, actor, service, loadBlocked, snapshot, countsBefore } = await createMoneyFixture(t);
   await admin.financialPeriodClose.create({
     data: { ...where, period: "2020-03", status: "closed", closed_by: operator.id, closed_at: new Date() },
   });
@@ -411,6 +411,39 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
   await loadBlocked(replayOperator.id, { ...input, sourceSnapshot: "segundo", transformerVersion: "dois" });
   assert.deepEqual(await snapshot(), before);
   await resolveBlockingFixtureHolds();
+  await t.test("T-53/T-54: seguradora e custo somente históricos, sem espera nem efeito financeiro", async () => {
+    const archiveRows = {
+      ...rows, contas: [],
+      atendimento_seguradora: [{ sourceKey: "seguro-historico", row: { at_valor_cliente: "19,50" } }],
+      veiculos_custo: [{ sourceKey: "custo-historico", row: {
+        vc_id: "88", vc_id_veic: null, vc_valor: "12,00", vc_apagado: "N",
+      } }],
+    };
+    const load = {
+      ...input, sourceSnapshot: "seguro-custo-historicos",
+      m04Projection: { ...input.m04Projection, rows: archiveRows, reconciliation: true,
+        manifest: { ...input.m04Projection.manifest, contas: 0, atendimento_seguradora: 1, veiculos_custo: 1 } },
+    } satisfies RunLegacyImportInput;
+    const batch = await service.run(actor(operator.id), load);
+    assert.equal(batch.state, "done");
+    assert.equal(batch.rows_held, 0n);
+    const archived = await admin.historicalRecord.findMany({
+      where: { ...where, import_batch_id: batch.id,
+        source_table: { in: ["m04fin__atendimento_seguradora", "m04fin__veiculos_custo"] } },
+      orderBy: { source_table: "asc" },
+    });
+    assert.equal(archived.length, 2);
+    assert.ok(archived.every(({ record_class }) => record_class === "historical"));
+    assert.deepEqual(archived.map(({ payload }) => {
+      const original = payload as Record<string, string>;
+      return original.at_valor_cliente ?? original.vc_valor;
+    }), ["19,50", "12,00"]);
+    assert.deepEqual(await snapshot(), before, "histórico não modifica títulos, entradas ou lançamentos");
+    const counts = await countsBefore();
+    await service.run(actor(replayOperator.id), load);
+    assert.deepEqual(await countsBefore(), counts, "replay não duplica acervo nem mapas");
+    assert.deepEqual(await snapshot(), before);
+  });
   await t.test("gateway antigo pago arquiva as duas partes sem recriar caixa", async () => {
     const pair = { patioSourceKey: "gateway-patio", gestorSourceKey: "gateway-gestor" };
     const archiveRows = {
