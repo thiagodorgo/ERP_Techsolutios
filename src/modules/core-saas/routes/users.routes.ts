@@ -188,7 +188,11 @@ export function createUsersRouter(
       const wholeCompany = reach.actorScope.organizationWide;
       const visible = everyone.filter((user) => canReadUserTarget(reach.actorScope, reach.scopeOf(user.id), isSamePerson(user.id, actor.userId)))
         .sort((left, right) => left.name.localeCompare(right.name, "pt-BR") || left.id.localeCompare(right.id)); // USR-PATIO:lista
-      const pageVisible = visible.slice(offset, offset + limit);
+      const search = typeof request.query.search === "string" ? request.query.search.trim().toLocaleLowerCase("pt-BR") : "";
+      const matching = search
+        ? visible.filter((user) => [user.name, user.email].some((value) => value.toLocaleLowerCase("pt-BR").includes(search)))
+        : visible;
+      const pageVisible = matching.slice(offset, offset + limit);
       const manageableByReach = (user: User): boolean => canManageUserTarget(reach.actorScope, reach.scopeOf(user.id), isSamePerson(user.id, actor.userId));
       // B-USUARIO-CONVITE-EMAIL (d1) — a lista diz a verdade sobre a proteção do gestor de grupo: quem a MESMA regra da
       // recusa (group-manager-guard) recusaria com 403 `target_not_manageable` não recebe o ato (manageable=false).
@@ -244,7 +248,7 @@ export function createUsersRouter(
           invitationPending: user.status === "active" && pendingInvitationIds.has(user.id),
           invitationExpired: user.status === "active" && expiredInvitationIds.has(user.id),
         })),
-        pagination: { total: visible.length, limit, offset },
+        pagination: { total: matching.length, limit, offset },
         viewer: {
           wholeCompany,
           assignableRoles: assignableRolesFor(actor.roles),
