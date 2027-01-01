@@ -1076,6 +1076,29 @@ void main() {
     },
   );
 
+  for (final status in [
+    'cancelled',
+    'completed',
+    'completed_with_divergence',
+    'pending_acknowledgement',
+    'future_state',
+  ]) {
+    test('T-30 vistoria $status fica somente para consulta', () async {
+      final locked = inspection(
+        details: {
+          'run': {'status': status},
+          'answers': <Object>[],
+        },
+      );
+      expect(locked.closed, true);
+      await expectLater(
+        h.api.saveAnswer(locked, field, 'Outra resposta'),
+        throwsA(isA<FieldTowWebError>()),
+      );
+      expect(h.requests, isEmpty);
+    });
+  }
+
   testWidgets('T-14 sem acesso oculta operação e não consulta OS', (
     tester,
   ) async {

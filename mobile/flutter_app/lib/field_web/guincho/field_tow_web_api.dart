@@ -36,11 +36,8 @@ class FieldTowInspection {
   bool get pendingAcknowledgement =>
       (towWebMap(details['run'])['status'] ?? run.status) ==
       'pending_acknowledgement';
-  bool get closed => const {
-    'completed',
-    'completed_with_divergence',
-    'pending_acknowledgement',
-  }.contains(towWebMap(details['run'])['status'] ?? run.status);
+  bool get closed =>
+      (towWebMap(details['run'])['status'] ?? run.status) != 'in_progress';
   Map<String, dynamic> get answers => {
     if (run.kind == MobileChecklistRunKind.collection &&
         towWebMap(details['collectionInstruments'])['odometerKm'] != null)
