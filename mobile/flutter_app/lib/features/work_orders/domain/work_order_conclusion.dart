@@ -123,8 +123,10 @@ class WorkOrderConclusionSummary {
     return WorkOrderConclusionSummary(
       service: wo.title,
       customer: wo.customerName,
-      assetLabel: isTow ? 'Veículo' : null,
-      assetValue: isTow ? wo.code : null,
+      assetLabel: isTow && wo.attendedVehiclePlateForDisplay != null
+          ? 'Veículo'
+          : null,
+      assetValue: isTow ? wo.attendedVehiclePlateForDisplay : null,
       materialsCount: materialsCount,
       elapsed: elapsed,
     );
