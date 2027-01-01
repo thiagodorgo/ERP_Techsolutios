@@ -472,8 +472,7 @@ void main() {
 
   testWidgets('6 — o calendário do app abre em português', (t) async {
     _tela(t, 390, 1);
-    final mundo = GateWorld(accepted: true)..signIn();
-    mundo.bootstrap.complete(gateSession());
+    final mundo = GateWorld(accepted: true, cacheBootstrap: true)..signIn();
     await t.pumpWidget(
       ProviderScope(
         overrides: mundo.overrides,
