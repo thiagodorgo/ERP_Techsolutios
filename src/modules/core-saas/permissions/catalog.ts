@@ -2203,7 +2203,7 @@ const operationalProfilePermissions: Partial<Record<Role, readonly Permission[]>
   operator: ["screen:registry.vehicles", "screen:fleet.purchase-orders"],
   field_dispatcher: ["screen:registry.vehicles"],
   finance: ["screen:fleet.purchase-orders", "screen:fleet.purchase-quotes", "purchase_quotes:read"],
-  inventory: ["screen:fleet.purchase-orders", "screen:fleet.purchase-quotes", "purchase_quotes:read", "purchase_quotes:create", "purchase_quotes:share"],
+  inventory: ["screen:fleet.purchase-orders", "screen:fleet.purchase-quotes", "purchase_quotes:read", "purchase_quotes:create", "purchase_quotes:share", "suppliers:read", "yard:read"],
 };
 const financeSubscreenKeys = Object.keys(FINANCE_SUBSCREEN_READ) as (keyof typeof FINANCE_SUBSCREEN_READ)[];
 // Provisiona as concessões persistidas para manter os acessos dos perfis padrão de cadastro.

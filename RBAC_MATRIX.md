@@ -473,4 +473,6 @@ Permanece o caixa compartilhado do pátio e sua trava atual, sem mudança de mod
 
 As telas de Viaturas e Pedidos são concedidas somente aos perfis da tabela. Nenhuma outra tela de Frota ou localização é incluída. Cotação reaproveita o painel existente de Compras e sua API, com entrada própria cuja leitura exige `purchase_quotes:read` e `screen:fleet.purchase-quotes`; as rotas privadas exigem a chave de tela junto da ação específica; criar/enviar exige `purchase_quotes:create` e compartilhar exige `purchase_quotes:share`.
 
+O Estoque recebe também `suppliers:read` e `yard:read`, leituras necessárias para escolher fornecedor e pátio nos formulários de cotação e pedido. Não recebe criação ou alteração desses cadastros; o servidor mantém o recorte de acesso das leituras.
+
 **Aprovação de cotação fechada por padrão enquanto não houver limite de gasto:** somente o administrador da organização e o gestor do grupo, representado por `tenant_admin` na organização, aprovam. O papel `manager` não identifica o gestor pai. `finance` e `legacy_finance` não aprovam, mesmo que tenham uma concessão individual da ação. O limite de gasto pertence ao bloco d01-gestorpai; sua integração deve preceder a habilitação do Financeiro. A regra vale também pela rota genérica de aprovações. Quem criou ou enviou continua impedido de decidir a própria cotação.

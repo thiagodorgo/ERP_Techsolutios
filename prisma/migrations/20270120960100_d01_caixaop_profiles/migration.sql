@@ -22,6 +22,8 @@ INSERT INTO d01_caixaop_grants (role_key, permission_key) VALUES
   ('inventory', 'purchase_quotes:share'),
   ('inventory', 'screen:fleet.purchase-orders'),
   ('inventory', 'screen:fleet.purchase-quotes'),
+  ('inventory', 'suppliers:read'),
+  ('inventory', 'yard:read'),
   ('legacy_finance', 'charging:read'),
   ('legacy_finance', 'charging:settle'),
   ('legacy_finance', 'cheques:read'),
