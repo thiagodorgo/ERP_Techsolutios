@@ -450,19 +450,12 @@ class _YardOnlineInspectionScreenState
       });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            complete
-                ? 'Vistoria confirmada pelo servidor.'
-                : 'Respostas confirmadas pelo servidor.',
-          ),
+          content: Text(complete ? 'Vistoria concluída' : 'Respostas salvas'),
         ),
       );
     } catch (_) {
       if (mounted) {
-        setState(
-          () => _error =
-              'O envio não foi confirmado. Respostas e fotos continuam nesta tela. Mantenha a página aberta e tente novamente com internet.',
-        );
+        setState(() => _error = 'Não enviado. Não feche esta página.');
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -496,9 +489,9 @@ class _YardOnlineInspectionScreenState
         final leave = await showDialog<bool>(
           context: context,
           builder: (ctx) => AlertDialog(
-            title: const Text('Há respostas sem confirmação'),
+            title: const Text('Há respostas não enviadas'),
             content: const Text(
-              'Na web, fechar esta tela descarta o que não foi enviado. Deseja sair?',
+              'Sair descarta as respostas não enviadas. Sair mesmo?',
             ),
             actions: [
               TextButton(
@@ -519,6 +512,44 @@ class _YardOnlineInspectionScreenState
       },
       child: Scaffold(
         appBar: AppBar(title: const Text('Vistoria de chegada')),
+        bottomNavigationBar: FutureBuilder<YardChecklistAvailability>(
+          future: _load,
+          builder: (context, snapshot) {
+            if (!snapshot.hasData || _completed) return const SizedBox.shrink();
+            final available = snapshot.requireData;
+            return SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    OutlinedButton(
+                      onPressed: _busy || network != NetworkStatus.online
+                          ? null
+                          : () => _save(available, complete: false),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(48),
+                      ),
+                      child: const Text('Salvar e continuar depois'),
+                    ),
+                    const SizedBox(height: 8),
+                    FilledButton(
+                      onPressed: _busy || network != NetworkStatus.online
+                          ? null
+                          : () => _save(available, complete: true),
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size.fromHeight(48),
+                      ),
+                      child: const Text('Concluir vistoria'),
+                    ),
+                    if (_busy) const LinearProgressIndicator(),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
         body: FutureBuilder<YardChecklistAvailability>(
           future: _load,
           builder: (context, snapshot) {
@@ -528,7 +559,7 @@ class _YardOnlineInspectionScreenState
             if (snapshot.hasError) {
               return const Center(
                 child: Text(
-                  'Não foi possível abrir a vistoria. Volte e tente novamente com internet.',
+                  'Vistoria indisponível · volte e tente com internet.',
                 ),
               );
             }
@@ -537,9 +568,7 @@ class _YardOnlineInspectionScreenState
               padding: const EdgeInsets.all(16),
               children: [
                 if (network != NetworkStatus.online)
-                  const Text(
-                    'Sem internet. Nada foi salvo no navegador. Mantenha esta página aberta para enviar quando a conexão voltar.',
-                  ),
+                  const Text('Sem internet · não feche esta página.'),
                 if (_error != null)
                   Text(
                     _error!,
@@ -547,7 +576,7 @@ class _YardOnlineInspectionScreenState
                       color: Theme.of(context).colorScheme.error,
                     ),
                   ),
-                if (_completed) const Text('Vistoria já concluída.'),
+                if (_completed) const Text('Vistoria concluída'),
                 Text(
                   available.schema.title,
                   style: Theme.of(context).textTheme.titleLarge,
@@ -565,28 +594,6 @@ class _YardOnlineInspectionScreenState
                     ],
                   ),
                 ),
-                if (!_completed) ...[
-                  FilledButton(
-                    onPressed: _busy || network != NetworkStatus.online
-                        ? null
-                        : () => _save(available, complete: false),
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size.fromHeight(48),
-                    ),
-                    child: const Text('Enviar respostas'),
-                  ),
-                  const SizedBox(height: 8),
-                  FilledButton(
-                    onPressed: _busy || network != NetworkStatus.online
-                        ? null
-                        : () => _save(available, complete: true),
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size.fromHeight(48),
-                    ),
-                    child: const Text('Concluir vistoria'),
-                  ),
-                ],
-                if (_busy) const LinearProgressIndicator(),
               ],
             );
           },
@@ -695,9 +702,7 @@ class _YardOnlineInspectionScreenState
           : const SizedBox.shrink();
     }
     if (field.type == MobileChecklistFieldType.unsupported) {
-      return Text(
-        '${field.label}: este campo exige o aplicativo. A conclusão será conferida pelo servidor.',
-      );
+      return Text('${field.label} · abra no aplicativo.');
     }
     final question = _question(field);
     return _renderer.render(
