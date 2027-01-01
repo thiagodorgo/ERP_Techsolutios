@@ -1,5 +1,5 @@
 import { env } from "../../config/env.js";
-import { NavigationError, type NavigationActor, type NavigationMode } from "./navigation.types.js";
+import { NavigationError, type NavigationAdminActor, type NavigationMode } from "./navigation.types.js";
 
 export type NavigationConfig = {
   openRoutingBaseUrl: string; awsServerKey: string; awsMobileMapKey: string; awsRegion: string; awsRoutesEnabled: boolean;
@@ -12,7 +12,7 @@ export type NavigationSettingsStore = {
   forTenant(tenantId: string): Promise<NavigationMode>;
   put(groupId: string, input: NavigationChange): Promise<NavigationSetting>;
 };
-export function assertNavigationPlatformAdmin(actor: NavigationActor) {
+export function assertNavigationPlatformAdmin(actor: NavigationAdminActor) {
   if (!actor.userId || actor.userId === "anonymous" || !actor.roles.includes("platform_admin")) throw new NavigationError(403, "platform_admin_required", "Só o administrador da plataforma pode configurar a navegação.");
 }
 function validOpenUrl(value: string): boolean {
@@ -36,11 +36,11 @@ export class NavigationSettingsService {
     const mode = this.effectiveMode(selected);
     return { mode, map_style_url: mode === "aws" ? `https://maps.geo.${this.config.awsRegion}.amazonaws.com/v2/styles/Standard/descriptor?key=${encodeURIComponent(this.config.awsMobileMapKey)}&color-scheme=Light&political-view=BRA` : null };
   }
-  async list(actor: NavigationActor) {
+  async list(actor: NavigationAdminActor) {
     assertNavigationPlatformAdmin(actor);
     return { groups: (await this.store.list()).map(group => ({ ...group, effective_mode: this.effectiveMode(group.mode) })), options: this.options() };
   }
-  async change(actor: NavigationActor, groupId: string, raw: unknown) {
+  async change(actor: NavigationAdminActor, groupId: string, raw: unknown) {
     assertNavigationPlatformAdmin(actor);
     const input = parseNavigationChange(raw);
     if (!this.options().find(option => option.mode === input.mode)?.enabled) throw new NavigationError(409, "navigation_not_configured", "A opção ainda não está configurada no servidor.");
