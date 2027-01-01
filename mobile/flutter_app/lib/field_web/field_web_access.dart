@@ -8,6 +8,7 @@ class FieldWebAccess {
   const FieldWebAccess({
     this.tow = false,
     this.yard = false,
+    this.authorityCapabilities = const {},
     this.permissions = const {},
     this.organizations = const {},
     this.yards = const [],
@@ -113,6 +114,21 @@ class FieldWebAccess {
 
   final bool tow;
   final bool yard;
+  final Set<String> authorityCapabilities;
+  bool get authority => authorityCapabilities.any(
+    const {'request_removal', 'my_requests', 'profile'}.contains,
+  );
+  bool get hasChoice => [tow, yard, authority].where((v) => v).length > 1;
+
+  FieldWebAccess withAuthority(Set<String> capabilities) => FieldWebAccess(
+    tow: tow,
+    yard: yard,
+    authorityCapabilities: Set.unmodifiable(capabilities),
+    permissions: permissions,
+    organizations: organizations,
+    yards: yards,
+    bootstrap: bootstrap,
+  );
   final Set<String> permissions;
   final Map<String, String> organizations;
   final List<({String id, String name})> yards;
@@ -121,18 +137,26 @@ class FieldWebAccess {
   /// bootstrap_repository, que também inicializa o grafo nativo do Android.
   final BootstrapSession? bootstrap;
 
-  String get home => tow && yard
+  String get home => hasChoice
       ? '/operacoes'
       : tow
       ? '/guincho'
       : yard
       ? '/patio'
+      : authority
+      ? '/authority'
       : '/sem-acesso';
 
   bool allows(String path) => switch (path) {
     '/guincho' => tow,
     '/patio' => yard,
-    '/operacoes' => tow || yard,
+    '/operacoes' => tow || yard || authority,
+    '/authority' => authority,
+    '/authority/request-removal' => authorityCapabilities.contains(
+      'request_removal',
+    ),
+    '/authority/my-requests' => authorityCapabilities.contains('my_requests'),
+    '/authority/profile' => authorityCapabilities.contains('profile'),
     '/sem-acesso' => true,
     _ => false,
   };

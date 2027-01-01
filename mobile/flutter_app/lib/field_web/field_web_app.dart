@@ -8,6 +8,11 @@ import '../core/network/connectivity_bridge.dart';
 import '../core/network/connectivity_repository.dart';
 import '../shared/brand/patiosul_brand.dart';
 import '../shared/theme/erp_mobile_theme.dart';
+import '../features/authority/state/authority_auth_notifier.dart';
+import '../features/authority/ui/authority_home_screen.dart';
+import '../features/authority/ui/authority_my_requests_screen.dart';
+import '../features/authority/ui/authority_profile_screen.dart';
+import '../features/authority/ui/authority_request_removal_screen.dart';
 import 'field_web_destinations.dart';
 import 'field_web_login_screen.dart';
 import 'field_web_session.dart';
@@ -24,7 +29,7 @@ final fieldWebRouterProvider = Provider<GoRouter>((ref) {
       final access = session.access;
       if (access == null) return path == '/sem-acesso' ? null : '/sem-acesso';
       if (path == '/entrar' || path == '/conferindo') return access.home;
-      if (path == '/operacoes' && !(access.tow && access.yard)) {
+      if (path == '/operacoes' && !access.hasChoice) {
         return access.home;
       }
       if (!access.allows(path)) return '/sem-acesso';
@@ -37,6 +42,10 @@ final fieldWebRouterProvider = Provider<GoRouter>((ref) {
         '/operacoes',
         '/patio',
         '/guincho',
+        '/authority',
+        '/authority/request-removal',
+        '/authority/my-requests',
+        '/authority/profile',
         '/sem-acesso',
         '/conferindo',
       ])
@@ -81,7 +90,7 @@ class _FieldPage extends ConsumerWidget {
         final access = session.access;
         return Scaffold(
           appBar: AppBar(
-            title: const Text('Operação de campo'),
+            title: const Text('Operações'),
             actions: [
               if (access != null && access.organizations.length > 1)
                 PopupMenuButton<String>(
@@ -113,10 +122,7 @@ class _FieldPage extends ConsumerWidget {
                     ),
                   ),
                 if (session.busy) const LinearProgressIndicator(),
-                if (access != null &&
-                    access.tow &&
-                    access.yard &&
-                    path != '/operacoes')
+                if (access != null && access.hasChoice && path != '/operacoes')
                   TextButton(
                     onPressed: () => context.go('/operacoes'),
                     child: const Text('Escolher operação'),
@@ -169,6 +175,14 @@ class _FieldPage extends ConsumerWidget {
                     onPressed: () => context.go('/guincho'),
                     child: const Text('Guincho'),
                   ),
+                if (access.authority)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: FilledButton(
+                      onPressed: () => context.go('/authority'),
+                      child: const Text('Autoridade'),
+                    ),
+                  ),
                 if (access.yard)
                   Padding(
                     padding: const EdgeInsets.only(top: 12),
@@ -181,6 +195,26 @@ class _FieldPage extends ConsumerWidget {
             ),
           ),
         ),
+      );
+    }
+    if (path == '/authority' || path.startsWith('/authority/')) {
+      final principal = ref
+          .watch(authorityAuthStateProvider)
+          .asData
+          ?.value
+          .session;
+      if (principal == null) return const SizedBox.shrink();
+      return KeyedSubtree(
+        key: ObjectKey(principal),
+        child: switch (path) {
+          '/authority/request-removal' => const AuthorityRequestRemovalScreen(),
+          '/authority/my-requests' => const AuthorityMyRequestsScreen(),
+          '/authority/profile' => AuthorityProfileScreen(
+            session: principal,
+            onLogout: () => unawaited(session.logout()),
+          ),
+          _ => AuthorityHomeScreen(session: principal),
+        },
       );
     }
     final destination = path == '/patio'
