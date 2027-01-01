@@ -58,12 +58,18 @@ class NativeYardOperationBackend extends YardOperationBackend {
   final EvidenceBlobStore? blobs;
 
   @override
-  bool get supportsArrivalPhotos => photos != null;
+  bool get supportsArrivalPhotos =>
+      photos != null && remote.supportsArrivalPhotos;
+  @override
+  bool get canCompare => remote.canCompare;
   @override
   Future<YardArrivalPhotos> arrivalPhotos(
     String processId, {
     required bool online,
   }) async {
+    if (!supportsArrivalPhotos) {
+      throw StateError('Sem permissão para fotos da chegada.');
+    }
     final service = photos!;
     if (online) {
       try {
@@ -75,8 +81,9 @@ class NativeYardOperationBackend extends YardOperationBackend {
       }
     }
     final plan = await service.loadPlan(processId);
-    if (plan == null)
+    if (plan == null) {
       throw StateError('Conecte-se para baixar as posições das fotos.');
+    }
     return YardArrivalPhotos(
       requirements: plan.requirements,
       photos: [
@@ -101,6 +108,9 @@ class NativeYardOperationBackend extends YardOperationBackend {
     required String clientActionId,
     required EvidencePickerResult picked,
   }) async {
+    if (!supportsArrivalPhotos) {
+      throw StateError('Sem permissão para fotos da chegada.');
+    }
     await photos!.capture(
       processId: processId,
       position: position,
@@ -167,8 +177,9 @@ class NativeYardOperationBackend extends YardOperationBackend {
       }
     }
     final encoded = saved[key];
-    if (encoded == null && saved.isEmpty)
+    if (encoded == null && saved.isEmpty) {
       throw StateError('Conecte-se para baixar os veículos.');
+    }
     final data = encoded == null
         ? <String, dynamic>{
             'items': [
@@ -190,8 +201,9 @@ class NativeYardOperationBackend extends YardOperationBackend {
           !(item.vehiclePlate ?? '')
               .toUpperCase()
               .replaceAll(RegExp('[^A-Z0-9]'), '')
-              .contains(plate))
+              .contains(plate)) {
         continue;
+      }
       items.add(
         item.copyWith(
           awaitingSend: (await repository.localRunIdsWithPendingActions(

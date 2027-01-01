@@ -1,4 +1,10 @@
 import 'package:dio/dio.dart';
+import 'dart:convert';
+import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_codec.dart';
+import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
+import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
+import 'package:erp_techsolutions_mobile/core/bootstrap/app_entry_provider.dart';
+import 'package:erp_techsolutions_mobile/core/auth/auth_notifier.dart';
 import 'package:erp_techsolutions_mobile/core/network/connectivity_repository.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/domain/yard_process_models.dart';
 import 'package:erp_techsolutions_mobile/features/yard_operation/field_operation_choice_screen.dart';
@@ -9,6 +15,7 @@ import 'package:erp_techsolutions_mobile/features/yard_operation/yard_operation_
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 
 class _Backend extends YardOperationBackend {
   _Backend({this.web = false, this.receiveAllowed = false});
@@ -19,6 +26,7 @@ class _Backend extends YardOperationBackend {
   int receives = 0;
   String? search;
   bool fail = false;
+  bool empty = false;
   @override
   bool get onlineOnly => web;
   @override
@@ -32,14 +40,19 @@ class _Backend extends YardOperationBackend {
     lists++;
     this.search = search;
     if (fail) throw StateError('offline');
-    return YardOperationPage(const [
-      YardProcessItem(
-        processId: 'process',
-        vehiclePlate: 'ABC1D23',
-        yardName: 'Pátio',
-        status: 'RECEPTION',
-      ),
-    ], cached: !online);
+    return YardOperationPage(
+      empty
+          ? const []
+          : const [
+              YardProcessItem(
+                processId: 'process',
+                vehiclePlate: 'ABC1D23',
+                yardName: 'Pátio',
+                status: 'RECEPTION',
+              ),
+            ],
+      cached: !online,
+    );
   }
 
   @override
@@ -64,6 +77,8 @@ Future<ProviderContainer> _open(
   _Backend backend, {
   bool enabled = true,
   bool online = true,
+  ThemeData? theme,
+  VoidCallback? onOpenSync,
 }) async {
   final container = ProviderContainer(
     overrides: [
@@ -78,7 +93,10 @@ Future<ProviderContainer> _open(
   await tester.pumpWidget(
     UncontrolledProviderScope(
       container: container,
-      child: const MaterialApp(home: YardOperationHomeScreen()),
+      child: MaterialApp(
+        theme: theme,
+        home: YardOperationHomeScreen(onOpenSync: onOpenSync),
+      ),
     ),
   );
   await tester.pumpAndSettle();
@@ -100,7 +118,167 @@ Map<String, dynamic> _comparison(
   ],
 };
 
+Future<ProviderContainer> _project(
+  MobileScreenAccess access, {
+  String answerKey = 'yard-session',
+}) async {
+  final container = ProviderContainer(
+    overrides: [
+      sessionKeyProvider.overrideWithValue('yard-session'),
+      appEntryProvider.overrideWith(
+        (_) => Stream<MobileAppEntry?>.value((
+          key: answerKey,
+          allowed: false,
+          access: access,
+        )),
+      ),
+    ],
+  );
+  addTearDown(container.dispose);
+  final subscription = container.listen(appEntryProvider, (_, _) {});
+  addTearDown(subscription.close);
+  await container.read(appEntryProvider.future);
+  return container;
+}
+
 void main() {
+  for (final web in [false, true]) {
+    testWidgets(
+      'T-40 envios do aparelho ${web ? 'ocultos na web' : 'acessíveis no app'}',
+      (tester) async {
+        var opened = 0;
+        await _open(tester, _Backend(web: web), onOpenSync: () => opened++);
+        if (web) {
+          expect(find.byTooltip('Envios do aparelho'), findsNothing);
+        } else {
+          await tester.tap(find.byTooltip('Envios do aparelho'));
+          expect(opened, 1);
+        }
+      },
+    );
+  }
+  test(
+    'T-38 resposta remota reconhece pátio sem deduzir acesso pelo papel',
+    () async {
+      final user = devBootstrapSession.user;
+      final decoded = bootstrapSessionFromJson({
+        'user': {
+          'sub': user.userId,
+          'email': user.email,
+          'tenantId': devBootstrapSession.activeTenant.tenantId,
+          'tenantRole': user.tenantRole,
+          'tenantRoles': user.tenantRoles,
+        },
+        'access': {
+          'channel': {
+            'mobile_app': {'allowed': true},
+            'tow_app': {'allowed': false},
+          },
+          'home': null,
+          'screens': <String>[],
+          'yard': {'enabled': true, 'reason': null, 'yards': <Object>[]},
+        },
+      });
+      final container = await _project(decoded.screenAccess);
+      expect(container.read(yardOperationAccessProvider).enabled, true);
+      expect(decoded.screenAccess.towAllowed, false);
+    },
+  );
+  test('T-39 bootstrap antigo mantém operação do pátio fechada', () async {
+    final decoded = BootstrapSessionCodec.decode(
+      BootstrapSessionCodec.encode(devBootstrapSession),
+    );
+    final container = await _project(decoded.screenAccess);
+    expect(container.read(yardOperationAccessProvider).enabled, false);
+  });
+  test(
+    'T-37 access.yard do bootstrap guardado chega ao portão sem liberar guincho',
+    () async {
+      final json =
+          jsonDecode(BootstrapSessionCodec.encode(devBootstrapSession))
+              as Map<String, dynamic>;
+      final access = json['access'] as Map<String, dynamic>;
+      access['towAllowed'] = false;
+      access['home'] = null;
+      access['screens'] = <String>[];
+      access['yard'] = {
+        'enabled': true,
+        'reason': null,
+        'yards': [
+          {'id': 'yard', 'name': 'Pátio de teste'},
+        ],
+      };
+      final decoded = BootstrapSessionCodec.decode(jsonEncode(json));
+      final container = await _project(decoded.screenAccess);
+      final yard = container.read(yardOperationAccessProvider);
+      expect(yard.enabled, true);
+      expect(yard.yards.single, (id: 'yard', name: 'Pátio de teste'));
+      expect(decoded.screenAccess.allows(MobileScreen.workOrders), false);
+      final restored = BootstrapSessionCodec.decode(
+        BootstrapSessionCodec.encode(decoded),
+      );
+      final again = await _project(restored.screenAccess);
+      expect(again.read(yardOperationAccessProvider).enabled, true);
+      final other = await _project(
+        restored.screenAccess,
+        answerKey: 'another-session',
+      );
+      expect(other.read(yardOperationAccessProvider).enabled, false);
+    },
+  );
+  testWidgets('T-34 sem leitura de vistoria não oferece comparação', (
+    tester,
+  ) async {
+    await _open(tester, _Backend());
+    expect(find.text('Comparar coleta'), findsNothing);
+  });
+  test('T-33 fotos da recepção seguem exatamente as permissões da rota', () {
+    for (final grants in <Set<String>>[
+      {},
+      {'impound:read'},
+      {'impound:record_entry_inspection'},
+      {'screen:patios:processo:fotos'},
+    ]) {
+      final api = DioYardOperationBackend(
+        Dio(),
+        permissions: grants,
+        isOnline: () => true,
+      );
+      expect(
+        api.supportsArrivalPhotos,
+        grants.contains('impound:record_entry_inspection') ||
+            grants.contains('screen:patios:processo:fotos'),
+        reason: '$grants',
+      );
+    }
+  });
+  for (final variant in [
+    ('claro', ErpMobileTheme.light()),
+    ('escuro', ErpMobileTheme.dark()),
+    ('alto contraste', ErpMobileTheme.highContrast()),
+  ]) {
+    testWidgets('T-31 390x812 sem overflow no tema ${variant.$1}', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(390, 812);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await _open(tester, _Backend(), theme: variant.$2);
+      expect(tester.takeException(), isNull);
+      expect(
+        tester
+            .getSize(find.widgetWithText(FilledButton, 'Vistoria de chegada'))
+            .height,
+        greaterThanOrEqualTo(48),
+      );
+    });
+  }
+  testWidgets('T-32 lista vazia informa ausência de veículos', (tester) async {
+    await _open(tester, _Backend()..empty = true);
+    expect(find.text('Nenhum veículo encontrado.'), findsOneWidget);
+    expect(find.text('Vistoria de chegada'), findsNothing);
+  });
   test('T-01 acesso ausente, inválido e nome de papel não habilitam pátio', () {
     expect(YardOperationAccess.fromJson(null).enabled, false);
     expect(
@@ -184,11 +362,13 @@ void main() {
     expect(find.text('Recepção confirmada pelo servidor.'), findsOneWidget);
   });
   testWidgets('T-11 revogar acesso oculta dados carregados', (tester) async {
-    final container = await _open(tester, _Backend());
+    final backend = _Backend();
+    final container = await _open(tester, backend);
     container.updateOverrides([
       yardOperationAccessProvider.overrideWithValue(
         const YardOperationAccess(),
       ),
+      yardOperationBackendProvider.overrideWithValue(backend),
     ]);
     await tester.pumpAndSettle();
     expect(find.text('ABC1D23'), findsNothing);
@@ -232,7 +412,7 @@ void main() {
     );
     final duplicate = _comparison('100');
     final components = (duplicate['template'] as Map)['components'] as List;
-    components.add(Map.from(components.first as Map));
+    components.add(Map<String, String>.from(components.first as Map));
     expect(
       () => compareYardCollection(duplicate, _comparison('100')),
       throwsFormatException,

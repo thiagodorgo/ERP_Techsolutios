@@ -17,12 +17,16 @@ class MobileScreenAccess extends Equatable {
   const MobileScreenAccess.closed()
     : towAllowed = false,
       home = null,
-      screens = const {};
+      screens = const {},
+      yardEnabled = false,
+      yardReason = null,
+      yards = const [];
 
   MobileScreenAccess.fromFields({
     required this.towAllowed,
     required Object? home,
     required Object? screens,
+    Object? yard,
   }) : home = MobileScreen.values
            .where((screen) => screen.id == home)
            .firstOrNull,
@@ -30,11 +34,24 @@ class MobileScreenAccess extends Equatable {
          if (screens is List<Object?> && screens.every((id) => id is String))
            for (final screen in MobileScreen.values)
              if (screens.contains(screen.id)) screen,
-       });
+       }),
+       yardEnabled = yard is Map && yard['enabled'] == true,
+       yardReason = yard is Map && yard['reason'] is String
+           ? yard['reason'] as String
+           : null,
+       yards = List<({String id, String name})>.unmodifiable([
+         if (yard is Map && yard['yards'] is List)
+           for (final item in yard['yards'] as List)
+             if (item is Map && item['id'] is String && item['name'] is String)
+               (id: item['id'] as String, name: item['name'] as String),
+       ]);
 
   final bool towAllowed;
   final MobileScreen? home;
   final Set<MobileScreen> screens;
+  final bool yardEnabled;
+  final String? yardReason;
+  final List<({String id, String name})> yards;
 
   bool allows(MobileScreen screen) => towAllowed && screens.contains(screen);
 
@@ -44,7 +61,14 @@ class MobileScreenAccess extends Equatable {
   }
 
   @override
-  List<Object?> get props => [towAllowed, home, screens];
+  List<Object?> get props => [
+    towAllowed,
+    home,
+    screens,
+    yardEnabled,
+    yardReason,
+    yards,
+  ];
 }
 
 class AuthenticatedUser extends Equatable {

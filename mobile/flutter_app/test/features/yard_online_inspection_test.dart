@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -12,7 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 final _png = base64Decode(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/e8AAAAASUVORK5CYII=',
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=',
 );
 
 class _Picker extends EvidencePickerService {
@@ -28,16 +29,19 @@ class _Picker extends EvidencePickerService {
 }
 
 class _Api {
-  _Api({this.photo = false, this.signature = false}) {
+  _Api({this.photo = false, this.signature = false, this.vehicle = false}) {
     dio.interceptors.add(InterceptorsWrapper(onRequest: _handle));
   }
   final dio = Dio();
   final bool photo;
   final bool signature;
+  final bool vehicle;
+  bool incompleteReceipt = false;
   final calls = <RequestOptions>[];
   bool refusePatch = false;
   bool refuseUpload = false;
   Map<String, dynamic>? patch;
+  final patchSeen = Completer<void>();
   int get writes => calls.where((r) => r.method == 'PATCH').length;
   void _handle(RequestOptions o, RequestInterceptorHandler handler) {
     calls.add(o);
@@ -75,6 +79,14 @@ class _Api {
                 'order': 3,
                 'metadata': {'signatureRole': 'inspector'},
               },
+            if (vehicle)
+              {
+                'id': 'vehicle',
+                'type': 'vehicle_selector',
+                'label': 'Tipo do veículo',
+                'required': true,
+                'order': 4,
+              },
           ],
         },
       };
@@ -100,9 +112,12 @@ class _Api {
         );
         return;
       }
-      data = {'id': 'attachment', 'status': 'stored'};
+      data = incompleteReceipt
+          ? {'id': 'attachment'}
+          : {'id': 'attachment', 'status': 'stored'};
     } else if (o.method == 'PATCH') {
       patch = Map<String, dynamic>.from(o.data as Map);
+      if (!patchSeen.isCompleted) patchSeen.complete();
       if (refusePatch) {
         handler.reject(
           DioException(
@@ -153,6 +168,43 @@ Future<ProviderContainer> _mount(WidgetTester tester, _Api api) async {
 }
 
 void main() {
+  testWidgets(
+    'T-35 seletor de veículo reutiliza as opções do motor existente',
+    (tester) async {
+      final api = _Api(vehicle: true);
+      await _mount(tester, api);
+      await tester.enterText(find.byType(TextField), 'Veículo conferido');
+      expect(find.text('Sedan'), findsOneWidget);
+      await tester.tap(find.text('Sedan'));
+      await tester.ensureVisible(find.text('Enviar respostas'));
+      await tester.tap(find.text('Enviar respostas'));
+      await tester.pumpAndSettle();
+      expect(
+        (api.patch!['answers'] as List).singleWhere(
+          (a) => a['componentId'] == 'vehicle',
+        )['value'],
+        'sedan',
+      );
+    },
+  );
+  testWidgets('T-36 recibo incompleto não confirma nem libera foto', (
+    tester,
+  ) async {
+    final api = _Api(photo: true)..incompleteReceipt = true;
+    await _mount(tester, api);
+    await tester.enterText(
+      find.byType(TextField),
+      'Foto aguardando confirmação',
+    );
+    await tester.tap(find.text('Adicionar foto'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Enviar respostas'));
+    await tester.tap(find.text('Enviar respostas'));
+    await tester.pumpAndSettle();
+    expect(api.writes, 0);
+    expect(find.textContaining('O envio não foi confirmado.'), findsOneWidget);
+    expect(find.byType(Image), findsOneWidget);
+  });
   testWidgets(
     'T-20 web envia a estrutura REST real e só confirma após resposta',
     (tester) async {
@@ -238,7 +290,7 @@ void main() {
       expect(uploads.length, 2);
       for (final request in uploads) {
         final data = request.data as FormData;
-        expect(data.fields, contains(const MapEntry('componentId', 'photo')));
+        expect(Map.fromEntries(data.fields)['componentId'], 'photo');
         final actual = await data.files.single.value
             .finalize()
             .fold<BytesBuilder>(BytesBuilder(), (b, bytes) => b..add(bytes));
@@ -260,12 +312,25 @@ void main() {
     await tester.enterText(find.byType(TextField).first, 'Vistoria assinada');
     await tester.enterText(find.byType(TextField).last, 'Vistoriador de teste');
     await tester.ensureVisible(find.byType(SignaturePad));
+    await tester.pumpAndSettle();
     final start = tester.getCenter(find.byType(SignaturePad));
     final gesture = await tester.startGesture(start);
     await gesture.moveBy(const Offset(30, 10));
     await gesture.up();
+    await tester.pump();
+    expect(
+      tester
+          .widget<SignaturePad>(find.byType(SignaturePad))
+          .controller
+          .isNotEmpty,
+      true,
+    );
     await tester.ensureVisible(find.text('Enviar respostas'));
-    await tester.tap(find.text('Enviar respostas'));
+    await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Enviar respostas'));
+      await api.patchSeen.future.timeout(const Duration(seconds: 10));
+    });
     await tester.pumpAndSettle();
     final request = api.calls.singleWhere(
       (r) => r.path.endsWith('/attachments'),

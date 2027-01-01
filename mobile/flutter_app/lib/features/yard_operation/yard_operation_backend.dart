@@ -58,6 +58,7 @@ class YardArrivalPhotos {
 abstract class YardOperationBackend {
   bool get onlineOnly;
   bool get canReceive => false;
+  bool get canCompare => false;
   bool get supportsArrivalPhotos => false;
   Future<YardArrivalPhotos> arrivalPhotos(
     String processId, {

@@ -5,6 +5,8 @@ import 'package:erp_techsolutions_mobile/features/yard_operation/yard_operation_
 import 'package:erp_techsolutions_mobile/features/yard_operation/yard_operation_backend.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_repository.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_local_store.dart';
 
 import '../support/location_gate_test_support.dart';
 
@@ -29,6 +31,35 @@ class _Yard extends YardOperationBackend {
 }
 
 void main() {
+  testWidgets('T-41 operador sem guincho acessa a fila existente', (
+    tester,
+  ) async {
+    final world = GateWorld(accepted: true)..signIn();
+    final container = await pumpGateApp(
+      tester,
+      world,
+      extraOverrides: [
+        yardOperationAccessProvider.overrideWithValue(
+          const YardOperationAccess(enabled: true),
+        ),
+        yardOperationBackendProvider.overrideWithValue(_Yard()),
+        appEntryKnownProvider.overrideWithValue(true),
+        appWebOnlyProvider.overrideWithValue(false),
+        mobileScreenAccessProvider.overrideWithValue(
+          const MobileScreenAccess.closed(),
+        ),
+        checklistLocalStoreProvider.overrideWithValue(
+          InMemoryChecklistLocalStore(),
+        ),
+      ],
+    );
+    container.read(appRouterProvider).go('/sync');
+    await settleGate(tester);
+    expect(
+      container.read(appRouterProvider).routeInformationProvider.value.uri.path,
+      '/sync',
+    );
+  });
   for (final tow in [false, true]) {
     testWidgets(
       'T-18 login abre ${tow ? 'escolha das duas operações' : 'operação do pátio'}',
@@ -88,7 +119,21 @@ void main() {
     tester,
   ) async {
     final world = GateWorld(accepted: true)..signIn();
-    final container = await pumpGateApp(tester, world);
+    final container = await pumpGateApp(
+      tester,
+      world,
+      extraOverrides: [
+        appEntryKnownProvider.overrideWithValue(true),
+        appWebOnlyProvider.overrideWithValue(false),
+        mobileScreenAccessProvider.overrideWithValue(
+          MobileScreenAccess.fromFields(
+            towAllowed: true,
+            home: 'mobile.workOrders',
+            screens: ['mobile.workOrders'],
+          ),
+        ),
+      ],
+    );
     container.read(appRouterProvider).go('/yard-operation');
     await settleGate(tester);
     expect(

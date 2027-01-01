@@ -16,6 +16,8 @@ import '../checklists/ui/checklist_question_renderer.dart';
 import '../checklists/ui/signature_pad.dart';
 import 'yard_operation_access.dart';
 import 'yard_operation_http.dart';
+import 'yard_online_acknowledgement_screen.dart';
+import '../checklists/ui/vehicle_asset_helper.dart';
 
 /// Adaptador online do renderizador de vistoria existente. Rascunhos e imagens
 /// vivem só na memória desta tela; nenhuma fila ou storage de navegador.
@@ -24,11 +26,13 @@ class YardOnlineInspectionScreen extends ConsumerStatefulWidget {
     required this.client,
     required this.processId,
     required this.isOnline,
+    this.permissions = const {},
     super.key,
   });
   final Dio client;
   final String processId;
   final bool Function() isOnline;
+  final Set<String> permissions;
 
   @override
   ConsumerState<YardOnlineInspectionScreen> createState() =>
@@ -50,6 +54,8 @@ class _YardOnlineInspectionScreenState
   final _signers = <String, TextEditingController>{};
   final _storedValues = <String, Object?>{};
   final _versions = <String, Object?>{};
+  final _markers = <String, List<String>>{};
+  final _acknowledged = <String>{};
   bool _busy = false;
   bool _dirty = false;
   bool _completed = false;
@@ -82,6 +88,15 @@ class _YardOnlineInspectionScreenState
     final run = data['run'];
     _completed = run is Map && run['status'] != 'in_progress';
     final saved = data['answers'];
+    if (data['markers'] is List) {
+      for (final marker in (data['markers'] as List).whereType<Map>()) {
+        if (marker['componentId'] is String) {
+          (_markers[marker['componentId'] as String] ??= []).add(
+            '${marker['description'] ?? 'Avaria registrada'}',
+          );
+        }
+      }
+    }
     if (saved is List) {
       for (final answer in saved.whereType<Map>()) {
         final id = answer['componentId'];
@@ -115,6 +130,131 @@ class _YardOnlineInspectionScreenState
     return available;
   }
 
+  Future<void> _markDamage(MobileChecklistField field) async {
+    if (!_allowed || _busy) return;
+    var view = 'front';
+    var type = 'Risco';
+    final detail = TextEditingController();
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) => AlertDialog(
+          title: const Text('Marcar avaria'),
+          content: SizedBox(
+            width: 640,
+            child: SingleChildScrollView(
+              child: Wrap(
+                spacing: 16,
+                runSpacing: 16,
+                children: [
+                  SizedBox(
+                    width: 240,
+                    child: DropdownButtonFormField<String>(
+                      initialValue: view,
+                      decoration: const InputDecoration(labelText: 'Vista'),
+                      items: [
+                        for (final v in VehicleAssetHelper.views)
+                          DropdownMenuItem(
+                            value: v,
+                            child: Text(VehicleAssetHelper.viewLabels[v]!),
+                          ),
+                      ],
+                      onChanged: (v) => update(() => view = v!),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 240,
+                    child: DropdownButtonFormField<String>(
+                      initialValue: type,
+                      decoration: const InputDecoration(labelText: 'Avaria'),
+                      items: [
+                        for (final v in ['Amassado', 'Risco', 'Quebrado'])
+                          DropdownMenuItem(value: v, child: Text(v)),
+                      ],
+                      onChanged: (v) => update(() => type = v!),
+                    ),
+                  ),
+                  TextField(
+                    controller: detail,
+                    decoration: const InputDecoration(
+                      labelText: 'Detalhe (se precisar)',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Voltar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Registrar'),
+            ),
+          ],
+        ),
+      ),
+    );
+    final description =
+        '$type, ${VehicleAssetHelper.viewLabels[view]}${detail.text.trim().isEmpty ? '' : ': ${detail.text.trim()}'}';
+    detail.dispose();
+    if (accepted != true || !_allowed) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.client.post(
+        '/api/v1/mobile/checklist-runs/${Uri.encodeComponent(_runId!)}/markers',
+        data: {
+          'componentId': field.id,
+          'markerType': 'damage',
+          'x': 0.5,
+          'y': 0.5,
+          'description': description,
+          'metadata': {'view': view},
+        },
+      );
+      if (mounted) setState(() => (_markers[field.id] ??= []).add(description));
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _error =
+              'A avaria não foi confirmada. Consulte a vistoria antes de repetir.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _acknowledge(
+    MobileChecklistField field,
+    YardChecklistAvailability available,
+  ) async {
+    if (!_allowed ||
+        _busy ||
+        !widget.permissions.contains('checklist_runs:acknowledge')) {
+      return;
+    }
+    final accepted = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => YardOnlineAcknowledgementScreen(
+          client: widget.client,
+          runId: _runId!,
+          componentId: available.schema.fields.first.id,
+          authorized: () =>
+              widget.permissions.contains('checklist_runs:acknowledge'),
+        ),
+      ),
+    );
+    if (accepted == true && mounted) {
+      setState(() => _acknowledged.add(field.id));
+    }
+  }
+
   ChecklistQuestion _question(MobileChecklistField f) => ChecklistQuestion(
     id: f.id,
     code: f.id,
@@ -132,9 +272,13 @@ class _YardOnlineInspectionScreenState
       MobileChecklistFieldType.observation => ChecklistQuestionType.longText,
       _ => ChecklistQuestionType.text,
     },
-    options: f.options
-        ?.map((o) => ChecklistOption(value: o.value, label: o.label))
-        .toList(),
+    options:
+        (f.type == MobileChecklistFieldType.vehicleSelector &&
+                    (f.options == null || f.options!.isEmpty)
+                ? VehicleAssetHelper.defaultOptions
+                : f.options)
+            ?.map((o) => ChecklistOption(value: o.value, label: o.label))
+            .toList(),
   );
 
   Future<void> _photo(MobileChecklistField field) async {
@@ -154,10 +298,11 @@ class _YardOnlineInspectionScreenState
         _dirty = true;
       });
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         setState(
           () => _error = 'Não foi possível carregar a foto. Tente novamente.',
         );
+      }
     }
   }
 
@@ -169,25 +314,23 @@ class _YardOnlineInspectionScreenState
     final previous = _uploaded[file.id];
     if (previous != null) return previous;
     if (!_allowed) throw StateError('Conecte-se para enviar.');
-    final data = yardResponseData(
-      (await widget.client.post(
-        '/api/v1/mobile/checklist-runs/${Uri.encodeComponent(_runId!)}/attachments',
-        data: FormData.fromMap({
-          'componentId': field,
-          'metadata': jsonEncode({'clientActionId': file.id, ...metadata}),
-          'file': MultipartFile.fromBytes(
-            file.bytes,
-            filename: file.name,
-            contentType: DioMediaType.parse(file.mime),
-          ),
-        }),
-      )).data,
+    final response = await widget.client.post(
+      '/api/v1/mobile/checklist-runs/${Uri.encodeComponent(_runId!)}/attachments',
+      data: FormData.fromMap({
+        'componentId': field,
+        'metadata': jsonEncode({'clientActionId': file.id, ...metadata}),
+        'file': MultipartFile.fromBytes(
+          file.bytes,
+          filename: file.name,
+          contentType: DioMediaType.parse(file.mime),
+        ),
+      }),
     );
-    final id = data['id'];
-    if (id is! String ||
-        id.isEmpty ||
-        (data['status'] != null && data['status'] != 'stored'))
-      throw StateError('Foto não confirmada.');
+    final id = yardStoredAttachmentId(
+      response,
+      runId: _runId!,
+      componentId: field,
+    );
     _uploaded[file.id] = id;
     return id;
   }
@@ -205,13 +348,14 @@ class _YardOnlineInspectionScreenState
       final answers = <String, Object?>{..._storedValues};
       for (final field in available.schema.fields) {
         final a = _answers[field.id];
-        if (a != null && field.type != MobileChecklistFieldType.signature)
+        if (a != null && field.type != MobileChecklistFieldType.signature) {
           answers[field.id] =
               a.boolValue ??
               a.numberValue ??
               a.singleChoiceValue ??
               a.multiChoiceValues ??
               a.textValue;
+        }
         final files = _files[field.id];
         if (field.type != MobileChecklistFieldType.signature &&
             files != null &&
@@ -230,16 +374,15 @@ class _YardOnlineInspectionScreenState
             signer != null &&
             signer.text.trim().isNotEmpty) {
           final signatureFiles = _files.putIfAbsent(field.id, () => []);
-          if (signatureFiles.isEmpty)
+          if (signatureFiles.isEmpty) {
             signatureFiles.add((
               id: const Uuid().v4(),
               name: 'assinatura.png',
               mime: 'image/png',
               bytes: await SignatureImage.renderPng(signature.encode()),
             ));
-          final role = field.metadata?['signatureRole'];
-          if (role == null || role.isEmpty)
-            throw StateError('Papel da assinatura não informado pelo modelo.');
+          }
+          final role = field.metadata?['signatureRole'] ?? 'inspector';
           final attachmentId = await _upload(
             field.id,
             signatureFiles.single,
@@ -260,11 +403,14 @@ class _YardOnlineInspectionScreenState
       if (complete &&
           available.schema.requiredFields.any(
             (f) =>
-                answers[f.id] == null ||
+                (answers[f.id] == null &&
+                    !_acknowledged.contains(f.id) &&
+                    !(_markers[f.id]?.isNotEmpty ?? false)) ||
                 answers[f.id] == '' ||
                 (answers[f.id] is List && (answers[f.id] as List).isEmpty),
-          ))
+          )) {
         throw StateError('Responda todos os campos obrigatórios.');
+      }
       if (!_allowed) throw StateError('Conecte-se para enviar.');
       final api = DioChecklistRemoteApi(widget.client);
       // O contrato REST usa a lista de componentId/value, com a versão da
@@ -286,11 +432,13 @@ class _YardOnlineInspectionScreenState
           },
         )).data,
       );
-      if (result['answers'] is List)
+      if (result['answers'] is List) {
         for (final answer in (result['answers'] as List).whereType<Map>()) {
-          if (answer['componentId'] is String)
+          if (answer['componentId'] is String) {
             _versions[answer['componentId'] as String] = answer['updatedAt'];
+          }
         }
+      }
       if (complete) {
         if (!_allowed) throw StateError('Conecte-se para concluir.');
         await api.completeRun(_runId!);
@@ -310,11 +458,12 @@ class _YardOnlineInspectionScreenState
         ),
       );
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         setState(
           () => _error =
               'O envio não foi confirmado. Respostas e fotos continuam nesta tela. Mantenha a página aberta e tente novamente com internet.',
         );
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -335,10 +484,11 @@ class _YardOnlineInspectionScreenState
   Widget build(BuildContext context) {
     final access = ref.watch(yardOperationAccessProvider);
     final network = ref.watch(networkStatusProvider);
-    if (!access.enabled)
+    if (!access.enabled) {
       return const Scaffold(
         body: Center(child: Text('Sem acesso à operação do pátio.')),
       );
+    }
     return PopScope(
       canPop: !_busy && !_dirty,
       onPopInvokedWithResult: (didPop, _) async {
@@ -372,14 +522,16 @@ class _YardOnlineInspectionScreenState
         body: FutureBuilder<YardChecklistAvailability>(
           future: _load,
           builder: (context, snapshot) {
-            if (snapshot.connectionState != ConnectionState.done)
+            if (snapshot.connectionState != ConnectionState.done) {
               return const Center(child: CircularProgressIndicator());
-            if (snapshot.hasError)
+            }
+            if (snapshot.hasError) {
               return const Center(
                 child: Text(
                   'Não foi possível abrir a vistoria. Volte e tente novamente com internet.',
                 ),
               );
+            }
             final available = snapshot.requireData;
             return ListView(
               padding: const EdgeInsets.all(16),
@@ -516,12 +668,37 @@ class _YardOnlineInspectionScreenState
         ],
       );
     }
-    if (field.type == MobileChecklistFieldType.damageMap ||
-        field.type == MobileChecklistFieldType.acknowledgement ||
-        field.type == MobileChecklistFieldType.unsupported)
+    if (field.type == MobileChecklistFieldType.damageMap) {
+      return Column(
+        children: [
+          for (final marker in _markers[field.id] ?? <String>[]) Text(marker),
+          OutlinedButton.icon(
+            onPressed: () => _markDamage(field),
+            style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
+            icon: const Icon(Icons.car_crash_outlined),
+            label: Text(field.label),
+          ),
+        ],
+      );
+    }
+    if (field.type == MobileChecklistFieldType.acknowledgement) {
+      return widget.permissions.contains('checklist_runs:acknowledge')
+          ? OutlinedButton(
+              onPressed: () => _acknowledge(field, available),
+              style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
+              child: Text(
+                _acknowledged.contains(field.id)
+                    ? 'Ciência confirmada'
+                    : 'Registrar ciência',
+              ),
+            )
+          : const SizedBox.shrink();
+    }
+    if (field.type == MobileChecklistFieldType.unsupported) {
       return Text(
         '${field.label}: este campo exige o aplicativo. A conclusão será conferida pelo servidor.',
       );
+    }
     final question = _question(field);
     return _renderer.render(
       question: question,

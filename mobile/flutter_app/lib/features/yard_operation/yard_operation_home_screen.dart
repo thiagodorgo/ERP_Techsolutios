@@ -14,9 +14,11 @@ class YardOperationHomeScreen extends ConsumerStatefulWidget {
     super.key,
     this.onChooseOperation,
     this.onLogout,
+    this.onOpenSync,
   });
   final VoidCallback? onChooseOperation;
   final VoidCallback? onLogout;
+  final VoidCallback? onOpenSync;
 
   @override
   ConsumerState<YardOperationHomeScreen> createState() =>
@@ -29,6 +31,7 @@ class _YardOperationHomeScreenState
   YardOperationBackend? _backend;
   Future<YardOperationPage>? _page;
   String? _busy;
+  bool _confirming = false;
   String? _error;
   int _offset = 0;
 
@@ -78,11 +81,12 @@ class _YardOperationHomeScreenState
       );
       if (mounted && _allowed) _reload();
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         setState(
           () => _error =
               'Não foi possível abrir a vistoria. Conecte-se para baixar o modelo ou tente novamente.',
         );
+      }
     } finally {
       if (mounted) setState(() => _busy = null);
     }
@@ -97,6 +101,7 @@ class _YardOperationHomeScreenState
     try {
       final state = await _backend!.reception(item.processId);
       if (!mounted || !_allowed) return;
+      setState(() => _confirming = true);
       final confirm = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -124,6 +129,7 @@ class _YardOperationHomeScreenState
           ],
         ),
       );
+      if (mounted) setState(() => _confirming = false);
       if (confirm != true || !_allowed || !_online) return;
       await _backend!.receive(item.processId);
       if (!mounted || !_allowed) return;
@@ -132,13 +138,19 @@ class _YardOperationHomeScreenState
       );
       _reload();
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         setState(
           () => _error =
               'Não foi possível confirmar a recepção. Atualize a ficha para conferir a situação antes de tentar novamente.',
         );
+      }
     } finally {
-      if (mounted) setState(() => _busy = null);
+      if (mounted) {
+        setState(() {
+          _busy = null;
+          _confirming = false;
+        });
+      }
     }
   }
 
@@ -190,11 +202,12 @@ class _YardOperationHomeScreenState
         ),
       );
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         setState(
           () => _error =
               'Não foi possível carregar a coleta para comparação. Tente novamente com internet.',
         );
+      }
     } finally {
       if (mounted) setState(() => _busy = null);
     }
@@ -205,10 +218,11 @@ class _YardOperationHomeScreenState
     final access = ref.watch(yardOperationAccessProvider);
     final network = ref.watch(networkStatusProvider);
     final online = network == NetworkStatus.online;
-    if (!access.enabled)
+    if (!access.enabled) {
       return const Scaffold(
         body: Center(child: Text('Sem acesso à operação do pátio.')),
       );
+    }
     final backend = ref.watch(yardOperationBackendProvider);
     if (!identical(_backend, backend)) {
       _backend = backend;
@@ -220,6 +234,13 @@ class _YardOperationHomeScreenState
       appBar: AppBar(
         title: const Text('Operação do pátio'),
         actions: [
+          if (widget.onOpenSync != null && !backend.onlineOnly)
+            IconButton(
+              tooltip: 'Envios do aparelho',
+              onPressed: widget.onOpenSync,
+              icon: const Icon(Icons.cloud_upload_outlined),
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            ),
           if (widget.onChooseOperation != null)
             IconButton(
               tooltip: 'Trocar operação',
@@ -299,7 +320,7 @@ class _YardOperationHomeScreenState
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
               ),
-            if (_busy != null) const LinearProgressIndicator(),
+            if (_busy != null && !_confirming) const LinearProgressIndicator(),
             Expanded(
               child: backend.onlineOnly && !online
                   ? const Center(
@@ -310,11 +331,12 @@ class _YardOperationHomeScreenState
                   : FutureBuilder<YardOperationPage>(
                       future: _page,
                       builder: (context, snapshot) {
-                        if (snapshot.connectionState != ConnectionState.done)
+                        if (snapshot.connectionState != ConnectionState.done) {
                           return const Center(
                             child: CircularProgressIndicator(),
                           );
-                        if (snapshot.hasError)
+                        }
+                        if (snapshot.hasError) {
                           return Center(
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
@@ -329,6 +351,7 @@ class _YardOperationHomeScreenState
                               ],
                             ),
                           );
+                        }
                         final page = snapshot.requireData;
                         return Column(
                           children: [
@@ -424,22 +447,24 @@ class _YardOperationHomeScreenState
                                                         'Vistoria de chegada',
                                                       ),
                                                     ),
-                                                    OutlinedButton(
-                                                      onPressed: _busy == null
-                                                          ? () => _compare(item)
-                                                          : null,
-                                                      style:
-                                                          OutlinedButton.styleFrom(
-                                                            minimumSize:
-                                                                const Size(
-                                                                  48,
-                                                                  48,
-                                                                ),
-                                                          ),
-                                                      child: const Text(
-                                                        'Comparar coleta',
+                                                    if (backend.canCompare)
+                                                      OutlinedButton(
+                                                        onPressed: _busy == null
+                                                            ? () =>
+                                                                  _compare(item)
+                                                            : null,
+                                                        style:
+                                                            OutlinedButton.styleFrom(
+                                                              minimumSize:
+                                                                  const Size(
+                                                                    48,
+                                                                    48,
+                                                                  ),
+                                                            ),
+                                                        child: const Text(
+                                                          'Comparar coleta',
+                                                        ),
                                                       ),
-                                                    ),
                                                     if (backend.canReceive &&
                                                         online &&
                                                         item.status ==

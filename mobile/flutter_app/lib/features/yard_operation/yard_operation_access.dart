@@ -1,4 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'yard_operation_access_stub.dart'
+    if (dart.library.io) 'yard_operation_access_native.dart'
+    as platform;
 
 /// Projeção de access.yard do bootstrap. Não deriva acesso de papel ou nome.
 class YardOperationAccess {
@@ -27,10 +30,11 @@ class YardOperationAccess {
   }
 }
 
-/// Ponto de junção com patsrv/patweb: sobrescrever com a resposta da sessão
-/// viva. Até a junção, fechado em produção e substituído só nos testes.
+/// No app, a resposta do bootstrap é sempre da sessão viva. Campo ausente
+/// mantém fechado até a junção com patsrv. Na web, patweb injeta a projeção da
+/// sessão em memória. Testes usam dublê do mesmo contrato.
 final yardOperationAccessProvider = Provider<YardOperationAccess>(
-  (_) => const YardOperationAccess(),
+  platform.createYardOperationAccess,
 );
 
 String fieldOperationHome({required bool tow, required bool yard}) => yard

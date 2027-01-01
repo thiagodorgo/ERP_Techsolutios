@@ -421,6 +421,7 @@ MobileScreenAccess _screenAccessFrom(Map<String, dynamic> j) {
         towAllowed: allowed,
         home: fields['home'],
         screens: screens,
+        yard: fields['yard'],
       ),
     _ => const MobileScreenAccess.closed(),
   };

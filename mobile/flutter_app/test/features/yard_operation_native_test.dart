@@ -83,6 +83,21 @@ class _Remote extends PendingBackendChecklistRemoteApi
             required: true,
             order: 0,
           ),
+          MobileChecklistField(
+            id: 'photo',
+            type: MobileChecklistFieldType.photoUpload,
+            label: 'Foto',
+            required: false,
+            order: 1,
+          ),
+          MobileChecklistField(
+            id: 'signature',
+            type: MobileChecklistFieldType.signature,
+            label: 'Assinatura',
+            required: false,
+            order: 2,
+            metadata: {'signatureRole': 'inspector'},
+          ),
         ],
       ),
     );

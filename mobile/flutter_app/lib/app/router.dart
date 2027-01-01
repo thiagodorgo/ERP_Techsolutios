@@ -205,8 +205,9 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         final isWebOnly = loc == '/web-only';
         final access = ref.read(mobileScreenAccessProvider);
         final yard = ref.read(yardOperationAccessProvider).enabled;
-        if (ref.read(appWebOnlyProvider) && !yard)
+        if (ref.read(appWebOnlyProvider) && !yard) {
           return isWebOnly ? null : '/web-only';
+        }
         final home = fieldOperationHome(
           tow: access.allowedHome == MobileScreen.workOrders,
           yard: yard,
@@ -227,6 +228,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         if ((!access.towAllowed &&
                 !yardRoute &&
                 loc != '/field-operations' &&
+                !(yard && loc == '/sync') &&
                 !isLoginRoute &&
                 loc != '/location-gate') ||
             loc == '/authority' ||
@@ -281,6 +283,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
                 ? () => context.go('/field-operations')
                 : null,
             onLogout: () => ref.read(authStateProvider.notifier).logout(),
+            onOpenSync: () => context.push('/sync'),
           ),
         ),
       ),

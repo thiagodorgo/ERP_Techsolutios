@@ -14,6 +14,25 @@ Map<String, dynamic> yardResponseData(Object? body) {
   return Map<String, dynamic>.from(data);
 }
 
+String yardStoredAttachmentId(
+  Response<dynamic> response, {
+  required String runId,
+  required String componentId,
+}) {
+  final data = yardResponseData(response.data);
+  final id = data['id'];
+  final stored = data['status'] == 'stored';
+  final legacyStored =
+      response.statusCode == 201 &&
+      !data.containsKey('status') &&
+      data['runId'] == runId &&
+      data['componentId'] == componentId;
+  if (id is! String || id.trim().isEmpty || (!stored && !legacyStored)) {
+    throw const FormatException('Armazenamento não confirmado.');
+  }
+  return id;
+}
+
 /// Recebe exclusivamente o cliente já autenticado da casca, sem guardar token,
 /// bootstrap ou evidências no navegador. A API decide o pátio e as permissões.
 class DioYardOperationBackend extends YardOperationBackend {
@@ -29,7 +48,13 @@ class DioYardOperationBackend extends YardOperationBackend {
   @override
   bool get onlineOnly => true;
   @override
-  bool get supportsArrivalPhotos => true;
+  bool get supportsArrivalPhotos =>
+      permissions.contains('impound:record_entry_inspection') ||
+      permissions.contains('screen:patios:processo:fotos');
+  @override
+  bool get canCompare =>
+      permissions.contains('impound:read') &&
+      permissions.contains('checklist_runs:read');
 
   @override
   Future<YardArrivalPhotos> arrivalPhotos(
@@ -37,6 +62,9 @@ class DioYardOperationBackend extends YardOperationBackend {
     required bool online,
   }) async {
     requireOnline();
+    if (!supportsArrivalPhotos) {
+      throw StateError('Sem permissão para fotos da chegada.');
+    }
     final available = await DioChecklistRemoteApi(
       client,
     ).fetchYardAvailability(processId);
@@ -46,25 +74,28 @@ class DioYardOperationBackend extends YardOperationBackend {
         YardEntryPhotoApiEndpoints.inspection(processId),
       )).data;
       final list = response is Map ? response['photos'] : null;
-      if (list is List)
+      if (list is List) {
         for (final p in list.whereType<Map>()) {
           if (p['stage'] == 'ENTRY' &&
               p['position'] is String &&
-              p['status'] == 'stored')
+              p['status'] == 'stored') {
             photos.add(
               YardArrivalPhoto(
                 position: p['position'] as String,
                 status: 'Enviada',
               ),
             );
+          }
         }
+      }
     } on DioException catch (error) {
       final body = error.response?.data;
       final detail = body is Map ? body['error'] : null;
       if (error.response?.statusCode != 404 ||
           detail is! Map ||
-          detail['reason'] != 'inspection_not_found')
+          detail['reason'] != 'inspection_not_found') {
         rethrow;
+      }
     }
     return YardArrivalPhotos(
       requirements: available.photoRequirements ?? [],
@@ -80,6 +111,9 @@ class DioYardOperationBackend extends YardOperationBackend {
     required EvidencePickerResult picked,
   }) async {
     requireOnline();
+    if (!supportsArrivalPhotos) {
+      throw StateError('Sem permissão para fotos da chegada.');
+    }
     if (picked.bytes == null) throw StateError('Foto sem conteúdo.');
     try {
       await client.get(YardEntryPhotoApiEndpoints.inspection(processId));
@@ -88,8 +122,9 @@ class DioYardOperationBackend extends YardOperationBackend {
       final detail = body is Map ? body['error'] : null;
       if (error.response?.statusCode != 404 ||
           detail is! Map ||
-          detail['reason'] != 'inspection_not_found')
+          detail['reason'] != 'inspection_not_found') {
         rethrow;
+      }
       requireOnline();
       await client.put(
         YardEntryPhotoApiEndpoints.inspection(processId),
@@ -116,8 +151,9 @@ class DioYardOperationBackend extends YardOperationBackend {
       )).data,
     );
     final status = data['status'];
-    if (status is! String)
+    if (status is! String) {
       throw const FormatException('Confirmação da foto ausente.');
+    }
     return status;
   }
 
@@ -155,6 +191,7 @@ class DioYardOperationBackend extends YardOperationBackend {
       client: client,
       processId: processId,
       isOnline: isOnline,
+      permissions: permissions,
     );
   }
 
@@ -175,8 +212,9 @@ class DioYardOperationBackend extends YardOperationBackend {
   @override
   Future<void> receive(String processId) async {
     requireOnline();
-    if (!canReceive || !(await reception(processId)).canReceive)
+    if (!canReceive || !(await reception(processId)).canReceive) {
       throw StateError('Recepção não liberada.');
+    }
     requireOnline();
     final result = yardResponseData(
       (await client.post(
@@ -184,13 +222,15 @@ class DioYardOperationBackend extends YardOperationBackend {
         data: {'to': 'ACTIVE_CUSTODY'},
       )).data,
     );
-    if (result['status'] != 'ACTIVE_CUSTODY')
+    if (result['status'] != 'ACTIVE_CUSTODY') {
       throw StateError('Confirmação não recebida.');
+    }
   }
 
   @override
   Future<List<YardCollectionValue>?> compare(String processId) async {
     requireOnline();
+    if (!canCompare) throw StateError('Sem permissão para comparar vistorias.');
     final body = (await client.get(
       '/api/v1/impound-processes/${Uri.encodeComponent(processId)}/checklist-runs',
     )).data;
@@ -209,8 +249,9 @@ class DioYardOperationBackend extends YardOperationBackend {
     final arrival = runs.where((r) => r['role'] == 'custody_yard').toList();
     if (collection.isEmpty) return null;
     // Nunca escolher entre versões ambíguas nem tratar falta como igualdade.
-    if (collection.length != 1 || arrival.length != 1)
+    if (collection.length != 1 || arrival.length != 1) {
       throw StateError('Não foi possível identificar as vistorias vigentes.');
+    }
     final before = await _comparison(collection.single['id'] as String);
     final after = await _comparison(arrival.single['id'] as String);
     return compareYardCollection(before, after);
@@ -239,8 +280,9 @@ List<YardCollectionValue> compareYardCollection(
     final template = source['template'];
     if (template is! Map ||
         template['components'] is! List ||
-        source['answers'] is! List)
+        source['answers'] is! List) {
       throw const FormatException('Modelo indisponível.');
+    }
     final answers = {
       for (final a in (source['answers'] as List).whereType<Map>())
         a['componentId']: a['value'],
@@ -249,8 +291,9 @@ List<YardCollectionValue> compareYardCollection(
     for (final c in (template['components'] as List).whereType<Map>()) {
       if (c['type'] == 'signature' || c['type'] == 'acknowledgement') continue;
       final key = c['componentKey'];
-      if (key is! String || key.isEmpty || result.containsKey(key))
+      if (key is! String || key.isEmpty || result.containsKey(key)) {
         throw const FormatException('Campo ambíguo.');
+      }
       result[key] = (
         label: '${c['label'] ?? key}',
         type: '${c['type']}',

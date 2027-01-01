@@ -49,10 +49,11 @@ class _YardArrivalPhotosScreenState
       );
       await _send(slot.position);
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         setState(
           () => _error = 'Não foi possível capturar a foto. Tente novamente.',
         );
+      }
     }
   }
 
@@ -72,20 +73,22 @@ class _YardArrivalPhotosScreenState
         picked: pending.photo,
       );
       if (!_allowed) return;
-      if (status != 'stored' && status != 'queued')
+      if (status != 'stored' && status != 'queued') {
         throw StateError('Foto não confirmada.');
+      }
       setState(() {
         _pending.remove(position);
         _photos = _load();
         _photos.ignore();
       });
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         setState(
           () => _error = widget.backend.onlineOnly
               ? 'Envio não confirmado. A foto continua nesta tela. Mantenha a página aberta e tente novamente.'
               : 'Não foi possível guardar a foto na fila. Ela continua nesta tela; tente novamente.',
         );
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -95,14 +98,15 @@ class _YardArrivalPhotosScreenState
   Widget build(BuildContext context) {
     final access = ref.watch(yardOperationAccessProvider);
     final online = ref.watch(networkStatusProvider) == NetworkStatus.online;
-    if (!access.enabled)
+    if (!access.enabled) {
       return const Scaffold(
         body: Center(child: Text('Sem acesso à operação do pátio.')),
       );
+    }
     return PopScope(
       canPop: !_busy && _pending.isEmpty,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && mounted)
+        if (!didPop && mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
               content: Text(
@@ -110,6 +114,7 @@ class _YardArrivalPhotosScreenState
               ),
             ),
           );
+        }
       },
       child: Scaffold(
         appBar: AppBar(title: const Text('Fotos da chegada')),
@@ -141,9 +146,10 @@ class _YardArrivalPhotosScreenState
                 child: FutureBuilder<YardArrivalPhotos>(
                   future: _photos,
                   builder: (context, snapshot) {
-                    if (snapshot.connectionState != ConnectionState.done)
+                    if (snapshot.connectionState != ConnectionState.done) {
                       return const Center(child: CircularProgressIndicator());
-                    if (snapshot.hasError)
+                    }
+                    if (snapshot.hasError) {
                       return Center(
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
@@ -161,13 +167,15 @@ class _YardArrivalPhotosScreenState
                           ],
                         ),
                       );
+                    }
                     final plan = snapshot.requireData;
-                    if (plan.requirements.isEmpty)
+                    if (plan.requirements.isEmpty) {
                       return const Center(
                         child: Text(
                           'O modelo não exige fotos por posição. As fotos da vistoria ficam no formulário.',
                         ),
                       );
+                    }
                     return ListView(
                       padding: const EdgeInsets.all(16),
                       children: [
