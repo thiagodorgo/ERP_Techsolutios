@@ -139,7 +139,7 @@ async function mount(appearance: "A" | "B" | "C" | null = null, backendRoles?: s
 }
 
 test("P-USERS: tela carrega as páginas reais antes de filtrar e paginar 105 pessoas", async () => {
-  const users = Array.from({ length: 105 }, (_, i) => ({ ...USERS_DTO[1], id: `p-${i}`, name: `Pessoa ${String(i).padStart(3, "0")}` }));
+  const users = Array.from({ length: 105 }, (_, i) => ({ ...USERS_DTO[1], id: `p-${i}`, name: `Pessoa ${String(i).padStart(3, "0")}`, email: `p${i}@example.invalid` }));
   const m = await mount("A", undefined, false, PERMISSIONS, users);
   try {
     assert.ok(calls.includes("GET /users?limit=100"));
