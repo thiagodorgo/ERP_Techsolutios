@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
@@ -30,6 +31,18 @@ const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 const testsDir = path.join(repoRoot, "tests");
 const PARTS = 4;
 const BACKEND_PARTS = 6; // 28/12: a suíte do servidor encostava no teto de 45 min com 4 fatias
+
+test("o processo Node executa a ordem recebida, sem reordenar por nome", () => {
+  const files = ["z-heavy.mjs", "a-light.mjs"].map((file) => path.join(testsDir, "fixtures/runner-order", file));
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  const result = spawnSync(process.execPath, [path.join(repoRoot, "scripts/backend-test-entry.mjs"), ...files], { encoding: "utf8", timeout: 10000, windowsHide: true, env });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.match(result.stdout, /# tests 2/);
+  assert.match(result.stdout, /# fail 0/);
+  assert.ok(result.stdout.indexOf("ok 1 - heavy-first") >= 0, result.stdout);
+  assert.ok(result.stdout.indexOf("ok 2 - light-second") >= 0, result.stdout);
+});
 
 test("a execução de cada fatia começa pelo maior custo, com desempate estável", () => {
   const weights = { reserveDbMs: 1, reserveNonDbMs: 1, files: {
