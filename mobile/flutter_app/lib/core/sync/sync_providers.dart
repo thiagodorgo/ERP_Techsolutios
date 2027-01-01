@@ -1,3 +1,5 @@
+import '../bootstrap/bootstrap_session_match.dart';
+import '../../features/work_orders/data/work_order_repository.dart';
 import '../bootstrap/bootstrap_repository.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -354,6 +356,14 @@ final inventorySyncReplayServiceProvider = Provider<InventorySyncReplayService>(
 final workOrderConflictResolutionServiceProvider =
     Provider<WorkOrderConflictResolutionService>((ref) {
       return WorkOrderConflictResolutionService(
+        fetchServerOrder: ref.watch(workOrderRemoteApiProvider)?.fetchWorkOrder,
+        isCurrentTenant: (tenantId) {
+          final session = ref.read(bootstrapSessionProvider).asData?.value;
+          final auth = ref.read(authStateProvider).asData?.value;
+          return session != null &&
+              session.activeTenant.tenantId == tenantId &&
+              bootstrapMatchesLiveSession(session, auth);
+        },
         queue: ref.watch(replaySyncQueueRepositoryProvider),
         store: DriftWorkOrderLocalStore(ref.watch(appDatabaseProvider)),
       );

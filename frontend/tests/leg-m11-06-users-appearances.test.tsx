@@ -21,6 +21,7 @@ import {
   buildRoleModuleMatrix,
   buildUsersAccessModel,
   joinUserAccess,
+  matchesUserSearch,
   resolveUserFilter,
   userModuleLevel,
 } from "../src/modules/users/users.appearance";
@@ -60,6 +61,28 @@ const SESSIONS: readonly SessionView[] = [
 
 const KNOWN = { accesses: ACCESSES, sessions: SESSIONS };
 const UNKNOWN = { accesses: null, sessions: null };
+
+test("Rótulos distintos mantêm busca textual e filtros pela chave do perfil", () => {
+  const names = {
+    finance: "Financeiro · geral", legacy_finance: "Financeiro · pátio",
+    viewer: "Visualizador", auditor: "Auditor",
+    operator: "Operador Logístico", technician: "Operador Logístico · básico",
+  };
+  const rows = joinUserAccess(Object.keys(names).map((role, i) => user({
+    id: role, name: `Pessoa ${i}`, email: `pessoa${i}@example.invalid`, roles: [role],
+  })), UNKNOWN, NOW);
+  for (const [role, label] of Object.entries(names)) {
+    const row = rows.find((item) => item.user.id === role)!;
+    assert.equal(matchesUserSearch(row, label), true, label);
+    const filter = resolveUserFilter(`perfil:${role}`, NOW);
+    assert.ok(filter);
+    assert.equal(filter.label, `Perfil: ${label}`);
+    assert.deepEqual(rows.filter(filter.test).map((item) => item.user.id), [role]);
+  }
+  assert.deepEqual(rows.filter((row) => matchesUserSearch(row, "financeiro")).map((row) => row.user.id), ["finance", "legacy_finance"]);
+  assert.deepEqual(rows.filter((row) => matchesUserSearch(row, "básico")).map((row) => row.user.id), ["technician"]);
+  assert.deepEqual(rows.filter((row) => matchesUserSearch(row, "visualizador")).map((row) => row.user.id), ["viewer"]);
+});
 
 test("B-LEG-M11-06: Usuários mantém a visão analítica fora do seletor pessoal", () => {
   const screen = APPEARANCE_SCREENS.find((candidate) => candidate.key === "usuarios");

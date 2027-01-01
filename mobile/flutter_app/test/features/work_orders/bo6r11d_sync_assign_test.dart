@@ -246,7 +246,7 @@ void main() {
         final naFila = (await queue.actionsForTenant(_tenant)).single;
         expect(naFila.status, SyncStatus.conflict);
         expect(naFila.lastErrorCode, 'technician_changed_since_action');
-        expect(naFila.lastSafeError, 'Conflito remoto exige decisão manual.');
+        expect(naFila.lastSafeError, 'Escolha qual versão manter.');
 
         final antes = servidor.requisicoes;
         final segundo = await replay.replayTenant(_tenant);

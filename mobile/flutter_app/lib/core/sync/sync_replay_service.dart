@@ -1651,7 +1651,7 @@ class WorkOrderSyncReplayService {
           'conflict' => a.copyWith(
             status: SyncStatus.conflict,
             lastErrorCode: result.errorCode ?? 'CONFLICT',
-            lastSafeError: 'Conflito remoto exige decisão manual.',
+            lastSafeError: 'Escolha qual versão manter.',
             payload: result.resultRef != null
                 ? {...a.payload, 'result_ref': result.resultRef}
                 : a.payload,

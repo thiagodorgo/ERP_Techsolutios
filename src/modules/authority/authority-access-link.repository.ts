@@ -41,6 +41,7 @@ export interface AuthorityAccessLinkRepository {
   markSent(tenantId: string, credentialId: string, linkId: string): Promise<AuthorityCredential | undefined>;
   revoke(tenantId: string, linkId: string): Promise<void>;
   redeem(input: RedeemAccessLinkInput): Promise<RedeemAccessLinkResult>;
+  isLive(tenantId: string, tokenHash: string): Promise<boolean>;
   // Validade do link enviado e ainda em aberto, por credencial.
   openExpiries(tenantId: string, credentialIds: readonly string[]): Promise<ReadonlyMap<string, Date>>;
 }
@@ -50,6 +51,13 @@ export class InMemoryAuthorityAccessLinkRepository implements AuthorityAccessLin
     private readonly credentials: InMemoryAuthorityCredentialRepository,
     private readonly now: () => number = () => Date.now(),
   ) {}
+
+  async isLive(tenantId: string, tokenHash: string): Promise<boolean> {
+    const link = this.credentials.accessLinks.find((row) => row.tenantId === tenantId && row.tokenHash === tokenHash);
+    if (!link) return false;
+    const credential = await this.credentials.findById(tenantId, link.credentialId);
+    return !link.usedAt && !link.revokedAt && link.expiresAt.getTime() > this.now() && credential?.status === "ACTIVE";
+  }
 
   async issue(input: IssueAccessLinkInput): Promise<{ readonly linkId: string } | undefined> {
     const credential = await this.credentials.findById(input.tenantId, input.credentialId);
@@ -109,6 +117,20 @@ class ForbiddenPasswordRollback extends Error {}
 
 export class PrismaAuthorityAccessLinkRepository implements AuthorityAccessLinkRepository {
   constructor(private readonly prismaClient: PrismaClient) {}
+
+  async isLive(tenantId: string, tokenHash: string): Promise<boolean> {
+    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      const rows = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT l.id FROM authority_credential_access_links l
+        JOIN authority_credentials c ON c.tenant_id = l.tenant_id AND c.id = l.credential_id
+        WHERE l.tenant_id = ${tenantId}::uuid AND l.token_hash = ${tokenHash}
+          AND l.used_at IS NULL AND l.revoked_at IS NULL AND l.expires_at > now()
+          AND c.status = 'ACTIVE'
+        LIMIT 1
+      `;
+      return rows.length > 0;
+    });
+  }
 
   async issue(input: IssueAccessLinkInput): Promise<{ readonly linkId: string } | undefined> {
     return withTenantRls(this.prismaClient, input.tenantId, async (tx) => {

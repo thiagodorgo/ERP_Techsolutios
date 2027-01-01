@@ -451,6 +451,15 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
         // Telemetria falha isolada nao deve bloquear os demais dominios.
       }
       if (superseded()) return;
+      // B-APP-ACEITE-DESPACHO — a resposta do tecnico a OS recebida.
+      try {
+        await ref
+            .read(fieldDispatchSyncReplayServiceProvider)
+            .replayTenant(tenantId);
+      } catch (_) {
+        // Resposta a OS falha isolada nao bloqueia os demais dominios.
+      }
+      if (superseded()) return;
       // Work order status sync
       await ref.read(workOrderSyncReplayServiceProvider).replayTenant(tenantId);
       if (superseded()) return;
@@ -460,15 +469,6 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
             .replayTenant(tenantId);
       } catch (_) {
         // Material falho nao bloqueia vistoria, evidencia nem despesa.
-      }
-      if (superseded()) return;
-      // B-APP-ACEITE-DESPACHO — a resposta do tecnico a OS recebida.
-      try {
-        await ref
-            .read(fieldDispatchSyncReplayServiceProvider)
-            .replayTenant(tenantId);
-      } catch (_) {
-        // Resposta a OS falha isolada nao bloqueia os demais dominios.
       }
       if (superseded()) return;
       // B-SAN3-14 (R-A5) — a coleta e a entrega das OS de guincho no aparelho.

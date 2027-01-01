@@ -1,3 +1,6 @@
+import 'package:erp_techsolutions_mobile/features/work_orders/data/field_dispatch_repository.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/data/field_dispatch_remote_api.dart';
+import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/evidence/evidence_blob_store.dart';
@@ -125,6 +128,7 @@ ProviderContainer _container({
   WorkOrderSyncReplayService? workOrderService,
   ChecklistSyncReplayService? checklistService,
   bool authenticated = true,
+  FieldDispatchSyncReplayService? dispatchService,
 }) {
   return ProviderContainer(
     overrides: [
@@ -132,6 +136,10 @@ ProviderContainer _container({
         (ref) async =>
             authenticated ? _fakeSession() : throw Exception('unauthenticated'),
       ),
+      if (dispatchService != null)
+        fieldDispatchSyncReplayServiceProvider.overrideWithValue(
+          dispatchService,
+        ),
       syncReplayServiceProvider.overrideWithValue(
         syncService ?? _NoopSyncReplayService(),
       ),
@@ -161,6 +169,77 @@ ProviderContainer _container({
 // ---------------------------------------------------------------------------
 
 void main() {
+  test(
+    'aceite3 N4 coordinator sends acceptance before start and arrival',
+    () async {
+      const tenant = 'tenant-b090b';
+      final q = InMemorySyncQueueRepository();
+      final sent = <String>[];
+      for (final id in ['accept', 'start', 'arrival']) {
+        await q.enqueue(
+          SyncAction(
+            clientActionId: id,
+            tenantId: tenant,
+            type: id == 'accept'
+                ? FieldDispatchSyncActionTypes.decision
+                : WorkOrderSyncActionTypes.statusUpdate,
+            payload: id == 'accept'
+                ? const {
+                    'dispatch_id': 'dispatch',
+                    'decision': 'accept',
+                    'expected_status': 'assigned',
+                  }
+                : {
+                    'server_id': 'order',
+                    'new_status': id == 'start' ? 'enRoute' : 'arrived',
+                  },
+            status: SyncStatus.pending,
+            createdAt: DateTime.utc(2027),
+          ),
+        );
+      }
+      final c = _container(
+        dispatchService: FieldDispatchSyncReplayService(
+          queue: q,
+          api: CaptureFieldDispatchBatchApi((batch) {
+            sent.addAll(batch.map((a) => a.clientActionId));
+            return [
+              for (final a in batch)
+                SyncActionResult(
+                  clientActionId: a.clientActionId,
+                  status: 'processed',
+                  resultRef: 'accepted',
+                ),
+            ];
+          }),
+        ),
+        workOrderService: WorkOrderSyncReplayService(
+          queue: q,
+          api: CaptureWorkOrderBatchApi((batch) {
+            sent.addAll(batch.map((a) => a.clientActionId));
+            return [
+              for (final a in batch)
+                SyncActionResult(
+                  clientActionId: a.clientActionId,
+                  status: 'processed',
+                ),
+            ];
+          }),
+        ),
+      );
+      addTearDown(c.dispose);
+      await c.read(bootstrapSessionProvider.future);
+      await c.read(autoSyncCoordinatorProvider.notifier).triggerManual();
+      expect(sent, ['accept', 'start', 'arrival']);
+      expect(
+        (await q.actionsForTenant(
+          tenant,
+        )).every((a) => a.status == SyncStatus.synced),
+        isTrue,
+      );
+    },
+  );
+
   // ── Group 1: NetworkStatusNotifier ────────────────────────────────────────
   group('NetworkStatusNotifier', () {
     test('t01 — starts online (optimistic default)', () {
