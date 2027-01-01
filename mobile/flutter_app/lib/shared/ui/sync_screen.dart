@@ -61,7 +61,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
       SnackBar(
         content: Text(
           queued
-              ? 'Despesa guardada para envio. A confirmação aparecerá após sincronizar.'
+              ? 'Despesa guardada. Aguarde o envio.'
               : 'Não foi possível confirmar esta despesa no relatório. Ela continua guardada. Confira a conexão e procure suporte.',
         ),
       ),
@@ -250,7 +250,8 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
           // Header fiel ao prototipo (sincronizacao.png): titulo + pill de
           // conectividade Online/Offline.
           MobileScreenHeader(
-            title: 'Sincronização',
+            title: 'Envios',
+            onBack: () => Navigator.of(context).maybePop(),
             trailing: MobilePill(label: networkLabel, tone: networkTone),
           ),
           Expanded(
@@ -326,8 +327,14 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                       ],
 
                       // ── Summary KPI row ───────────────────────────────────────────
-                      _SummaryRow(counts: counts),
-                      const SizedBox(height: 12),
+                      if (counts.pending +
+                              counts.synced +
+                              counts.errors +
+                              counts.conflicts >
+                          0) ...[
+                        _SummaryRow(counts: counts),
+                        const SizedBox(height: 12),
+                      ],
 
                       // ── Conflitos (resolucao manual) ──────────────────────────────
                       if (conflicts.isNotEmpty) ...[
@@ -434,11 +441,9 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                               rightKeyName: 'use-server',
                               title: 'Conflito · ${_domainLabel(c.type)}',
                               body:
-                                  '${_actionLabel(c.type)} — '
-                                  '${c.lastSafeError ?? 'o gestor alterou este item. '
-                                          'Escolha qual versão deve prevalecer.'}',
+                                  '${_actionLabel(c.type)}: alterado na central. Sua versão está no aparelho.',
                               leftLabel: 'Minha versão',
-                              rightLabel: 'Versão do gestor',
+                              rightLabel: 'Da central',
                               onLeft: () =>
                                   _resolveConflict(c, ConflictChoice.keepMine),
                               onRight: () =>
@@ -460,10 +465,8 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                             // B-SAN3-16 (P5): o não enviável diz a causa, não "N tentativas".
                             body: s.lastErrorCode == syncUnroutableErrorCode
                                 ? '${_actionLabel(s.type)}: ${s.lastSafeError ?? syncUnroutableVersionMessage}'
-                                : '${_actionLabel(s.type)}: o envio não foi '
-                                      'confirmado em ${s.retryCount} tentativas. '
-                                      'Tentar de novo devolve este item à fila.'
-                                      '${canDiscardSyncAction(s.type) ? ' Descartar encerra sem novo envio.' : _nonDiscardableMessage(s.type)}',
+                                : '${_actionLabel(s.type)}: não enviado; guardado no aparelho.'
+                                      '${canDiscardSyncAction(s.type) ? '' : _nonDiscardableMessage(s.type)}',
                             leftLabel: 'Descartar',
                             rightLabel: 'Tentar de novo',
                             showLeft: canDiscardSyncAction(s.type),
@@ -547,9 +550,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                               const SizedBox(width: 8),
                               Expanded(
                                 child: Text(
-                                  'Lançamentos da versão anterior do app. '
-                                  'Toque Assumir para que sejam enviados com '
-                                  'o seu usuário quando o envio estiver ativo.',
+                                  '${legacyAwaiting.length} ${legacyAwaiting.length == 1 ? 'registro sem dono' : 'registros sem dono'}. Assuma se foi você.',
                                   style: TextStyle(
                                     color: context.psCores.textoSobreEstado(
                                       context.psCores.atencao,
@@ -580,16 +581,19 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                                   !blockedOtherEmployeeExpense &&
                                   canDiscardSyncAction(l.type);
                               return _ConflictCard(
+                                compact: true,
                                 action: l,
                                 keyPrefix: 'legacy',
                                 leftKeyName: 'discard',
                                 rightKeyName: 'assume',
-                                title:
-                                    'Ação da versão anterior do app — sem usuário · ${_domainLabel(l.type)}',
+                                title: _actionLabel(l.type),
                                 body: blockedOtherEmployeeExpense
-                                    ? '${_actionLabel(l.type)} — Lançamento de outro usuário: só ele pode assumir.'
-                                    : '${_actionLabel(l.type)}: lançamento gravado antes da separação por usuário. '
-                                          '${canDiscard ? 'Assumir vincula ao seu usuário; Descartar encerra sem novo envio.' : _legacyNonDiscardableMessage(l.type)}',
+                                    ? 'De outro usuário: só ele pode assumir.'
+                                    : canDiscard
+                                    ? ''
+                                    : _legacyNonDiscardableMessage(
+                                        l.type,
+                                      ).trim(),
                                 leftLabel: 'Descartar',
                                 rightLabel: 'Assumir',
                                 showLeft: canDiscard,
@@ -632,9 +636,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                               )
                             : const Icon(Icons.sync),
                         label: Text(
-                          autoSync.isRunning
-                              ? 'Sincronizando...'
-                              : 'Sincronizar agora',
+                          autoSync.isRunning ? 'Enviando…' : 'Enviar agora',
                         ),
                       ),
                       const SizedBox(height: 20),
@@ -643,12 +645,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                       if (part.mine.isEmpty &&
                           othersAwaiting.isEmpty &&
                           legacyAwaiting.isEmpty)
-                        const EmptyState(
-                          icon: Icons.cloud_done_outlined,
-                          title: 'Fila vazia',
-                          message:
-                              'Ações de OS, checklists, despesas e estoque aparecerão aqui quando houver pendências locais.',
-                        )
+                        const Center(child: Text('Tudo enviado'))
                       else
                         for (final entry in grouped.entries)
                           _DomainGroup(
@@ -679,13 +676,11 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
 }
 
 const _kExpenseNotConfirmed =
-    'O servidor não confirmou esta despesa. Ela continua guardada neste aparelho. Confira o relatório antes de enviar de novo.';
+    'Despesa não confirmada; guardada no aparelho. Confira o relatório.';
 
-const _kCreationNotConfirmed =
-    'O servidor não confirmou esta OS. Ela continua guardada neste aparelho.';
+const _kCreationNotConfirmed = 'OS não confirmada; guardada no aparelho.';
 
-const _kRecordNotConfirmed =
-    'O servidor não confirmou este registro. Ele continua guardado neste aparelho.';
+const _kRecordNotConfirmed = 'Registro não confirmado; guardado no aparelho.';
 
 /// Fatia A — texto do cartão encalhado quando a ação não oferece "Descartar".
 String _nonDiscardableMessage(String type) =>
@@ -826,6 +821,7 @@ class _ConflictCard extends StatelessWidget {
     required this.rightLabel,
     required this.onLeft,
     required this.onRight,
+    this.compact = false,
     this.showLeft = true,
     this.showRight = true,
   });
@@ -838,6 +834,7 @@ class _ConflictCard extends StatelessWidget {
   final String body;
   final String leftLabel;
   final String rightLabel;
+  final bool compact;
   final bool showLeft;
   final bool showRight;
   final VoidCallback onLeft;
@@ -846,6 +843,42 @@ class _ConflictCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final id = action.clientActionId;
+    if (compact) {
+      return Padding(
+        key: Key('$keyPrefix-card-$id'),
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(title, style: Theme.of(context).textTheme.titleSmall),
+            if (body.isNotEmpty)
+              Text(body, style: Theme.of(context).textTheme.bodySmall),
+            if (showLeft || showRight)
+              Row(
+                children: [
+                  if (showLeft)
+                    Expanded(
+                      child: OutlinedButton(
+                        key: Key('$keyPrefix-$leftKeyName-$id'),
+                        onPressed: onLeft,
+                        child: Text(leftLabel),
+                      ),
+                    ),
+                  if (showLeft && showRight) const SizedBox(width: 8),
+                  if (showRight)
+                    Expanded(
+                      child: FilledButton(
+                        key: Key('$keyPrefix-$rightKeyName-$id'),
+                        onPressed: onRight,
+                        child: Text(rightLabel),
+                      ),
+                    ),
+                ],
+              ),
+          ],
+        ),
+      );
+    }
     return CampoCartaoTom(
       key: Key('$keyPrefix-card-$id'),
       tom: CampoTom.erro,
@@ -866,8 +899,10 @@ class _ConflictCard extends StatelessWidget {
                 ),
               ],
             ),
-            const SizedBox(height: 4),
-            Text(body, style: Theme.of(context).textTheme.bodySmall),
+            if (body.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(body, style: Theme.of(context).textTheme.bodySmall),
+            ],
             if (showLeft || showRight) ...[
               const SizedBox(height: 12),
               Row(
@@ -938,10 +973,7 @@ class _BackendPendingNotice extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Suas despesas ficam guardadas neste aparelho com o selo '
-                  'Aguardando envio até o envio ser ativado. Ordens de '
-                  'serviço, checklists e evidências não dependem disso e '
-                  'seguem sincronizando.',
+                  'Despesas guardadas no aparelho. Fale com a central.',
                   style: TextStyle(
                     color: context.psCores.textoSobreEstado(
                       context.psCores.atencao,
@@ -967,31 +999,38 @@ class _SummaryRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      children: [
+    final chips = <Widget>[
+      if (counts.pending > 0)
         _KpiChip(
-          label: 'Pendentes',
+          label: 'A enviar',
           value: counts.pending,
           color: context.psCores.atencao,
         ),
-        const SizedBox(width: 8),
+      if (counts.synced > 0)
         _KpiChip(
-          label: 'Sincronizados',
+          label: 'Enviados',
           value: counts.synced,
           color: context.psCores.sucesso,
         ),
-        const SizedBox(width: 8),
+      if (counts.errors > 0)
         _KpiChip(
           label: 'Erros',
           value: counts.errors,
           color: context.psCores.erro,
         ),
-        const SizedBox(width: 8),
+      if (counts.conflicts > 0)
         _KpiChip(
           label: 'Conflitos',
           value: counts.conflicts,
           color: context.psCores.erro,
         ),
+    ];
+    return Row(
+      children: [
+        for (var i = 0; i < chips.length; i++) ...[
+          if (i > 0) const SizedBox(width: 8),
+          chips[i],
+        ],
       ],
     );
   }
@@ -1058,8 +1097,8 @@ class _AutoSyncCard extends StatelessWidget {
     final subtitle = autoSync.hasError
         ? autoSync.lastSafeError!
         : lastSync != null
-        ? 'Última sincronização: ${_formatDate(lastSync)}'
-        : 'Aguardando reconexão para sincronizar.';
+        ? 'Último envio: ${_formatDate(lastSync)}'
+        : 'Sem envio registrado';
 
     return Card(
       child: ListTile(
@@ -1077,9 +1116,7 @@ class _AutoSyncCard extends StatelessWidget {
                     ? context.psCores.erro
                     : context.psCores.textoMudo,
               ),
-        title: Text(
-          autoSync.isRunning ? 'Sincronizando...' : 'Sincronização automática',
-        ),
+        title: Text(autoSync.isRunning ? 'Enviando…' : 'Envio automático'),
         subtitle: Text(
           subtitle,
           style: TextStyle(
@@ -1175,17 +1212,19 @@ class _DomainGroup extends StatelessWidget {
                   children: [
                     if (pending > 0)
                       _StatusPill(
-                        label: '$pending pendente(s)',
+                        label: '$pending a enviar',
                         color: context.psCores.atencao,
                       ),
                     if (failed > 0)
                       _StatusPill(
-                        label: '$failed erro(s)',
+                        label: failed == 1 ? '1 erro' : '$failed erros',
                         color: context.psCores.erro,
                       ),
                     if (conflicts > 0)
                       _StatusPill(
-                        label: '$conflicts conflito(s)',
+                        label: conflicts == 1
+                            ? '1 conflito'
+                            : '$conflicts conflitos',
                         color: context.psCores.erro,
                       ),
                   ],
@@ -1336,15 +1375,15 @@ class _ActionRow extends StatelessWidget {
   };
 
   String _statusLabel(SyncPresentation p) => switch (p) {
-    SyncPresentation.awaitingBackend => 'Aguardando envio',
+    SyncPresentation.awaitingBackend => 'A enviar',
     SyncPresentation.discarded => 'Descartado',
-    SyncPresentation.stalled => 'Erro',
-    SyncPresentation.synced => 'Sincronizado',
-    SyncPresentation.failed => 'Erro',
+    SyncPresentation.stalled => 'Não enviado',
+    SyncPresentation.synced => 'Enviado',
+    SyncPresentation.failed => 'Não enviado',
     SyncPresentation.conflict => 'Conflito',
-    SyncPresentation.syncing => 'Sincronizando',
-    SyncPresentation.pending => 'Pendente',
-    SyncPresentation.local => 'Local',
+    SyncPresentation.syncing => 'Enviando',
+    SyncPresentation.pending => 'A enviar',
+    SyncPresentation.local => 'No aparelho',
   };
 }
 
