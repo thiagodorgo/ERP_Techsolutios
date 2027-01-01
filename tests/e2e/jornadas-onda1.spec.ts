@@ -244,7 +244,8 @@ test("usuários, perfis e acesso percorridos de ponta a ponta", async ({ page, p
       expect(efetivo.permissions).toContain("financial_accounts:read");
       const contas = await sessao.get(`${apiBaseUrl}/financial-accounts`, { headers });
       expect(contas.status()).toBe(200);
-      expect((await contas.json()).data).toBeDefined();
+      const { items } = await contas.json() as { items: unknown[] };
+      expect(Array.isArray(items)).toBe(true);
     } finally {
       await sessao.dispose();
     }
