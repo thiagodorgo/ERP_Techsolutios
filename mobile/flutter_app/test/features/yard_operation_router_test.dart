@@ -3,7 +3,7 @@ import 'package:erp_techsolutions_mobile/core/bootstrap/app_entry_provider.dart'
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/features/yard_operation/yard_operation_access.dart';
 import 'package:erp_techsolutions_mobile/features/yard_operation/yard_operation_backend.dart';
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_repository.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_local_store.dart';
@@ -110,7 +110,20 @@ void main() {
                 .path,
             '/yard-operation',
           );
-          expect(find.byTooltip('Trocar operação'), findsOneWidget);
+          await tester.tap(find.byType(PopupMenuButton<String>));
+          await settleGate(tester);
+          expect(find.text('Trocar operação'), findsOneWidget);
+          await tester.tap(find.text('Trocar operação'));
+          await settleGate(tester);
+          expect(
+            container
+                .read(appRouterProvider)
+                .routeInformationProvider
+                .value
+                .uri
+                .path,
+            '/field-operations',
+          );
         }
       },
     );

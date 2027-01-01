@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/network/connectivity_repository.dart';
 import '../../shared/theme/ps_cores.dart';
+import '../../core/sync/pending_count_provider.dart';
 import '../checklists/domain/yard_process_models.dart';
 import 'yard_operation_access.dart';
 import 'yard_operation_backend.dart';
@@ -84,8 +85,8 @@ class _YardOperationHomeScreenState
     } catch (_) {
       if (mounted) {
         setState(
-          () => _error =
-              'Não foi possível abrir a vistoria. Conecte-se para baixar o modelo ou tente novamente.',
+          () =>
+              _error = 'Vistoria indisponível · conecte-se e tente novamente.',
         );
       }
     } finally {
@@ -111,10 +112,10 @@ class _YardOperationHomeScreenState
             width: 560,
             child: Text(
               state.confirmed
-                  ? 'O veículo já foi recebido.'
+                  ? 'Veículo recebido'
                   : state.canReceive
                   ? 'Confirma a recepção deste veículo no pátio?'
-                  : 'A recepção ainda não foi liberada. Confira a vistoria de chegada e os documentos na ficha do veículo.',
+                  : 'Recepção bloqueada · confira a vistoria e os documentos na ficha.',
             ),
           ),
           actions: [
@@ -134,15 +135,15 @@ class _YardOperationHomeScreenState
       if (confirm != true || !_allowed || !_online) return;
       await _backend!.receive(item.processId);
       if (!mounted || !_allowed) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Recepção confirmada pelo servidor.')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Recepção confirmada')));
       _reload();
     } catch (_) {
       if (mounted) {
         setState(
           () => _error =
-              'Não foi possível confirmar a recepção. Atualize a ficha para conferir a situação antes de tentar novamente.',
+              'Recepção não confirmada · atualize a ficha antes de tentar novamente.',
         );
       }
     } finally {
@@ -171,9 +172,7 @@ class _YardOperationHomeScreenState
           content: SizedBox(
             width: 640,
             child: values == null
-                ? const Text(
-                    'Não há vistoria de coleta disponível para comparação.',
-                  )
+                ? const Text('Sem vistoria de coleta')
                 : SingleChildScrollView(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
@@ -206,11 +205,93 @@ class _YardOperationHomeScreenState
       if (mounted) {
         setState(
           () => _error =
-              'Não foi possível carregar a coleta para comparação. Tente novamente com internet.',
+              'Comparação indisponível · tente novamente com internet.',
         );
       }
     } finally {
       if (mounted) setState(() => _busy = null);
+    }
+  }
+
+  Future<void> _openActions(YardProcessItem item) async {
+    if (!_allowed || _busy != null) return;
+    final action = await showDialog<String>(
+      context: context,
+      builder: (ctx) => Consumer(
+        builder: (_, ref, _) {
+          final backend = ref.watch(yardOperationBackendProvider);
+          final enabled = ref.watch(yardOperationAccessProvider).enabled;
+          final online =
+              ref.watch(networkStatusProvider) == NetworkStatus.online;
+          return AlertDialog(
+            title: Text(
+              enabled ? item.plateLabel : 'Sem acesso à operação do pátio.',
+            ),
+            content: !enabled
+                ? null
+                : SizedBox(
+                    width: 560,
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (backend.supportsArrivalPhotos)
+                            OutlinedButton(
+                              onPressed: () => Navigator.pop(ctx, 'photos'),
+                              child: const Text('Fotos da chegada'),
+                            ),
+                          OutlinedButton(
+                            onPressed: () => Navigator.pop(ctx, 'inspection'),
+                            child: const Text('Vistoria de chegada'),
+                          ),
+                          if (backend.canCompare)
+                            OutlinedButton(
+                              onPressed: () => Navigator.pop(ctx, 'compare'),
+                              child: const Text('Comparar coleta'),
+                            ),
+                          if (backend.canReceive &&
+                              online &&
+                              item.status == 'RECEPTION')
+                            OutlinedButton(
+                              onPressed: () => Navigator.pop(ctx, 'reception'),
+                              child: const Text('Conferir recepção'),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Fechar'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (!mounted || !_allowed) return;
+    final backend = ref.read(yardOperationBackendProvider);
+    switch (action) {
+      case 'photos':
+        if (!backend.supportsArrivalPhotos) return;
+        await Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => YardArrivalPhotosScreen(
+              processId: item.processId,
+              backend: backend,
+            ),
+          ),
+        );
+      case 'inspection':
+        await _inspect(item);
+      case 'compare':
+        if (backend.canCompare) await _compare(item);
+      case 'reception':
+        if (backend.canReceive && _online && item.status == 'RECEPTION') {
+          await _reception(item);
+        }
     }
   }
 
@@ -233,34 +314,51 @@ class _YardOperationHomeScreenState
     }
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Operação do pátio'),
+        // Ao lado de Envios e do menu, o título usa até duas linhas.
+        toolbarHeight: 64,
+        titleSpacing: 0,
+        title: MediaQuery.withClampedTextScaling(
+          maxScaleFactor: 1.2,
+          child: const Text(
+            'Operação do pátio',
+            maxLines: 2,
+            softWrap: true,
+            style: TextStyle(height: 1.15),
+          ),
+        ),
         actions: [
           if (widget.onOpenSync != null && !backend.onlineOnly)
-            IconButton(
-              tooltip: 'Envios do aparelho',
+            TextButton(
               onPressed: widget.onOpenSync,
-              icon: const Icon(Icons.cloud_upload_outlined),
-              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+              child: Text(
+                ref
+                    .watch(pendingCountForActiveSessionProvider)
+                    .when(
+                      data: (count) => 'Envios ($count)',
+                      loading: () => 'Envios',
+                      error: (_, _) => 'Envios',
+                    ),
+              ),
             ),
-          if (widget.onChooseOperation != null)
-            IconButton(
-              tooltip: 'Trocar operação',
-              onPressed: widget.onChooseOperation,
-              icon: const Icon(Icons.swap_horiz),
-              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-            ),
-          IconButton(
-            tooltip: 'Atualizar',
-            onPressed: _busy == null ? () => _reload() : null,
-            icon: const Icon(Icons.refresh),
-            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-          ),
-          if (widget.onLogout != null)
-            IconButton(
-              tooltip: 'Sair',
-              onPressed: widget.onLogout,
-              icon: const Icon(Icons.logout),
-              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+          if (widget.onChooseOperation != null || widget.onLogout != null)
+            Semantics(
+              label: 'Mais opções',
+              child: PopupMenuButton<String>(
+                tooltip: '',
+                onSelected: (value) {
+                  if (value == 'operation') widget.onChooseOperation?.call();
+                  if (value == 'logout') widget.onLogout?.call();
+                },
+                itemBuilder: (_) => [
+                  if (widget.onChooseOperation != null)
+                    const PopupMenuItem(
+                      value: 'operation',
+                      child: Text('Trocar operação'),
+                    ),
+                  if (widget.onLogout != null)
+                    const PopupMenuItem(value: 'logout', child: Text('Sair')),
+                ],
+              ),
             ),
         ],
       ),
@@ -305,13 +403,13 @@ class _YardOperationHomeScreenState
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (!online)
-              MaterialBanner(
-                content: Text(
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text(
                   backend.onlineOnly
-                      ? 'Sem internet. Na página web, nada será salvo. Conecte-se para continuar.'
-                      : 'Sem internet. Vistorias já baixadas continuam disponíveis; respostas, fotos e assinatura aguardam envio.',
+                      ? 'Sem internet · nada é salvo aqui'
+                      : 'Sem internet · o que fizer fica no aparelho',
                 ),
-                actions: const [SizedBox.shrink()],
               ),
             if (_error != null)
               Padding(
@@ -359,143 +457,95 @@ class _YardOperationHomeScreenState
                             if (page.cached)
                               const Padding(
                                 padding: EdgeInsets.all(8),
-                                child: Text(
-                                  'Lista guardada neste aparelho. A situação pode ter mudado.',
-                                ),
+                                child: Text('Lista guardada · pode ter mudado'),
                               ),
                             Expanded(
-                              child: page.items.isEmpty
-                                  ? const Center(
-                                      child: Text('Nenhum veículo encontrado.'),
-                                    )
-                                  : ListView.builder(
-                                      padding: const EdgeInsets.all(16),
-                                      itemCount: page.items.length,
-                                      itemBuilder: (context, index) {
-                                        final item = page.items[index];
-                                        return Card(
-                                          child: Padding(
-                                            padding: const EdgeInsets.all(16),
-                                            child: Column(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.start,
-                                              children: [
-                                                Text(
-                                                  item.plateLabel,
-                                                  style: Theme.of(
-                                                    context,
-                                                  ).textTheme.titleLarge,
-                                                ),
-                                                Text(
-                                                  '${item.yardLabel} · ${item.situationLabel}',
-                                                ),
+                              child: RefreshIndicator(
+                                onRefresh: () async {
+                                  if (_busy != null) return;
+                                  _reload();
+                                  try {
+                                    await _page;
+                                  } catch (_) {
+                                    // O FutureBuilder apresenta o erro e o botão de nova tentativa.
+                                  }
+                                },
+                                child: ListView.builder(
+                                  physics:
+                                      const AlwaysScrollableScrollPhysics(),
+                                  padding: const EdgeInsets.all(16),
+                                  itemCount: page.items.isEmpty
+                                      ? 1
+                                      : page.items.length,
+                                  itemBuilder: (context, index) {
+                                    if (page.items.isEmpty) {
+                                      return const Center(
+                                        child: Text(
+                                          'Nenhum veículo encontrado.',
+                                        ),
+                                      );
+                                    }
+                                    final item = page.items[index];
+                                    final waitingInspection =
+                                        item.situation !=
+                                        YardEntrySituation.concluida;
+                                    return Card(
+                                      child: InkWell(
+                                        onTap: _busy == null
+                                            ? () => _openActions(item)
+                                            : null,
+                                        child: Padding(
+                                          padding: const EdgeInsets.all(16),
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                item.plateLabel,
+                                                style: Theme.of(
+                                                  context,
+                                                ).textTheme.titleLarge,
+                                              ),
+                                              Text(
+                                                '${item.yardLabel} · ${item.situationLabel}',
+                                              ),
+                                              if (item.status == 'RECEPTION' &&
+                                                  item.entryInspectionStatus !=
+                                                      null &&
+                                                  waitingInspection)
+                                                const Text('Falta vistoria'),
+                                              if (item.status == 'RECEPTION' &&
+                                                  (waitingInspection ||
+                                                      (backend.canReceive &&
+                                                          online))) ...[
                                                 const SizedBox(height: 12),
-                                                Wrap(
-                                                  spacing: 8,
-                                                  runSpacing: 8,
-                                                  children: [
-                                                    if (backend
-                                                        .supportsArrivalPhotos)
-                                                      OutlinedButton.icon(
-                                                        onPressed: _busy == null
-                                                            ? () => Navigator.of(context).push(
-                                                                MaterialPageRoute<
-                                                                  void
-                                                                >(
-                                                                  builder: (_) =>
-                                                                      YardArrivalPhotosScreen(
-                                                                        processId:
-                                                                            item.processId,
-                                                                        backend:
-                                                                            backend,
-                                                                      ),
-                                                                ),
-                                                              )
-                                                            : null,
-                                                        style:
-                                                            OutlinedButton.styleFrom(
-                                                              minimumSize:
-                                                                  const Size(
-                                                                    48,
-                                                                    48,
-                                                                  ),
-                                                            ),
-                                                        icon: const Icon(
-                                                          Icons
-                                                              .photo_library_outlined,
-                                                        ),
-                                                        label: const Text(
-                                                          'Fotos da chegada',
-                                                        ),
-                                                      ),
-                                                    FilledButton.icon(
-                                                      onPressed: _busy == null
-                                                          ? () => _inspect(item)
-                                                          : null,
-                                                      style:
-                                                          FilledButton.styleFrom(
-                                                            minimumSize:
-                                                                const Size(
-                                                                  48,
-                                                                  48,
-                                                                ),
-                                                          ),
-                                                      icon: const Icon(
-                                                        Icons
-                                                            .fact_check_outlined,
-                                                      ),
-                                                      label: const Text(
-                                                        'Vistoria de chegada',
-                                                      ),
+                                                FilledButton(
+                                                  onPressed: _busy == null
+                                                      ? () => waitingInspection
+                                                            ? _inspect(item)
+                                                            : _reception(item)
+                                                      : null,
+                                                  style: FilledButton.styleFrom(
+                                                    minimumSize: const Size(
+                                                      48,
+                                                      48,
                                                     ),
-                                                    if (backend.canCompare)
-                                                      OutlinedButton(
-                                                        onPressed: _busy == null
-                                                            ? () =>
-                                                                  _compare(item)
-                                                            : null,
-                                                        style:
-                                                            OutlinedButton.styleFrom(
-                                                              minimumSize:
-                                                                  const Size(
-                                                                    48,
-                                                                    48,
-                                                                  ),
-                                                            ),
-                                                        child: const Text(
-                                                          'Comparar coleta',
-                                                        ),
-                                                      ),
-                                                    if (backend.canReceive &&
-                                                        online &&
-                                                        item.status ==
-                                                            'RECEPTION')
-                                                      OutlinedButton(
-                                                        onPressed: _busy == null
-                                                            ? () => _reception(
-                                                                item,
-                                                              )
-                                                            : null,
-                                                        style:
-                                                            OutlinedButton.styleFrom(
-                                                              minimumSize:
-                                                                  const Size(
-                                                                    48,
-                                                                    48,
-                                                                  ),
-                                                            ),
-                                                        child: const Text(
-                                                          'Conferir recepção',
-                                                        ),
-                                                      ),
-                                                  ],
+                                                  ),
+                                                  child: Text(
+                                                    waitingInspection
+                                                        ? 'Vistoria de chegada'
+                                                        : 'Conferir recepção',
+                                                  ),
                                                 ),
                                               ],
-                                            ),
+                                            ],
                                           ),
-                                        );
-                                      },
-                                    ),
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
                             ),
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceEvenly,

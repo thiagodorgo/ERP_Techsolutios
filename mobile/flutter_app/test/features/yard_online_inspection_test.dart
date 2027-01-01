@@ -1,3 +1,5 @@
+import 'yard_l6_capture.dart';
+import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'dart:convert';
 import 'dart:async';
 import 'dart:typed_data';
@@ -190,8 +192,8 @@ void main() {
       await tester.tap(find.text('Adicionar foto'));
       await tester.pumpAndSettle();
       for (var attempt = 0; attempt < 2; attempt++) {
-        await tester.ensureVisible(find.text('Enviar respostas'));
-        await tester.tap(find.text('Enviar respostas'));
+        await tester.ensureVisible(find.text('Salvar e continuar depois'));
+        await tester.tap(find.text('Salvar e continuar depois'));
         await tester.pumpAndSettle();
         final answer = (api.patch!['answers'] as List).singleWhere(
           (a) => a['componentId'] == 'photo',
@@ -205,6 +207,114 @@ void main() {
     },
   );
   testWidgets(
+    'L6-14 concluir fixo chama conclusão; salvar só envia respostas',
+    (tester) async {
+      final api = _Api();
+      await _mount(tester, api);
+      await tester.enterText(find.byType(TextField), 'Chegada conferida');
+      expect(
+        find.widgetWithText(OutlinedButton, 'Salvar e continuar depois'),
+        findsOneWidget,
+      );
+      expect(
+        find.widgetWithText(FilledButton, 'Concluir vistoria'),
+        findsOneWidget,
+      );
+      final scaffold = tester.widget<Scaffold>(find.byType(Scaffold).last);
+      expect(scaffold.bottomNavigationBar, isNotNull);
+      expect(
+        find.descendant(
+          of: find.byWidget(scaffold.bottomNavigationBar!),
+          matching: find.text('Concluir vistoria'),
+        ),
+        findsOneWidget,
+      );
+      final before = tester.getRect(
+        find.widgetWithText(FilledButton, 'Concluir vistoria'),
+      );
+      await tester.drag(find.byType(ListView).first, const Offset(0, -200));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getRect(find.widgetWithText(FilledButton, 'Concluir vistoria')),
+        before,
+      );
+      await tester.tap(find.text('Salvar e continuar depois'));
+      await tester.pumpAndSettle();
+      expect(api.writes, 1);
+      expect(api.calls.where((o) => o.path.endsWith('/complete')), isEmpty);
+      await tester.tap(find.text('Concluir vistoria'));
+      await tester.pumpAndSettle();
+      expect(api.writes, 2);
+      expect(
+        api.calls.where(
+          (o) => o.method == 'POST' && o.path.endsWith('/complete'),
+        ),
+        hasLength(1),
+      );
+      expect(find.text('Vistoria concluída'), findsWidgets);
+    },
+  );
+  testWidgets(
+    'L6-15 sair com resposta pendente ainda pergunta e permite continuar',
+    (tester) async {
+      final api = _Api()..refusePatch = true;
+      await _mount(tester, api);
+      await tester.enterText(find.byType(TextField), 'Trabalho pendente');
+      await tester.tap(find.text('Salvar e continuar depois'));
+      await tester.pumpAndSettle();
+      await Navigator.of(
+        tester.element(find.byType(YardOnlineInspectionScreen)),
+      ).maybePop();
+      await tester.pumpAndSettle();
+      expect(find.text('Há respostas não enviadas'), findsOneWidget);
+      expect(find.text('Sair sem enviar'), findsOneWidget);
+      await tester.tap(find.text('Continuar vistoria'));
+      await tester.pumpAndSettle();
+      expect(find.text('Trabalho pendente'), findsOneWidget);
+      expect(find.text('Não enviado. Não feche esta página.'), findsOneWidget);
+    },
+  );
+
+  setUpAll(loadYardCaptureFonts);
+  for (final variant in [
+    ('claro', ErpMobileTheme.light()),
+    ('escuro', ErpMobileTheme.dark()),
+    ('contraste', ErpMobileTheme.highContrast()),
+  ]) {
+    testWidgets('L6 captura vistoria ${variant.$1} 390x812 fonte 1.5', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(390, 812);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final api = _Api();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            yardOperationAccessProvider.overrideWithValue(
+              const YardOperationAccess(enabled: true),
+            ),
+          ],
+          child: MaterialApp(
+            theme: variant.$2,
+            builder: (context, child) => yardCaptureFrame(context, child!, 1.5),
+            home: YardOnlineInspectionScreen(
+              client: api.dio,
+              processId: 'process',
+              isOnline: () => true,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Observação *', findRichText: true), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await captureYardScreen(tester, 'vistoria-${variant.$1}');
+    });
+  }
+
+  testWidgets(
     'T-35 seletor de veículo reutiliza as opções do motor existente',
     (tester) async {
       final api = _Api(vehicle: true);
@@ -212,8 +322,8 @@ void main() {
       await tester.enterText(find.byType(TextField), 'Veículo conferido');
       expect(find.text('Sedan'), findsOneWidget);
       await tester.tap(find.text('Sedan'));
-      await tester.ensureVisible(find.text('Enviar respostas'));
-      await tester.tap(find.text('Enviar respostas'));
+      await tester.ensureVisible(find.text('Salvar e continuar depois'));
+      await tester.tap(find.text('Salvar e continuar depois'));
       await tester.pumpAndSettle();
       expect(
         (api.patch!['answers'] as List).singleWhere(
@@ -234,11 +344,14 @@ void main() {
     );
     await tester.tap(find.text('Adicionar foto'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Enviar respostas'));
-    await tester.tap(find.text('Enviar respostas'));
+    await tester.ensureVisible(find.text('Salvar e continuar depois'));
+    await tester.tap(find.text('Salvar e continuar depois'));
     await tester.pumpAndSettle();
     expect(api.writes, 0);
-    expect(find.textContaining('O envio não foi confirmado.'), findsOneWidget);
+    expect(
+      find.textContaining('Não enviado. Não feche esta página.'),
+      findsOneWidget,
+    );
     expect(find.byType(Image), findsOneWidget);
   });
   testWidgets(
@@ -247,7 +360,7 @@ void main() {
       final api = _Api();
       await _mount(tester, api);
       await tester.enterText(find.byType(TextField), 'Chegada conferida');
-      await tester.tap(find.text('Enviar respostas'));
+      await tester.tap(find.text('Salvar e continuar depois'));
       await tester.pumpAndSettle();
       expect(api.patch!['answers'], [
         {
@@ -257,7 +370,7 @@ void main() {
           'expectedVersion': null,
         },
       ]);
-      expect(find.text('Respostas confirmadas pelo servidor.'), findsOneWidget);
+      expect(find.text('Respostas salvas'), findsOneWidget);
     },
   );
   testWidgets('T-21 timeout preserva resposta e permite reenvio', (
@@ -269,14 +382,17 @@ void main() {
       find.byType(TextField),
       'Resposta que não pode sumir',
     );
-    await tester.tap(find.text('Enviar respostas'));
+    await tester.tap(find.text('Salvar e continuar depois'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('O envio não foi confirmado.'), findsOneWidget);
-    expect(find.text('Respostas confirmadas pelo servidor.'), findsNothing);
+    expect(
+      find.textContaining('Não enviado. Não feche esta página.'),
+      findsOneWidget,
+    );
+    expect(find.text('Respostas salvas'), findsNothing);
     expect(find.text('Resposta que não pode sumir'), findsOneWidget);
     api.refusePatch = false;
-    await tester.ensureVisible(find.text('Enviar respostas'));
-    await tester.tap(find.text('Enviar respostas'));
+    await tester.ensureVisible(find.text('Salvar e continuar depois'));
+    await tester.tap(find.text('Salvar e continuar depois'));
     await tester.pumpAndSettle();
     expect(api.writes, 2);
     expect(
@@ -292,11 +408,11 @@ void main() {
     await tester.enterText(find.byType(TextField), 'Aguardando conexão');
     container.read(networkStatusProvider.notifier).setOffline();
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Enviar respostas'));
+    await tester.ensureVisible(find.text('Salvar e continuar depois'));
     expect(
       tester
-          .widget<FilledButton>(
-            find.widgetWithText(FilledButton, 'Enviar respostas'),
+          .widget<OutlinedButton>(
+            find.widgetWithText(OutlinedButton, 'Salvar e continuar depois'),
           )
           .onPressed,
       isNull,
@@ -313,14 +429,14 @@ void main() {
       await tester.tap(find.text('Adicionar foto'));
       await tester.pumpAndSettle();
       expect(find.byType(Image), findsOneWidget);
-      await tester.ensureVisible(find.text('Enviar respostas'));
-      await tester.tap(find.text('Enviar respostas'));
+      await tester.ensureVisible(find.text('Salvar e continuar depois'));
+      await tester.tap(find.text('Salvar e continuar depois'));
       await tester.pumpAndSettle();
       expect(find.byType(Image), findsOneWidget);
       expect(api.writes, 0);
       api.refuseUpload = false;
-      await tester.ensureVisible(find.text('Enviar respostas'));
-      await tester.tap(find.text('Enviar respostas'));
+      await tester.ensureVisible(find.text('Salvar e continuar depois'));
+      await tester.tap(find.text('Salvar e continuar depois'));
       await tester.pumpAndSettle();
       final uploads = api.calls.where((r) => r.path.endsWith('/attachments'));
       expect(uploads.length, 2);
@@ -362,14 +478,14 @@ void main() {
           .isNotEmpty,
       true,
     );
-    await tester.ensureVisible(find.text('Enviar respostas'));
+    await tester.ensureVisible(find.text('Salvar e continuar depois'));
     await tester.pumpAndSettle();
     await tester.runAsync(() async {
       // Inicia o handler na zona real: PNG e Dio precisam do loop assíncrono,
       // enquanto o despacho de gestos do binding usa a zona fake do teste.
       tester
-          .widget<FilledButton>(
-            find.widgetWithText(FilledButton, 'Enviar respostas'),
+          .widget<OutlinedButton>(
+            find.widgetWithText(OutlinedButton, 'Salvar e continuar depois'),
           )
           .onPressed!();
       await api.patchSeen.future.timeout(const Duration(seconds: 10));

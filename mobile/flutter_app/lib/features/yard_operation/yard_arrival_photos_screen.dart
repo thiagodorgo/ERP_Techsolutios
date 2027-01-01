@@ -87,9 +87,7 @@ class _YardArrivalPhotosScreenState
     } catch (_) {
       if (mounted) {
         setState(
-          () => _error = widget.backend.onlineOnly
-              ? 'Envio não confirmado. A foto continua nesta tela. Mantenha a página aberta e tente novamente.'
-              : 'Não foi possível guardar a foto na fila. Ela continua nesta tela; tente novamente.',
+          () => _error = 'Não enviada · continua nesta tela. Tente novamente.',
         );
       }
     } finally {
@@ -103,7 +101,7 @@ class _YardArrivalPhotosScreenState
       for (final entry in _pending.entries)
         YardArrivalPhoto(
           position: entry.key,
-          status: 'Envio não confirmado',
+          status: 'Não enviada',
           bytes: entry.value.photo.bytes,
         ),
     ];
@@ -133,7 +131,7 @@ class _YardArrivalPhotosScreenState
                               photo.serverId!,
                             ),
                           )
-                        : const Icon(Icons.photo_outlined, size: 48),
+                        : const Text('Foto indisponível'),
                   ),
                   Text(
                     plan.requirements
@@ -167,9 +165,7 @@ class _YardArrivalPhotosScreenState
         if (!didPop && mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
-              content: Text(
-                'Há foto sem confirmação. Envie antes de fechar esta tela.',
-              ),
+              content: Text('Há foto não enviada · envie antes de sair.'),
             ),
           );
         }
@@ -185,8 +181,8 @@ class _YardArrivalPhotosScreenState
                   padding: const EdgeInsets.all(16),
                   child: Text(
                     widget.backend.onlineOnly
-                        ? 'Sem internet. Nada é salvo no navegador.'
-                        : 'Sem internet. As fotos ficam na fila deste aparelho.',
+                        ? 'Sem internet · nada é salvo aqui'
+                        : 'Sem internet · as fotos ficam no aparelho',
                   ),
                 ),
               if (_error != null)
@@ -227,15 +223,14 @@ class _YardArrivalPhotosScreenState
                     final plan = snapshot.requireData;
                     if (plan.requirements.isEmpty) {
                       return const Center(
-                        child: Text(
-                          'O modelo não exige fotos por posição. As fotos da vistoria ficam no formulário.',
-                        ),
+                        child: Text('Sem fotos obrigatórias'),
                       );
                     }
                     return ListView(
                       padding: const EdgeInsets.all(16),
                       children: [
-                        _gallery(plan),
+                        if (plan.photos.isNotEmpty || _pending.isNotEmpty)
+                          _gallery(plan),
                         for (final slot in plan.requirements)
                           Padding(
                             padding: const EdgeInsets.symmetric(vertical: 8),
@@ -252,7 +247,7 @@ class _YardArrivalPhotosScreenState
                               label: Text(
                                 _pending.containsKey(slot.position)
                                     ? 'Tentar enviar · ${slot.label}'
-                                    : '${slot.label}${slot.required ? ' · obrigatória' : ''}\n${slot.howTo}',
+                                    : '${slot.label}${slot.required ? ' · obrigatória' : ''}${slot.howTo.isEmpty ? '' : '\n${slot.howTo}'}',
                                 textAlign: TextAlign.center,
                               ),
                             ),
