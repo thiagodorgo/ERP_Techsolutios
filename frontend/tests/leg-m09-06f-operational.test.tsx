@@ -11,7 +11,7 @@ const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter } = await import("react-router-dom");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
-const { TenantProvider } = await import("../src/providers/TenantProvider");
+const { TenantProvider, useTenantContext } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
 const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
 const { mockSession } = await import("../src/mocks/auth/context");
@@ -68,13 +68,20 @@ async function mount(route = "/cadastros/reboques", permissions = ALL) {
   const container = dom.doc.createElement("div");
   dom.doc.body.appendChild(container);
   const root = createRoot(container as unknown as Element);
+  let changeBranch: () => void = () => { throw new Error("Controle de contexto não montado"); };
+  function ContextControl() {
+    const { activeContext, setActiveContext } = useTenantContext();
+    changeBranch = () => { if (activeContext) setActiveContext({ ...activeContext, branchId: "branch-other" }); };
+    return null;
+  }
   await act(async () => {
     root.render(React.createElement(MemoryRouter, { initialEntries: [route] },
       React.createElement(AuthProvider, null, React.createElement(TenantProvider, null,
-        React.createElement(PermissionProvider, null, React.createElement(ReboquesPage))))));
+        React.createElement(PermissionProvider, null, React.createElement(ContextControl), React.createElement(ReboquesPage))))));
   });
   return {
     container,
+    async changeBranch() { await act(async () => changeBranch()); },
     async close() {
       await act(async () => root.unmount());
       dom.doc.body.removeChild(container);
@@ -253,5 +260,18 @@ test("T-F09: recusa 403 ao atualizar retira os dados anteriores e não oferece c
     assert.doesNotMatch(text(page.container), /EXP1A11/);
     assert.doesNotMatch(text(page.container), /Dados desatualizados/);
     assert.match(text(page.container), /Não foi possível carregar os reboques/);
+  } finally { await page.close(); }
+});
+
+test("T-F10: troca de unidade com falha temporária não reutiliza lista do contexto anterior", async () => {
+  let fails = false;
+  server({ failLists: () => fails });
+  const page = await mount();
+  try {
+    assert.equal(bodyRows(page.container).length, 4);
+    fails = true;
+    await page.changeBranch();
+    assert.equal(bodyRows(page.container).length, 0, "contexto novo sem resposta não herda os dados anteriores");
+    assert.doesNotMatch(text(page.container), /EXP1A11/);
   } finally { await page.close(); }
 });
