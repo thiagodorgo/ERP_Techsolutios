@@ -668,3 +668,20 @@ test("T-Y5-L14 mostra o atalho apenas para quem pode conferir", async () => {
     }
   }
 });
+
+test("D01-TF1: guia isenta mostra valor zero, motivo e autor sem recibo de pagamento", async () => {
+  const exemption = { reason: "Isenção administrativa documentada", authorName: "Operador do pátio", registeredAt: "2027-01-01T00:00:00.000Z" };
+  const statement = adaptStatement({ ...fixture("0.00"), lines: [], subtotals: [], paidTotal: "0.00", balance: "0.00", exemption });
+  assert.ok(statement);
+  const html = renderToStaticMarkup(h(GuiaDebitos, { statement, loading: false, error: null, denied: false, canCreate: false, onRetry: noop, onLaunch: noop }));
+  assert.match(html, /Isento/);
+  assert.match(html, /R\$\s*0,00/);
+  assert.match(html, /Isenção administrativa documentada/);
+  assert.match(html, /Registrada por/);
+  assert.doesNotMatch(html, /Recibo de pagamento/);
+  const { deriveReleaseGate } = await import("../src/modules/patios/release/release.adapter");
+  const release = { kind: "STANDARD", authorityApprovedAt: "2027-01-01T01:00:00.000Z", recipientName: "Retirante", recipientPhone: "11987654321", recipientStreet: "Rua Um" } as any;
+  assert.equal(deriveReleaseGate(release, [], statement).find(p => p.key === "no_charges_posted")?.satisfied, true);
+  const common = adaptStatement({ ...fixture("0.00"), lines: [], subtotals: [], paidTotal: "0.00", balance: "0.00" });
+  assert.equal(deriveReleaseGate(release, [], common).find(p => p.key === "no_charges_posted")?.satisfied, false);
+});
