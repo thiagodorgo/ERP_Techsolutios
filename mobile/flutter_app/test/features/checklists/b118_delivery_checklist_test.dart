@@ -15,6 +15,7 @@ import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_repo
 import 'package:erp_techsolutions_mobile/features/checklists/domain/checklist_comparison.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/domain/checklist_models.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/ui/checklist_run_screen.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/ui/checklist_comparison_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -142,6 +143,116 @@ Widget _wrapDeliveryRun(InMemoryChecklistLocalStore store) {
 }
 
 void main() {
+  for (final quantidade in [0, 1, 2]) {
+    testWidgets('L3-13 comparação com $quantidade diferenças e volta', (
+      tester,
+    ) async {
+      final campos = [
+        for (var i = 0; i < 2; i++)
+          MobileChecklistField(
+            id: 'campo-$i',
+            type: MobileChecklistFieldType.text,
+            label: 'Campo $i',
+            required: false,
+            order: i,
+          ),
+      ];
+      final store = InMemoryChecklistLocalStore(
+        templates: [_template()],
+        schemas: [
+          MobileChecklistSchema(
+            id: 'schema-l3',
+            checklistId: 'cl-b118',
+            version: 'v1',
+            title: 'Vistoria',
+            fields: campos,
+          ),
+        ],
+      );
+      for (final fase in [
+        MobileChecklistRunKind.collection,
+        MobileChecklistRunKind.delivery,
+      ]) {
+        await store.saveRun(
+          _run(
+            localId: 'clrun-${fase.name}',
+            kind: fase,
+            answers: {
+              for (var i = 0; i < 2; i++)
+                'campo-$i': MobileChecklistAnswer(
+                  fieldId: 'campo-$i',
+                  textValue:
+                      fase == MobileChecklistRunKind.delivery && i < quantidade
+                      ? 'Depois'
+                      : 'Antes',
+                  answeredAt: DateTime.utc(2027),
+                ),
+            },
+          ),
+        );
+      }
+      final router = GoRouter(
+        routes: [
+          GoRoute(
+            path: '/',
+            builder: (context, _) => Scaffold(
+              body: TextButton(
+                onPressed: () => context.push('/comparacao'),
+                child: const Text('Comparar'),
+              ),
+            ),
+          ),
+          GoRoute(
+            path: '/comparacao',
+            builder: (_, _) => const ChecklistComparisonScreen(
+              checklistId: 'cl-b118',
+              workOrderId: 'wo-b118',
+            ),
+          ),
+        ],
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            bootstrapSessionProvider.overrideWith((_) async => _session),
+            checklistLocalStoreProvider.overrideWithValue(store),
+            syncActionStoreProvider.overrideWithValue(
+              InMemorySyncActionStore([]),
+            ),
+          ],
+          child: MaterialApp.router(routerConfig: router),
+        ),
+      );
+      await tester.tap(find.text('Comparar'));
+      await tester.pumpAndSettle();
+      expect(find.text('Coleta × entrega'), findsOneWidget);
+      expect(
+        find.text(
+          quantidade == 0
+              ? 'Sem divergências'
+              : quantidade == 1
+              ? '1 diferença'
+              : '2 diferenças',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text('A entrega confere com a coleta em todos os itens.'),
+        findsNothing,
+      );
+      if (quantidade > 0) {
+        await tester.ensureVisible(find.text('Registrar divergências'));
+        await tester.tap(find.text('Registrar divergências'));
+        await tester.pumpAndSettle();
+        expect(find.text('A enviar'), findsOneWidget);
+      }
+      await tester.tap(find.byTooltip('Voltar'));
+      await tester.pumpAndSettle();
+      expect(find.text('Comparar'), findsOneWidget);
+      expect((await store.loadRunsForWorkOrder('wo-b118')).length, 2);
+    });
+  }
+
   // ── Group 1: run kind persistido + runs distintos ────────────────────────
   group('B-118 run kind (coleta/entrega)', () {
     test('1. kind persiste no Drift apos recriar store', () async {
