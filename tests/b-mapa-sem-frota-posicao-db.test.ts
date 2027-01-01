@@ -20,7 +20,7 @@ test("B-MAPA F1 — técnico, contrato e posição mínima", { skip: !process.en
     });
     await t.test("T-02 celular antigo não é atualizado pelo carro e sem consentimento desaparece", async () => {
       const result = await h.request("GET", "/field-locations/latest");
-      assert.equal(result.json.data[0].id, mobile.id); assert.equal(result.json.data[0].isStale, true);
+      assert.equal(result.json.data[0].id, mobile.id); assert.equal(result.json.data[0].recordedAt, old.toISOString());
       await h.db.operatorProfile.updateMany({ where: { tenant_id: h.org.tenantId, user_id: tech }, data: { tracking_consent: false } });
       assert.equal((await h.request("GET", "/field-locations/latest")).json.data.length, 0);
       await h.db.operatorProfile.updateMany({ where: { tenant_id: h.org.tenantId, user_id: tech }, data: { tracking_consent: true } });

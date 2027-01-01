@@ -1,3 +1,4 @@
+import type { JurisdictionProfile } from "@prisma/client";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
@@ -16,6 +17,13 @@ type BootstrapData = {
     channel: { mobile_app: { allowed: boolean }; tow_app: { allowed: boolean } };
   };
 };
+// O processo guarda o retrato do perfil normativo; a fixture copia o do perfil criado.
+const regimeOf = (profile: JurisdictionProfile) => ({
+  regime_scope: profile.scope, regime_owner_notif_days: profile.owner_notif_days, regime_notice_edict_day: profile.notice_edict_day,
+  regime_auction_eligible_day: profile.auction_eligible_day, regime_auction_edict_business_days: profile.auction_edict_business_days,
+  regime_daily_model: profile.daily_model, regime_daily_cap: profile.daily_cap, regime_release_requirements: profile.release_requirements ?? [],
+});
+
 test("T-DB-1: operator e legacy_yard_operator autenticados executam a vistoria no próprio pátio; sessão revogada é recusada", {
   skip: connectionString ? false : "Requer PostgreSQL migrado na janela de banco.",
 }, async () => {
@@ -69,6 +77,7 @@ test("T-DB-1: operator e legacy_yard_operator autenticados executam a vistoria n
       tenant_id: org.tenantId, profile_id: profile.id, vehicle_type_id: vehicle.id,
       vehicle_plate: "ABC1D23", origin_authority: "Órgão de teste", status: "RECEPTION",
       entered_at: new Date(), yard_id: yard.id, branch_id: branch.id,
+      ...regimeOf(profile),
     } });
     const template = await h.admin.checklistTemplate.create({ data: {
       tenant_id: org.tenantId, name: "Vistoria de chegada", type: "custom", status: "published",
@@ -124,7 +133,7 @@ test("T-DB-1: operator e legacy_yard_operator autenticados executam a vistoria n
     const otherProcess = await h.admin.impoundProcess.create({ data: {
       tenant_id: org.tenantId, profile_id: profile.id, vehicle_type_id: vehicle.id,
       vehicle_plate: "ABC1D24", origin_authority: "Órgão de teste", status: "ACTIVE_CUSTODY",
-      entered_at: new Date(), yard_id: otherYard.id, branch_id: branch.id,
+      entered_at: new Date(), yard_id: otherYard.id, branch_id: branch.id, ...regimeOf(profile),
     } });
     const otherOrg = await novaOrganizacao(h, "yard-other", { roleKey: "operator" });
     const otherProfile = await h.admin.jurisdictionProfile.create({ data: {
@@ -132,7 +141,7 @@ test("T-DB-1: operator e legacy_yard_operator autenticados executam a vistoria n
     } });
     const foreign = await h.admin.impoundProcess.create({ data: {
       tenant_id: otherOrg.tenantId, profile_id: otherProfile.id, origin_authority: "Órgão de teste",
-      status: "ACTIVE_CUSTODY", entered_at: new Date(),
+      status: "ACTIVE_CUSTODY", entered_at: new Date(), ...regimeOf(otherProfile),
     } });
     const list = await requestJson(h.baseUrl, "/api/v1/mobile/yard-processes", { headers: portador(session.accessToken) });
     assert.equal(list.status, 200, JSON.stringify(list.body));
