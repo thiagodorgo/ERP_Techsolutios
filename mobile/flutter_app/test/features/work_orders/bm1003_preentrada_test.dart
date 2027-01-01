@@ -401,20 +401,35 @@ void main() {
         await t.runAsync(loadMaterialIcons);
         fixarTela(t, const Size(390, 812));
         final session = _session(permissions: _fullPerms());
+        final queue = InMemorySyncQueueRepository();
         final repo = _repo(
           session: session,
+          queue: queue,
           localStore: InMemoryWorkOrderLocalStore([_wo()]),
           draftStore: InMemoryTowIntakeDraftStore(),
         );
         await t.pumpWidget(
           RepaintBoundary(
             key: capturaKey,
-            child: _wrap(repo, session, theme: temaDe(theme), scale: scale),
+            child: _wrap(
+              repo,
+              session,
+              queue: queue,
+              theme: temaDe(theme),
+              scale: scale,
+            ),
           ),
         );
         await t.pumpAndSettle();
         expect(t.takeException(), isNull);
-        expect(find.byType(TowIntakeForm), findsOneWidget);
+        expect(
+          find.byType(TowIntakeForm),
+          findsOneWidget,
+          reason: t
+              .widgetList<Text>(find.byType(Text))
+              .map((widget) => widget.data ?? '')
+              .join(' | '),
+        );
         await capturar(
           t,
           '${Platform.environment['L2_CAPTURE_PHASE'] ?? 'depois'}-preentrada-completa-${theme.name}-$scale',
@@ -426,13 +441,15 @@ void main() {
 
   testWidgets('L2-32 aguarda gravacao antes de sair', (t) async {
     final session = _session(permissions: _fullPerms());
+    final queue = InMemorySyncQueueRepository();
     final store = _SlowDraftStore();
     final repo = _repo(
       session: session,
+      queue: queue,
       draftStore: store,
       localStore: InMemoryWorkOrderLocalStore([_wo()]),
     );
-    await t.pumpWidget(_wrap(repo, session));
+    await t.pumpWidget(_wrap(repo, session, queue: queue));
     await t.pumpAndSettle();
     final plate = find.byWidgetPredicate(
       (widget) =>
@@ -452,13 +469,15 @@ void main() {
 
   testWidgets('L2-32 voltar pelo topo preserva o texto digitado', (t) async {
     final session = _session(permissions: _fullPerms());
+    final queue = InMemorySyncQueueRepository();
     final store = InMemoryTowIntakeDraftStore();
     final repo = _repo(
       session: session,
+      queue: queue,
       draftStore: store,
       localStore: InMemoryWorkOrderLocalStore([_wo()]),
     );
-    await t.pumpWidget(_wrap(repo, session));
+    await t.pumpWidget(_wrap(repo, session, queue: queue));
     await t.pumpAndSettle();
     final plate = find.byWidgetPredicate(
       (widget) =>
