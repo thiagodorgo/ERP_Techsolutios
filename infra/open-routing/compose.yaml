@@ -1,0 +1,43 @@
+# Receita inerte: não é incluída no deploy do ERP.
+services:
+  valhalla:
+    image: ghcr.io/nilsnolde/docker-valhalla/valhalla:3.5.1
+    restart: unless-stopped
+    environment:
+      server_threads: "4"
+      serve_tiles: "True"
+      build_elevation: "False"
+      build_admins: "True"
+      build_time_zones: "True"
+      force_rebuild: "False"
+      use_tiles_ignore_pbf: "True"
+    volumes:
+      - ./data:/custom_files
+    networks: [routing]
+    # Sem ports: somente o backend, na rede routing, acessa valhalla:8002.
+    healthcheck:
+      test: [CMD, curl, --fail, --silent, http://127.0.0.1:8002/status]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 120s
+    mem_limit: 16g
+    cpus: 4
+  build-map:
+    image: ghcr.io/nilsnolde/docker-valhalla/valhalla:3.5.1
+    profiles: [prepare]
+    environment:
+      tile_urls: https://download.geofabrik.de/south-america/brazil-latest.osm.pbf
+      serve_tiles: "False"
+      build_elevation: "False"
+      build_admins: "True"
+      build_time_zones: "True"
+      force_rebuild: "True"
+      use_tiles_ignore_pbf: "False"
+    volumes:
+      - ./data-next:/custom_files
+    mem_limit: 32g
+    cpus: 8
+networks:
+  routing:
+    internal: true
