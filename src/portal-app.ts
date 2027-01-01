@@ -46,14 +46,12 @@ export function createPortalApp(
   });
 
   app.use(helmet());
-  app.use("/portal/v1/authority", (_request, response, next) => {
+  const privateResponse: RequestHandler = (_request, response, next) => {
     response.setHeader("Cache-Control", "private, no-store");
     next();
-  });
-  app.use("/portal/v1/authority-mobile", (_request, response, next) => {
-    response.setHeader("Cache-Control", "private, no-store");
-    next();
-  });
+  };
+  app.use("/portal/v1/authority", privateResponse);
+  app.use("/portal/v1/authority-mobile", privateResponse);
   // CORS do PORTAL (independente do core). Vazio (dev/test) → reflete a origem; produção → allowlist do env.ts.
   app.use(cors({ origin: env.PORTAL_CORS_ORIGINS.length > 0 ? env.PORTAL_CORS_ORIGINS : true }));
   const noIndex: RequestHandler = (_request, response, next) => {
