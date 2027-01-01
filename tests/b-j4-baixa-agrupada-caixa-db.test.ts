@@ -962,7 +962,9 @@ if (!connectionString) {
     // E-1: o conjunto financeiro do perfil legacy_finance baixa em lote, mas não registra cheque.
     const { ROLE_PERMISSIONS } = await import("../src/modules/core-saas/permissions/catalog.js");
     const legacyKeys = ROLE_PERMISSIONS.legacy_finance.filter((key) => key.startsWith("financial_") || key.startsWith("cheques:"));
-    assert.ok(legacyKeys.includes("financial_entries:create") && !legacyKeys.some((key) => key.startsWith("cheques:")));
+    // D-DONO-0101-FINANCEIRO-RESPONSAVEL-PELO-CAIXA: Cheques só leitura; criar continua recusado abaixo.
+    assert.equal(legacyKeys.includes("financial_entries:create"), true);
+    assert.deepEqual(legacyKeys.filter((key) => key.startsWith("cheques:")), ["cheques:read"]);
     const legacyFinance = await o.user("org", [...legacyKeys]);
     await o.refuse(legacyFinance, [item(receivable, cheque(100, a))], yardId, [403, "cheque_create_forbidden"]);
     assert.equal((await settle(legacyFinance, yardId, [item(receivable, part(100, a))])).status, 201);

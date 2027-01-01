@@ -35,12 +35,14 @@ const HOLDERS_BEFORE = [
   "legacy_unit_authority_manager",
   "legacy_unit_manager",
   "manager",
+  // D-DONO-0101-OPERADOR-TRABALHA-COM-O-CAIXA: recibo do operador do escritório.
+  "operator",
   "platform_admin",
   "super_admin",
   "tenant_admin",
 ];
 const HOLDERS_AFTER = [...HOLDERS_BEFORE, ...GAINED].sort();
-// D-DONO-0101: os dois perfis financeiros também consultam a ficha e o recibo, sem ganhar quitação.
+// D-DONO-0101-FINANCEIRO-RESPONSAVEL-PELO-CAIXA: ambos os financeiros agora leem o processo.
 const WITHOUT_IMPOUND_READ: readonly string[] = [];
 // `platform_admin` só existe no catálogo: o provisionamento não cria esse papel no banco (scripts/provision-rbac.ts).
 const inDatabase = (roles: readonly string[]) => roles.filter((role) => role !== "platform_admin");
@@ -132,9 +134,12 @@ if (!connectionString) {
       const sql = migrationSql();
       const rollback = sql.split("\n").filter((line) => line.startsWith("--   ")).map((line) => line.slice(5)).join("\n");
       assert.match(rollback, /DELETE FROM role_permissions/, "a volta atrás está escrita na migração");
+      const provisioned = await pairs();
       await client.query(rollback);
       const before = await pairs();
-      assert.deepEqual(await holders(), inDatabase(HOLDERS_BEFORE), "a volta atrás tira só os dois");
+      assert.deepEqual(before, provisioned.filter((pair) => !expectedPairs.includes(pair)), "rollback histórico tira exatamente Liberação e Supervisor; preserva operador e financeiros");
+      assert.equal(Number((await client.query("SELECT count(*) AS total FROM permissions WHERE key = $1", [KEY])).rows[0]!.total), 1, "rollback não apaga a chave de recibo");
+      assert.deepEqual(await holders(), inDatabase(HOLDERS_BEFORE), "rollback antigo tira só os dois; os perfis de 01/01 continuam na lista exata");
 
       // 3) A rota real, com as permissões lidas do banco.
       admin = createPrismaClient(target.toString());

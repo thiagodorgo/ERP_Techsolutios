@@ -264,6 +264,34 @@ if (!connectionString) {
     baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   });
 
+  // D-DONO-0101-UM-CAIXA-POR-PATIO: a troca não pode contornar o caixa aberto.
+  test("T-PC-10 caixa aberto recusa troca de conta sem gravar nenhum campo nem auditoria", async () => {
+    const w = await seedWorld("t10");
+    await admin.tenant.update({ where: { id: w.tenantId }, data: { modules: ["patios", "finance"] } });
+    const opened = await call(w.org, "POST", "/api/v1/yard-cash-sessions/open", { yard_id: w.p1, opening_amount: "0.00" });
+    assert.equal(opened.status, 201, JSON.stringify(opened.body));
+    const before = await admin.yard.findUniqueOrThrow({ where: { id: w.p1 } });
+    const auditBefore = await changes(w.tenantId);
+    const cashBefore = await admin.financialCashSession.findMany({ where: { tenant_id: w.tenantId, yard_id: w.p1 }, orderBy: { id: "asc" } });
+    for (const field of ["financial_account_id", "financialAccountId"]) {
+      const reply = await patch(w.org, w.p1, { [field]: w.livre, name: "Não deve gravar" });
+      assert.equal(reply.status, 409, JSON.stringify(reply.body));
+      assert.deepEqual(reply.body.error, {
+        code: "YARD_ACCOUNT_IN_USE", reason: "yard_account_in_use",
+        message: "Feche o caixa deste pátio antes de trocar a conta.",
+      });
+      assert.deepEqual(await admin.yard.findUniqueOrThrow({ where: { id: w.p1 } }), before, "409 não grava nem nome nem conta");
+      assert.deepEqual(await changes(w.tenantId), auditBefore, "409 não grava auditoria");
+      assert.deepEqual(await admin.financialCashSession.findMany({ where: { tenant_id: w.tenantId, yard_id: w.p1 }, orderBy: { id: "asc" } }), cashBefore);
+    }
+    assert.equal((await patch(w.org, w.p1, { financial_account_id: w.c1 })).status, 200, "reenviar a mesma conta continua permitido");
+    const closed = await call(w.org, "POST", `/api/v1/yard-cash-sessions/${opened.body.data.id}/close`, { counted_amount: "0.00" });
+    assert.equal(closed.status, 200, JSON.stringify(closed.body));
+    assert.equal((await patch(w.org, w.p1, { financial_account_id: w.livre })).status, 200, "após fechar, a troca é permitida");
+    assert.equal(await accountOf(w.p1), w.livre);
+    assert.equal((await changes(w.tenantId)).length, auditBefore.length + 1);
+  });
+
   test("T-PC-01 restrito não liga conta que não é de um pátio dele", async () => {
     const w = await seedWorld("t01");
     const alheias: Array<[string, string]> = [
