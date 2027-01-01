@@ -304,6 +304,81 @@ void main() {
   setUp(() => h = Harness());
   tearDown(() => h.dispose());
 
+  for (final scenario in [
+    (operator: 'employee-1', writable: true, visible: true),
+    (operator: 'employee-other', writable: true, visible: false),
+    (operator: 'employee-1', writable: false, visible: false),
+  ]) {
+    testWidgets(
+      'T-C01 decisão visível somente ao atribuído com permissão ${scenario.operator}/${scenario.writable}',
+      (tester) async {
+        final boundary = Harness(
+          auth: session(
+            keys: scenario.writable
+                ? permissions
+                : permissions.difference({'field_dispatch:update'}),
+          ),
+        );
+        addTearDown(boundary.dispose);
+        boundary.reply = (request) {
+          if (request.path == '/api/v1/operations/dispatches') {
+            return {
+              'items': [
+                {
+                  'id': 'dispatch-1',
+                  'workOrderId': 'wo-1',
+                  'operatorUserId': scenario.operator,
+                  'status': 'assigned',
+                  'createdAt': '2027-01-01T00:00:00Z',
+                  'updatedAt': '2027-01-01T00:00:00Z',
+                },
+              ],
+              'pagination': {'total': 1},
+            };
+          }
+          return homeGet(request, 'assigned');
+        };
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(home: FieldTowWebHomeScreen(api: boundary.api)),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.textContaining('OS recebida'), findsOneWidget);
+        expect(
+          find.text('Aceitar OS'),
+          scenario.visible ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.text('Recusar OS'),
+          scenario.visible ? findsOneWidget : findsNothing,
+        );
+        expect(boundary.requests.every((r) => r.method == 'GET'), true);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
+  for (final bucket in ['accepted', 'already_applied']) {
+    test(
+      'T-C02 recibo positivo de outra ação em $bucket não confirma',
+      () async {
+        h.reply = (_) => {
+          'data': {
+            bucket: [
+              {'client_action_id': 'unrelated-action', 'status': bucket},
+            ],
+          },
+        };
+        await expectLater(
+          h.api.decide(dispatch, true, ''),
+          throwsA(isA<FieldTowWebError>()),
+        );
+        expect(h.requests.length, 1);
+      },
+    );
+  }
+
   test(
     'T-01 Minhas OS pede somente atribuídas e percorre todas as páginas',
     () async {

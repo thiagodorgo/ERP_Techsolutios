@@ -256,7 +256,9 @@ class _TowHomeState extends State<_TowHome> {
                           ),
                           if (dispatch.observation != null)
                             Text(dispatch.observation!),
-                          if (widget.api.canDecide)
+                          if (widget.api.canDecide &&
+                              dispatch.operatorUserId ==
+                                  widget.api.session.user.userId)
                             Wrap(
                               spacing: 12,
                               children: [
