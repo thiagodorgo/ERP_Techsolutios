@@ -372,6 +372,7 @@ test("P-TETO-FILTRO: paga excedente não ocupa a vaga de uma diária com líquid
   const waived = book.find((line) => line.kind === "DAILY" && line.refDate === daysAgo(2))!;
   const plain = book.find((line) => line.kind === "DAILY" && line.refDate === daysAgo(3))!;
   assert.deepEqual(dailiesLeavingQueue([plain, waived, paid], 2, book).map((line) => line.id), [plain.id]);
+  assert.deepEqual(dailiesLeavingQueue([waived, paid], 1, book), [], "a paga excedente não substitui uma diária dispensada");
 });
 
 for (const releaseOpen of [false, true]) {
