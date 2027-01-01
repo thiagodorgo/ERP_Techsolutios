@@ -53,14 +53,6 @@ class _SplashScreenState extends State<SplashScreen> {
                       fontWeight: FontWeight.w800,
                     ),
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Operação em campo',
-                    style: TextStyle(
-                      color: context.psCores.sobreCabecalho,
-                      fontSize: PsLetra.rotulo,
-                    ),
-                  ),
                   const Spacer(),
                   ClipRRect(
                     borderRadius: BorderRadius.circular(99),
