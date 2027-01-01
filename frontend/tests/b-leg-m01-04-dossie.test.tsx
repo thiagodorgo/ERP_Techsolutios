@@ -185,17 +185,17 @@ function installFetch() {
   }) as typeof fetch;
 }
 
-function seed() {
+function seed(permissions: readonly string[] = PERMISSIONS, backendRole?: string) {
   dom.storage.clear();
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, permissions: [...PERMISSIONS] } });
+  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, permissions: [...permissions], ...(backendRole ? { backendRoles: [backendRole], roles: ["Financeiro" as const] } : {}) } });
   dom.storage.set(
     "erp-techsolutions.active-context",
-    JSON.stringify({ tenantId: TENANT_ID, tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Operação", permissions: PERMISSIONS, enabledModules: ["dashboard", "patios"], scope: "tenant" }),
+    JSON.stringify({ tenantId: TENANT_ID, tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Operação", permissions, enabledModules: ["dashboard", "patios"], scope: "tenant" }),
   );
 }
 
-async function mount(options: { readonly settleAfter?: boolean; readonly closed?: boolean; readonly entry?: { pathname: string; hash: string; state: unknown } } = {}) {
-  seed();
+async function mount(options: { readonly permissions?: readonly string[]; readonly backendRole?: string; readonly settleAfter?: boolean; readonly closed?: boolean; readonly entry?: { pathname: string; hash: string; state: unknown } } = {}) {
+  seed(options.permissions, options.backendRole);
   installFetch();
   dom.intervals.length = 0;
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
@@ -219,6 +219,24 @@ async function mount(options: { readonly settleAfter?: boolean; readonly closed?
     },
   };
 }
+
+test("T-47-UI: os dois perfis Financeiro leem a ficha sem botões de alteração do processo", async () => {
+  const { resolvePermissionsForRoles } = await import("../../src/modules/core-saas/permissions/catalog");
+  for (const role of ["finance", "legacy_finance"] as const) {
+    resetNet();
+    const view = await mount({ permissions: resolvePermissionsForRoles([role]), backendRole: role });
+    try {
+      assert.match(text(view.container), /ABC1D23/, `${role} abre a ficha real`);
+      const buttons = elements(view.container, (el) => el.localName === "button").map((el) => text(el).trim());
+      for (const forbidden of ["Corrigir dados", "Mover vaga", "Alocar vaga", "Liberar vaga", "Registrar encargo", "Registrar pessoa", "Receber veículo", "Anular processo", "Quitar", "Registrar saída"]) {
+        assert.equal(buttons.some((label) => label.includes(forbidden)), false, `${role}: ${forbidden}`);
+      }
+    } finally {
+      await view.unmount();
+    }
+  }
+  resetNet();
+});
 
 const pageRoot = (container: MiniDomNode) => elements(container, (el) => el.hasAttribute("data-aparencia"))[0];
 const byData = (container: MiniDomNode, name: string, value: string) => elements(container, (el) => el.getAttribute(name) === value)[0];

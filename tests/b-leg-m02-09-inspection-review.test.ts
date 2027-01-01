@@ -380,7 +380,8 @@ test("isolamento: cada organização vê só os próprios veículos; sem impound
     const facts = await getMemoryImpoundRepositoryForTests().listInspectionReviewFacts(seed.tenantA.id, [own, foreign]);
     assert.deepEqual(facts.map((fact) => fact.processId), [own.id]);
 
-    const denied = await fetch(`${baseUrl}/api/v1/impound-inspection-review`, { headers: headers(seed.tenantA, seed.financeA, "finance") });
+    // D-DONO-0101: o perfil agora lê; a fixture retira explicitamente impound:read para manter a negativa.
+    const denied = await fetch(`${baseUrl}/api/v1/impound-inspection-review`, { headers: { ...headers(seed.tenantA, seed.financeA, "finance"), "x-permissions": "financial_titles:read" } });
     assert.equal(denied.status, 403);
     assert.equal((await denied.json()).error.reason, "permission_required");
 

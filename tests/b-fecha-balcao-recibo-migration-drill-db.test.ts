@@ -40,8 +40,8 @@ const HOLDERS_BEFORE = [
   "tenant_admin",
 ];
 const HOLDERS_AFTER = [...HOLDERS_BEFORE, ...GAINED].sort();
-// Têm a chave, mas não leem processo de pátio (`impound:read`): a rota segue fechada para eles.
-const WITHOUT_IMPOUND_READ = ["finance", "legacy_finance"];
+// D-DONO-0101: os dois perfis financeiros também consultam a ficha e o recibo, sem ganhar quitação.
+const WITHOUT_IMPOUND_READ: readonly string[] = [];
 // `platform_admin` só existe no catálogo: o provisionamento não cria esse papel no banco (scripts/provision-rbac.ts).
 const inDatabase = (roles: readonly string[]) => roles.filter((role) => role !== "platform_admin");
 

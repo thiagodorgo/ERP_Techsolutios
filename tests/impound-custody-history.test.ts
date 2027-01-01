@@ -107,10 +107,10 @@ test("DTO: toCustodyHistoryListDto normaliza (null p/ ausentes) e NUNCA expõe t
 
 // ── HTTP: gate impound:read ───────────────────────────────────────────────────
 
-test("HTTP: GET /impound-processes/:id/custody-history exige impound:read (finance NÃO tem → 403)", async () => {
+test("HTTP: GET /impound-processes/:id/custody-history exige impound:read (inventory NÃO tem → 403)", async () => {
   await withApi(async ({ baseUrl, tenantId }) => {
-    const response = await getReq(baseUrl, `/api/v1/impound-processes/${randomUUID()}/custody-history`, headers(tenantId, "finance"));
-    assert.equal(response.status, 403, "finance não tem impound:read — barrado pelo gate");
+    const response = await getReq(baseUrl, `/api/v1/impound-processes/${randomUUID()}/custody-history`, headers(tenantId, "inventory"));
+    assert.equal(response.status, 403, "inventory não tem impound:read — barrado pelo gate");
   });
 });
 

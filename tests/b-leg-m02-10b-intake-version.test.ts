@@ -275,13 +275,15 @@ test("T-05d: papel sem impound:inspect 403; outra organização/filial 404 unifo
   await withApi(async ({ baseUrl, seed }) => {
     const corpo = { reason: "Correção sem autorização", expected_version: 1, observations: "invasão" };
 
-    // Campo (só impound:read) e financeiro (nem leitura): a rota recusa a correção com 403.
+    // Campo e Financeiro só leem: a rota recusa a correção com 403.
     const campo = await call(baseUrl, "POST", VERSIONS(seed.processId), headers(seed.tenantA, seed.technicianA, "field_technician"), corpo);
     assert.equal(campo.status, 403, JSON.stringify(campo.body));
     const financeiro = await call(baseUrl, "POST", VERSIONS(seed.processId), headers(seed.tenantA, seed.financeA, "finance"), corpo);
     assert.equal(financeiro.status, 403, JSON.stringify(financeiro.body));
     const financeiroLe = await call(baseUrl, "GET", VERSIONS(seed.processId), headers(seed.tenantA, seed.financeA, "finance"));
-    assert.equal(financeiroLe.status, 403, "sem impound:read, nem o histórico");
+    assert.equal(financeiroLe.status, 200, "D-DONO-0101: Financeiro consulta sem corrigir");
+    assert.equal(financeiroLe.body.data.currentVersion, 1);
+    assert.deepEqual(financeiroLe.body.data.items.map((item: Json) => item.version), [1]);
 
     // Gestão de OUTRA organização: 404 uniforme (nunca 403, nunca 201), na correção e no histórico.
     const cruzado = await call(baseUrl, "POST", VERSIONS(seed.processId), headers(seed.tenantB, seed.managerB, "manager"), corpo);
