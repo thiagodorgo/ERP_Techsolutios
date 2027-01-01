@@ -162,9 +162,9 @@ class _AuthorityLocationCardState extends ConsumerState<AuthorityLocationCard>
       fit: StackFit.expand,
       children: [
         if (fix == null)
-          empty('O mapa aparece com a posição do celular.')
+          empty('Mapa sem posição')
         else if (_mapFailed)
-          empty('O mapa não carregou. O pedido funciona normalmente.')
+          empty('Mapa indisponível · tente centralizar de novo')
         else
           Semantics(
             label: 'Mapa com a posição do celular',
@@ -216,15 +216,18 @@ class _AuthorityLocationCardState extends ConsumerState<AuthorityLocationCard>
                   borderRadius: BorderRadius.circular(PsMedidas.cantoBotao),
                   side: BorderSide(color: c.borda, width: c.larguraBorda),
                 ),
-                child: IconButton(
-                  tooltip: 'Centralizar na minha posição',
-                  constraints: const BoxConstraints(
-                    minWidth: kAuthorityMinTouchTarget,
-                    minHeight: kAuthorityMinTouchTarget,
+                child: Semantics(
+                  label: 'Centralizar na minha posição',
+                  button: true,
+                  child: IconButton(
+                    constraints: const BoxConstraints(
+                      minWidth: kAuthorityMinTouchTarget,
+                      minHeight: kAuthorityMinTouchTarget,
+                    ),
+                    color: c.texto,
+                    onPressed: _center,
+                    icon: const Icon(Icons.my_location),
                   ),
-                  color: c.texto,
-                  onPressed: _center,
-                  icon: const Icon(Icons.my_location),
                 ),
               ),
             ),
@@ -268,26 +271,26 @@ class _AuthorityLocationCardState extends ConsumerState<AuthorityLocationCard>
             'autoridade. O pedido pode ser feito digitando o endereço.',
       );
     }
-    const typing = 'O pedido também pode ser feito digitando o endereço.';
+    const typing = 'Ou digite o endereço.';
     if (position.problem case final problem?) {
       return switch (problem) {
         AuthorityPositionProblem.serviceOff => blocked(
           'Localização desligada',
-          'Ligue a localização do celular para ver onde você está. $typing',
+          typing,
           action: 'Ligar a localização',
           onAction: () => _openSettings(problem),
         ),
         AuthorityPositionProblem.denied ||
         AuthorityPositionProblem.deniedForever => blocked(
           'Localização não permitida',
-          'Permita a localização para ver onde você está. $typing',
+          typing,
           action: 'Ligar a localização',
           onAction: () => _openSettings(problem),
         ),
         AuthorityPositionProblem.unavailable ||
         AuthorityPositionProblem.unsupported => blocked(
           'Posição não encontrada',
-          'Não foi possível saber onde você está. $typing',
+          typing,
           action: 'Tentar de novo',
           onAction: () => _refresh(ask: true),
         ),
@@ -297,11 +300,7 @@ class _AuthorityLocationCardState extends ConsumerState<AuthorityLocationCard>
       return Text('Procurando a sua posição…', style: muted);
     }
     if (ref.watch(networkStatusProvider) == NetworkStatus.offline) {
-      return blocked(
-        'Sem internet',
-        'O mapa mostra a última área carregada. O ponto continua certo, porque '
-            'vem do GPS.',
-      );
+      return Text('Sem internet · seu ponto continua certo', style: body);
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,

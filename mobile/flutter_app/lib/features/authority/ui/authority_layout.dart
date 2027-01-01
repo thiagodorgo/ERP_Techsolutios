@@ -112,7 +112,7 @@ class AuthorityScaffold extends ConsumerWidget {
                   NavigationDestination(
                     icon: Icon(entry.icon),
                     label: entry.label,
-                    tooltip: web ? '' : null,
+                    tooltip: '',
                   ),
               ],
             ),
