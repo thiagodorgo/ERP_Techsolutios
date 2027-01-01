@@ -435,7 +435,7 @@ void main() {
       await tester.pumpWidget(_wrapExp(const ExpenseListScreen()));
       await tester.pumpAndSettle();
 
-      expect(find.text('Total acumulado'), findsNothing);
+      expect(find.text('Total'), findsNothing);
     });
 
     testWidgets('14. com relatorio exibe summary header', (tester) async {
@@ -453,8 +453,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Total acumulado'), findsOneWidget);
-      expect(find.text('Adiantamento: R\$ 50,00'), findsOneWidget);
+      expect(find.text('Total'), findsOneWidget);
+      expect(find.text('Adiantamento'), findsOneWidget);
+      expect(find.text('R\$ 50,00'), findsWidgets);
       expect(find.text('A receber'), findsOneWidget);
     });
 
@@ -494,12 +495,22 @@ void main() {
   // ── 6. ExpenseReportDetailScreen — policy tags ──────────────────────────
 
   group('ExpenseReportDetailScreen — policy tags por item', () {
-    testWidgets('17. item sem recibo mostra tag Recibo pendente', (
+    testWidgets('17. categoria com recibo obrigatório mostra Falta recibo', (
       tester,
     ) async {
       await tester.pumpWidget(
         _wrapExp(
           const ExpenseReportDetailScreen(reportId: 'pcdet1'),
+          session: BootstrapSession(
+            activeTenant: _sessionFull.activeTenant,
+            enabledModules: const [],
+            permissions: _sessionFull.permissions,
+            expensePolicy: const ExpensePolicySnapshot(
+              version: 'v1',
+              categoryLimits: {},
+              receiptRequiredCategories: {'alimentacao'},
+            ),
+          ),
           seed: [
             _report(
               id: 'pcdet1',
@@ -510,10 +521,12 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Recibo pendente'), findsOneWidget);
+      expect(find.text('Falta recibo'), findsOneWidget);
     });
 
-    testWidgets('18. item com recibo mostra tag Recibo OK', (tester) async {
+    testWidgets('18. item com recibo mostra valor sem selo positivo', (
+      tester,
+    ) async {
       final receipt = Receipt(
         localId: 'r1',
         tenantId: _tenant,
@@ -536,7 +549,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Recibo OK'), findsOneWidget);
+      expect(find.text('Recibo OK'), findsNothing);
+      expect(find.text('Falta recibo'), findsNothing);
+      expect(find.text('R\$ 50,00'), findsWidgets);
     });
 
     testWidgets('19. header de totais exibe valores corretos', (tester) async {
