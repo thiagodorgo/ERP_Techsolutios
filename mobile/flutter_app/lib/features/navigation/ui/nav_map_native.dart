@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
 
 import '../../../shared/theme/ps_cores.dart';
+import '../data/nav_map_identity.dart';
 import 'nav_map.dart';
 
 /// O mapa é sempre claro: trajeto e seta usam os tokens do tema claro.
@@ -16,7 +17,22 @@ Widget buildNavMap(
   NavMapSpec spec, {
   Widget Function(MapLibreMap)? platformView,
   Future<void> Function(int)? cacheLimit,
-}) => _NavMap(spec: spec, platformView: platformView, cacheLimit: cacheLimit);
+  NavMapIdentity identity = readNavMapIdentity,
+  NavMapHeaders? headers,
+}) => _NavMap(
+  spec: spec,
+  platformView: platformView,
+  cacheLimit: cacheLimit,
+  identity: identity,
+  headers: headers,
+);
+
+/// Cabeçalhos e os endereços que os recebem. Lista vazia mandaria a todos.
+typedef NavMapHeaders =
+    Future<void> Function(Map<String, String> headers, List<String> addresses);
+
+/// Estilo vazio: o mapa nasce sem pedir nada à rede até ter a identificação.
+const navMapBlankStyle = '{"version":8,"sources":{},"layers":[]}';
 
 /// Rumo geográfico: a seta gira junto do mapa, inclusive ao recentralizar.
 /// Camada só de ícone: não depende da fonte tipográfica do fornecedor.
@@ -32,10 +48,18 @@ SymbolLayerProperties navPositionLayerProperties() => SymbolLayerProperties(
 /// O mapa só nasce depois que o SDK confirmou cache de disco desligado.
 /// Nenhuma região offline, arquivo de estilo ou tile é gravado pelo app.
 class _NavMap extends StatefulWidget {
-  const _NavMap({required this.spec, this.platformView, this.cacheLimit});
+  const _NavMap({
+    required this.spec,
+    required this.identity,
+    this.platformView,
+    this.cacheLimit,
+    this.headers,
+  });
   final NavMapSpec spec;
   final Widget Function(MapLibreMap)? platformView;
   final Future<void> Function(int)? cacheLimit;
+  final NavMapIdentity identity;
+  final NavMapHeaders? headers;
   @override
   State<_NavMap> createState() => _NavMapState();
 }
@@ -47,6 +71,9 @@ class _NavMapState extends State<_NavMap> {
   bool _positionReady = false;
   Object? _paintedRoute;
   bool _ready = false;
+
+  /// O mapa da AWS só recebe o estilo depois de receber a identificação do app.
+  late bool _identified = !isAwsMapStyle(widget.spec.style);
   bool _follow = true;
   Future<void> _drawing = Future.value();
   Timer? _timeout;
@@ -82,6 +109,21 @@ class _NavMapState extends State<_NavMap> {
     await (widget.cacheLimit ?? setMaximumAmbientCacheSize)(0);
   }
 
+  Future<void> _identify() async {
+    final style = widget.spec.style;
+    try {
+      final headers = await widget.identity();
+      if (!mounted || style != widget.spec.style) return;
+      await (widget.headers ?? _map!.setCustomHeaders)(headers, const [
+        awsMapAddress,
+      ]);
+      if (!mounted || style != widget.spec.style) return;
+      setState(() => _identified = true);
+    } catch (_) {
+      _failed();
+    }
+  }
+
   void _failed() {
     if (mounted) widget.spec.onFailed();
   }
@@ -92,6 +134,7 @@ class _NavMapState extends State<_NavMap> {
     if (widget.spec.recenter != oldWidget.spec.recenter) _follow = true;
     if (widget.spec.style != oldWidget.spec.style) {
       _ready = false;
+      _identified = !isAwsMapStyle(widget.spec.style);
       _line = null;
       _positionReady = false;
       _paintedRoute = null;
@@ -197,7 +240,7 @@ class _NavMapState extends State<_NavMap> {
       }
       final map = MapLibreMap(
         key: ValueKey(widget.spec.style.hashCode),
-        styleString: widget.spec.style,
+        styleString: _identified ? widget.spec.style : navMapBlankStyle,
         initialCameraPosition: CameraPosition(
           target: _point,
           zoom: 17,
@@ -207,10 +250,17 @@ class _NavMapState extends State<_NavMap> {
         attributionButtonPosition: AttributionButtonPosition.bottomLeft,
         onMapCreated: (map) => _map = map,
         onStyleLoadedCallback: () {
+          if (!_identified) {
+            unawaited(_identify());
+            return;
+          }
           _ready = true;
           _queueDraw();
         },
-        onMapIdle: () => _timeout?.cancel(),
+        onMapIdle: () {
+          // O estilo vazio também fica ocioso; não conta como mapa carregado.
+          if (_ready) _timeout?.cancel();
+        },
         onCameraMoveStarted: (reason) {
           if (reason == CameraMoveReason.gesture) _follow = false;
         },
