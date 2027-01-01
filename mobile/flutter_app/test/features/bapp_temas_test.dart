@@ -249,6 +249,8 @@ void main() {
     testWidgets('o Perfil mostra um cartão por tema e o Claro em uso', (
       t,
     ) async {
+      final semantics = t.ensureSemantics();
+      addTearDown(semantics.dispose);
       await _perfil(t);
       final cartoes = find.byWidgetPredicate(
         (w) =>
@@ -263,15 +265,9 @@ void main() {
       expect(find.text('Escuro'), findsOneWidget);
       expect(find.text('Alto contraste'), findsOneWidget);
       expect(find.text('Sistema'), findsNothing);
-      expect(find.text('Em uso'), findsOneWidget);
-      expect(
-        find.descendant(
-          of: _opcao(AppThemeMode.light),
-          matching: find.text('Em uso'),
-        ),
-        findsOneWidget,
-      );
-      expect(find.byKey(const Key('theme-note')), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('Claro.*em uso')), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('Claro.*em uso')), findsOneWidget);
+      expect(find.byKey(const Key('theme-note')), findsNothing);
     });
   });
 
@@ -370,20 +366,16 @@ void main() {
 
     testWidgets('no Perfil: escolher guarda e diz; recusado diz que vale até '
         'fechar o app', (t) async {
+      final semantics = t.ensureSemantics();
+      addTearDown(semantics.dispose);
       final store = InMemoryThemeModeStore();
       await _perfil(t, store: store);
       await t.tap(_opcao(AppThemeMode.dark));
       await t.pumpAndSettle();
       expect(store.values[themeStorageKey(aparUser)], 'dark');
       expect(find.byKey(const Key('theme-status-saved')), findsOneWidget);
-      expect(find.text('Guardado neste aparelho.'), findsOneWidget);
-      expect(
-        find.descendant(
-          of: _opcao(AppThemeMode.dark),
-          matching: find.text('Em uso'),
-        ),
-        findsOneWidget,
-      );
+      expect(find.text('Guardado neste aparelho.'), findsNothing);
+      expect(find.bySemanticsLabel(RegExp('Escuro.*em uso')), findsOneWidget);
 
       store.failWrites = true;
       await t.tap(_opcao(AppThemeMode.highContrast));
