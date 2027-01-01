@@ -88,12 +88,62 @@ class _ChecklistComparisonScreenState
             delivery: delivery,
           )
         : <ChecklistDivergence>[];
+    final fields = {for (final f in schema.fields) f.id: f};
+    final readable = [
+      for (final d in divergences)
+        ChecklistDivergence(
+          fieldId: d.fieldId,
+          label: d.label,
+          collectionValue: await _readable(
+            repo,
+            fields[d.fieldId]!,
+            collection!,
+            d.collectionValue,
+          ),
+          deliveryValue: await _readable(
+            repo,
+            fields[d.fieldId]!,
+            delivery!,
+            d.deliveryValue,
+          ),
+        ),
+    ];
     return _ComparisonData(
       hasBothRuns: canCompare,
       refusalMessage: refusalMessage,
       deliveryRunId: canCompare ? delivery.localId : null,
-      divergences: divergences,
+      divergences: readable,
     );
+  }
+
+  /// O que a pessoa lê (e o que vai na observação enviada): a resposta de foto
+  /// guarda o código interno do anexo, e a de escolha, o código da opção.
+  Future<String> _readable(
+    ChecklistRepository repo,
+    MobileChecklistField field,
+    MobileChecklistRun run,
+    String value,
+  ) async {
+    final answer = run.answers[field.id];
+    if (!(answer?.hasValue ?? false)) return value;
+    String photos(int n) => n == 1 ? '1 foto' : '$n fotos';
+    switch (field.type) {
+      case MobileChecklistFieldType.photoUpload:
+        final count = await repo.attachmentCount(run.localId, field.id);
+        // Vistoria feita em outro aparelho: a resposta diz que há foto, e a
+        // quantidade não está aqui.
+        return count > 0 ? photos(count) : 'Com foto';
+      case MobileChecklistFieldType.beforeAfter:
+        return photos(answer!.multiChoiceValues?.length ?? 1);
+      default:
+        final labels = {
+          for (final o in field.options ?? const <MobileChecklistFieldOption>[])
+            o.value: o.label,
+        };
+        final many = answer!.multiChoiceValues;
+        if (many != null) return many.map((v) => labels[v] ?? v).join(', ');
+        return labels[value] ?? value;
+    }
   }
 
   Future<void> _record(_ComparisonData data) async {

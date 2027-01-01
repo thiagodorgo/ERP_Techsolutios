@@ -26,9 +26,11 @@ import 'package:erp_techsolutions_mobile/features/work_orders/ui/field_dispatch_
 import 'package:erp_techsolutions_mobile/features/work_orders/ui/field_dispatch_inbox.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import '../../capturas/captura_helper.dart' show loadRoboto;
 
 const _tenant = 'tenant-aceite';
 const _eu = '7a000000-0000-4000-8000-000000000001';
@@ -209,6 +211,7 @@ Future<void> _markQueued(_Arnes a, SyncStatus status, {String? code}) async {
 }
 
 void main() {
+  setUpAll(loadRoboto);
   testWidgets('T-J5-08 · a chegada encerra a atualização do rastreamento', (
     tester,
   ) async {
@@ -498,6 +501,52 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('3 OS esperando resposta'), findsOneWidget);
     });
+  });
+
+  group('k01-appvis — Recusar e Aceitar cabem em uma linha', () {
+    for (final largura in const [360.0, 390.0]) {
+      for (final letra in const [1.0, 1.3]) {
+        testWidgets('$largura px, letra $letra', (t) async {
+          t.platformDispatcher.textScaleFactorTestValue = letra;
+          addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+          await _Arnes().open(t);
+          t.view.physicalSize = Size(largura, 812);
+          await t.pumpAndSettle();
+          expect(t.takeException(), isNull);
+          for (final key in ['dispatch-decline', 'dispatch-accept']) {
+            final texto = t.renderObject<RenderParagraph>(
+              find.descendant(
+                of: find.byKey(Key(key)),
+                matching: find.byWidgetPredicate(
+                  (w) =>
+                      w is RichText &&
+                      w.text.toPlainText().contains(RegExp('[A-Za-z]{3}')),
+                ),
+              ),
+            );
+            // O botão não fixa família: no aparelho é a Roboto, e aqui a fonte
+            // de teste tem letras largas demais. Mede a palavra com a Roboto
+            // no espaço que o botão dá ao texto.
+            final pintor = TextPainter(
+              text: TextSpan(
+                text: texto.text.toPlainText(),
+                style: (texto.text as TextSpan).style!.copyWith(
+                  fontFamily: 'Roboto',
+                ),
+              ),
+              textDirection: TextDirection.ltr,
+              textScaler: texto.textScaler,
+            )..layout();
+            expect(
+              pintor.width,
+              lessThanOrEqualTo(texto.constraints.maxWidth),
+              reason: key,
+            );
+            pintor.dispose();
+          }
+        });
+      }
+    }
   });
 
   group('T-07 390x812 nos três temas', () {

@@ -733,11 +733,14 @@ class _VehicleCard extends StatelessWidget {
     return _Section(
       key: const Key('dispatch-vehicle'),
       title: 'Veículo',
-      child: GridView.count(
-        crossAxisCount: 2,
+      child: GridView(
         shrinkWrap: true,
         physics: const NeverScrollableScrollPhysics(),
-        childAspectRatio: 3.4,
+        // A linha cresce com a letra do aparelho: rótulo e valor cabem sempre.
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 2,
+          mainAxisExtent: MediaQuery.textScalerOf(context).scale(48),
+        ),
         children: [for (final f in fields) _Field(label: f.$1, value: f.$2)],
       ),
     );
@@ -833,9 +836,11 @@ class _Footer extends StatelessWidget {
       FieldDispatchViewState.awaiting when view.dispatch != null => Row(
         children: [
           Expanded(
+            flex: 2,
             child: OutlinedButton.icon(
               key: const Key('dispatch-decline'),
               style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
                 minimumSize: const Size.fromHeight(48),
                 shape: shape,
                 foregroundColor: context.psCores.erro,
@@ -849,10 +854,11 @@ class _Footer extends StatelessWidget {
           ),
           const SizedBox(width: 10),
           Expanded(
-            flex: 2,
+            flex: 3,
             child: FilledButton.icon(
               key: const Key('dispatch-accept'),
               style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
                 minimumSize: const Size.fromHeight(48),
                 shape: shape,
                 textStyle: bold,

@@ -189,8 +189,8 @@ void main() {
       for (var i = 0; i < 6; i++) {
         expect(find.byKey(Key('wo-step-$i')), findsOneWidget);
       }
-      expect(find.text('Rota coleta'), findsOneWidget);
-      expect(find.text('Rota entrega'), findsOneWidget);
+      expect(find.text('Rota\ncoleta'), findsOneWidget);
+      expect(find.text('Rota\nentrega'), findsOneWidget);
     });
 
     testWidgets('11. Prestador renderiza 4 celulas de passo', (t) async {

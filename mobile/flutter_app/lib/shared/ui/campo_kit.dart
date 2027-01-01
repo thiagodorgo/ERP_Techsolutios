@@ -342,14 +342,19 @@ class CampoPassos extends StatelessWidget {
                                 ),
                         ),
                         const SizedBox(height: 4),
-                        Text(
-                          nomes[i].replaceAll(' ', '\n'),
-                          textAlign: TextAlign.center,
-                          style: t.labelSmall?.copyWith(
-                            color: i == atual ? c.texto : c.textoMudo,
-                            fontWeight: i == atual
-                                ? FontWeight.w700
-                                : FontWeight.w400,
+                        // Quebra só entre palavras; nunca no meio de uma.
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            nomes[i].replaceAll(' ', '\n'),
+                            textAlign: TextAlign.center,
+                            softWrap: false,
+                            style: t.labelSmall?.copyWith(
+                              color: i == atual ? c.texto : c.textoMudo,
+                              fontWeight: i == atual
+                                  ? FontWeight.w700
+                                  : FontWeight.w400,
+                            ),
                           ),
                         ),
                       ],
