@@ -114,10 +114,6 @@ test("[CA-01][T-01] servidor devolve 403 quando o ator tem domínio mas não a t
     email: "frota-sem-tela@example.invalid",
     roles: ["manager"],
   });
-  core.upsertUserPermissionGrant({
-    tenantId: tenant.id, userId: user.id, permission: "screen:registry.vehicles",
-    effect: "deny", reason: "Negação explícita da tela para testar domínio sem tela",
-  }, { tenantId: tenant.id, userId: user.id, roles: ["tenant_admin"], permissions: ROLE_PERMISSIONS.tenant_admin });
   const server = createApp(new MemoryCoreSaasAdapter(core)).listen(0);
 
   try {
@@ -127,6 +123,7 @@ test("[CA-01][T-01] servidor devolve 403 quando o ator tem domínio mas não a t
         "x-tenant-id": tenant.id,
         "x-user-id": user.id,
         "x-role": "manager",
+        "x-permissions": "vehicles:read",
       },
     });
     assert.equal(response.status, 403);
