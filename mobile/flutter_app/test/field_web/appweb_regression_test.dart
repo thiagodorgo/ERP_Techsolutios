@@ -116,14 +116,25 @@ void main() {
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
     await intake(tester, 'OS-002');
+    expect(find.text('RASCUNHO'), findsNothing);
     expect(
       tester.widget<TowIntakeForm>(find.byType(TowIntakeForm)).draft.drvNumber,
       isEmpty,
     );
+    expect(
+      tester
+          .widget<TowIntakeForm>(find.byType(TowIntakeForm))
+          .draft
+          .vehicle
+          .plate,
+      isEmpty,
+    );
+    await tester.enterText(find.byType(TextField).first, 'OUTRA OS');
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
     await intake(tester, 'OS-001');
     expect(find.text('RASCUNHO'), findsOneWidget);
+    expect(find.text('OUTRA OS'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
