@@ -187,7 +187,7 @@ export class ReportService {
   private spec(actor: ReportActor, filters: FinancialReportFilters, scope: AccessScope): FinancialReportSpec {
     if (filters.branchId && !scope.organizationWide && !scope.branchIds.has(filters.branchId)) forbidden();
     if (filters.yardId && !scope.organizationWide && !scope.yardIds.has(filters.yardId)) forbidden();
-    if (filters.teamId && !scope.organizationWide && !scope.teamIds.has(filters.teamId)) forbidden();
+    // UOP é um filtro de processo; só estreita o alcance financeiro preservado no spec.
     if (filters.authorityId && !scope.organizationWide && !scope.authorityIds.has(filters.authorityId)) forbidden();
     return buildFinancialReportSpec(actor, filters, scope, this.clock);
   }
