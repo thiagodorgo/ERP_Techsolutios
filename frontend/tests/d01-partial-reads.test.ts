@@ -162,6 +162,31 @@ for (const view of ["mapa", "console"] as const) {
   });
 }
 
+test("despacho paginado recebe o detalhe da OS 131 sem ampliar sua própria página", async () => {
+  const old = globalThis.fetch;
+  const orderOffsets: number[] = [];
+  let dispatchCalls = 0;
+  globalThis.fetch = (async (input) => {
+    const url = new URL(String(input), "http://localhost");
+    const offset = Number(url.searchParams.get("offset") ?? 0);
+    if (url.pathname.endsWith("/operations/dispatches")) {
+      dispatchCalls++;
+      assert.equal(url.searchParams.get("limit"), "20");
+      return Response.json({ items: [{ id: "dispatch", workOrderId: "wo-130", operatorUserId: "operator", status: "pending" }], pagination: { limit: 20, offset: 0, total: 1 } });
+    }
+    orderOffsets.push(offset);
+    return Response.json({ items: Array.from({ length: Math.min(100, 131 - offset) }, (_, i) => ({ id: `wo-${offset + i}`, code: `OS-${offset + i}`, title: "Atendimento" })), pagination: { limit: 100, offset, total: 131 } });
+  }) as typeof fetch;
+  try {
+    const { listDispatchesFromApi } = await import("../src/modules/operations/dispatches/dispatches.service");
+    const data = await listDispatchesFromApi({ ...context, permissions: ["work_orders:read"] }, {}, { pagination: { limit: 20, offset: 0 } });
+    assert.equal(data.items[0]?.workOrderCode, "OS-130");
+    assert.equal(data.items[0]?.workOrderTitle, "Atendimento");
+    assert.deepEqual(orderOffsets, [0, 100]);
+    assert.equal(dispatchCalls, 1);
+  } finally { globalThis.fetch = old; }
+});
+
 for (const fail of [false, true]) {
   test(`nomes da configuração fiscal: ${fail ? "não aceita filiais pela metade" : "inclui a 131ª filial"}`, async () => {
     const old = globalThis.fetch;
