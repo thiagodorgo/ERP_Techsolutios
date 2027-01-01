@@ -138,7 +138,8 @@ export type FuelLogReferenceResolvers = {
   /** B-FROTA-INTERLIGADA F0a — abastecimento e estoque num ato só (produção). Ausente: modo em memória e RDV. */
   readonly unit?: FuelLogUnitOfWork;
   readonly isActiveOperator?: (actor: FuelLogActorContext, id: string) => Promise<boolean>;
-  readonly resolveVehicle?: (actor: FuelLogActorContext, id: string) => Promise<boolean>;
+  /** `workOrderId`: a OS em que a viatura emprestada rodou, quando informada. */
+  readonly resolveVehicle?: (actor: FuelLogActorContext, id: string, workOrderId?: string) => Promise<boolean>;
   readonly readVehicleBaseYard?: (actor: FuelLogActorContext, id: string, day: Date) => Promise<string | undefined>;
   readonly readFleetCard?: (actor: FuelLogActorContext, id: string) => Promise<FleetCard | undefined>;
   /**
@@ -358,7 +359,8 @@ export class FuelLogService {
       throw new FuelLogError(422, "FUEL_LOG_INVALID", "fuel_payment_unavailable", "A baixa exige uma unidade financeira.");
     }
     const vehicleId = parseRequiredUuid(body.vehicle_id ?? body.vehicleId, "vehicleId");
-    await this.assertVehicleReference(actor, vehicleId);
+    const workOrderId = parseOptionalUuid(body.work_order_id ?? body.workOrderId, "workOrderId");
+    await this.assertVehicleReference(actor, vehicleId, workOrderId);
 
     const odometer = parseOdometer(body.odometer);
     // RN-ABA-05 — "desconsiderar último KM": override TRANSIENTE (não persistido) que bypassa o guard
@@ -410,7 +412,7 @@ export class FuelLogService {
       tenantId: actor.tenantId,
       vehicleId,
       operatorId,
-      workOrderId: parseOptionalUuid(body.work_order_id ?? body.workOrderId, "workOrderId"),
+      workOrderId,
       fueledAt,
       fuelType: parseFuelType(body.fuel_type ?? body.fuelType, DEFAULT_FUEL_TYPE),
       liters,
@@ -902,9 +904,9 @@ export class FuelLogService {
     return canReadUserTarget(reach.actorScope, reach.scopeOf(operatorId), false);
   }
 
-  private async assertVehicleReference(actor: FuelLogActorContext, vehicleId: string): Promise<void> {
+  private async assertVehicleReference(actor: FuelLogActorContext, vehicleId: string, workOrderId?: string): Promise<void> {
     const resolver = this.references.resolveVehicle;
-    const exists = resolver ? await resolver(actor, vehicleId) : false;
+    const exists = resolver ? await resolver(actor, vehicleId, workOrderId) : false;
 
     if (!exists) {
       throw new FuelLogError(
@@ -1288,12 +1290,19 @@ function createDefaultReferenceResolvers(core?: ICoreSaasService): FuelLogRefere
         throw error;
       }
     },
-    resolveVehicle: async (actor, id) => {
+    // A viatura tem de estar no alcance de quem registra. Exceção, a mesma da avaria: viatura emprestada. Quem lê a OS em que ela
+    // rodou registra o abastecimento dessa OS.
+    resolveVehicle: async (actor, id, workOrderId) => {
       try {
-        const service = await createDefaultVehicleService();
-        await service.get(actor, id);
+        await (await createDefaultVehicleService()).getVisible(actor, id);
 
         return true;
+      } catch {
+        if (!workOrderId) return false;
+      }
+      try {
+        const { createDefaultWorkOrderService } = await import("../work-orders/work-order.service.js");
+        return (await (await createDefaultWorkOrderService()).getForRead(actor, workOrderId)).vehicleId === id;
       } catch {
         return false;
       }

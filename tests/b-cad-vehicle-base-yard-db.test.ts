@@ -13,8 +13,8 @@ import {
 // -----------------------------------------------------------------------------------------------
 // B-CADASTROS-COMPLETOS (F5, T-09) — viatura com pátio de base, pela ROTA, com sessão real e Postgres
 // sob papel sem superusuário e sem bypass de RLS. A viatura nasce com pátio de base; quem é de um pátio
-// vê as dele e as ainda sem base; quem vê a empresa inteira vê todas. A OS e o abastecimento seguem
-// mostrando a viatura, seja de que pátio for.
+// vê as dele e as ainda sem base; quem vê a empresa inteira vê todas. A OS segue mostrando a
+// viatura, seja de que pátio for, e o abastecimento da viatura de outro pátio entra por ela.
 // -----------------------------------------------------------------------------------------------
 
 const connectionString = process.env.DATABASE_URL;
@@ -294,7 +294,7 @@ if (!connectionString) {
     await admin.vehicle.delete({ where: { tenant_id_id: { tenant_id: org, id } } });
   });
 
-  test("T-09g: OS e abastecimento com viatura de outro pátio seguem mostrando a placa", async () => {
+  test("T-09g: a OS com viatura de outro pátio mostra a placa e leva o abastecimento dela", async () => {
     const placaDeB = (await linha(viatura.b)).plate;
     const os = await h!.admin.workOrder.create({
       data: { tenant_id: org, code: `OSV-${randomUUID().slice(0, 8)}`, title: "OS de A com viatura de B", yard_id: patioA, vehicle_id: viatura.b },
@@ -303,9 +303,10 @@ if (!connectionString) {
     assert.equal(detalhe.status, 200, JSON.stringify(detalhe.corpo));
     assert.equal(detalhe.corpo.data.links.vehicle.plate, placaDeB);
 
-    const abastecimento = await chamar(deA, "POST", "/fuel-logs", {
-      vehicle_id: viatura.b, operator_id: deAUserId, odometer: 100, liters: 10, total_value: 50, fueled_at: "2026-12-01T10:00:00.000Z",
-    });
+    // A viatura emprestada entra pela OS em que rodou; sem a OS, a de outro pátio é recusada (k01-fleetyard-db).
+    const corpo = { vehicle_id: viatura.b, operator_id: deAUserId, odometer: 100, liters: 10, total_value: 50, fueled_at: "2026-12-01T10:00:00.000Z" };
+    assert.equal((await chamar(deA, "POST", "/fuel-logs", corpo)).status, 400);
+    const abastecimento = await chamar(deA, "POST", "/fuel-logs", { ...corpo, work_order_id: os.id });
     assert.equal(abastecimento.status, 201, JSON.stringify(abastecimento.corpo));
   });
 
