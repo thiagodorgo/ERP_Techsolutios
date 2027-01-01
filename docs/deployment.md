@@ -66,6 +66,55 @@ opcional `PROD_SMOKE_EMAIL`/`PROD_SMOKE_PASSWORD`) + **Fly secrets do app** (`DA
 `PORTAL_TENANT_ID`, `PORTAL_CORS_ORIGIN`).
 Nenhum versionado — os cabecalhos dos `fly.*.toml` trazem so os **nomes**.
 
+### IP e capacidade de senha do portal
+
+`PORTAL_TRUSTED_PROXY_HOPS` aceita inteiro de **0 a 3**, padrão **0**. Zero usa o socket;
+em produção gera aviso sem impedir o boot do ERP enquanto o portal estiver fechado.
+Todas as rotas montadas no app do portal usam o leitor de IP compartilhado com a autenticação
+do ERP, inclusive proprietário, pagamento, leiloeiro, documentos, fotos e consulta externa.
+Não habilitar `trust proxy=true` nem escolher saltos por cabeçalho ou hostname recebido.
+
+| Entrada | Cadeia imposta na infraestrutura | Saltos |
+| --- | --- | --- |
+| Listener do portal | CloudFront → ALB → portal | `PORTAL_TRUSTED_PROXY_HOPS=2` |
+| Login do app e da página de campo em `/api/v1/auth/login` | ALB → API | `BILLING_WEBHOOK_TRUSTED_PROXY_HOPS=1` (leitor existente) |
+| Login do ERP web em `/api/v1/auth/login` | CloudFront → ALB → API | 1 + 1, só com `EDGE_ORIGIN_SECRET` (abaixo) |
+| Portal servido exclusivamente via ALB | ALB → portal | `PORTAL_TRUSTED_PROXY_HOPS=1` |
+
+Um único número não serve para caminhos de comprimentos diferentes no mesmo listener.
+O portal tem entrada própria e recebe apenas a cadeia de dois proxies. A API recebe as duas: o
+CloudFront do ERP web deve acrescentar à origem o cabeçalho `x-erp-origem` com o valor de
+`EDGE_ORIGIN_SECRET` (32 caracteres ou mais, no cofre). Só com a chave certa a API conta o salto a
+mais; quem entra direto no balanceador não a conhece e segue lido com um salto. Sem a chave, todos os
+usuários do ERP web que passam pela mesma borda dividem o limite de login por IP. Ordem para ligar:
+primeiro a variável na tarefa, depois o cabeçalho na origem.
+
+Em IPv6 os limites por IP contam o bloco `/64`, porque uma linha de internet recebe o bloco inteiro.
+
+**Trava do roteiro de abertura:** manter a entrada pública do portal fechada até configurar
+os saltos e confirmar a cadeia única. No ALB, encaminhar ao listener do portal somente quando
+coincidirem host de origem, caminho autorizado e segredo de origem definido pelo CloudFront;
+a regra restante deve recusar. O CloudFront deve sobrescrever esse segredo, e a rede deve
+permitir acesso à porta do portal somente a partir do ALB. O header sozinho não autentica o
+cliente; sua verificação é obrigatória na regra do ALB. Não encaminhar a entrada direta da
+API para o listener do portal. Se qualquer uma dessas condições não estiver comprovada,
+não abrir o portal. Esta configuração externa não é aplicada pelo código da aplicação.
+
+A derivação de senhas tem dois orçamentos por processo, para que gastar o do portal não feche o login
+do ERP: autoridade (web, app, link e verificações dummy; ~128 MiB por cálculo) com **2 ativos**,
+**6 esperas** e **6 segundos** para começar; ERP (login, recuperação, convite, troca; ~16 MiB) com
+**2 ativos**, **60 esperas** e **3 segundos**. Excesso ou expiração retorna **503** com
+`reason=password_processing_busy` e `Retry-After: 2`. A espera expirada nunca inicia trabalho;
+o cálculo nativo já iniciado mantém sua vaga até terminar.
+Os formatos e parâmetros das senhas permanecem iguais. O teto de trabalho não é garantia
+de RSS: bibliotecas, banco, buffers e memória retida pelo alocador também contam.
+
+O resgate consulta a validade do link antes de derivar e a transação revalida antes de gravar.
+Links inválidos mantêm corpo e status uniformes, mas encerram antes do cálculo: há diferença
+residual de tempo entre links vivos e inválidos. Não há garantia de tempo constante nesse
+endpoint. Não equalizar com derivação dummy, pois isso removeria a proteção de capacidade.
+O aceite operacional deve considerar essa diferença; a CPU continua compartilhada entre ERP e portal.
+
 **O que o boot passa a EXIGIR em producao (B-O6R-05 — gates fail-closed do `env.ts`).** Alem do
 `CORS_ORIGIN` sem curinga que ja existia:
 

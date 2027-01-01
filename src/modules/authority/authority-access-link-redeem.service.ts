@@ -26,6 +26,7 @@ export type AuthorityAccessLinkRedeemDeps = {
   readonly antiAbuse: AntiAbuse;
   readonly logSecret: string;
   readonly scryptParams?: ScryptParams;
+  readonly hashPassword?: typeof hashPassword;
   readonly now?: () => number;
 };
 
@@ -45,11 +46,16 @@ export class AuthorityAccessLinkRedeemService {
     // A regra da senha vem antes do link: a resposta não conta se o link existe.
     if (typeof password !== "string" || password.length < 10 || password.length > 200) return { kind: "invalid_password" };
 
-    // O hash é calculado antes, para qualquer link: a transação não segura a trava durante o cálculo.
-    const passwordHash = await hashPassword(password, deps.scryptParams ?? AUTHORITY_SCRYPT_PARAMS);
+    const tokenHash = hashOpaqueValue(typeof token === "string" ? token : "");
+    if (!await deps.links.isLive(deps.tenantId, tokenHash)) {
+      await this.log("CREDENTIAL_INVALID", ip, input.userAgent, undefined);
+      return { kind: "invalid_link" };
+    }
+    // Cheap preflight only: redeem still revalidates atomically after deriving, outside the transaction.
+    const passwordHash = await (deps.hashPassword ?? hashPassword)(password, deps.scryptParams ?? AUTHORITY_SCRYPT_PARAMS);
     const result = await deps.links.redeem({
       tenantId: deps.tenantId,
-      tokenHash: hashOpaqueValue(typeof token === "string" ? token : ""),
+      tokenHash,
       passwordHash,
       isForbiddenFor: (username) => normalizeUsername(password) === username,
     });
