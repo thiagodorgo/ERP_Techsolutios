@@ -25,7 +25,9 @@ test("DB-R1/DB-K1 dois pátios por organização: opções, trajeto e quilometra
         const manager = await novoUsuario(h, tenantId, `gestor-${index}`, "manager");
         const technician = await novoUsuario(h, tenantId, `profissional-${index}`, "field_technician");
         await h.admin.userAccessScope.createMany({ data: [manager, technician].map(person => ({ tenant_id: tenantId, user_id: person.userId, scope_type: "YARD", yard_id: yard.id, created_by: manager.userId, updated_by: manager.userId })) });
-        const profile = await h.admin.operatorProfile.create({ data: { tenant_id: tenantId, user_id: technician.userId, full_name: "Profissional sintético", phone: "11999990000", tracking_consent: true, tracking_consent_at: new Date("2027-01-01T00:00:00Z") } });
+        const profile = await h.admin.operatorProfile.create({ data: { tenant_id: tenantId, user_id: technician.userId, full_name: "Profissional sintético", phone: "11999990000", tracking_consent: false } });
+        // Estado de leitura: aceite já registrado pelo titular após a criação do perfil.
+        await h.admin.operatorProfile.update({ where: { id: profile.id }, data: { tracking_consent: true, tracking_consent_at: new Date("2027-01-01T00:00:00Z") } });
         const latitude = -23 - index * 0.01;
         await h.admin.telemetryEvent.createMany({ data: [0, 1].map(point => ({ tenant_id: tenantId, operator_profile_id: profile.id, event_type: "heartbeat", captured_at: new Date(`2027-01-01T1${point}:00:00Z`), lat: latitude + point * 0.001, lng: -46, accuracy_m: 5, client_action_id: randomUUID() })) });
         const vehicle = await h.admin.vehicle.create({ data: { tenant_id: tenantId, plate: `RDB100${index}`, model: "Guincho sintético", base_yard_id: yard.id } });
