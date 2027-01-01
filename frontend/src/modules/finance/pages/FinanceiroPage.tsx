@@ -18,7 +18,7 @@ import type { FinancialAccountBalance } from "../accounts/financial-accounts.typ
 import { useFinancialAccounts } from "../accounts/useFinancialAccounts";
 import { FleetCardsPage, canOpenFleetCards } from "../fleet-cards/FleetCardsPage";
 import { useFinancialSummary } from "../dashboard/useFinancialSummary";
-import { canOpenFinanceSubscreen, FINANCE_SUBSCREENS, FINANCE_TITLE_SCREENS, hasFinanceTitleScreen } from "../screen-access";
+import { canOpenFinanceSubscreen, FINANCE_SUBSCREENS, FINANCE_TITLE_SCREENS, hasFinanceTitleScreen, holdsMoneyReportsOnlyForAccounts } from "../screen-access";
 import { saoPauloDay } from "../../../lib/sao-paulo-day";
 import { useFinancialCategories } from "../classifications/useFinancialCategories";
 import { FINANCIAL_REPORT_LINK_ROUTE, financialReportLink } from "./financeiro.report-link";
@@ -520,14 +520,15 @@ function FinanceiroTabs() {
   );
 
   const openCash = (yardId?: string) => navigate(yardId ? `${YARD_CASH_PATH}?patio=${encodeURIComponent(yardId)}` : YARD_CASH_PATH);
+  const moneyReports = !holdsMoneyReportsOnlyForAccounts(session?.user.backendRoles);
   const shortcutLinks: FinanceShortcutLink[] = [
     ...(can("expense_report:read") ? [{ to: "/finance?aba=gastos-de-campo", label: "Gastos de campo" }] : []),
     ...(access.readEntries && canReadTitle("receivable") ? [{ to: "/finance?aba=recebidos", label: "Recebidos" }] : []),
     ...(access.readEntries && canReadTitle("payable") ? [{ to: "/finance?aba=pagos", label: "Pagos" }] : []),
     ...(canOpenFinanceSubscreen(permissions, "accounts") ? [{ to: "/finance?aba=contas", label: "Contas" }] : []),
     ...(canOpenFleetCards(permissions) ? [{ to: "/finance?aba=cartoes-da-frota", label: "Cartões da frota" }] : []),
-    ...(PROJECTED_CASH_FLOW_PERMISSIONS.every((permission) => can(permission)) ? [{ to: "/finance?aba=projecao", label: "Fluxo projetado" }] : []),
-    ...(FINANCIAL_RESULT_PERMISSIONS.every((permission) => can(permission)) ? [{ to: "/finance?aba=resultado", label: "Resultado" }] : []),
+    ...(moneyReports && PROJECTED_CASH_FLOW_PERMISSIONS.every((permission) => can(permission)) ? [{ to: "/finance?aba=projecao", label: "Fluxo projetado" }] : []),
+    ...(moneyReports && FINANCIAL_RESULT_PERMISSIONS.every((permission) => can(permission)) ? [{ to: "/finance?aba=resultado", label: "Resultado" }] : []),
     ...(canOpenFinanceSubscreen(permissions, "archive") ? [{ to: "/finance?aba=arquivo", label: "Financeiro antigo" }] : []),
   ];
   const showNewPayable = canCreatePayable && access.readAccounts;

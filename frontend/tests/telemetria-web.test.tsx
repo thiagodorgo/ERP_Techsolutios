@@ -224,24 +224,24 @@ test("service: 403 → forbidden (acesso não permitido); 422 → invalid_window
 });
 
 // ── (e) gating por telemetry:read — sidebar + paleta de comandos ───────────────────────────────────────────
-test("nav: o grupo TELEMETRIA (5 itens PT-BR, inclui Rastreamento/PR-15) aparece para o gestor", () => {
+test("nav: o grupo TELEMETRIA (3 itens; Quilometragem e Rastreamento ficam na Frota) aparece para o gestor", () => {
   const nav = buildSidebarNav(["Gestor Operacional"]);
   const group = nav.find((g) => g.label === "TELEMETRIA");
   assert.ok(group, "grupo TELEMETRIA presente");
-  // Ω4C PR-15 (Junta de Mapas) somou o 5º item "Rastreamento" (mapa do trajeto, GET /telemetry/track).
+  // Tabela da Frota por perfil (dono, 01/01): Quilometragem e Rastreamento saíram daqui para o grupo FROTA.
   assert.deepEqual(
     group?.items.map((i) => i.label),
-    ["Quilometragem", "Acessos", "Recusas", "Dispositivos", "Rastreamento"],
+    ["Acessos", "Recusas", "Dispositivos"],
   );
   assert.deepEqual(
     group?.items.map((i) => i.path),
-    ["/telemetria/quilometragem", "/telemetria/acessos", "/telemetria/recusas", "/telemetria/dispositivos", "/telemetria/rastreamento"],
+    ["/telemetria/acessos", "/telemetria/recusas", "/telemetria/dispositivos"],
   );
 });
 
 test("gating: a paleta de comandos só oferece Telemetria a quem tem telemetry:read", () => {
   const withPerm = buildCommandDestinations(["Gestor Operacional"], (permission) => permission === "telemetry:read");
-  assert.ok(withPerm.some((d) => d.path === "/telemetria/quilometragem"));
+  assert.ok(withPerm.some((d) => d.path === "/telemetria/acessos"));
 
   const withoutPerm = buildCommandDestinations(["Gestor Operacional"], () => false);
   assert.ok(!withoutPerm.some((d) => d.path.startsWith("/telemetria/")));

@@ -107,7 +107,7 @@ export function VehicleFormModal({
   }
 
   return (
-    <Modal title={isEdit ? "Editar viatura" : "Nova viatura"} open onClose={onClose}>
+    <Modal title={isEdit ? "Editar veículo" : "Novo veículo"} open onClose={onClose}>
       <form onSubmit={handleSubmit} noValidate>
         {serverError ? (
           <Alert title="Não foi possível salvar" tone="danger">

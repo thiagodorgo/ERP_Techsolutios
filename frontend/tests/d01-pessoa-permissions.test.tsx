@@ -131,9 +131,9 @@ test("T-WEB-1 · ações efetivas da navegação substituem ações antigas do l
     await render([]);
     assert.equal(text(container), "SEM LEITURA / SEM ESCRITA");
     await render(undefined);
-    assert.equal(text(container), "SEM LEITURA / SEM ESCRITA", "resposta sem ações efetivas não reabre o login antigo");
+    assert.equal(text(container), "SEM LEITURA / GRAVAR", "sem a decisão do servidor valem as ações do login, nunca mais que elas");
     await render(["inventory_items:read", "inventory_items:create"], true);
-    assert.equal(text(container), "SEM LEITURA / SEM ESCRITA");
+    assert.equal(text(container), "SEM LEITURA / GRAVAR", "decisão ainda carregando não libera nada além do login");
   } finally {
     await React.act(async () => root.unmount());
     dom.doc.body.removeChild(container);
@@ -209,6 +209,35 @@ test("T-WEB-5 · capacidade individual do gestor vale com alcance geral não ger
     await React.act(async () => row.click());
     assert.equal(elements(container, (el) => el.localName === "form").length, 1, "a capacidade calculada pelo servidor autoriza o formulário");
     assert.doesNotMatch(text(container), /Seu perfil só consulta/);
+  } finally {
+    await React.act(async () => root.unmount());
+    dom.doc.body.removeChild(container);
+  }
+});
+
+test("T-WEB-6 · endereço da plataforma espera os acessos antes de desviar a pessoa da organização", async () => {
+  const { MemoryRouter, Route, Routes } = await import("react-router-dom");
+  const { PlatformGuard } = await import("../src/guards/PlatformGuard");
+  dom.storage.clear();
+  const session = { ...mockSession, tenant: { id: "organization", name: "Organização" }, user: { ...mockSession.user,
+    roles: ["Admin Tenant" as const], backendRoles: ["tenant_admin"], permissions: ["dashboard:read"] } };
+  dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: "organization", tenantName: "Organização", role: "Admin Tenant" }));
+  setStoredAuthSession(session);
+  let answer: (response: Response) => void = () => undefined;
+  globalThis.fetch = () => new Promise<Response>((resolve) => { answer = resolve; });
+  const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+  const root = createRoot(container as unknown as Element);
+  const h = React.createElement;
+  try {
+    await React.act(async () => root.render(h(MemoryRouter, { initialEntries: ["/platform/tenants"] },
+      h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(Routes, null,
+        h(Route, { path: "/platform/tenants", element: h(PlatformGuard, null, "CONSOLE") }),
+        h(Route, { path: "/dashboard", element: "INICIO" }),
+        h(Route, { path: "/select-context", element: "ESCOLHA" }),
+      )))))));
+    assert.equal(text(container), "", "enquanto os acessos carregam, nem console nem desvio");
+    await React.act(async () => answer(Response.json({ data: [], metadata: { effectivePermissions: ["dashboard:read"], allowedScreenPermissions: [] } })));
+    assert.equal(text(container), "INICIO");
   } finally {
     await React.act(async () => root.unmount());
     dom.doc.body.removeChild(container);

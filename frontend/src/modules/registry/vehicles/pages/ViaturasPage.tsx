@@ -210,7 +210,7 @@ export function ViaturasPage() {
           <>
             {canCreate ? (
               <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
-                <Plus size={15} aria-hidden /> Nova viatura
+                <Plus size={15} aria-hidden /> Novo veículo
               </button>
             ) : null}
           </>
@@ -326,7 +326,7 @@ export function ViaturasPage() {
           <StatePanel
             tone="empty"
             embedded
-            title={listFilter || dense.hasActiveFilters ? "Nenhuma viatura neste filtro" : "Nenhuma viatura cadastrada"}
+            title={listFilter || dense.hasActiveFilters ? "Nenhum veículo neste filtro" : "Nenhum veículo cadastrado"}
             detail={listFilter || dense.hasActiveFilters ? "Tire o filtro ou ajuste a busca para ver outras viaturas." : "Cadastre a primeira viatura para começar a operar."}
           />
         ) : null}

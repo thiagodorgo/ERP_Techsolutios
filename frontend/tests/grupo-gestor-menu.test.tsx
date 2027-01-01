@@ -222,7 +222,7 @@ test("GM-MENU-7 a fiação no AppShell.tsx: 1 hook, 1 buildSidebarNav com o 3º 
   assert.equal(shell.split("useGroupPanelMenuScope(").length - 1, 1, "exatamente 1 chamada do hook");
   assert.equal(shell.split("buildSidebarNav(").length - 1, 1, "exatamente 1 buildSidebarNav(");
   assert.match(shell, /const \{ permissions, can, navigation: menu \} = usePermissions\(\);/, "o shell usa o menu da sessão, lido uma vez no PermissionProvider e relido na troca de organização");
-  assert.match(shell, /buildSidebarNav\(session\?\.user\?\.roles \?\? \[\], hidden, groupPanelOrganizations, \[\], reportSession\)/, "o buildSidebarNav recebe o escopo do grupo e a sessão do menu");
+  assert.match(shell, /buildSidebarNav\(session\?\.user\?\.roles \?\? \[\], hidden, groupPanelOrganizations, Object\.keys\(MODULE_NAV\), reportSession\)/, "o buildSidebarNav recebe o escopo do grupo e a sessão do menu");
   assert.match(shell, /const groupPanelOrganizations = useGroupPanelMenuScope\(groupPanelContext\);/);
   assert.match(
     shell,

@@ -113,7 +113,7 @@ export function screenAction(row: ScreenAccessRow): ScreenAction | null {
 export function screenRefusalMessage(status: number | undefined, reason: string | undefined): string {
   if (reason === "allow_expiration_required") return "Informe até quando a liberação vale.";
   if (reason === "individual_grant_self_forbidden") return "Só o gestor do grupo pode alterar o próprio acesso. Peça a aprovação dele.";
-  if (reason === "individual_grant_permission_missing" || reason === "individual_grant_use_forbidden") return "Você só pode liberar o que já possui. Peça ao gestor do grupo.";
+  if (reason === "individual_grant_permission_missing" || reason === "individual_grant_use_forbidden") return "Você só pode liberar o que já possui. O gestor do grupo pode fazer esta liberação.";
   if (reason === "grant_reason_required") return "Informe o motivo.";
   if (reason === "target_not_manageable") return "Você não pode alterar o acesso desta pessoa.";
   if (reason === "user_not_found") return "Esta pessoa não está mais disponível para você.";

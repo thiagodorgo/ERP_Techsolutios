@@ -57,7 +57,7 @@ async function prepareFinance(page: Page) {
         return route.fulfill({ headers, json: {
           // A tela só abre o que o servidor concede: o menu simulado declara as mesmas telas da pessoa.
           data: getMockNavigationMenu().data,
-          metadata: { governedPaths: [], allowedScreenPermissions: grants.filter((key) => key.startsWith("screen:")) },
+          metadata: { governedPaths: [], effectivePermissions: grants, allowedScreenPermissions: grants.filter((key) => key.startsWith("screen:")) },
         } });
       case "/api/v1/yards":
         return route.fulfill({ headers, json: { data: listing(yards) } });
