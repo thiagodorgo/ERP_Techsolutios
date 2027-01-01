@@ -4,7 +4,13 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
 
+import '../../../shared/theme/ps_cores.dart';
 import 'nav_map.dart';
+
+/// O mapa é sempre claro: trajeto e seta usam os tokens do tema claro.
+final _corDoTrajeto = PsCores.claro.informacao;
+final _corDoTrajetoHex =
+    '#${(_corDoTrajeto.toARGB32() & 0xffffff).toRadixString(16).padLeft(6, '0')}';
 
 Widget buildNavMap(
   NavMapSpec spec, {
@@ -104,7 +110,7 @@ class _NavMapState extends State<_NavMap> {
                 .toList();
             final options = LineOptions(
               geometry: points,
-              lineColor: '#0b62c4',
+              lineColor: _corDoTrajetoHex,
               lineWidth: 6,
             );
             if (_line == null) {
@@ -127,11 +133,11 @@ class _NavMapState extends State<_NavMap> {
             canvas.drawPath(
               arrow,
               Paint()
-                ..color = Colors.white
+                ..color = PsCores.claro.superficie
                 ..style = PaintingStyle.stroke
                 ..strokeWidth = 6,
             );
-            canvas.drawPath(arrow, Paint()..color = const Color(0xff0b62c4));
+            canvas.drawPath(arrow, Paint()..color = _corDoTrajeto);
             final picture = recorder.endRecording();
             final image = await picture.toImage(64, 64);
             final bytes = await image.toByteData(

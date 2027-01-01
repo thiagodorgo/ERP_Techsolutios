@@ -508,6 +508,7 @@ void main() {
       expect(sites.map((s) => s.label).toList(), [
         'createAuthenticatedHttpClient( em lib/core/auth/session_http_client.dart',
         'AuthRefreshInterceptor( em lib/core/network/http_client.dart',
+        'createAuthenticatedHttpClient( em lib/field_web/field_web_session.dart',
       ]);
     });
 
