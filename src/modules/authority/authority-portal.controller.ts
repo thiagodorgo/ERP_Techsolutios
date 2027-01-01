@@ -28,7 +28,7 @@ export type ControllerResult = {
   readonly body?: unknown;
 };
 
-// trust proxy fica DESLIGADO no portal-app (default do Express) → req.ip = socket, NÃO um X-Forwarded-For spoofável.
+// IP resolvido pelo leitor compartilhado em portal-app, com saltos fixos por entrada.
 function clientIp(request: Request): string {
   return request.ip ?? request.socket.remoteAddress ?? "unknown";
 }

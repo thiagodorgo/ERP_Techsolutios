@@ -19299,3 +19299,15 @@ Registro diário `B-REG-1112` (redator `reg-1112-cl`, Claude Opus 5.5, nível me
 - **status:** ABERTA · **gravidade:** ALTA · **dono:** publicação do app (exige o dono) · **bloqueia:** sim, publicar o app para os usuários.
 - **fato:** a versão de publicação em `mobile/flutter_app/android/app/build.gradle.kts` é assinada com a chave de teste da máquina que a gera. A assinatura definitiva muda a identificação que a AWS confere: sem ajustar a restrição da chave do mapa, ele para de abrir. Aplicativo já instalado com a assinatura de teste também não aceita atualização por cima.
 - **critério de encerramento:** assinatura definitiva criada e guardada fora do repositório, restrição da chave do mapa ajustada, e instalador assinado testado em aparelho Android real com o mapa aberto.
+
+## P-PORTAL-TRAVA-DE-ABERTURA (2027-01-01) — provar a borda antes de publicar o portal — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA · **dono:** publicação do portal da autoridade · **bloqueia:** sim, abrir o portal ao público.
+- **fato:** com dois saltos configurados, um portal alcançável só pelo balanceador aceita endereço de origem inventado. A junta J-1362 não mediu a infraestrutura real.
+- **critério de encerramento:** prova no ambiente real de que a chamada direta ao balanceador é recusada e de que `EDGE_ORIGIN_SECRET` está configurado.
+
+## P-PORTAL-1362-TESTES-E-AVISOS (2027-01-01) — notas da junta J-1362 — MEDIA
+
+- **status:** ABERTA · **gravidade:** MEDIA · **dono:** trilha do portal da autoridade · **bloqueia:** não.
+- **fato:** faltam testes para as ligações corretas listadas na ata J-1362 (itens 1, 4 e 6), aviso de partida sem `EDGE_ORIGIN_SECRET`, folga para muitas entradas simultâneas com meia CPU, e a correção do endereço gravado na auditoria.
+- **critério de encerramento:** testes que ficam vermelhos sem cada ligação, aviso na partida, e medição de 40 entradas simultâneas sem recusa no tamanho contratado.
