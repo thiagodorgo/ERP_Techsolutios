@@ -243,10 +243,11 @@ if (!connectionString) {
     try {
       await blocker.query("BEGIN");
       await blocker.query("SELECT id FROM financial_titles WHERE tenant_id=$1::uuid AND id=$2::uuid FOR UPDATE", [s.tenantId, s.titleId]);
-      const pending = Promise.allSettled([
-        service.payTitle(s.actor, s.titleId, body(s)),
-        service.payTitle(s.actor, s.titleId, body(s)),
-      ]);
+      const pay = () => service.payTitle(s.actor, s.titleId, body(s)).catch((error: unknown) => {
+        releasePrechecks(); // uma recusa anterior à unidade não deixa a outra chamada presa no arnês
+        throw error;
+      });
+      const pending = Promise.allSettled([pay(), pay()]);
       try {
         await waitForOwnBlockedStatement(h.admin, {
           applicationName,
