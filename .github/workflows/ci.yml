@@ -746,7 +746,8 @@ jobs:
             printf "%s\n" "$headers" | grep -F "Content-Security-Policy:"
             printf "%s\n" "$headers" | grep -F "Referrer-Policy: no-referrer"
             printf "%s\n" "$headers" | grep -F "X-Content-Type-Options: nosniff"
-            if missing="$(wget -S -O /dev/null http://127.0.0.1:8080/ausente 2>&1)"; then exit 1; fi
+            # O wget do busybox para no 404 sem mostrar os cabeçalhos; o curl mostra.
+            missing="$(curl -sS -D - -o /dev/null http://127.0.0.1:8080/ausente)"
             printf "%s\n" "$missing" | grep -F "404 Not Found"
             printf "%s\n" "$missing" | grep -F "Content-Security-Policy:"
           '
