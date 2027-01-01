@@ -6,7 +6,8 @@ import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.se
 import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-core-saas.adapter.js";
 import { createUsersRouter } from "../src/modules/core-saas/routes/users.routes.js";
 
-test("AJ-404 · concessão usa resposta uniforme inclusive com UUID em maiúsculas", async () => {
+for (const method of ["POST", "DELETE"] as const) {
+test(`AJ-404 ${method}: resposta uniforme inclusive com UUID em maiusculas`, async () => {
   const registry = new CoreSaasRegistry();
   const tenant = registry.createTenant({ name: "Organização de teste" });
   const actor = registry.createUser({ tenantId: tenant.id, name: "Administrador", email: "admin@example.test", roles: ["tenant_admin"] });
@@ -23,8 +24,8 @@ test("AJ-404 · concessão usa resposta uniforme inclusive com UUID em maiúscul
     const address = server.address() as import("node:net").AddressInfo;
     const bodies = [];
     for (const id of ["AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"]) {
-      const response = await fetch(`http://127.0.0.1:${address.port}/users/${id}/permission-grants`, {
-        method: "POST", headers: { "content-type": "application/json" },
+      const response = await fetch(`http://127.0.0.1:${address.port}/users/${id}/permission-grants${method === "DELETE" ? "/dddddddd-dddd-4ddd-8ddd-dddddddddddd" : ""}`, {
+        method, headers: { "content-type": "application/json" },
         body: JSON.stringify({ permission: "customers:read", effect: "allow", reason: "Teste" }),
       });
       assert.equal(response.status, 404);
@@ -34,6 +35,7 @@ test("AJ-404 · concessão usa resposta uniforme inclusive com UUID em maiúscul
     assert.equal(bodies[0].error.message, "User was not found for this organization.");
   } finally { await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
 });
+}
 
 
 test("AJ-HIST · recusa de perfil na liberação registra histórico", async (t) => {
@@ -89,4 +91,32 @@ test("AJ-IP · login mantém origem por pessoa e separa pessoas distintas", asyn
     assert.equal(origins[0], origins[2]);
     assert.notEqual(origins[0], origins[1]);
   } finally { await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
+});
+
+// Continuação: cobre também a retirada de acesso com resposta uniforme.
+
+
+test("AJ-TX-404: servico confere alvo antes da chave e da liberacao", async () => {
+  const { PrismaCoreSaasService } = await import("../src/modules/core-saas/services/prisma-core-saas.service.js");
+  const { CoreSaasError } = await import("../src/modules/core-saas/types/core-saas.types.js");
+  const actor = { tenantId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", userId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", roles: ["tenant_admin"], permissions: ["users.manage"] };
+  const userId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  let reads = 0;
+  const tx = { $executeRaw: async () => 0,
+    permission: { findUnique: async () => { reads++; return null; } },
+    userPermissionGrant: { findFirst: async () => { reads++; return null; } },
+  };
+  const service = new PrismaCoreSaasService({} as any, { $transaction: async (work: any) => work(tx) } as any);
+  // As fronteiras de autenticacao e alcance sao dubladas; a ordem e a politica sao do servico real.
+  (service as any).individualGrantWriter = async () => ({ actor, groupManager: false });
+  (service as any).assertManagesGrantTargetInTx = async () => {
+    throw new CoreSaasError(404, "NOT_FOUND", "user_not_found", "User not found.");
+  };
+  for (const operation of [
+    () => service.upsertUserPermissionGrant({ tenantId: actor.tenantId, userId, permission: "customers:read", effect: "allow", reason: "Teste" }, actor as any),
+    () => service.revokeUserPermissionGrant("dddddddd-dddd-4ddd-8ddd-dddddddddddd", actor.tenantId, actor as any, "Teste", userId),
+  ]) {
+    await assert.rejects(operation, { statusCode: 404, reason: "user_not_found" });
+  }
+  assert.equal(reads, 0, "alvo invisivel nao consulta permissao nem liberacao");
 });
