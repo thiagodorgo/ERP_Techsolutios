@@ -149,15 +149,17 @@ os pares: `frontend/tests/b-config-usuario-esquemas.test.ts` (texto 4,5; ícone 
 | `--ps-brasa` | `rgba(184,64,30,.55)` | `rgba(253,195,0,.18)` | `rgba(184,64,30,.55)` |
 | `--ps-cartao-borda` | `#E4E4E0` | `#DFDFDA` | `#E4E4E0` |
 | `--ps-cartao-sombra` | `0 10px 30px rgba(20,22,22,.35)` | `0 6px 22px rgba(35,38,38,.10)` | `0 12px 34px rgba(0,0,0,.60)` |
-| selo | o do app, amarelo, transparente | o mesmo | o mesmo |
+| logo | letras amarelas | letras pretas | letras amarelas |
 
 O resto (cartão, textos, campos, botão, link, foco e faixas) é igual nas três. Os valores da Branca e da Preta são os da
 maquete aprovada (aparências 2 e 3). O logo entra sem a linha do site, porque o repositório é público
-(`P-MARCA-LOGO-SEM-SITE`). **Um selo só no sistema inteiro** (pedido do dono, 2027-01-01): o guincho amarelo do app
-(`frontend/src/brand/patiosul-icone.png`, byte a byte igual ao de `mobile/flutter_app/assets/brand/`) no login, nas outras telas
-de entrada, na sidebar (44 px), na aba do navegador, nos portais e no ícone do celular, com a mesma cor em todos os temas. Na
-Branca o amarelo sobre o claro dá 1,6 de contraste: é logotipo, e o nome "Pátio Sul" sempre aparece escrito ao lado. Ícone de
-aba e de celular usa o selo sobre o grafite `#3A3E3E`. Guarda: `frontend/tests/marca-icone-unico.guard.test.ts`. A cor escolhida aparece no login, na sidebar e na moldura (F3, `P-MARCA-SIDEBAR-BRANCA-PRETA` fechada pela maquete de 22/12); o
+(`P-MARCA-LOGO-SEM-SITE`). **Uma marca só no sistema
+inteiro** (pedido do dono, 2027-01-01): a caminhonete amarela com o guincho cinza e "Pátio Sul Brasil" no desenho, com letras
+amarelas em fundo escuro (`frontend/src/brand/patiosul-logo.png`) e pretas em fundo claro (`patiosul-logo-escuro.png`), byte a
+byte iguais aos de `mobile/flutter_app/assets/brand/`. Nas telas entra sempre pelo componente (`PatioSulLogo` na web,
+`PatiosulLogo` no app), que escolhe a versão. Na sidebar e no app o logo fica sem o nome escrito ao lado, porque o nome faz
+parte do desenho. A aba do navegador e o ícone do celular usam só a caminhonete, sobre o grafite `#232626`, o tom da marca em
+que o cinza do guincho lê melhor (3,2). Guarda: `frontend/tests/marca-icone-unico.guard.test.ts`. A cor escolhida aparece no login, na sidebar e na moldura (F3, `P-MARCA-SIDEBAR-BRANCA-PRETA` fechada pela maquete de 22/12); o
 conteúdo das telas segue claro e vários botões seguem no azul de hoje até a F8 (cores por módulo). O Azul-marinho troca na entrada
 o painel e o botão (`#1D4ED8`, branco sobre ele 6,7) e o link; o Escuro (`#181A1A` no menu, `#1F2222` no conteúdo) e o Alto contraste (preto, letra e borda brancas, ação `#FFD500`) entraram na F9.
 

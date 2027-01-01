@@ -2,7 +2,7 @@ import { Bell, ChevronLeft, ChevronRight, LogOut, Search, Settings, type LucideI
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
-import { PATIOSUL_ICONE } from "../../brand/patiosul";
+import { PatioSulLogo } from "../../brand/PatioSulLogo";
 
 // B-MARCA-LOGIN-SIDEBAR (fatia S1) — a sidebar da marca Pátio Sul ERP, na biblioteca (CLAUDE.md §4 item 3).
 // Alvo: docs/claude-code-handoff/screen-refs/sidebar-patiosul.reference.html (a V4 aprovada em 28/11, CLAUDE.md §11).
@@ -19,7 +19,6 @@ export type SidebarProps = {
   readonly id?: string;
   /** O nome do único `nav` da página ("Menu principal"). */
   readonly navLabel: string;
-  readonly brand: string;
   readonly groups: readonly SidebarGroup[];
   /** O caminho do item ativo (ver `activeSidebarPath`); nenhum ou um só item recebe `aria-current="page"`. */
   readonly activePath: string | null;
@@ -79,7 +78,6 @@ function initials(text: string): string {
 export function Sidebar({
   id = "ps-sb",
   navLabel,
-  brand,
   groups,
   activePath,
   counts = {},
@@ -111,11 +109,8 @@ export function Sidebar({
 
       <div className="ps-sb__topo">
         <span className="ps-sb__marca">
-          <img src={PATIOSUL_ICONE} alt="" width={44} height={44} />
+          <PatioSulLogo sobre="painel" />
         </span>
-        <div className="ps-sb__nome">
-          <b>{brand}</b>
-        </div>
         {bell ? (
           <Link
             className="ps-sb__btn ps-sb__sino ps-alvo"

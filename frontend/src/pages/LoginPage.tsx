@@ -3,7 +3,8 @@ import type { FormEvent } from "react";
 import { CircleAlert, CircleCheck, TriangleAlert } from "lucide-react";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
 
-import { PATIOSUL_ICONE, PATIOSUL_ICONE_SRCSET, PATIOSUL_LOGO_ALT, PATIOSUL_NOME, PATIOSUL_SLOGAN } from "../brand/patiosul";
+import { PatioSulLogo } from "../brand/PatioSulLogo";
+import { PATIOSUL_NOME, PATIOSUL_SLOGAN } from "../brand/patiosul";
 import { PasswordInput } from "../components/ui";
 import { isMockMode, readFrontendEnv } from "../config/env";
 import {
@@ -59,7 +60,7 @@ export function LoginPage() {
   const useMocks = isMockMode();
   const defaultTenantId = readFrontendEnv("VITE_DEFAULT_TENANT_ID", useMocks ? "ten-industrial-01" : "");
   const [tenantId] = useState(defaultTenantId);
-  const [email, setEmail] = useState(useMocks ? "marina.costa@techsolutions.example" : "");
+  const [email, setEmail] = useState(useMocks ? "marina.costa@patiosul.example" : "");
   const [password, setPassword] = useState(useMocks ? "operacao-demo" : "");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -218,7 +219,7 @@ export function LoginPage() {
           A cor é o `data-tema` do elemento raiz (theme.boot.ts); esta tela só usa os tokens `--ps-*` (styles/marca.css). */}
       <section className="ps-login__marca" aria-label="Marca do sistema">
         <span className="ps-login__brasa" aria-hidden="true" />
-        <img className="ps-login__logo" src={PATIOSUL_ICONE} srcSet={PATIOSUL_ICONE_SRCSET} sizes="(max-width: 900px) 96px, 260px" width={192} height={192} alt={PATIOSUL_LOGO_ALT} />
+        <PatioSulLogo sobre="painel" />
         <div className="ps-login__texto">
           <p className="ps-login__nome">{PATIOSUL_NOME}</p>
           <p className="ps-login__frase">{PATIOSUL_SLOGAN}</p>

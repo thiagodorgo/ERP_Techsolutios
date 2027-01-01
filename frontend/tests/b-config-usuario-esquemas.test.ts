@@ -142,12 +142,9 @@ test("B-CONFIG-USUARIO T-09: contraste de todos os esquemas", () => {
     assert.ok(focus >= 3, `${scheme}: anel de foco ${focus.toFixed(2)} < 3`);
     const icon = worst(c(t, "--ps-sb-btn-icone"), bg.map((base) => over(c(t, "--ps-sb-realce"), base)));
     assert.ok(icon >= 3, `${scheme}: ícone dos botões ${icon.toFixed(2)} < 3`);
-    // a marca é o selo do app, sempre amarelo (#FFC100, a cor do PNG). Na Branca o dono pediu o mesmo amarelo (01/01/2027):
-    // é logotipo, com o nome "Pátio Sul" escrito ao lado, e fica fora do piso de 3
-    if (scheme !== "branca") {
-      const brand = worst(colorsIn("#FFC100")[0], bg);
-      assert.ok(brand >= 3, `${scheme}: marca ${brand.toFixed(2)} < 3`);
-    }
+    // o nome no logo da barra: letras amarelas (#FEC200) nos fundos escuros, letras pretas (#272424) na Branca
+    const brand = worst(colorsIn(scheme === "branca" ? "#272424" : "#FEC200")[0], bg);
+    assert.ok(brand >= 3, `${scheme}: marca ${brand.toFixed(2)} < 3`);
     // o item ativo precisa se destacar da sidebar: pelo fundo OU pela barra
     const activeVsBar = worst(c(t, "--ps-sb-ativo-fundo"), bg);
     const barFill = c(t, "--ps-sb-ativo-barra");
@@ -223,9 +220,9 @@ test("B-CONFIG-USUARIO T-09d: o cabeçalho do console não tem cor escrita à m�
   for (const match of read("layouts/PlatformLayout.tsx").matchAll(/var\((--[a-z0-9-]+)\)/g)) assert.ok(tokens.has(match[1]), `${match[1]} existe no tokens.css`);
 });
 
-test("B-CONFIG-USUARIO T-09e: a marca é a mesma em todos os esquemas, e a barra do item ativo estão na folha, só por token", () => {
+test("B-CONFIG-USUARIO T-09e: a barra não troca a marca por conta própria, e a barra do item ativo estão na folha, só por token", () => {
   const marca = stripComments(read("styles/marca.css"));
-  assert.doesNotMatch(marca, /\[data-tema[^{]*\.ps-sb__marca/, "nenhum esquema troca o selo da marca");
+  assert.doesNotMatch(marca, /\[data-tema[^{]*\.ps-sb__marca/, "a troca por esquema mora só no logo");
   assert.match(marca, /var\(--ps-sb-ativo-barra\)/, "a barra do item ativo");
   assert.match(marca, /var\(--ps-sb-foco\)/, "o anel de foco por token");
   assert.match(marca, /var\(--ps-sb-avatar-fundo\)/, "o avatar por token");

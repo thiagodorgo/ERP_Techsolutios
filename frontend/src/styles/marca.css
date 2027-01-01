@@ -1,7 +1,7 @@
 /* B-MARCA-LOGIN-SIDEBAR (fatia L) — a tela de login da marca Pátio Sul ERP.
    Alvo: docs/claude-code-handoff/screen-refs/login-patiosul.reference.html (CLAUDE.md §11), nas 3 cores.
    COR SÓ POR TOKEN: toda cor vem de um token `--ps-*` (styles/tokens/tokens.css); nada de cor escrita solta aqui.
-   A cor do sistema é o `data-tema` do elemento raiz; o selo é o mesmo, amarelo, em todas as cores. */
+   A cor do sistema é o `data-tema` do elemento raiz; os dois logos ficam na página e esta folha mostra o certo. */
 
 .ps-login {
   display: grid;
@@ -44,12 +44,43 @@
   pointer-events: none;
 }
 
-.ps-login__logo {
+/* ---------- o logo completo (brand/PatioSulLogo.tsx): letras amarelas no fundo escuro, letras pretas no claro ---------- */
+.ps-logo {
   position: relative;
   display: block;
-  width: 260px;
+  flex-shrink: 0;
+  width: 156px;
   max-width: 100%;
+}
+
+.ps-logo img {
+  display: block;
+  width: 100%;
   height: auto;
+}
+
+/* o painel da entrada é escuro em todas as cores, menos na Branca */
+.ps-logo[data-sobre="painel"] .ps-logo__escuro,
+:root[data-tema="branca"] .ps-logo[data-sobre="painel"] .ps-logo__amarelo {
+  display: none;
+}
+
+:root[data-tema="branca"] .ps-logo[data-sobre="painel"] .ps-logo__escuro {
+  display: block;
+}
+
+/* o fundo das telas é claro em todas as cores, menos no Escuro e no Alto contraste */
+.ps-logo[data-sobre="pagina"] .ps-logo__amarelo,
+:root:is([data-tema="escuro"], [data-tema="contraste"]) .ps-logo[data-sobre="pagina"] .ps-logo__escuro {
+  display: none;
+}
+
+:root:is([data-tema="escuro"], [data-tema="contraste"]) .ps-logo[data-sobre="pagina"] .ps-logo__amarelo {
+  display: block;
+}
+
+.ps-login__marca .ps-logo {
+  width: 440px;
 }
 
 .ps-login__texto {
@@ -522,19 +553,13 @@
   .ps-login__marca {
     padding: 26px 22px 32px;
     gap: 14px;
-    flex-direction: row;
     align-items: flex-start;
     justify-content: flex-start;
     text-align: left;
   }
 
-  .ps-login__logo {
-    flex-shrink: 0;
-    width: 96px;
-  }
-
-  .ps-login__texto {
-    align-self: center;
+  .ps-login__marca .ps-logo {
+    width: 220px;
   }
 
   .ps-login__nome {
@@ -572,8 +597,8 @@
     padding: 14px 22px 20px;
   }
 
-  .ps-login:has(.ps-login__cadastro, .ps-login__codigos) .ps-login__logo {
-    width: 80px;
+  .ps-login:has(.ps-login__cadastro, .ps-login__codigos) .ps-login__marca .ps-logo {
+    width: 130px;
   }
 
   .ps-login:has(.ps-login__cadastro, .ps-login__codigos) .ps-login__texto {
@@ -607,7 +632,6 @@
 .ps-sr,
 .ps-sb[data-estado="recolhida"] .ps-sb__texto,
 .ps-sb[data-estado="recolhida"] .ps-sb__busca-texto,
-.ps-sb[data-estado="recolhida"] .ps-sb__nome,
 .ps-sb[data-estado="recolhida"] .ps-sb__info {
   position: absolute;
   width: 1px;
@@ -662,16 +686,14 @@
 .ps-sb[data-estado="recolhida"] .ps-sb__chev-e { display: none; }
 .ps-sb[data-estado="recolhida"] .ps-sb__chev-d { display: block; }
 
-/* topo: marca + nome da organização + sino */
-.ps-sb__topo { display: flex; align-items: center; gap: 10px; padding: 14px 38px 10px 12px; }
+/* topo: o logo completo, centralizado no cartão; com o sino, centralizado no espaço que sobra (os dois sem encostar na borda) */
+.ps-sb__topo { display: flex; align-items: center; gap: 10px; padding: 16px 24px 12px; }
+.ps-sb__topo:has(.ps-sb__sino) { padding: 16px 38px 12px 14px; }
 .ps-sb[data-estado="recolhida"] .ps-sb__topo { flex-direction: column; gap: 8px; padding: 14px 0 6px; }
-.ps-sb__marca {
-  flex-shrink: 0; width: 44px; height: 44px; display: grid; place-items: center;
-  background: transparent; border: 0;
-}
-.ps-sb__marca img { display: block; width: 44px; height: 44px; object-fit: contain; }
-.ps-sb__nome { flex: 1; min-width: 0; line-height: 1.15; }
-.ps-sb__nome b { display: block; font-size: 15px; font-weight: 800; letter-spacing: -.01em; color: var(--ps-sb-texto-forte); }
+.ps-sb__marca { display: block; flex: 1; min-width: 0; background: transparent; border: 0; }
+.ps-sb__marca .ps-logo { width: 100%; }
+/* recolhida: a largura do trilho, abaixo do botão da borda */
+.ps-sb[data-estado="recolhida"] .ps-sb__marca { flex: none; width: 60px; margin-top: 38px; }
 .ps-sb__org {
   display: block; margin-top: 2px; font-size: 11px; font-weight: 600; color: var(--ps-sb-texto-forte);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;

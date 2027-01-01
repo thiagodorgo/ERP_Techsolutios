@@ -10,6 +10,16 @@ const patiosulMarcaCurta = 'Pátio Sul';
 /// Alias de leitura, como o `PATIOSUL_NOME` do patiosul.ts da web.
 const patiosulNome = patiosulMarcaCurta;
 
-/// O selo da marca: mesmo desenho de frontend/src/brand/patiosul-icone.png
-/// (192 × 192, transparente), copiado para assets.
-const patiosulIconeAsset = 'assets/brand/patiosul-icone.png';
+/// O logo completo (a caminhonete com o guincho e "Pátio Sul Brasil"), os
+/// mesmos arquivos de frontend/src/brand/. Letras amarelas: fundo escuro.
+/// Nas telas, entra pelo `PatiosulLogo`, que escolhe a versão pelo fundo.
+const patiosulLogoAsset = 'assets/brand/patiosul-logo.png';
+
+/// Letras pretas: fundo claro.
+const patiosulLogoEscuroAsset = 'assets/brand/patiosul-logo-escuro.png';
+
+/// O nome lido pelo leitor de tela, igual ao `PATIOSUL_LOGO_ALT` da web.
+const patiosulLogoRotulo = 'Pátio Sul Brasil';
+
+/// Largura dividida pela altura (1200 × 426).
+const patiosulLogoProporcao = 1200 / 426;

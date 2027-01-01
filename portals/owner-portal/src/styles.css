@@ -12,7 +12,7 @@
   --ps-sobre-amarelo: #1A1A1A;
   --ps-foco: var(--ps-texto);
   --ps-link: #7A5C00;
-  --ps-logo: url("../../../frontend/src/brand/patiosul-icone.png?inline");
+  --ps-logo: url("../../../frontend/src/brand/patiosul-logo.png");
   --ink: var(--ps-texto);
   --muted: var(--ps-texto-mudo);
   --line: var(--ps-fio);
@@ -73,8 +73,8 @@ body {
 }
 
 .brand-mark {
-  flex: 0 0 44px;
-  height: 44px;
+  flex: 0 0 110px;
+  height: 39px;
   background: var(--ps-logo) no-repeat center / contain;
 }
 

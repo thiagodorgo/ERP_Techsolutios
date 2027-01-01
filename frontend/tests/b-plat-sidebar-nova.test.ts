@@ -9,7 +9,7 @@ import { elements, installMiniDom, text, type MiniDomElement } from "./helpers/m
 
 // B-PLAT-SIDEBAR-NOVA (F1) — o console da plataforma monta a MESMA sidebar do ERP (components/shell/Sidebar), com os
 // itens, as permissões e os rótulos próprios dele. Modelo: marca-shell-org.test.tsx e b-plat-menu-unico.test.ts.
-//   T-01  uma só sidebar (`aside.ps-sb`), um só `nav` "Menu principal", o topo mostra `PATIOSUL_MARCA_CURTA`, sem a marca antiga;
+//   T-01  uma só sidebar (`aside.ps-sb`), um só `nav` "Menu principal", o topo mostra o logo da fonte única, sem a marca antiga;
 //   T-02  nenhuma segunda sidebar no código: todo layout com `<Outlet` monta a `Sidebar` da biblioteca e não tem `<aside`/`<nav`;
 //   T-03  menu igual ao de `platformMenuGroups` e um só item ativo (também numa rota de detalhe);
 //   T-04  recolher, sair (limpa o contexto, sai, vai para /login), cartão de quem entrou, aparência só da plataforma, com a busca e sem sino;
@@ -32,7 +32,7 @@ const { createRoot } = await import("react-dom/client");
 const { MemoryRouter, Route, Routes, useLocation } = await import("react-router-dom");
 const { PlatformLayout } = await import("../src/layouts/PlatformLayout");
 const { platformMenuGroups } = await import("../src/navigation/platformNavigation");
-const { PATIOSUL_MARCA_CURTA } = await import("../src/brand/patiosul");
+const { PATIOSUL_LOGO, PATIOSUL_LOGO_ALT, PATIOSUL_LOGO_ESCURO } = await import("../src/brand/patiosul");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
@@ -128,9 +128,12 @@ test("B-PLAT-SIDEBAR-NOVA T-01: o console monta a sidebar única com a marca da 
     const navs = byTag(view.container, "nav");
     assert.equal(navs.length, 1, "um único nav");
     assert.equal(navs[0].getAttribute("aria-label"), "Menu principal");
-    const topo = elements(view.container, (el) => classOf(el).includes("ps-sb__nome"));
+    const topo = elements(view.container, (el) => classOf(el).includes("ps-sb__topo"));
     assert.equal(topo.length, 1);
-    assert.equal(text(topo[0]).trim(), PATIOSUL_MARCA_CURTA, "o topo mostra só a marca da fonte única");
+    assert.equal(text(topo[0]).trim(), "", "o nome faz parte do logo, sem legenda ao lado");
+    const logos = elements(topo[0], (el) => el.tagName.toLowerCase() === "img");
+    assert.deepEqual(logos.map((el) => el.getAttribute("src")), [PATIOSUL_LOGO, PATIOSUL_LOGO_ESCURO], "o logo da fonte única");
+    for (const logo of logos) assert.equal(logo.getAttribute("alt"), PATIOSUL_LOGO_ALT);
     const body = text(view.container);
     assert.doesNotMatch(body, /TechSolutions/i);
     assert.doesNotMatch(body, /PLATAFORMA ERP/);
@@ -327,16 +330,20 @@ test("B-PLAT-SIDEBAR-NOVA T-08: o ícone da marca não tem caixa", () => {
   for (const file of ["styles/marca.css", "styles/tokens/tokens.css"]) {
     assert.doesNotMatch(readFileSync(resolve(SRC, file), "utf8"), /--ps-sb-marca-(fundo|borda)/, `${file} sem os tokens da caixa`);
   }
-  assert.match(regra[1], /width:\s*44px;\s*height:\s*44px/, "a área do ícone é de 44 px, como no app");
-  assert.match(css, /\.ps-sb__marca img\s*\{[^}]*width:\s*44px;\s*height:\s*44px/, "o ícone tem 44 px");
-  // O mesmo selo amarelo em todas as cores do sistema: nenhuma regra por tema, máscara ou filtro sobre ele.
+  assert.match(css, /\.ps-sb__marca \.ps-logo\s*\{\s*width:\s*100%;/, "o logo ocupa a área livre");
+  // Recolhida, o logo cabe no trilho (72 px por dentro) e começa abaixo do botão da borda (topo 22 + 24 px de altura).
+  const recolhida = /\[data-estado="recolhida"\] \.ps-sb__marca\s*\{[^}]*width:\s*(\d+)px;\s*margin-top:\s*(\d+)px/.exec(css);
+  assert.ok(recolhida && Number(recolhida[1]) <= 64 && 14 + Number(recolhida[2]) >= 22 + 24, "recolhida sem corte nem sobreposição");
+  // A versão por tema é escolhida dentro do logo (T-L18): aqui, nenhuma regra por tema, máscara ou filtro.
   const daMarca = [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((match) => /\.ps-sb__marca/.test(match[1]));
-  assert.equal(daMarca.length, 2, "só a área e a imagem");
+  assert.equal(daMarca.length, 3, "a área, o logo e a área recolhida");
   for (const [, seletor, corpo] of daMarca) {
-    assert.doesNotMatch(seletor, /data-tema|data-estado/, seletor.trim());
+    assert.doesNotMatch(seletor, /data-tema/, seletor.trim());
     assert.doesNotMatch(corpo, /mask|filter|opacity|blend/, seletor.trim());
   }
   const design = readFileSync(resolve(HERE, "../../DESIGN_SYSTEM.md"), "utf8");
   assert.doesNotMatch(design, /--ps-sb-marca-(fundo|borda)/, "DESIGN_SYSTEM.md sem os tokens da caixa");
-  assert.deepEqual(pngCornersAlpha(resolve(SRC, "brand/patiosul-icone.png")), [0, 0, 0, 0], "os 4 cantos do PNG são transparentes");
+  for (const file of ["brand/patiosul-logo.png", "brand/patiosul-logo-escuro.png"]) {
+    assert.deepEqual(pngCornersAlpha(resolve(SRC, file)), [0, 0, 0, 0], `${file}: os 4 cantos são transparentes`);
+  }
 });

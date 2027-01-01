@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 //   T-L12 cor só por token: nenhum hexadecimal (nem rgb/rgba/hsl) em `LoginPage.tsx` e em `marca.css`; os tokens `--ps-*` do
 //         login existem em `tokens.css` com os valores da seção 4.1 do plano (já corrigidos pela Emenda 2);
 //   T-L15 as 3 cores trocam os tokens pelo `data-tema` do elemento raiz (Branca e Preta), com os valores da maquete aprovada.
-// As guardas dos dois logos antigos (T-L13 e T-L20) saíram com os arquivos; o selo único está em `marca-icone-unico.guard.test.ts`.
+// As guardas dos dois logos antigos (T-L13 e T-L20) saíram com os arquivos; a marca única está em `marca-icone-unico.guard.test.ts`.
 // A sidebar estende este arquivo com os tokens `--ps-sb-*` (fatia S1).
 
 const HERE = dirname(fileURLToPath(import.meta.url));

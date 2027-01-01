@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../shared/brand/patiosul_brand.dart';
+import '../../shared/brand/patiosul_logo.dart';
 import '../../shared/theme/ps_cores.dart';
 import '../../shared/theme/ps_letra.dart';
 
@@ -36,23 +36,9 @@ class _SplashScreenState extends State<SplashScreen> {
               child: Column(
                 children: [
                   const Spacer(),
-                  // Marca (selo + nome + sub), como a abertura da maquete
+                  // Marca (o logo, que já traz o nome), como a abertura da maquete
                   // app-acesso-temas.html (sem versão de compilação).
-                  Image.asset(
-                    patiosulIconeAsset,
-                    width: 96,
-                    height: 96,
-                    fit: BoxFit.contain,
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    patiosulNome,
-                    style: TextStyle(
-                      color: context.psCores.sobreCabecalho,
-                      fontSize: PsLetra.tituloTela,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
+                  PatiosulLogo(fundo: context.psCores.cabecalho, largura: 260),
                   const Spacer(),
                   ClipRRect(
                     borderRadius: BorderRadius.circular(99),

@@ -1,6 +1,7 @@
 import { useEffect, type ReactNode } from "react";
 
-import { PATIOSUL_ICONE, PATIOSUL_LOGO_ALT, PATIOSUL_NOME } from "../../brand/patiosul";
+import { PatioSulLogo } from "../../brand/PatioSulLogo";
+import { PATIOSUL_NOME } from "../../brand/patiosul";
 import { PasswordInput, PasswordStrengthMeter, RequirementChecklist, type RequirementItem, type RequirementStatus } from "../../components/ui";
 import { SingleDesignNotice } from "../../modules/appearance";
 import { newPasswordRuleChecks, PASSWORD_CHANGE_SESSION_WARNING } from "../../modules/auth/auth.adapter";
@@ -63,7 +64,6 @@ export const CHANGE_PASSWORD_BASE_CSS = `
 .troca-senha .nw{white-space:nowrap}
 .troca-senha .lg-marca{display:flex;justify-content:center;margin-bottom:32px}
 .troca-senha .lg-marca__in{display:flex;align-items:center;gap:12px}
-.troca-senha .lg-marca__logo{display:block;width:64px;height:64px;flex-shrink:0}
 .troca-senha .lg-marca__txt{display:flex;flex-direction:column}
 .troca-senha .lg-marca__nome{font-size:22px;font-weight:800;color:var(--text-strong);letter-spacing:-.3px;white-space:nowrap}
 .troca-senha .lg-marca__sub{font-size:13px;font-weight:500;color:var(--tela-texto-3);margin-top:2px}
@@ -113,7 +113,7 @@ function BrandMark() {
   return (
     <div className="lg-marca">
       <div className="lg-marca__in">
-        <img className="lg-marca__logo" src={PATIOSUL_ICONE} width={64} height={64} alt={PATIOSUL_LOGO_ALT} />
+        <PatioSulLogo sobre="pagina" />
         <div className="lg-marca__txt">
           <div className="lg-marca__nome">{PATIOSUL_NOME}</div>
           <div className="lg-marca__sub">Plataforma de operações de campo</div>

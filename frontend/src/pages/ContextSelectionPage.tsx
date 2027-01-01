@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 
-import { PATIOSUL_ICONE, PATIOSUL_LOGO_ALT, PATIOSUL_NOME } from "../brand/patiosul";
+import { PatioSulLogo } from "../brand/PatioSulLogo";
+import { PATIOSUL_NOME } from "../brand/patiosul";
 import { PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../components/patterns";
 import { Skeleton } from "../components/ui";
 import { resolveStartRoute } from "../modules/account/start-page";
@@ -98,7 +99,7 @@ export function ContextSelectionPage() {
         {/* marca */}
         <div style={{ display: "flex", justifyContent: "center", marginBottom: 28 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-            <img src={PATIOSUL_ICONE} width={64} height={64} alt={PATIOSUL_LOGO_ALT} style={{ display: "block", flexShrink: 0 }} />
+            <PatioSulLogo sobre="pagina" />
             <div style={{ display: "flex", flexDirection: "column" }}>
               <div style={{ fontSize: 22, fontWeight: 800, color: "var(--text-primary)", letterSpacing: "-.3px" }}>{PATIOSUL_NOME}</div>
               <div style={{ fontSize: 13, fontWeight: 500, color: "var(--text-secondary)", marginTop: 2 }}>Plataforma de operações de campo</div>

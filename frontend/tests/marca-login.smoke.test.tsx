@@ -14,7 +14,7 @@ import { MemoryRouter } from "react-router-dom";
 //   T-L3  "E-mail" ligado a `login-email`, "Senha" ligado a `login-password`, os `autoComplete` de hoje e o botão "Entrar";
 //   T-L5  modo demonstração: com VITE_USE_MOCKS=true, a faixa e os campos preenchidos; sem ele, sem faixa e campos vazios;
 //   T-L14 o título do documento é "Pátio Sul";
-//   T-L18 um selo só, o do app, igual em todas as cores do sistema.
+//   T-L18 o logo de letras amarelas no painel escuro e o de letras pretas na Branca, um de cada vez.
 // Alvo: docs/claude-code-handoff/screen-refs/login-patiosul.reference.html.
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -78,8 +78,8 @@ test("T-L1 a marca: \"Pátio Sul\", o slogan e o logo com o texto alternativo \"
   assert.match(text, /Gestão de pátio, guincho e leilão em um só sistema\./, "o slogan");
   assert.match(text, /© Pátio Sul\b(?! ERP)/, "o rodapé do cartão");
   const logos = tags(html, "img");
-  assert.equal(logos.length, 1, "um selo só");
-  assert.equal(attr(logos[0], "alt"), "Pátio Sul Brasil");
+  assert.equal(logos.length, 2, "as duas versões do logo; a folha mostra uma (T-L18)");
+  for (const logo of logos) assert.equal(attr(logo, "alt"), "Pátio Sul Brasil");
   assert.doesNotMatch(html, /TechSolutions/, "a marca antiga não aparece");
   assert.doesNotMatch(html, /Plataforma de operações de campo/, "o subtítulo antigo não aparece");
 });
@@ -133,17 +133,37 @@ test("T-L14 o título do documento é \"Pátio Sul\"", () => {
   assert.equal(/<title>([^<]*)<\/title>/.exec(index)?.[1], "Pátio Sul");
 });
 
-test("T-L18 o selo do login é o do app, com a versão nítida para o tamanho grande, e nenhuma cor do sistema o troca", async () => {
-  const [selo] = tags(await renderLogin(false), "img");
-  assert.match(attr(selo, "src") ?? "", /patiosul-icone\.png$/);
-  assert.match(attr(selo, "srcset") ?? "", /patiosul-icone\.png 192w, \S*patiosul-icone-768\.png 768w$/);
+test("T-L18 cada cor do sistema mostra uma versão do logo: letras amarelas no fundo escuro, letras pretas no claro", async () => {
+  const [amarelo, escuro] = tags(await renderLogin(false), "img");
+  assert.match(attr(amarelo, "src") ?? "", /patiosul-logo\.png$/);
+  assert.match(attr(escuro, "src") ?? "", /patiosul-logo-escuro\.png$/);
+  assert.equal(attr(amarelo, "class"), "ps-logo__amarelo");
+  assert.equal(attr(escuro, "class"), "ps-logo__escuro");
 
   const css = readFileSync(resolve(FRONTEND, "src/styles/marca.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-  const regras = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((match) => /\.ps-login__logo/.test(match[1]));
-  assert.ok(regras.length >= 2, "as regras do selo existem");
+  const regras = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((match) => /\.ps-logo/.test(match[1]));
   for (const [, seletor, corpo] of regras) {
-    assert.doesNotMatch(seletor, /data-tema|--amarelo|--escuro/, `${seletor.trim()}: o selo não muda com a cor do sistema`);
-    assert.doesNotMatch(corpo, /display:\s*none|mask|filter|blend|opacity|background/, `${seletor.trim()}: sem máscara, filtro ou fundo`);
+    assert.doesNotMatch(corpo, /mask|filter|blend|opacity|background/, `${seletor.trim()}: sem máscara, filtro ou fundo`);
+  }
+  // a última regra que casa com o tema decide, como na folha (as de tema vêm depois e pesam mais)
+  const visivel = (sobre: string, versao: string, tema: string) => {
+    let display = "block";
+    for (const [, seletores, corpo] of regras) {
+      const valor = /display:\s*(\w+)/.exec(corpo)?.[1];
+      for (const seletor of valor ? seletores.split(/,(?![^(]*\))/) : []) {
+        if (!seletor.includes(`[data-sobre="${sobre}"]`) || !seletor.includes(`.ps-logo__${versao}`)) continue;
+        const temas = [...seletor.matchAll(/data-tema="(\w+)"/g)].map((match) => match[1]);
+        if (temas.length === 0 || temas.includes(tema)) display = valor ?? display;
+      }
+    }
+    return display === "block";
+  };
+  for (const tema of ["grafite", "branca", "preta", "azul", "escuro", "contraste"]) {
+    assert.equal(visivel("painel", "escuro", tema), tema === "branca", `painel, ${tema}`);
+    assert.equal(visivel("painel", "amarelo", tema), tema !== "branca", `painel, ${tema}`);
+    const paginaEscura = tema === "escuro" || tema === "contraste";
+    assert.equal(visivel("pagina", "amarelo", tema), paginaEscura, `página, ${tema}`);
+    assert.equal(visivel("pagina", "escuro", tema), !paginaEscura, `página, ${tema}`);
   }
 });
 

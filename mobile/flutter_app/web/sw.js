@@ -1,7 +1,7 @@
 const scope = new URL(self.registration.scope);
 // O montador troca a versão em cada publicação que muda o pacote.
 const cachePrefix = `fp9-autoridade-${encodeURIComponent(scope.pathname)}:`;
-const cacheName = `${cachePrefix}v2`;
+const cacheName = `${cachePrefix}v3`;
 const flutterAssets = new URL("assets/", scope);
 const fontManifestPath = "assets/FontManifest.json";
 const shellAssets = new Set([
@@ -15,7 +15,8 @@ const shellAssets = new Set([
   "canvaskit/canvaskit.wasm",
   "assets/AssetManifest.bin.json",
   fontManifestPath,
-  "assets/assets/brand/patiosul-icone.png",
+  "assets/assets/brand/patiosul-logo.png",
+  "assets/assets/brand/patiosul-logo-escuro.png",
   "fonts/roboto/v32/KFOmCnqEu92Fr1Me4GZLCzYlKw.woff2",
 ].map((path) => new URL(path, scope).href));
 const indexUrl = new URL("index.html", scope).href;

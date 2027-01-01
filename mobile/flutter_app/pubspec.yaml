@@ -99,7 +99,8 @@ flutter:
     - assets/images/van/
     - assets/images/bus/
     - assets/images/pickup/
-    - assets/brand/patiosul-icone.png
+    - assets/brand/patiosul-logo.png
+    - assets/brand/patiosul-logo-escuro.png
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 
-import { PATIOSUL_ICONE, PATIOSUL_LOGO_ALT, PATIOSUL_NOME } from "../../brand/patiosul";
+import { PatioSulLogo } from "../../brand/PatioSulLogo";
+import { PATIOSUL_NOME } from "../../brand/patiosul";
 import { PageHeader } from "../../components/patterns/PageHeader";
 import { StatePanel } from "../../components/patterns/StatePanel";
 import { PasswordInput, Skeleton } from "../../components/ui";
@@ -65,7 +66,7 @@ function BrandMark() {
   return (
     <div className="lg-marca">
       <div className="lg-marca__in">
-        <img className="lg-marca__logo" src={PATIOSUL_ICONE} width={64} height={64} alt={PATIOSUL_LOGO_ALT} />
+        <PatioSulLogo sobre="pagina" />
         <div className="lg-marca__txt">
           <div className="lg-marca__nome">{PATIOSUL_NOME}</div>
           <div className="lg-marca__sub">Plataforma de operações de campo</div>

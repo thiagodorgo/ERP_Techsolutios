@@ -271,7 +271,8 @@ void main() {
         await settleGate(tester);
         expect(gateRoute(container), '/login');
         expect(find.text('Plataforma de operação em campo'), findsNothing);
-        expect(find.text('Pátio Sul'), findsWidgets);
+        expect(find.text('Pátio Sul'), findsNothing);
+        expect(find.bySemanticsLabel('Pátio Sul Brasil'), findsOneWidget);
 
         // Um layout: o login mostra o mesmo, seja qual for o tema guardado.
         final layout = _texts(tester);
