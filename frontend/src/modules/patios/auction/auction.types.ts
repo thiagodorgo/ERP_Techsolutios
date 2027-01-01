@@ -78,6 +78,7 @@ export type AuctionView = {
   readonly directRecyclingEnabled?: boolean;
   // Só o gestor do grupo que registrou o arremate pode agir sozinho, e com motivo. O servidor decide.
   readonly samePersonExceptionAvailable?: boolean;
+  readonly pickupReplacementBlockedForReader?: boolean;
   readonly attempts: readonly AuctionAttemptDto[];
   readonly edicts: readonly AuctionEdictDto[];
   readonly pickupAuthorization?: AuctionPickupAuthorization | null;

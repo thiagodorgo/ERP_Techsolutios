@@ -173,6 +173,7 @@ export function toAuctionViewDto(view: AuctionView, canAppraise = false, directR
       closeBlockedReason: view.closeBlockedReason ?? null,
       ...(view.saleWinner ? { saleWinner: { blockedForReader: view.saleWinner.blockedForReader } } : {}),
       ...(view.samePersonExceptionAvailable === undefined ? {} : { samePersonExceptionAvailable: view.samePersonExceptionAvailable }),
+      pickupReplacementBlockedForReader: view.pickupReplacementBlockedForReader !== false,
       financialInstitutionId: view.financialInstitutionId ?? null,
       financialInstitutionName: view.financialInstitutionName ?? null,
       // Elegível quando ainda não esgotou o teto de rodadas (visão HINT p/ a UI; o backend é a autoridade).
