@@ -112,24 +112,29 @@ void main() {
   ) async {
     fixarTela(t, const Size(390, 812));
     final semantics = t.ensureSemantics();
-    addTearDown(semantics.dispose);
-    await t.pumpWidget(Mundo().app(AuthorityHomeScreen(session: sessao('a'))));
-    await t.pumpAndSettle();
-    expect(
-      find.bySemanticsLabel('Centralizar na minha posição'),
-      findsOneWidget,
-    );
-    expect(
-      t
-          .getSemantics(find.bySemanticsLabel('Centralizar na minha posição'))
-          .getSemanticsData()
-          .hasAction(SemanticsAction.tap),
-      isTrue,
-    );
-    expect(find.byTooltip('Centralizar na minha posição'), findsNothing);
-    expect(find.byTooltip('Perfil'), findsNothing);
-    expect(find.text('Online'), findsNothing);
-    expect(find.text('0 a enviar'), findsNothing);
-    expect(find.textContaining('sincroniz'), findsNothing);
+    try {
+      await t.pumpWidget(
+        Mundo().app(AuthorityHomeScreen(session: sessao('a'))),
+      );
+      await t.pumpAndSettle();
+      expect(
+        find.bySemanticsLabel('Centralizar na minha posição'),
+        findsOneWidget,
+      );
+      expect(
+        t
+            .getSemantics(find.bySemanticsLabel('Centralizar na minha posição'))
+            .getSemanticsData()
+            .hasAction(SemanticsAction.tap),
+        isTrue,
+      );
+      expect(find.byTooltip('Centralizar na minha posição'), findsNothing);
+      expect(find.byTooltip('Perfil'), findsNothing);
+      expect(find.text('Online'), findsNothing);
+      expect(find.text('0 a enviar'), findsNothing);
+      expect(find.textContaining('sincroniz'), findsNothing);
+    } finally {
+      semantics.dispose();
+    }
   });
 }
