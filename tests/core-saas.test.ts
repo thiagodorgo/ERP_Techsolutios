@@ -515,8 +515,8 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
   // jurisdiction:manage NÃO existe (sem guard/rota = permissão morta — mesma disciplina do yard:manage diferido).
   assert.equal(PERMISSION_CATALOG.includes("jurisdiction:manage" as (typeof PERMISSION_CATALOG)[number]), false);
 
-  // Ω5P PR-05 (D-Ω5P-IMP-05) — Custódia: `impound:read` = MESMO conjunto de `yard:read`/`jurisdiction:read`
-  // (manager+operator+field_dispatcher+technician+field_technician+viewer+auditor+admins); `impound:create`/
+  // Ω5P PR-05 + D-DONO-0101 — Custódia: conjunto operacional de yard/jurisdiction mais a consulta financeira.
+  // Os leitores operacionais abaixo mantêm também yard:read; `impound:create`/
   // `impound:update`/`impound:transition` = SÓ manager+admins. `impound:manage` NÃO existe (sem guard/rota).
   for (const role of [
     "manager",

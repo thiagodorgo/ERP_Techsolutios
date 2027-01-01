@@ -282,8 +282,7 @@ test("T-05d: papel sem impound:inspect 403; outra organização/filial 404 unifo
     assert.equal(financeiro.status, 403, JSON.stringify(financeiro.body));
     const financeiroLe = await call(baseUrl, "GET", VERSIONS(seed.processId), headers(seed.tenantA, seed.financeA, "finance"));
     assert.equal(financeiroLe.status, 200, "D-DONO-0101: Financeiro consulta sem corrigir");
-    assert.equal(financeiroLe.body.data.currentVersion, 1);
-    assert.deepEqual(financeiroLe.body.data.items.map((item: Json) => item.version), [1]);
+    assert.deepEqual(financeiroLe.body.data, { currentVersion: 1, items: [] }, "a primeira versão só é materializada ao corrigir; consultar não cria histórico");
 
     // Gestão de OUTRA organização: 404 uniforme (nunca 403, nunca 201), na correção e no histórico.
     const cruzado = await call(baseUrl, "POST", VERSIONS(seed.processId), headers(seed.tenantB, seed.managerB, "manager"), corpo);
