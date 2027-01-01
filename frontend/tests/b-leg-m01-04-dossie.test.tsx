@@ -157,6 +157,8 @@ const notFound = () => json(404, { error: { code: "NOT_FOUND", reason: "not_foun
 function installFetch() {
   calls.length = 0;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const navigation = fixtureMenuResponse(input);
+    if (navigation) return navigation;
     const url = String(input).replace(/^.*\/api\/v1/, "");
     calls.push(url);
     const path = new URL(`http://x${url}`).pathname;
