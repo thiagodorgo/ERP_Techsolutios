@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
 import type { ICoreSaasService } from "../src/modules/core-saas/services/core-saas-service.interface.js";
+import type { PrismaClient } from "@prisma/client";
 import { VehicleAssignmentService } from "../src/modules/vehicle-assignments/vehicle-assignment.service.js";
 import { resolveUserAccessScope } from "../src/modules/core-saas/access-scope/user-access-scope.js";
 import { effectiveVehicleHistory, InMemoryVehicleAssignmentRepository, type VehicleAssignment } from "../src/modules/vehicle-assignments/vehicle-assignment.repository.js";
@@ -116,4 +117,22 @@ test("T-11 fixar exige permissão, técnico com pátio e alcance canônico; falh
   targetScope = actorScope;
   assert.equal((await service.fix(context, vehicle.id, request)).operatorUserId, techId);
   assert.equal((await repository.history(context, vehicle.id)).length, 1);
+});
+
+test("C-09 conflito do Prisma7 aninhado responde409 e erro desconhecido é preservado", async () => {
+  const { PrismaVehicleAssignmentRepository } = await import("../src/modules/vehicle-assignments/vehicle-assignment-prisma.repository.js");
+  const failures = [
+    { code: "P2010", meta: { driverAdapterError: { cause: { originalCode: "23505" } } } },
+    { code: "P2010", meta: { driverAdapterError: { cause: { code: "40P01" } } } },
+    { cause: { originalCode: "40001" } },
+    { code: "P2034" },
+  ];
+  const input = { vehicleId: randomUUID(), operatorUserId: randomUUID(), replace: false };
+  for (const failure of failures) {
+    const db = { $transaction: async () => { throw failure; } } as unknown as PrismaClient;
+    await assert.rejects(new PrismaVehicleAssignmentRepository(db).fix(actor, input, async () => {}), { statusCode: 409, reason: "vehicle_assignment_conflict" });
+  }
+  const unknown = new Error("unavailable");
+  const db = { $transaction: async () => { throw unknown; } } as unknown as PrismaClient;
+  await assert.rejects(new PrismaVehicleAssignmentRepository(db).fix(actor, input, async () => {}), error => error === unknown);
 });

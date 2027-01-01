@@ -1,13 +1,14 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../database/rls.js";
 import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
-import { organizationShowsVehicles } from "../field-location/vehicle-position-access.js";
+import { organizationShowsVehicles, vehicleTrackingReleased } from "../field-location/vehicle-position-access.js";
 import { TelemetryError, type TelemetryActorContext } from "./telemetry.types.js";
 
 export const trackingNotContracted = () => new TelemetryError(403, "FORBIDDEN", "tracking_not_contracted", "Rastreamento não contratado.");
 export class VehicleTrackRepository {
   constructor(private readonly client: PrismaClient) {}
   private async read<T>(actor: TelemetryActorContext, work: (tx: Prisma.TransactionClient, yardIds: readonly string[] | undefined) => Promise<T>): Promise<T> {
+    if (!vehicleTrackingReleased()) throw trackingNotContracted();
     return withTenantRls(this.client, actor.tenantId, async tx => {
       if (!(await organizationShowsVehicles(actor.tenantId, { reader: tx }))) throw trackingNotContracted();
       const reach = await readEffectiveReachInTx(tx, actor);

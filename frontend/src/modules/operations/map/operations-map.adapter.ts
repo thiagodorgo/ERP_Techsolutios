@@ -590,6 +590,7 @@ function toOperationsMapDispatch(dispatch: DispatchListItem | undefined): Operat
   if (!dispatch) return null;
 
   return {
+    ...(dispatch.towVehicle !== undefined ? { towVehicle: dispatch.towVehicle } : {}),
     id: dispatch.id,
     workOrderId: dispatch.workOrderId,
     operatorUserId: dispatch.operatorUserId,

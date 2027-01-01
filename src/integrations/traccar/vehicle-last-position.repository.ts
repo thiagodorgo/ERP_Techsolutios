@@ -1,10 +1,11 @@
 import type { Prisma } from "@prisma/client";
-import { organizationShowsVehicles } from "../../modules/field-location/vehicle-position-access.js";
+import { organizationShowsVehicles, vehicleTrackingReleased } from "../../modules/field-location/vehicle-position-access.js";
 import type { TraccarActiveBinding } from "./traccar-ingestion.repository.js";
 import type { TraccarPositionCommand } from "./traccar-position.adapter.js";
 
 export class VehicleLastPositionRepository {
   async saveIfNewer(tx: Prisma.TransactionClient, tenantId: string, binding: TraccarActiveBinding, command: TraccarPositionCommand): Promise<void> {
+    if (!vehicleTrackingReleased()) return;
     if (binding.tenantId !== tenantId) throw new Error("vehicle_position_tenant_mismatch");
     if (!(await organizationShowsVehicles(tenantId, { reader: tx }))) return;
     await tx.$executeRaw`

@@ -28,7 +28,7 @@ import {
 import type { MapViewState } from "../hooks/useMapViewMemory";
 import type { FieldLocationItem, OperationsMapFocusTarget, OperationsMapPadding, OperationsMapWorkOrderPin } from "../operations-map.types";
 import type { WorkOrderPriority } from "../../../work-orders/work-orders.types";
-import type { OperationalVehiclePosition } from "../vehicle-assignments.service";
+import { vehiclePositionIsStale, type OperationalVehiclePosition } from "../vehicle-assignments.service";
 
 /**
  * Ω1 (J-002) → J-MAPAS-10 (PLANO-MAPA-PIXEL) → B-MAPA-AWS F4 — Canvas real do Mapa Operacional com
@@ -116,10 +116,13 @@ export function OperationsMapLibreCanvas({
         const element = document.createElement("button");
         element.type = "button";
         element.className = "opmap-car-marker";
-        const label = `${vehicle.plate} · ${vehicle.model} · ${vehicle.technician?.name ?? "Sem técnico identificado"} · ${new Date(vehicle.recordedAt).toLocaleString("pt-BR")}`;
+        const stale = vehiclePositionIsStale(vehicle);
+        const ageMinutes = Math.max(0, Math.floor((Date.now() - Date.parse(vehicle.recordedAt)) / 60_000));
+        const label = `${vehicle.plate} · ${vehicle.model} · ${vehicle.technician?.name ?? "Frota"} · ${stale ? `Última posição há ${ageMinutes} min` : "Última posição"} · ${new Date(vehicle.recordedAt).toLocaleString("pt-BR")}`;
         element.setAttribute("aria-label", label);
         element.title = label;
         element.textContent = "🚙";
+        element.style.opacity = stale ? "0.55" : "1";
         Object.assign(element.style, { width: "44px", height: "44px", borderRadius: "10px", background: "var(--surface-panel)", color: "var(--text-primary)", border: "2px solid var(--color-status-info)", cursor: "pointer", fontSize: "24px" });
         const popup = new library.Popup({ closeButton: true, maxWidth: "280px" }).setText(label);
         const marker = new library.Marker({ element }).setLngLat([vehicle.longitude, vehicle.latitude]).setPopup(popup).addTo(map);

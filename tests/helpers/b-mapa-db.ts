@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import type { PrismaClient } from "@prisma/client";
+import type { Role } from "../../src/modules/core-saas/permissions/catalog.js";
 import { createOrgWithUser } from "./auth-identity-fixture.js";
 import { conferirBancoDescartavel } from "./mobile-gate-chave-platform-admin.js";
 import { ensureSharedGlobalRole } from "./shared-global-roles.js";
@@ -17,6 +18,7 @@ export function requireMapaDatabaseUrl(): string {
 // Somente banco descartável já migrado, na janela. Os pedidos testados usam JWT e RBAC persistente.
 export async function createMapaDb() {
   const url = requireMapaDatabaseUrl();
+  process.env.ERP_VEHICLE_TRACKING_ENABLED = "true";
   process.env.CORE_SAAS_PERSISTENCE = "prisma";
   process.env.LOG_LEVEL = "silent";
   process.env.JWT_SECRET ??= "local-test-mapa-only-not-a-secret";
@@ -40,12 +42,12 @@ export async function createMapaDb() {
   const yard = await db.yard.create({ data: { tenant_id: org.tenantId, branch_id: branch.id, name: "Pátio", address: "Local de teste" } });
   const [unit] = await db.$queryRaw<Array<{ id: string }>>`INSERT INTO authority_units (tenant_id,kind,name,default_yard_id)
     VALUES (${org.tenantId}::uuid,'UOP','Unidade do pátio',${yard.id}::uuid) RETURNING id::text`;
-  const user = async (name = "Técnico") => {
+  const user = async (name = "Técnico", roleKey: Role = "field_technician") => {
     const id = randomUUID();
     await db.$executeRaw`INSERT INTO users (id,tenant_id,name,email) VALUES (${id}::uuid,${org.tenantId}::uuid,${name},${`${id}@example.invalid`})`;
     // O papel canônico passa pelo helper serializado; só recebe as concessões canônicas.
-    const techRole = await ensureSharedGlobalRole(db, { key: "field_technician" });
-    for (const key of ROLE_PERMISSIONS.field_technician) {
+    const techRole = await ensureSharedGlobalRole(db, { key: roleKey });
+    for (const key of ROLE_PERMISSIONS[roleKey]) {
       await db.$executeRaw`INSERT INTO permissions (key,description) VALUES (${key},${key}) ON CONFLICT (key) DO NOTHING`;
       await db.$executeRaw`INSERT INTO role_permissions (role_id,permission_id) SELECT ${techRole.id}::uuid,id FROM permissions WHERE key=${key} ON CONFLICT DO NOTHING`;
     }

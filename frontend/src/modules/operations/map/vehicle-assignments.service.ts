@@ -12,10 +12,14 @@ export type OperationalVehiclePosition = {
 };
 export type VehiclePositionLayer = { readonly enabled: boolean; readonly items: OperationalVehiclePosition[]; readonly error?: string };
 
-export type AllocationVehicle = { readonly id: string; readonly plate: string; readonly model: string;
+export type AllocationVehicle = { readonly id: string; readonly plate: string; readonly model: string; readonly type?: string | null;
   readonly holder: { readonly operatorUserId: string; readonly name: string } | { readonly hidden: true } | null };
 export type VehicleResponsibilityPeriod = { readonly id: string; readonly source: string; readonly startedAt: string; readonly endedAt: string | null;
   readonly holder: { readonly name: string } | { readonly hidden: true } | { readonly unknown: true } };
+
+export function vehiclePositionIsStale(position: Pick<OperationalVehiclePosition, "recordedAt">, now = Date.now()): boolean {
+  return now - Date.parse(position.recordedAt) > 30 * 60_000;
+}
 
 export async function getOpenVehicleCalls(context: OperationsMapApiContext, signal?: AbortSignal): Promise<{ items: DispatchListItem[]; error?: string }> {
   if (isMockMode() || !context.permissions?.includes("field_dispatch:read") || !context.permissions.includes("field_dispatch:create")) return { items: [] };

@@ -5,7 +5,7 @@ import { resolveUsersReach } from "../core-saas/access-scope/user-target-reach.j
 import { canReadUserTarget, isSamePerson } from "../core-saas/access-scope/user-access-scope.js";
 import { classifyOperatorsAtFixTime } from "../field-dispatch/field-dispatch.repository.js";
 import type { FieldLocationActorContext } from "./field-location.types.js";
-import { organizationShowsVehicles } from "./vehicle-position-access.js";
+import { organizationShowsVehicles, vehicleTrackingReleased } from "./vehicle-position-access.js";
 import { isVehicleWorkHours, vehicleTechnicianName, type VehicleCalls, type VehicleTechnician } from "./vehicle-position-name.js";
 
 export type OperationalVehiclePosition = {
@@ -20,6 +20,7 @@ export class VehiclePositionRepository {
   constructor(private readonly client: PrismaClient, private readonly clock: () => Date = () => new Date()) {}
 
   async list(actor: FieldLocationActorContext): Promise<{ enabled: boolean; items: OperationalVehiclePosition[] }> {
+    if (!vehicleTrackingReleased()) return { enabled: false, items: [] };
     return withTenantRls(this.client, actor.tenantId, async tx => {
       // Revalida no tx da leitura: encerrar o contrato entre a abertura HTTP e esta consulta fecha a camada.
       if (!(await organizationShowsVehicles(actor.tenantId, { reader: tx }))) return { enabled: false, items: [] };

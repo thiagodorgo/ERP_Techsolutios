@@ -21,9 +21,10 @@ export function DispatchCreateForm({
   const [status, setStatus] = useState<"draft" | "assigned">("assigned");
   const [observation, setObservation] = useState("");
   const [vehicle, setVehicle] = useState("");
+  const [vehicleConfirmation, setVehicleConfirmation] = useState(false);
 
   async function submit() {
-    if (!canReadWorkOrders || !canReadUsers || !workOrder || !operator) return;
+    if (!canReadWorkOrders || !canReadUsers || !workOrder || !operator || vehicleConfirmation) return;
     await onSubmit({ workOrderId: workOrder.id, operatorUserId: operator.id, status, observation, ...vehicleChoicePayload(vehicle) });
   }
 
@@ -34,12 +35,12 @@ export function DispatchCreateForm({
       busyLabel="Criando…"
       close={close}
       issue={issue}
-      blocked={!canReadWorkOrders || !canReadUsers || !workOrder || !operator}
+      blocked={!canReadWorkOrders || !canReadUsers || !workOrder || !operator || vehicleConfirmation}
       submit={submit}
     >
       <DispatchLookup kind="order" context={context} allowed={canReadWorkOrders} label="Ordem de serviço" selected={workOrder} onSelect={setWorkOrder} />
-      <DispatchLookup kind="operator" dispatchTarget context={context} allowed={canReadUsers} label="Operador" selected={operator} onSelect={setOperator} />
-      <DispatchVehiclePicker context={context} value={vehicle} onChange={setVehicle} operatorUserId={operator?.id} />
+      <DispatchLookup kind="operator" dispatchTarget context={context} allowed={canReadUsers} label="Operador" selected={operator} onSelect={option => { setOperator(option); setVehicle(""); setVehicleConfirmation(false); }} />
+      <DispatchVehiclePicker context={context} value={vehicle} onChange={setVehicle} operatorUserId={operator?.id} onConfirmationChange={setVehicleConfirmation} />
       <Select label="Situação inicial" value={status} onChange={(event) => setStatus(event.target.value === "draft" ? "draft" : "assigned")}>
         <option value="assigned">Atribuído</option>
         <option value="draft">Rascunho</option>

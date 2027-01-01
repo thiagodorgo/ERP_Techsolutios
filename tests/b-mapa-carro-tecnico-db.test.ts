@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { EventEmitter, once } from "node:events";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { createMapaDb } from "./helpers/b-mapa-db.js";
 
 test("B-MAPA F2 — alocação e carro do chamado por HTTP/JWT", { skip: !process.env.DATABASE_URL, timeout: 900_000 }, async t => {
@@ -16,6 +18,40 @@ test("B-MAPA F2 — alocação e carro do chamado por HTTP/JWT", { skip: !proces
       return { wo, dispatch: response.json.data };
     };
     await t.test("T-08 um carro e um técnico por vez, com histórico", async () => {
+      const { PrismaVehicleAssignmentRepository } = await import("../src/modules/vehicle-assignments/vehicle-assignment-prisma.repository.js");
+      const concurrentCar = await h.vehicle();
+      const actor = { tenantId: org.tenantId, userId: org.userId, roles: ["manager"] as const, permissions: ["field_dispatch:create"] as const };
+      const signals = new EventEmitter();
+      let release!: () => void;
+      const held = new Promise<void>(resolve => { release = resolve; });
+      const firstLocked = once(signals, "locked", { signal: AbortSignal.timeout(10_000) });
+      const first = new PrismaVehicleAssignmentRepository(db).fix(actor, { vehicleId: concurrentCar.id, operatorUserId: a, replace: false }, async () => {
+        signals.emit("locked"); await held;
+      });
+      // Envolve só a observação da consulta; executa o SQL e a transação reais, com o mesmo isolamento.
+      const secondClient = new Proxy(db, { get(target, property) {
+        if (property !== "$transaction") { const value = Reflect.get(target, property, target); return typeof value === "function" ? value.bind(target) : value; }
+        return (work: (tx: Prisma.TransactionClient) => Promise<unknown>, options?: { maxWait?: number; timeout?: number; isolationLevel?: Prisma.TransactionIsolationLevel }) => target.$transaction(tx => work(new Proxy(tx, { get(executor, key) {
+          if (key === "$queryRaw") return (...args: unknown[]) => {
+            const sql = Array.isArray(args[0]) ? args[0].join("") : "";
+            if (sql.includes("FROM vehicles v") && sql.includes("FOR UPDATE")) signals.emit("second-at-lock");
+            return (executor.$queryRaw as (...input: unknown[]) => Promise<unknown>)(...args);
+          };
+          const value = Reflect.get(executor, key, executor); return typeof value === "function" ? value.bind(executor) : value;
+        } })), options);
+      } }) as PrismaClient;
+      let second: Promise<unknown> | undefined;
+      try {
+        await firstLocked;
+        const secondAtLock = once(signals, "second-at-lock", { signal: AbortSignal.timeout(10_000) });
+        second = new PrismaVehicleAssignmentRepository(secondClient).fix(actor, { vehicleId: concurrentCar.id, operatorUserId: b, replace: false }, async () => {});
+        await secondAtLock;
+      } finally { release(); }
+      const outcomes = await Promise.allSettled([first, second!]);
+      assert.equal(outcomes.filter(outcome => outcome.status === "fulfilled").length, 1);
+      const loser = outcomes.find(outcome => outcome.status === "rejected");
+      assert.equal(loser?.status === "rejected" ? loser.reason.reason : undefined, "vehicle_already_fixed");
+      assert.equal((await db.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM vehicle_operator_assignments WHERE tenant_id=${org.tenantId}::uuid AND vehicle_id=${concurrentCar.id}::uuid AND ended_at IS NULL`)[0]?.n, 1);
       assert.equal((await fix(carA.id, a)).status, 200);
       assert.equal((await fix(carA.id, b)).status, 409);
       assert.equal((await fix(carA.id, b, true)).status, 200);
@@ -100,6 +136,17 @@ test("B-MAPA F2 — alocação e carro do chamado por HTTP/JWT", { skip: !proces
       }
       await db.vehicle.update({ where: { id: carB.id }, data: { base_yard_id: h.yard.id } });
       await db.$executeRaw`UPDATE user_access_scopes SET scope_type='ORGANIZATION',yard_id=NULL WHERE tenant_id=${org.tenantId}::uuid AND user_id=${org.userId}::uuid`;
+      for (const role of ["viewer", "auditor", "finance", "inventory"] as const) {
+        const reader = await h.user(`Perfil ${role}`, role);
+        assert.equal((await request("PUT", `/operations/vehicle-assignments/${carA.id}`, { operatorUserId: a, replace: true }, reader, role)).status, 403, role);
+        assert.equal((await request("GET", "/operations/vehicle-assignments", undefined, reader, role)).status, 403, role);
+      }
+      for (const role of ["operator", "field_dispatcher", "tenant_admin"] as const) {
+        const allocator = await h.user(`Perfil ${role}`, role);
+        assert.equal((await request("GET", "/operations/vehicle-assignments", undefined, allocator, role)).status, 200, role);
+        assert.equal((await request("PUT", `/operations/vehicle-assignments/${carA.id}`, { operatorUserId: a, replace: true }, allocator, role)).status, 200, role);
+        if (role === "operator") assert.equal((await request("GET", "/vehicles", undefined, allocator, role)).status, 403);
+      }
     });
     await t.test("T-12 desativar o técnico ou o carro encerra o vínculo", async () => {
       await fix(carB.id, b);

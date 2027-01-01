@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+
 import { FieldLocationService } from "../src/modules/field-location/field-location.service.js";
 import { InMemoryFieldLocationRepository } from "../src/modules/field-location/field-location.repository.js";
 import type { OperatorProfileService } from "../src/modules/operator-profiles/operator-profile.service.js";
 import type { PrismaClient } from "@prisma/client";
 import { organizationShowsVehicles } from "../src/modules/field-location/vehicle-position-access.js";
+
+process.env.ERP_VEHICLE_TRACKING_ENABLED = "true";
 
 const actor = { tenantId: "org", userId: "manager", roles: ["manager"] as const, permissions: [] };
 const TECH = "cd010000-0000-4000-8000-000000000001";

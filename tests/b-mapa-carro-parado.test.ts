@@ -5,6 +5,8 @@ import { VehicleLastPositionRepository } from "../src/integrations/traccar/vehic
 import type { Prisma } from "@prisma/client";
 import type { TraccarPositionCommand } from "../src/integrations/traccar/traccar-position.adapter.js";
 
+process.env.ERP_VEHICLE_TRACKING_ENABLED = "true";
+
 const fixed = { userId: "tech", name: "Técnico", active: true };
 const hours = { days: [1, 2, 3, 4, 5], start: "08:00", end: "18:00" };
 test("T-21 o carro mostra o nome certo ou nenhum", () => {

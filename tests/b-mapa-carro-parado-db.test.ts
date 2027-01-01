@@ -84,6 +84,11 @@ test("B-MAPA F6 — último ponto sem chamado", { skip: !process.env.DATABASE_UR
       await cleanupVehicleLastPositions(h.db);
       assert.deepEqual(await h.db.$queryRaw`SELECT vehicle_id FROM vehicle_last_positions WHERE tenant_id=${h.org.tenantId}::uuid`, []);
       assert.deepEqual(await h.db.$queryRaw`SELECT vehicle_id::text FROM vehicle_last_positions WHERE tenant_id=${otherOrg.id}::uuid`, [{ vehicle_id: otherCar.id }]);
+      process.env.ERP_VEHICLE_TRACKING_ENABLED = "false";
+      try {
+        await cleanupVehicleLastPositions(h.db);
+        assert.deepEqual(await h.db.$queryRaw`SELECT vehicle_id::text FROM vehicle_last_positions WHERE tenant_id=${otherOrg.id}::uuid`, [{ vehicle_id: otherCar.id }], "desligar a liberação não apaga dado válido de empresa contratada");
+      } finally { process.env.ERP_VEHICLE_TRACKING_ENABLED = "true"; }
       await ingestion.ingest(point(new Date(Date.now() - 1_000)));
       await h.db.vehicleTrackingBinding.update({ where: { id: binding.id }, data: { valid_to: new Date() } });
       assert.equal((await h.request("GET", "/operations/vehicle-positions")).json.items.length, 0);

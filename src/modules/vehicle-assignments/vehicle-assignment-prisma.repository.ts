@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../database/rls.js";
+import { databaseErrorCodes } from "../../database/transient-db-error.js";
 import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
 import type { FieldDispatchActorContext } from "../field-dispatch/field-dispatch.types.js";
 import { vehicleNotFound, vehicleUnavailable, technicianNotFound } from "./vehicle-assignment.service.js";
@@ -71,8 +72,7 @@ export class PrismaVehicleAssignmentRepository implements VehicleAssignmentRepos
         return { ...map(rows[0]!), changed: true };
       });
     } catch (error) {
-      const failure = error as { code?: string; meta?: { code?: string } };
-      if ([failure.code, failure.meta?.code].some(code => code && ["P2002", "23505", "40P01", "40001"].includes(code))) throw assignmentConflict();
+      if (databaseErrorCodes(error).some(code => ["P2002", "P2034", "23505", "40P01", "40001"].includes(code))) throw assignmentConflict();
       throw error;
     }
   }

@@ -92,6 +92,7 @@ export function OperationsMapPage() {
   // Seleção de OS ("os-selected") + detalhe de técnico + pan imperativo + popup/toast.
   const [selectedWorkOrderId, setSelectedWorkOrderId] = useState<string | undefined>(undefined);
   const [vehicleChoice, setVehicleChoice] = useState<{ workOrderId: string; value: string }>();
+  const [vehicleConfirmationPending, setVehicleConfirmationPending] = useState(false);
   const [detailId, setDetailId] = useState<string | undefined>(undefined);
   const [panTarget, setPanTarget] = useState<OperationsMapFocusTarget | null>(null);
   const [closePopupSignal, setClosePopupSignal] = useState(0);
@@ -264,6 +265,7 @@ export function OperationsMapPage() {
   const performAllocation = useCallback(
     async (workOrder: { readonly id: string; readonly code: string }, location: FieldLocationItem) => {
       if (!canCreateDispatches) return;
+      if (vehicleConfirmationPending) return;
       if (!isAllocatableFieldLocationStatus(location.status)) return; // pausado/offline/bloqueado não recebe; sem status, o backend decide
       const coordinate = callCoordinateById.get(workOrder.id) ?? null;
       const km = coordinate ? computeDistanceKm(location, coordinate) : null;
@@ -285,14 +287,16 @@ export function OperationsMapPage() {
         location.displayName,
       );
     },
-    [allocation, callCoordinateById, canCreateDispatches, candidateRoutesByUser, dispatchContext.tenantId, selectedCall?.id, vehicleChoice],
+    [allocation, callCoordinateById, canCreateDispatches, candidateRoutesByUser, dispatchContext.tenantId, selectedCall?.id, vehicleChoice, vehicleConfirmationPending],
   );
 
   // Resultado REAL da alocação → toast (sucesso com a copy honesta; erro traduzido do backend).
   useEffect(() => {
     if (!allocation.feedback) return;
     if (allocation.feedback.kind === "success") {
-      showAllocationToast(pendingSuccessToastRef.current ?? allocation.feedback.message, "success");
+      showAllocationToast(pendingSuccessToastRef.current
+        ? `${pendingSuccessToastRef.current} · ${allocation.feedback.vehicleLabel ?? "Viatura não informada"}`
+        : allocation.feedback.message, "success");
       setChosen(pendingPairRef.current);
       pendingPairRef.current = undefined;
       pendingSuccessToastRef.current = null;
@@ -415,7 +419,7 @@ export function OperationsMapPage() {
           technicianName={phase === "atd" ? resolveAssignedTechnicianName(pin, workOrderContextLocations) : undefined}
           candidates={popupCandidates}
           routesByUser={selectedCall?.id === pin.id ? candidateRoutesByUser : undefined}
-          canAllocate={canCreateDispatches}
+          canAllocate={canCreateDispatches && !vehicleConfirmationPending}
           pendingOperatorUserId={allocation.pendingOperatorUserId}
           onAllocate={(candidate) => void performAllocation({ id: pin.id, code: pin.code }, candidate.location)}
           onOpenWorkOrder={(id) => navigate(`/work-orders/${id}`)}
@@ -432,6 +436,7 @@ export function OperationsMapPage() {
       technicianPerformance.byOperator,
       visibleWorkOrderPins,
       workOrderContextLocations,
+      vehicleConfirmationPending,
     ],
   );
 
@@ -594,8 +599,9 @@ export function OperationsMapPage() {
               <Skeleton lines={3} />
             ) : (
               <>
-              {canCreateDispatches && selectedCall ? <DispatchVehiclePicker context={dispatchContext}
+              {canCreateDispatches && selectedCall ? <DispatchVehiclePicker key={selectedCall.id} context={dispatchContext}
                 value={vehicleChoice?.workOrderId === selectedCall.id ? vehicleChoice.value : ""}
+                onConfirmationChange={setVehicleConfirmationPending}
                 onChange={value => setVehicleChoice({ workOrderId: selectedCall.id, value })} /> : null}
               <OperationsIncomingCallsList
                 calls={incomingCalls}
@@ -620,7 +626,7 @@ export function OperationsMapPage() {
                 selectedCallId={selectedCall?.id}
                 selectedCallCoordinate={selectedCallCoordinate}
                 routesByUser={candidateRoutesByUser}
-                canAllocate={canCreateDispatches}
+                canAllocate={canCreateDispatches && !vehicleConfirmationPending}
                 completionByOperator={technicianPerformance.byOperator}
                 onAllocate={(location) =>
                   selectedCall ? void performAllocation({ id: selectedCall.id, code: selectedCall.code }, location) : undefined
@@ -640,6 +646,7 @@ export function OperationsMapPage() {
             currentWorkOrder={detailCurrentWorkOrder}
             onClose={closeTechnicianDetail}
           >
+            <p>{detailLocation.currentDispatch?.towVehicle ? `Viatura: ${detailLocation.currentDispatch.towVehicle.plate} · ${detailLocation.currentDispatch.towVehicle.model}` : "Viatura do chamado não informada"}</p>
             {canCreateDispatches && detailLocation.currentDispatch && !["completed", "cancelled", "failed"].includes(detailLocation.currentDispatch.status) ?
               <DispatchVehicleChangeForm key={`${activeContext?.tenantId}:${detailLocation.currentDispatch.id}`} context={dispatchContext} dispatchId={detailLocation.currentDispatch.id} onChanged={() => void refresh()} /> : null}
           </OperationsTechnicianDetailPopover>

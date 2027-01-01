@@ -5,8 +5,16 @@ import { adaptVehiclePositionLayer } from "../src/modules/operations/map/vehicle
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { OperationsVehiclesPanel } from "../src/modules/operations/map/components/OperationsVehiclesPanel";
-import { fixVehicle, releaseVehicle } from "../src/modules/operations/map/vehicle-assignments.service";
-import { vehicleChoicePayload } from "../src/modules/operations/dispatches/components/DispatchVehiclePicker";
+import { fixVehicle, getOpenVehicleCalls, releaseVehicle } from "../src/modules/operations/map/vehicle-assignments.service";
+import { vehicleChoicePayload, vehicleHolderWarning } from "../src/modules/operations/dispatches/components/DispatchVehiclePicker";
+
+test("T-16 carro com outro técnico exige aviso nominal; detentor oculto não revela identidade", () => {
+  const vehicle = { id: "car", plate: "AAA1A11", model: "Guincho", holder: { operatorUserId: "tech-a", name: "Técnico A" } };
+  assert.equal(vehicleHolderWarning(vehicle, "tech-b"), "Este carro está com Técnico A. Trocar o responsável?");
+  assert.equal(vehicleHolderWarning(vehicle, "tech-a"), undefined);
+  assert.equal(vehicleHolderWarning({ ...vehicle, holder: null }, "tech-b"), undefined);
+  assert.equal(vehicleHolderWarning({ ...vehicle, holder: { hidden: true } }, "tech-b"), "Este carro está com um técnico fora do seu alcance. Trocar o responsável?");
+});
 
 test("T-16 fixar, passar, soltar e alocar com o carro: corpo real e ações ocultas", async () => {
   process.env.VITE_USE_MOCKS = "false";
@@ -56,6 +64,26 @@ test("T-17 a camada de carros e os selos só aparecem quando podem", async () =>
     await getLatestFieldLocations({ token: "test", permissions: [...actions, "screen:fleet.maintenance", "screen:fleet.insurance"] });
     assert.equal(calls.filter(path => path.includes("maintenance-orders")).length, 1);
     assert.equal(calls.filter(path => path.includes("insurance-policies")).length, 1);
+  } finally { globalThis.fetch = original; }
+});
+
+test("CA-16 a troca do fixo oferece só chamados em andamento e exige leitura mais alocação", async () => {
+  process.env.VITE_USE_MOCKS = "false";
+  const original = globalThis.fetch;
+  const calls: string[] = [];
+  const common = { workOrderId: "wo", operatorUserId: "tech", towVehicleId: "car", createdAt: "2027-01-01T00:00:00Z" };
+  globalThis.fetch = (async (url: string | URL | Request) => {
+    calls.push(String(url));
+    return new Response(JSON.stringify({ items: [{ ...common, id: "open", status: "accepted" }, { ...common, id: "closed", status: "completed" }], pagination: { total: 2, limit: 100, offset: 0 } }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  try {
+    assert.deepEqual(await getOpenVehicleCalls({ permissions: ["field_dispatch:create"] }), { items: [] });
+    assert.deepEqual(await getOpenVehicleCalls({ permissions: ["field_dispatch:read"] }), { items: [] });
+    assert.equal(calls.length, 0);
+    const result = await getOpenVehicleCalls({ token: "test", permissions: ["field_dispatch:create", "field_dispatch:read"] });
+    assert.deepEqual(result.items.map(item => item.id), ["open"]);
+    assert.equal(result.items[0]?.towVehicleId, "car");
+    assert.deepEqual(calls, ["/api/v1/operations/dispatches?limit=100&offset=0"]);
   } finally { globalThis.fetch = original; }
 });
 

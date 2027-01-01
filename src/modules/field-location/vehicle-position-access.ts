@@ -5,6 +5,11 @@ import { normalizeModuleKeys } from "../platform/platform-modules.service.js";
 
 type ContractReader = Pick<Prisma.TransactionClient, "tenant" | "tenantSubscription">;
 
+/** Ativação externa após a guarda de retenção e validação jurídica; ausente ou inválida fecha. */
+export function vehicleTrackingReleased(): boolean {
+  return process.env.ERP_VEHICLE_TRACKING_ENABLED === "true";
+}
+
 export async function organizationShowsVehicles(tenantId: string, deps?: { prisma?: PrismaClient; reader?: ContractReader; now?: Date }): Promise<boolean> {
   try {
     if (!deps?.reader && !deps?.prisma && env.CORE_SAAS_PERSISTENCE !== "prisma") return false;

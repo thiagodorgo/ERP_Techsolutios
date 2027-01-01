@@ -4,7 +4,7 @@ import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/p
 import { requirePermission, requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
-import { organizationShowsVehicles } from "../field-location/vehicle-position-access.js";
+import { organizationShowsVehicles, vehicleTrackingReleased } from "../field-location/vehicle-position-access.js";
 import { parseRequiredUuid } from "../vehicles/vehicle.validators.js";
 import { resolveTelemetryWindow } from "./telemetry.service.js";
 import { trackingNotContracted, VehicleTrackRepository } from "./vehicle-track.repository.js";
@@ -17,6 +17,7 @@ export function createVehicleTrackRouter(): Router {
   router.get("/telemetry/vehicle-options", requirePermission("telemetry:read"), requirePermission(TRACKING_SCREEN_PERMISSION), handleAsyncRoute(async (request, response) => {
     const actor = requireTenantContext(request);
     response.setHeader("Cache-Control", "private, no-store");
+    if (!vehicleTrackingReleased()) throw trackingNotContracted();
     const enabled = await organizationShowsVehicles(actor.tenantId);
     if (!enabled) throw trackingNotContracted();
     const { prisma } = await import("../../database/prisma.js");
@@ -27,6 +28,7 @@ export function createVehicleTrackRouter(): Router {
     handleAsyncRoute(async (request, response) => {
       const actor = requireTenantContext(request);
       response.setHeader("Cache-Control", "private, no-store");
+      if (!vehicleTrackingReleased()) throw trackingNotContracted();
       if (!(await organizationShowsVehicles(actor.tenantId))) throw trackingNotContracted();
       const vehicleId = parseRequiredUuid(request.query.vehicleId, "vehicleId");
       const { from, to } = resolveTelemetryWindow(request.query as Record<string, unknown>);

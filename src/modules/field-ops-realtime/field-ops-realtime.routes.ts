@@ -8,7 +8,7 @@ import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { fieldOpsRealtimeBroker, type FieldOpsRealtimeEvent } from "./field-ops-realtime.broker.js";
 import { readerSeesEveryPerson } from "./field-ops-realtime.subscriber-filter.js";
-import { organizationShowsVehicles } from "../field-location/vehicle-position-access.js";
+import { organizationShowsVehicles, vehicleTrackingReleased } from "../field-location/vehicle-position-access.js";
 
 const keepAliveIntervalMs = 25_000;
 // B-USERS-SEG-DESATIVADO (Emenda 1, A1) — falhas SEGUIDAS da conferência da sessão que encerram o stream (50 s).
@@ -23,7 +23,7 @@ export class VehicleStreamGate {
   async refresh(): Promise<void> {
     const generation = ++this.generation;
     this.visible = false;
-    const visible = await this.read(this.tenantId).catch(() => false);
+    const visible = vehicleTrackingReleased() && await this.read(this.tenantId).catch(() => false);
     if (generation === this.generation) this.visible = visible === true;
   }
   deliver(event: Pick<FieldOpsRealtimeEvent, "payload">, deliver: () => void): void {
