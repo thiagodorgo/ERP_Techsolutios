@@ -1162,6 +1162,7 @@ void main() {
           await capturar(
             t,
             'detalhe-${entry.key}-390-${(scale * 100).round()}',
+            pixelRatio: 1,
           );
         });
       }
