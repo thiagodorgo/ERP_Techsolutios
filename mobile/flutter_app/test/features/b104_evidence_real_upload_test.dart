@@ -242,10 +242,7 @@ void main() {
       (await queue.pendingForTenant(_tenantId)).single.clientActionId,
       draft.localId,
     );
-    expect(
-      find.textContaining('atualiza sozinho a cada 15 min'),
-      findsOneWidget,
-    );
+    expect(find.text('Atualizado há 0 min'), findsOneWidget);
     final confirmed = (await repository.loadEvidence(order.localId)).single;
     await store.saveEvidence(
       confirmed.copyWith(uploadStatus: SyncStatus.synced),
