@@ -145,15 +145,95 @@ test("T-08 série ainda não confirmada recusa a reserva sem criar contador", as
 const chargeIds = ["00000000-0000-4000-8000-000000000011", "00000000-0000-4000-8000-000000000012"];
 const ledgerScope = { tenantId: key.tenantId, processId: "00000000-0000-4000-8000-000000000002" };
 
-function ledger(first: string, second: string, settled = true) {
+function ledger(first: string, second: string, settled = true, adjustments: readonly Record<string, unknown>[] = []) {
+  const now = new Date("2027-01-01T12:00:00Z");
   const rows = [
-    { id: chargeIds[0], total_amount: new Prisma.Decimal(first), currency: "BRL", settled_at: new Date() },
-    { id: chargeIds[1], total_amount: new Prisma.Decimal(second), currency: "BRL", settled_at: settled ? new Date() : null },
-  ];
-  return { async $queryRaw<T>(): Promise<T> { return rows as T; } };
+    { id: chargeIds[0], total_amount: new Prisma.Decimal(first), currency: "BRL", settled_at: now },
+    { id: chargeIds[1], total_amount: new Prisma.Decimal(second), currency: "BRL", settled_at: settled ? now : null },
+    ...adjustments,
+  ].map((row) => ({
+    kind: "REMOVAL", client_action_id: null, adjustment_of_charge_id: null, created_at: now, updated_at: now,
+    ...row,
+  }));
+  return {
+    async $queryRaw<T>(statement: TemplateStringsArray): Promise<T> {
+      // Reproduz a seleção SQL antiga: ajustes não pedidos não eram lidos.
+      return (statement.join("").includes("AND id IN")
+        ? rows.filter((row) => chargeIds.includes(String(row.id))) : rows) as T;
+    },
+  };
 }
 
-test("T-02 soma os valores brutos persistidos do CT-e com Decimal", async () => {
+function ledgerAdjustment(amount: string, overrides: Record<string, unknown> = {}) {
+  return {
+    id: randomUUID(), kind: "ADJUSTMENT", total_amount: new Prisma.Decimal(amount), currency: "BRL",
+    settled_at: null, adjustment_of_charge_id: chargeIds[0], ...overrides,
+  };
+}
+
+test("P-CTE-VALOR-LIQUIDO desconta o ajuste quitado do item e do total, sem duplicar acréscimos", async () => {
+  const result = await readSettledCteLedgerInTx(ledger("80.01", "39.99", true, [
+    ledgerAdjustment("-30.00"), ledgerAdjustment("10.00"),
+  ]), ledgerScope, chargeIds);
+  assert.equal(result.amounts.get(chargeIds[0]!)?.toFixed(2), "60.01");
+  assert.equal(result.amounts.get(chargeIds[1]!)?.toFixed(2), "39.99");
+  assert.equal(result.total.toFixed(2), "100.00");
+});
+
+test("P-CTE-VALOR-LIQUIDO ignora desconto posterior à quitação, outra moeda e outro encargo", async () => {
+  const result = await readSettledCteLedgerInTx(ledger("80.01", "39.99", true, [
+    ledgerAdjustment("-10.00", { created_at: new Date("2027-01-01T12:00:01Z") }),
+    ledgerAdjustment("-10.00", { currency: "USD" }),
+    ledgerAdjustment("-10.00", { adjustment_of_charge_id: randomUUID() }),
+  ]), ledgerScope, chargeIds);
+  assert.equal(result.total.toFixed(2), "120.00");
+});
+
+test("P-CTE-VALOR-LIQUIDO não soma acréscimo independente no encargo original", async () => {
+  const result = await readSettledCteLedgerInTx(ledger("80.01", "39.99", true, [ledgerAdjustment("10.00")]), ledgerScope, chargeIds);
+  assert.equal(result.total.toFixed(2), "120.00");
+});
+
+test("P-CTE-VALOR-LIQUIDO acréscimo selecionado usa a quitação do encargo que o cobre", async () => {
+  const now = new Date("2027-01-01T12:00:00Z");
+  const common = { currency: "BRL", client_action_id: null, created_at: now, updated_at: now };
+  const rows = [
+    { ...common, id: chargeIds[0], kind: "REMOVAL", total_amount: new Prisma.Decimal("80.01"), settled_at: now, adjustment_of_charge_id: null },
+    { ...common, id: chargeIds[1], kind: "ADJUSTMENT", total_amount: new Prisma.Decimal("20.00"), settled_at: null, adjustment_of_charge_id: chargeIds[0] },
+  ];
+  const tx = { async $queryRaw<T>(): Promise<T> { return rows as T; } };
+  const result = await readSettledCteLedgerInTx(tx, ledgerScope, chargeIds);
+  assert.equal(result.total.toFixed(2), "100.01");
+  assert.equal(result.amounts.get(chargeIds[1]!)?.toFixed(2), "20.00");
+});
+
+test("P-CTE-VALOR-LIQUIDO recusa item zerado pelo desconto antes de reservar", async () => {
+  await assert.rejects(readSettledCteLedgerInTx(ledger("80.01", "39.99", true, [ledgerAdjustment("-80.01")]), ledgerScope, chargeIds),
+    { statusCode: 422, reason: "cte_without_billable_transport" });
+});
+
+test("P-CTE-VALOR-LIQUIDO recusa seleção ausente, repetida ou incompleta", async () => {
+  for (const ids of [[], [chargeIds[0]!, chargeIds[0]!], [...chargeIds, randomUUID()]]) {
+    await assert.rejects(readSettledCteLedgerInTx(ledger("80.01", "39.99"), ledgerScope, ids),
+      { statusCode: 422, reason: "cte_without_billable_transport" });
+  }
+});
+
+test("P-CTE-VALOR-LIQUIDO mantém centavos exatos no limite monetário", async () => {
+  const result = await readSettledCteLedgerInTx(ledger("9999999999.99", "0.01", true, [ledgerAdjustment("-0.01")]), ledgerScope, chargeIds);
+  assert.equal(result.total.toFixed(2), "9999999999.99");
+});
+
+test("P-CTE-VALOR-LIQUIDO preserva a recusa de moedas distintas", async () => {
+  const rows = [
+    { id: chargeIds[0], kind: "REMOVAL", total_amount: new Prisma.Decimal("80.01"), currency: "BRL", settled_at: new Date() },
+    { id: chargeIds[1], kind: "REMOVAL", total_amount: new Prisma.Decimal("39.99"), currency: "USD", settled_at: new Date() },
+  ];
+  const tx = { async $queryRaw<T>(): Promise<T> { return rows as T; } };
+  await assert.rejects(readSettledCteLedgerInTx(tx, ledgerScope, chargeIds), { statusCode: 422, reason: "cte_mixed_currency" });
+});
+
+test("T-02 soma os valores persistidos do CT-e sem ajustes com Decimal", async () => {
   const result = await readSettledCteLedgerInTx(ledger("80.01", "39.99"), ledgerScope, chargeIds);
   assert.equal(result.total.toFixed(2), "120.00");
   assert.equal(result.currency, "BRL");
