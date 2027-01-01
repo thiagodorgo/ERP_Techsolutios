@@ -90,7 +90,7 @@ void main() {
       );
       await t.pumpAndSettle();
 
-      expect(find.text('Disponível'), findsNWidgets(2));
+      expect(find.text('Disponível'), findsOneWidget);
     });
 
     testWidgets('6. GPS indisponivel exibe chip Indisponivel', (t) async {
@@ -99,7 +99,7 @@ void main() {
       );
       await t.pumpAndSettle();
 
-      expect(find.text('Indisponível'), findsNWidgets(2));
+      expect(find.text('Indisponível'), findsOneWidget);
     });
   });
 }

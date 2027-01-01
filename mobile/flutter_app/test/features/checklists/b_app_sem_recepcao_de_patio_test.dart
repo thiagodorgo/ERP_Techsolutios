@@ -10,12 +10,20 @@ import 'package:flutter_test/flutter_test.dart';
 
 const _operadorDePatio = 'lib/features/yard_operation/';
 
+// A vistoria de uma OS também termina em "Concluir vistoria" (antes "Concluir
+// checklist"): só este rótulo, só nesta tela, e ela não fala em pátio.
+const _vistoriaDaOs = 'lib/features/checklists/ui/checklist_run_screen.dart';
+
 String _lib() => Directory('lib')
     .listSync(recursive: true)
     .whereType<File>()
     .where((f) => f.path.endsWith('.dart'))
     .where((f) => !f.path.replaceAll(r'\', '/').startsWith(_operadorDePatio))
-    .map((f) => f.readAsStringSync())
+    .map(
+      (f) => f.path.replaceAll(r'\', '/') == _vistoriaDaOs
+          ? f.readAsStringSync().replaceAll("'Concluir vistoria'", '')
+          : f.readAsStringSync(),
+    )
     // Só o que a pessoa lê: comentários não contam.
     .expand((s) => s.split('\n'))
     .where((l) => !l.trimLeft().startsWith('//'))
