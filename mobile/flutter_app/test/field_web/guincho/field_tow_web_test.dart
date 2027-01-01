@@ -1048,7 +1048,7 @@ void main() {
             ((r.data as Map)['actions'] as List).single['payload'] as Map;
         answer = {
           'componentId': payload['component_id'],
-          'value': payload['value'],
+          'value': jsonEncode(payload['value']),
         };
         return Harness.positive(r);
       };

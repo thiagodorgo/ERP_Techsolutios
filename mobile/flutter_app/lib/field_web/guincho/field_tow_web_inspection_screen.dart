@@ -624,7 +624,10 @@ class _InspectionState extends State<FieldTowWebInspectionScreen> {
         children: [
           if (value != null)
             Text(
-              towWebMap(value)['status'] == 'refused'
+              MobileChecklistSignatureAnswer.tryDecode(
+                        value is String ? value : jsonEncode(value),
+                      )?.isRefused ==
+                      true
                   ? 'Recusa de assinatura confirmada'
                   : 'Assinatura recebida pelo servidor',
             ),
