@@ -8,6 +8,7 @@ import '../../../core/permissions/permission_resolver.dart';
 import '../../../core/sync/sync_models.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
+import '../../../shared/ui/mobile_kit.dart';
 import '../data/work_order_repository.dart';
 import '../domain/work_order_models.dart';
 
@@ -36,6 +37,60 @@ class _WorkOrderApprovalRequestScreenState
     _impactController.dispose();
     super.dispose();
   }
+
+  bool _allowPop = false;
+
+  Future<void> _leave() async {
+    if (_isLoading) return;
+    final dirty =
+        _reasonController.text.isNotEmpty ||
+        _impactController.text.isNotEmpty ||
+        _urgency != 'normal';
+    if (dirty) {
+      final discard = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Descartar o que foi escrito?'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Continuar escrevendo'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Descartar'),
+            ),
+          ],
+        ),
+      );
+      if (discard != true || !mounted) return;
+    }
+    if (!mounted) return;
+    setState(() => _allowPop = true);
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return;
+    if (context.canPop()) {
+      context.pop();
+    } else {
+      context.go('/work-orders/${widget.workOrderId}');
+    }
+  }
+
+  Widget _formScaffold(Widget body) => PopScope(
+    canPop: _allowPop,
+    onPopInvokedWithResult: (didPop, result) {
+      if (!didPop) _leave();
+    },
+    child: ErpScaffold(
+      showAppBar: false,
+      body: Column(
+        children: [
+          MobileScreenHeader(title: 'Solicitar aprovação', onBack: _leave),
+          Expanded(child: body),
+        ],
+      ),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -67,9 +122,8 @@ class _WorkOrderApprovalRequestScreenState
         title: 'Aprovação Solicitada',
         body: EmptyState(
           icon: Icons.check_circle_outline,
-          title: 'Solicitação registrada',
-          message:
-              'A solicitação de aprovação foi registrada localmente e será sincronizada.',
+          title: 'Pedido guardado',
+          message: 'A enviar',
           action: FilledButton(
             onPressed: () => context.go('/work-orders/${widget.workOrderId}'),
             child: const Text('Voltar para a OS'),
@@ -90,9 +144,8 @@ class _WorkOrderApprovalRequestScreenState
           );
         }
 
-        return ErpScaffold(
-          title: 'Solicitar Aprovação · ${wo.code}',
-          body: ListView(
+        return _formScaffold(
+          ListView(
             padding: const EdgeInsets.all(16),
             children: [
               Card(
@@ -165,13 +218,6 @@ class _WorkOrderApprovalRequestScreenState
                       )
                     : const Icon(Icons.send_outlined),
                 label: const Text('Enviar solicitação'),
-              ),
-              const SizedBox(height: 8),
-              OutlinedButton(
-                onPressed: _isLoading
-                    ? null
-                    : () => context.go('/work-orders/${widget.workOrderId}'),
-                child: const Text('Cancelar'),
               ),
             ],
           ),
