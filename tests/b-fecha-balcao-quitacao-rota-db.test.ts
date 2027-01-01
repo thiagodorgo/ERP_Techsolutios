@@ -2,7 +2,7 @@ import "dotenv/config";
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import test, { after } from "node:test";
+import test, { after, beforeEach } from "node:test";
 
 import { requestJson } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
@@ -30,8 +30,9 @@ if (!connectionString) {
   process.env.JWT_SECRET = process.env.JWT_SECRET || "dev-only-change-me";
 
   const HOUR = 3_600_000;
-  const ALLOWED = ["manager", "legacy_release_operator", "legacy_yard_supervisor", "legacy_unit_manager"] as const;
-  const DENIED = ["legacy_yard_operator", "legacy_unit_authority_manager", "legacy_finance", "finance", "operator", "auditor"] as const;
+  // D-DONO-0101-OPERADOR-TRABALHA-COM-O-CAIXA, FINANCEIRO-RESPONSAVEL-PELO-CAIXA e UM-CAIXA-POR-PATIO.
+  const ALLOWED = ["finance", "legacy_finance", "legacy_release_operator", "legacy_unit_manager", "legacy_yard_supervisor", "manager", "operator", "tenant_admin"] as const;
+  const DENIED = ["legacy_yard_operator", "technician", "field_technician", "legacy_unit_authority_manager", "auditor"] as const;
 
   type Person = { readonly userId: string; readonly headers: Record<string, string> };
   type Organization = Awaited<ReturnType<typeof seedOrganization>>;
@@ -48,6 +49,12 @@ if (!connectionString) {
     assert.deepEqual(posture, { rolsuper: false, rolbypassrls: false });
     return { h, a: await seedOrganization(h, "balcao-a"), b: await seedOrganization(h, "balcao-b") };
   }
+
+  // A matriz de 01/01 tem mais perfis. Cada caso usa servidor novo com o mesmo banco e sessões,
+  // mantendo o limite real de login sem acumular as entradas de outros casos da suíte.
+  beforeEach(async () => {
+    if (harness) await harness.religarServidor();
+  });
 
   after(async () => {
     await worldPromise?.catch(() => undefined);
@@ -196,12 +203,12 @@ if (!connectionString) {
     assert.deepEqual(refusal(await preview(undefined, process.id)), [403, "tenant_required"], "sem sessão");
   });
 
-  test("quem atende quita: Liberação, Gestor, Supervisor e Gestor de unidade, só com o perfil real, no próprio pátio", async () => {
+  test("quem atende quita: lista exata de 01/01, só com o perfil real, no próprio pátio", async () => {
     const { h, a } = await world();
     const { ROLE_PERMISSIONS } = await import("../src/modules/core-saas/permissions/catalog.js");
     for (const role of ALLOWED) {
       const keys = (ROLE_PERMISSIONS as Record<string, readonly string[]>)[role]!;
-      assert.equal(keys.includes("financial_entries:create"), false, `${role} quita sem a escrita do Financeiro`);
+      assert.equal(keys.includes("financial_entries:create"), ["finance", "legacy_finance", "tenant_admin"].includes(role), `${role}: quitação não exige conceder escrita financeira ao operador`);
       const who = await person(a, role, a.yardX);
       assert.equal(await h.admin.userPermissionGrant.count({ where: { tenant_id: a.tenantId, user_id: who.userId, effect: "allow" } }), 0, `${role}: nenhuma concessão individual`);
       const mine = await seedProcess(a);
@@ -216,8 +223,8 @@ if (!connectionString) {
       assert.deepEqual(refusal(await settle(who, neighbour.id, body)), [404, "process_not_found"], `${role}: outro pátio`);
       assert.equal(await h.admin.impoundManualSettlement.count({ where: { process_id: neighbour.id } }), 0, role);
     }
-    // Quem escreve no Financeiro, mas não tem a quitação, continua fora: o perfil real `finance`.
-    assert.ok(ROLE_PERMISSIONS.finance.includes("financial_entries:create") && !ROLE_PERMISSIONS.finance.includes("charging:settle"));
+    // A decisão de 01/01 autoriza os financeiros; pátio, técnico e autoridade continuam recusados.
+    assert.deepEqual(Object.entries(ROLE_PERMISSIONS).filter(([role, keys]) => role !== "super_admin" && role !== "platform_admin" && (keys as readonly string[]).includes("charging:settle")).map(([role]) => role).sort(), [...ALLOWED]);
     const refused = await seedProcess(a);
     for (const role of DENIED) {
       assert.equal((ROLE_PERMISSIONS as Record<string, readonly string[]>)[role]!.includes("charging:settle"), false, role);

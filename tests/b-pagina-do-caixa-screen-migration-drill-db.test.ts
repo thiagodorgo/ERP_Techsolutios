@@ -25,7 +25,9 @@ const connectionString = process.env.DATABASE_URL?.trim();
 const KEY = "screen:patios.cash";
 // Escrita à mão, nunca derivada do catálogo: perfil novo com a chave tem de passar por aqui.
 const HOLDERS = ["legacy_release_operator", "legacy_unit_manager", "legacy_yard_supervisor", "manager", "tenant_admin"];
-const CURRENT_HOLDERS = [...HOLDERS, "operator", "finance", "legacy_finance"].sort();
+// D-DONO-0101-OPERADOR-TRABALHA-COM-O-CAIXA, FINANCEIRO-RESPONSAVEL-PELO-CAIXA e UM-CAIXA-POR-PATIO.
+const NEW_HOLDERS = ["finance", "legacy_finance", "operator"];
+const CURRENT_HOLDERS = ["finance", "legacy_finance", "legacy_release_operator", "legacy_unit_manager", "legacy_yard_supervisor", "manager", "operator", "tenant_admin"];
 const SQL = readFileSync(path.join(root, "prisma", "migrations", "20270106133000_grant_yard_cash_screen", "migration.sql"), "utf8").replaceAll("\r\n", "\n");
 
 test("página do caixa: migração transacional, só concede, só aos cinco perfis de sistema", () => {
@@ -83,7 +85,8 @@ if (!connectionString) {
       execFileSync(process.execPath, ["--import", "tsx", "scripts/provision-rbac.ts"], { cwd: root, env, stdio: "pipe", timeout: 900_000 });
       const provisioned = await pairs();
       assert.deepEqual(withKey(provisioned), currentExpected, "banco provisionado e catálogo concordam");
-      const before = provisioned.filter((pair) => !pair.endsWith(`|${KEY}`));
+      const before = provisioned.filter((pair) => !expected.includes(pair));
+      const retained = NEW_HOLDERS.map((role) => `sistema|${role}|${KEY}`);
 
       // Volta ao estado de produção antes da migração (a retirada escrita nela) e um papel PRÓPRIO de organização homônimo.
       const tenantId = randomUUID();
@@ -92,14 +95,15 @@ if (!connectionString) {
       const rollback = SQL.split("\n").filter((line) => line.startsWith("--   ")).map((line) => line.slice(5)).join("\n");
       assert.match(rollback, /DELETE FROM role_permissions[\s\S]*DELETE FROM permissions/, "a volta atrás está escrita na migração");
       await client.query(rollback);
-      assert.deepEqual([await keyRows(), await pairs()], [0, before], "a volta atrás tira apenas a chave e suas concessões");
+      assert.deepEqual([await keyRows(), await pairs()], [1, before], "rollback antigo retira só os cinco; a chave continua referenciada pelos três perfis de 01/01");
+      assert.deepEqual(withKey(await pairs()), retained);
 
       // 3) Corte no meio: a falha antes do COMMIT não deixa nada.
       const cut = SQL.replace(/\nCOMMIT;/, "\nSELECT 1/0;\nCOMMIT;");
       assert.notEqual(cut, SQL);
       await assert.rejects(client.query(cut), /division by zero/);
       await client.query("ROLLBACK");
-      assert.deepEqual([await keyRows(), await pairs()], [0, before], "corte no meio: nada gravado");
+      assert.deepEqual([await keyRows(), await pairs()], [1, before], "corte no meio: preserva inclusive as concessões posteriores");
 
       // 4) A migração, duas vezes: entram os cinco pares e nada mais.
       for (const round of ["1ª vez", "2ª vez"]) {
@@ -111,7 +115,8 @@ if (!connectionString) {
       }
 
       await client.query(rollback);
-      assert.equal(await keyRows(), 0, "a volta atrás retira a chave criada pela migração");
+      assert.equal(await keyRows(), 1, "NOT EXISTS impede apagar a chave ainda concedida aos perfis de 01/01");
+      assert.deepEqual(withKey(await pairs()), retained, "rollback histórico não desfaz a decisão posterior");
       assert.deepEqual(await pairs(), before, "a volta atrás preserva todas as concessões anteriores");
     } finally {
       if (connected) await client.end().catch(() => undefined);
