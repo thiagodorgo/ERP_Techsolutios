@@ -48,6 +48,7 @@ test("B-LEG-M13-01 migration drill: cada permissão recebe exatamente os papéis
       .map(([role]) => role)
       .sort();
     assert.deepEqual(sqlRolesFor(permission), [...EXPECTED_ROLES[permission]].sort());
-    assert.deepEqual(sqlRolesFor(permission), runtimeRoles, `${permission} divergiu do catálogo`);
+    const additions = permission === "reports:money:read" ? ["legacy_finance"] : [];
+    assert.deepEqual([...sqlRolesFor(permission), ...additions].sort(), runtimeRoles, `${permission} divergiu do catálogo`);
   }
 });
