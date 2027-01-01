@@ -2,8 +2,10 @@ import "dotenv/config";
 
 import type { Prisma } from "@prisma/client";
 import assert from "node:assert/strict";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { Writable } from "node:stream";
 import { env } from "../src/config/env.js";
+import { createHttpLogger } from "../src/infra/logging/logger.js";
 import { sealProviderCredential } from "../src/modules/provider-connections/provider-connections.vault.js";
 import test, { after, before, type TestContext } from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
@@ -238,7 +240,7 @@ test("F3 · GRAVE-3: o esperado é o total do livro (com tarifa) e um centavo a 
   assert.deepEqual(await snapshot(), before, "conferência sem vínculo não altera livros");
 });
 
-test("T-29 · sessão e permissões persistidas nas quatro portas de conferência e no pedido de estorno", async () => {
+test("T-29/T-30 · sessão persistida e canário nas quatro portas de conferência e no estorno", async () => {
   const [
     { default: express }, { attachAuthenticatedActor }, { signAccessToken },
     { createPersistentAuthorizationResolver }, { RlsUserAccessScopeRepository },
@@ -331,7 +333,13 @@ test("T-29 · sessão e permissões persistidas nas quatro portas de conferênci
     record: writer.record.bind(writer),
     readOfficial: (...args) => observed ? Promise.resolve(observed) : writer.readOfficial(...args),
   }, refundClient);
+  const canary = `payout-private-${randomUUID()}`;
+  const logLines: string[] = [];
+  const responses: unknown[] = [];
   const app = express();
+  app.use(createHttpLogger({}, { level: "info", destination: new Writable({
+    write(chunk, _encoding, callback) { logLines.push(String(chunk)); callback(); },
+  }) }));
   app.use(express.json());
   app.use("/api/v1", attachAuthenticatedActor(), createPayoutRouter(
     undefined, undefined, createPersistentAuthorizationResolver(role.client), async () => service,
@@ -346,10 +354,12 @@ test("T-29 · sessão e permissões persistidas nas quatro portas de conferênci
     async function call(key: RoleKey, path: string, data?: object) {
       const response = await fetch(`http://127.0.0.1:${port}/api/v1/payouts${path}`, {
         method: data ? "POST" : "GET",
-        headers: { Authorization: `Bearer ${tokens.get(key)}`, "content-type": "application/json" },
+        headers: { Authorization: `Bearer ${tokens.get(key)}`, "content-type": "application/json", "stripe-signature": canary },
         body: data ? JSON.stringify(data) : undefined,
       });
-      return { status: response.status, body: await response.json() };
+      const result = { status: response.status, body: await response.json() };
+      responses.push(result);
+      return result;
     }
 
     const assertion = {
@@ -357,7 +367,7 @@ test("T-29 · sessão e permissões persistidas nas quatro portas de conferênci
       evidenceRef: "provider-event", obligationKey: "org:titulo:1", expectedCents: 10000, recipientCredits: [], state: "PAID",
     };
     const holdBody = { reason: "Solicitação de acerto", target: "asaas", idempotencyKey: "hold-fixture" };
-    const duplicateBody = { reason: "Pagamento em duplicidade", evidenceRef: "fixture-receipt" };
+    const duplicateBody = { reason: "Pagamento em duplicidade", evidenceRef: canary };
     const refundPath = `/charges/${own.chargeId}/refunds`;
     const refundBody = { reason: "Solicitação de estorno", refundRef: "refund-fixture", amountCents: 5000 };
     const ref = `ch_${randomUUID()}`;
@@ -373,6 +383,15 @@ test("T-29 · sessão e permissões persistidas nas quatro portas de conferênci
     const release = `/holds/${hold.id}/releases`;
     const confirm = `/duplicate-refund-cases/${duplicate.id}/confirm`;
     const writes = [[reconcile(own.intentId), assertion], [release, holdBody], [confirm, duplicateBody], [refundPath, refundBody]] as const;
+    const privateRows = () => withTenantRls(role.client, org.tenantId, async (tx) => ({
+      outbox: await tx.payoutOutboxEvent.findMany({ where: { tenant_id: org.tenantId }, orderBy: { id: "asc" } }),
+      audit: await tx.auditLog.findMany({ where: { tenant_id: org.tenantId }, orderBy: { id: "asc" } }),
+    }));
+    const beforeInvalid = await privateRows();
+    for (const [path, data] of writes) {
+      assert.equal((await call("finance", path, { ...data, rawBody: canary, signature: canary })).status, 422);
+    }
+    assert.deepEqual(await privateRows(), beforeInvalid, "T-30: corpo fora da allowlist não escreve fila nem auditoria");
     for (const key of ["manager", "auditor", "operator", "support"] as const) {
       for (const [path, data] of writes) assert.equal((await call(key, path, data)).status, 403, `${key} ${path}`);
     }
@@ -449,6 +468,18 @@ test("T-29 · sessão e permissões persistidas nas quatro portas de conferênci
       });
       assert.deepEqual(outbox, [{ status: "PENDING" }]);
     });
+    const persisted = await privateRows();
+    const confirmation = persisted.outbox.find(row => row.event_type === "duplicate_refund_case_confirmed");
+    assert.ok(confirmation, "T-30: a confirmação válida deve persistir a prova derivada");
+    assert.equal((confirmation.payload as { verification_hash: string }).verification_hash,
+      createHash("sha256").update(canary).digest("hex"));
+    assert.notEqual((confirmation.payload as { verification_hash: string }).verification_hash,
+      createHash("sha256").update(canary + "-outro").digest("hex"));
+    assert.ok(logLines.length >= responses.length, "T-30: o logger HTTP real recebeu todas as chamadas");
+    for (const value of [responses, persisted, logLines]) {
+      assert.equal(JSON.stringify(value, (_key, item) => typeof item === "bigint" ? item.toString() : item).includes(canary), false,
+        "T-30: a referência privada, o corpo e a assinatura não saem em resposta, fila, auditoria ou log");
+    }
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
@@ -679,14 +710,23 @@ async function runT22(t: TestContext, priorObligation: boolean) {
     }
     const beforeNotice = await snapshot();
 
+    const privacyCanary = `stripe-body-private-${randomUUID()}`;
     await withSignedF1Webhook(channel, {
       reference: "patio:" + intentId, resourceId, chargeId: providerChargeId,
-      ledgerReference, paidAt: chargedAt, receivedAt: payment.registeredAt,
-    }, async ({ eventId, post, drain }) => {
+      ledgerReference, paidAt: chargedAt, receivedAt: payment.registeredAt, privacyCanary,
+    }, async ({ eventId, post, drain, bodyDigest, signature, logs, responses }) => {
       assert.equal(eventId, manual.evidenceRef);
+      assert.equal(await post(false), 401);
+      assert.equal(await channel.events.find("stripe", eventId), undefined, "T-30: aviso sem assinatura não cria recibo");
       assert.equal(await post(true), 200);
       assert.deepEqual(calls, [], "o ingresso só autentica e enfileira");
       assert.equal(await drain(), "settled");
+      const event = await channel.events.find("stripe", eventId);
+      assert.equal(event?.bodyDigest, bodyDigest, "T-30: persiste o digest do corpo Stripe, nunca o corpo");
+      assert.ok(logs.length >= responses.length, "T-30: captura o logger HTTP do ingresso");
+      const observed = JSON.stringify({ event, state: await snapshot(), logs, responses },
+        (_key, item) => typeof item === "bigint" ? item.toString() : item);
+      for (const privateValue of [privacyCanary, signature]) assert.equal(observed.includes(privateValue), false);
     });
 
     const afterNotice = await snapshot();
