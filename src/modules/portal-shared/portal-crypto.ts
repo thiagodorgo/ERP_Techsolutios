@@ -1,5 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
+import { rateLimitAddress } from "../../infra/http/client-ip.js";
+
 // Ω5P PR-16 — HMAC helpers da superfície PÚBLICA. §2.8 / I10 / RN-POR-02: o PortalAccessLog correlaciona
 // tentativas SEM guardar placa/documento do proprietário/IP CRUS — só o HMAC (query_fingerprint / ip_hash) com PORTAL_LOG_SECRET.
 // A comparação do documento do proprietário é em TEMPO CONSTANTE (anti-oráculo de timing, OWASP): HMAC de ambos os
@@ -39,9 +41,9 @@ export function plateRateKey(secret: string, plate: string): string {
   return hmacHex(secret, `p${normalizePlateKey(plate)}`);
 }
 
-// Hash do IP para o log (nunca IP cru) e chave de rate-limit por IP.
+// Hash do IP para o log (nunca IP cru) e chave de rate-limit por IP. Em IPv6 conta o bloco /64, não o endereço.
 export function ipHash(secret: string, ip: string): string {
-  return hmacHex(secret, `ip${ip.trim()}`);
+  return hmacHex(secret, `ip${rateLimitAddress(ip.trim())}`);
 }
 
 // Ω5P PR-17 — chave de RATE-LIMIT dos reads AUTORIZADOS (dossiê / solicitar liberação), derivada do processId da

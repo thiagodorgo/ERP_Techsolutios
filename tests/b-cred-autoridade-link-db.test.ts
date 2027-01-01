@@ -107,17 +107,17 @@ if (!databaseUrl) {
 
   test("D01-LINK-DB preflight acompanha o ciclo de vida do link sem alterar a senha", async () => {
     const w = await world();
-    const credential = await created(w, w.a);
+    const credential = await created(w, w.c);
     const { PrismaAuthorityAccessLinkRepository } = await import("../src/modules/authority/authority-access-link.repository.js");
     const { hashOpaqueValue } = await import("../src/modules/auth/services/account-security.crypto.js");
     const links = new PrismaAuthorityAccessLinkRepository(w.h.client);
     const tokenHash = hashOpaqueValue(randomUUID());
     const before = await w.h.admin.authorityCredential.findUniqueOrThrow({ where: { id: credential.id } });
-    const issued = await links.issue({ tenantId: w.a.id, credentialId: credential.id, tokenHash, expiresAt: new Date(Date.now() + 60_000), createdBy: w.a.admin.userId });
+    const issued = await links.issue({ tenantId: w.c.id, credentialId: credential.id, tokenHash, expiresAt: new Date(Date.now() + 60_000), createdBy: w.c.admin.userId });
     assert.ok(issued);
-    assert.equal(await links.isLive(w.a.id, tokenHash), true);
-    await links.revoke(w.a.id, issued.linkId);
-    assert.equal(await links.isLive(w.a.id, tokenHash), false);
+    assert.equal(await links.isLive(w.c.id, tokenHash), true);
+    await links.revoke(w.c.id, issued.linkId);
+    assert.equal(await links.isLive(w.c.id, tokenHash), false);
     const after = await w.h.admin.authorityCredential.findUniqueOrThrow({ where: { id: credential.id } });
     assert.equal(after.password_hash, before.password_hash);
   });

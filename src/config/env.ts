@@ -471,6 +471,9 @@ export const envSchema = z.object({
   // B-ASS-08c-wh (P25) — quantos proxies confiáveis acrescentam entrada ao `X-Forwarded-For` antes do app (0..3). 0 =
   // usa o socket e ignora o cabeçalho. É medido na borda escolhida (ato do dono); ligar em produção com 0 é recusado.
   BILLING_WEBHOOK_TRUSTED_PROXY_HOPS: z.preprocess(emptyToUndefined, z.coerce.number().int().min(0).max(3).default(0)),
+  // Chave que o CloudFront do ERP web acrescenta à origem (cabeçalho `x-erp-origem`). Só com ela o login conta um salto a
+  // mais; vazia = todos pela cadeia curta. Nunca vai ao navegador nem ao log.
+  EDGE_ORIGIN_SECRET: z.string().trim().default("").refine((value) => value === "" || value.length >= 32, "EDGE_ORIGIN_SECRET precisa de 32 caracteres ou mais."),
   // B-EMAIL-SES — e-mail transacional (convite e recuperação de senha) pelo Amazon SES v2. DESLIGADO por padrão:
   // `disabled` mantém o comportamento anterior (convite 503, recuperação 202 sem envio, zero chamada ao SES). Não há
   // variável de chave de acesso: o cliente usa a cadeia padrão do SDK (papel da tarefa). Ligar é o runbook do dono.

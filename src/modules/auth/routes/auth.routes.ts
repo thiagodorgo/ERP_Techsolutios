@@ -23,7 +23,7 @@ import {
 import { env } from "../../../config/env.js";
 import { resolveMobileAppChannel } from "../../mobile/mobile-access.js";
 import { readSessionMobileYardAccess, type SessionIdentity } from "../../mobile/mobile-yard-access-reader.js";
-import { webhookClientIp } from "../../subscription-billing/webhooks/subscription-billing.webhook.routes.js";
+import { apiClientIp, rateLimitAddress } from "../../../infra/http/client-ip.js";
 import {
   attachAuthenticatedActor,
   getAuthenticatedActor,
@@ -1641,12 +1641,12 @@ export function sendAccountSecurityError(response: Response, error: unknown): vo
 }
 
 // B-SENHA-CONVITE (F2, CA-09) — IP de verdade atrás do balanceador: mesma leitura do webhook de
-// cobrança (`webhookClientIp`). Com `trustedProxyHops` = 1, a última entrada do X-Forwarded-For é a
+// cobrança (`webhookClientIp`), com o salto do CloudFront só quando ele prova a origem (`apiClientIp`). Com `trustedProxyHops` = 1, a última entrada do X-Forwarded-For é a
 // escrita pelo balanceador; o que o cliente forjou à esquerda não conta. Sem saltos, o cabeçalho é
 // ignorado e vale o socket. Origem indeterminável cai num balde único "unknown" — fail-closed:
 // some com o freio, não sem ele.
 function readSocketIp(request: Request, trustedProxyHops: number): string {
-  return webhookClientIp(request, trustedProxyHops);
+  return rateLimitAddress(apiClientIp(request, trustedProxyHops, env.EDGE_ORIGIN_SECRET));
 }
 
 function readHeader(value: string | string[] | undefined): string | undefined {

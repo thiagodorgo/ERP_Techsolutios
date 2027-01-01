@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PasswordWorkBusy, PasswordWorkPool, passwordWork, sendPasswordWorkBusy } from "../src/infra/http/password-work.js";
+import { authorityPasswordWork, PasswordWorkBusy, PasswordWorkPool, passwordWork, sendPasswordWorkBusy } from "../src/infra/http/password-work.js";
 import { hashPassword as hashAuthority, verifyPassword as verifyAuthority } from "../src/modules/authority/authority-password.js";
 import { hashPassword as hashErp, verifyPassword as verifyErp } from "../src/modules/auth/services/password.service.js";
 import type { Response } from "express";
@@ -11,9 +11,12 @@ function deferred() {
   return { promise, resolve };
 }
 
-test("D01-CAP-4 both password formats share admission and remain interoperable", async () => {
+test("D01-CAP-4 each password format is bounded and remains interoperable", async () => {
   const held = deferred();
-  const jobs = Array.from({ length: 6 }, () => passwordWork.run(() => held.promise));
+  const jobs = [
+    ...Array.from({ length: 8 }, () => authorityPasswordWork.run(() => held.promise)),
+    ...Array.from({ length: 62 }, () => passwordWork.run(() => held.promise)),
+  ];
   try {
     await assert.rejects(hashAuthority("fixture-password"), PasswordWorkBusy);
     await assert.rejects(hashErp("fixture-password"), PasswordWorkBusy);
@@ -25,6 +28,24 @@ test("D01-CAP-4 both password formats share admission and remain interoperable",
   assert.equal(await verifyAuthority("fixture-password", authority), true);
   const erp = await hashErp("fixture-password");
   assert.equal(await verifyErp("fixture-password", erp.password_hash), true);
+});
+
+test("K01-CAP-6 capacity spent on the portal never refuses an ERP password", async () => {
+  const held = deferred();
+  const jobs = Array.from({ length: 8 }, () => authorityPasswordWork.run(() => held.promise));
+  try {
+    const hash = await hashErp("fixture-password");
+    assert.equal(await verifyErp("fixture-password", hash.password_hash), true);
+  } finally {
+    held.resolve();
+    await Promise.all(jobs);
+  }
+});
+
+test("K01-CAP-7 forty people signing in to the ERP together are all served", async () => {
+  const hash = (await hashErp("fixture-password")).password_hash;
+  const answers = await Promise.all(Array.from({ length: 40 }, () => verifyErp("fixture-password", hash)));
+  assert.equal(answers.every(Boolean), true);
 });
 
 test("D01-CAP-1 bounded admission transfers slots and recovers after work failure", async () => {

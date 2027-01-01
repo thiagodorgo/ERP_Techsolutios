@@ -4,13 +4,12 @@ export class PasswordWorkBusy extends Error {
   constructor() { super("Password processing capacity unavailable."); }
 }
 
-// One budget for every password derivation in this process (ERP and portals).
 // Waiting work expires; running native work retains its slot until completion.
 export class PasswordWorkPool {
   private active = 0;
   private readonly waiting: Array<{ start: () => boolean }> = [];
 
-  constructor(private readonly concurrency = 2, private readonly queueSize = 4, private readonly waitMs = 1500) {
+  constructor(private readonly concurrency: number, private readonly queueSize: number, private readonly waitMs = 1500) {
     if (!Number.isInteger(concurrency) || concurrency < 1 || !Number.isInteger(queueSize) || queueSize < 0 || !Number.isFinite(waitMs) || waitMs <= 0) {
       throw new RangeError("Invalid password work capacity.");
     }
@@ -53,7 +52,13 @@ export class PasswordWorkPool {
   }
 }
 
-export const passwordWork = new PasswordWorkPool();
+// Two budgets, so that nobody outside can hold the ERP login by spending the portal's capacity.
+// ERP format: ~16 MiB per derivation. Long queue, so that a whole shift signing in together is not refused; the wait
+// stays under the 5 s of the login database transaction.
+export const passwordWork = new PasswordWorkPool(2, 60, 3000);
+// Authority format: ~128 MiB per derivation, so at most ~256 MiB in flight in the whole process. The wait is longer
+// than one derivation on the small production CPU; the app gives up at 15 s.
+export const authorityPasswordWork = new PasswordWorkPool(2, 6, 6000);
 
 export function sendPasswordWorkBusy(response: Response, error: unknown): boolean {
   if (!(error instanceof PasswordWorkBusy)) return false;

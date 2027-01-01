@@ -5,7 +5,7 @@ import express, { type Express, type RequestHandler, type Router } from "express
 import helmet from "helmet";
 import { createHttpLogger, createLogger } from "./infra/logging/logger.js";
 import { installFinalErrorHandler } from "./infra/http/final-error-handler.js";
-import { webhookClientIp } from "./modules/subscription-billing/webhooks/subscription-billing.webhook.routes.js";
+import { webhookClientIp } from "./infra/http/client-ip.js";
 
 import { env } from "./config/env.js";
 import { createAuthorityMobileRouter, createAuthorityPortalRouter } from "./modules/authority/index.js";

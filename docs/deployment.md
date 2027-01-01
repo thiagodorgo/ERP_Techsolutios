@@ -77,12 +77,19 @@ Não habilitar `trust proxy=true` nem escolher saltos por cabeçalho ou hostname
 | Entrada | Cadeia imposta na infraestrutura | Saltos |
 | --- | --- | --- |
 | Listener do portal | CloudFront → ALB → portal | `PORTAL_TRUSTED_PROXY_HOPS=2` |
-| Login ERP e login móvel em `/api/v1/auth/login` | ALB → API | `BILLING_WEBHOOK_TRUSTED_PROXY_HOPS=1` (leitor existente) |
+| Login do app e da página de campo em `/api/v1/auth/login` | ALB → API | `BILLING_WEBHOOK_TRUSTED_PROXY_HOPS=1` (leitor existente) |
+| Login do ERP web em `/api/v1/auth/login` | CloudFront → ALB → API | 1 + 1, só com `EDGE_ORIGIN_SECRET` (abaixo) |
 | Portal servido exclusivamente via ALB | ALB → portal | `PORTAL_TRUSTED_PROXY_HOPS=1` |
 
 Um único número não serve para caminhos de comprimentos diferentes no mesmo listener.
-O desenho usa entradas separadas: o portal recebe apenas a cadeia de dois proxies;
-o login do app continua na API com um proxy. O código não tenta inferir a cadeia do pedido.
+O portal tem entrada própria e recebe apenas a cadeia de dois proxies. A API recebe as duas: o
+CloudFront do ERP web deve acrescentar à origem o cabeçalho `x-erp-origem` com o valor de
+`EDGE_ORIGIN_SECRET` (32 caracteres ou mais, no cofre). Só com a chave certa a API conta o salto a
+mais; quem entra direto no balanceador não a conhece e segue lido com um salto. Sem a chave, todos os
+usuários do ERP web que passam pela mesma borda dividem o limite de login por IP. Ordem para ligar:
+primeiro a variável na tarefa, depois o cabeçalho na origem.
+
+Em IPv6 os limites por IP contam o bloco `/64`, porque uma linha de internet recebe o bloco inteiro.
 
 **Trava do roteiro de abertura:** manter a entrada pública do portal fechada até configurar
 os saltos e confirmar a cadeia única. No ALB, encaminhar ao listener do portal somente quando
@@ -93,11 +100,12 @@ cliente; sua verificação é obrigatória na regra do ALB. Não encaminhar a en
 API para o listener do portal. Se qualquer uma dessas condições não estiver comprovada,
 não abrir o portal. Esta configuração externa não é aplicada pelo código da aplicação.
 
-A derivação de senhas tem orçamento único por processo: **2 cálculos ativos**, **4 esperas**,
-com prazo de **1,5 segundo** para começar. Excesso ou expiração retorna **503** com
+A derivação de senhas tem dois orçamentos por processo, para que gastar o do portal não feche o login
+do ERP: autoridade (web, app, link e verificações dummy; ~128 MiB por cálculo) com **2 ativos**,
+**6 esperas** e **6 segundos** para começar; ERP (login, recuperação, convite, troca; ~16 MiB) com
+**2 ativos**, **60 esperas** e **3 segundos**. Excesso ou expiração retorna **503** com
 `reason=password_processing_busy` e `Retry-After: 2`. A espera expirada nunca inicia trabalho;
-o cálculo nativo já iniciado mantém sua vaga até terminar. O limite inclui senha do ERP,
-autoridade web, app, verificações dummy, recuperação e demais usos dos dois serviços de senha.
+o cálculo nativo já iniciado mantém sua vaga até terminar.
 Os formatos e parâmetros das senhas permanecem iguais. O teto de trabalho não é garantia
 de RSS: bibliotecas, banco, buffers e memória retida pelo alocador também contam.
 
@@ -105,8 +113,7 @@ O resgate consulta a validade do link antes de derivar e a transação revalida 
 Links inválidos mantêm corpo e status uniformes, mas encerram antes do cálculo: há diferença
 residual de tempo entre links vivos e inválidos. Não há garantia de tempo constante nesse
 endpoint. Não equalizar com derivação dummy, pois isso removeria a proteção de capacidade.
-O aceite operacional deve considerar essa diferença e o orçamento compartilhado entre ERP
-e portal; a proteção limita recursos, sem garantir equidade entre classes de usuários.
+O aceite operacional deve considerar essa diferença; a CPU continua compartilhada entre ERP e portal.
 
 **O que o boot passa a EXIGIR em producao (B-O6R-05 — gates fail-closed do `env.ts`).** Alem do
 `CORS_ORIGIN` sem curinga que ja existia:

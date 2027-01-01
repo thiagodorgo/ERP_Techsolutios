@@ -3,7 +3,7 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import { env } from "../../config/env.js";
 import { purchaseQuoteShareIpHash } from "../auth/services/anonymous-login.service.js";
 import { InMemoryTokenBucketStore, TokenBucket } from "../portal-shared/token-bucket.js";
-import { webhookClientIp } from "../subscription-billing/webhooks/subscription-billing.webhook.routes.js";
+import { apiClientIp, rateLimitAddress } from "../../infra/http/client-ip.js";
 
 import {
   createPersistentRbacContextMiddleware,
@@ -126,7 +126,7 @@ export function createPublicPurchaseQuoteShareRouter(
   const bucket = new TokenBucket(new InMemoryTokenBucketStore(), { capacity: 30, refillTokens: 30, refillIntervalMs: 5 * 60 * 1000 });
   router.use((request, response, next) => {
     response.set({ "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
-    const ip = webhookClientIp(request, trustedProxyHops);
+    const ip = rateLimitAddress(apiClientIp(request, trustedProxyHops, env.EDGE_ORIGIN_SECRET));
     const remoteHash = purchaseQuoteShareIpHash(ip);
     response.locals.shareRemoteHash = remoteHash;
     const now = Date.now();
