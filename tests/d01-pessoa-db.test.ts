@@ -153,6 +153,25 @@ test("D01-DB · rota individual, política persistida, gestor vigente e históri
       const platform = await db.tenant.findUniqueOrThrow({ where: { slug: "platform" } });
       const mark = await db.economicGroupManager.create({ data: { tenant_id: platform.id, group_id: group.id, identity_id: identityId, origin_tenant_id: tenant.id, origin_user_id: actor.id } });
       assert.equal((await call(actor.id, { permission: "cheques:read", effect: "allow", reason: "Gestor do grupo", expiresAt: "2090-01-01T00:00:00Z" })).status, 200);
+      // D01-FROTAFIM: o mesmo fluxo persistido confirma Frota e Rastreamento com marca vigente.
+      for (const userId of [actor.id, target.id]) {
+        for (const permission of ["screen:fleet.fuel", "screen:telemetry.rastreamento"]) {
+          for (const accessMode of ["view", "use"]) {
+            const granted = await call(userId, { permission, effect: "allow", accessMode,
+              reason: "Gestor concede acesso individual", expiresAt: "2090-01-01T00:00:00Z" });
+            assert.equal(granted.status, 200, JSON.stringify(granted.body));
+            assert.equal(granted.body.data.accessPolicy.mode, accessMode);
+            assert.ok(granted.body.data.accessPolicy.allow.includes(permission));
+            const read = permission === "screen:fleet.fuel" ? "fuel_logs:read" : "telemetry:read";
+            assert.ok(granted.body.data.accessPolicy.allow.includes(read));
+            const effective = await resolver({ tenantId: tenant.id, userId });
+            assert.ok(effective.permissions.includes(read));
+            if (permission === "screen:fleet.fuel") {
+              assert.equal(effective.permissions.includes("fuel_logs:create"), accessMode === "use");
+            }
+          }
+        }
+      }
       const before = await snapshot();
       assert.equal((await call(actor.id, { permission: "cheques:read", effect: "allow", reason: "Sem prazo" })).status, 400);
       assert.deepEqual(await snapshot(), before);

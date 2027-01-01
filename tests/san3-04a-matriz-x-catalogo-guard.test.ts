@@ -298,7 +298,11 @@ const ROWS: Record<string, RowSpec> = {
   },
   Finance: {
     family: [...FIN.flatMap((f) => fam(f, RCU)), ...fam("financial_period", ["read", "close", "reopen"])],
-    act: { read: [...FIN.map((f) => `${f}:read`), "financial_period:read"] },
+    act: {
+      read: [...FIN.map((f) => `${f}:read`), "financial_period:read"],
+      // D-DONO-0101-FROTA-TABELA-APROVADA: Extrato nao integra o padrao do Gestor.
+      "manager-read": [...FIN.filter((f) => f !== "professional_statements").map((f) => `${f}:read`), "financial_period:read"],
+    },
     FULL: [...FIN.flatMap((f) => fam(f, RCU)), "financial_period:read", "financial_period:close"],
     FULLADMIN: [...FIN.flatMap((f) => fam(f, RCU)), ...fam("financial_period", ["read", "close", "reopen"])],
     FULLREAD: [...FIN.map((f) => `${f}:read`), "financial_period:read"],
@@ -530,7 +534,8 @@ const CONFLITOS_REGISTRADOS: readonly AllowEntry[] = [
   {
     line: 37,
     role: "inventory",
-    perms: ["branches:read", "suppliers:read", "tags:read", "pois:read", "operator_profiles:read"],
+    // D-DONO-0101-VIATURAS-E-COMPRAS-NO-PERFIL e D-DONO-0101-COTACAO-QUEM-PEDE-E-APROVA.
+    perms: ["branches:read", "tags:read", "pois:read", "operator_profiles:read"],
     pendencia: "P-SAN3-04A-MATRIZ-L37-X-BULLETS (leitura) + P-SAN3-04A-MASTER-DATA-EDIT-SCOPED (escrita por escopo)",
   },
   { line: 41, role: "finance", perms: ["tariffs:read"], pendencia: "P-SAN3-04A-TARIFAS-X-L41-FINANCE" },
@@ -644,6 +649,10 @@ test("[§4.4] DELIBERATE_REVOCATIONS: lista nomeada, cada item ausente do papel 
       "legacy_complement_manage_fiscal_documents → fiscal_documents:cancel",
       "legacy_complement_notify_presentations → parties:update",
       "legacy_unit_authority_manager → charging:settle",
+      // D-DONO-0101-OPERADOR-DE-PATIO-SEM-CAIXA.
+      "legacy_yard_operator → charging:settle",
+      "legacy_yard_operator → screen:impound_settlement",
+      "legacy_yard_operator → screen:patios.cash",
       "manager → checklist_runs:acknowledge",
       "manager → checklist_runs:update",
       "platform_admin → charging:cash_out", // B-CAIXA-SAIDAS
@@ -664,6 +673,10 @@ test("[§4.4] DELIBERATE_REVOCATIONS: lista nomeada, cada item ausente do papel 
     assert.equal(catalogo.has(r.permission), true, `${r.permission} não existe no catálogo — revogação órfã`);
     const permissions = new Set<string>(ROLE_PERMISSIONS[r.role as keyof typeof ROLE_PERMISSIONS]);
     assert.equal(permissions.has(r.permission), false, `${r.role} ainda tem ${r.permission} no catálogo`);
+    if (r.role === "legacy_yard_operator") {
+      assert.equal(r.decision, "D-DONO-0101-OPERADOR-DE-PATIO-SEM-CAIXA");
+      continue;
+    }
     assert.match(r.decision, /B-(?:SAN3-04a|LEG-M03-01|LEG-M07-04|LEG-M08-05P|SEG-PERM-NOVA-BLOQUEADA|CAIXA-SAIDAS)/, "cada revogação carrega a decisão que a nomeia");
   }
   assert.match(lista.find((r) => r.role === "legacy_complement_notify_presentations" && r.permission === "parties:update")?.decision ?? "", /^B-LEG-M08-05P /, "a revogação do complemento carrega a decisão do 05P");
