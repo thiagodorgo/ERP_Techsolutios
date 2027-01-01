@@ -1,7 +1,7 @@
 // B-SEG-PERM-NOVA-BLOQUEADA (F1, plano R7 + EMENDA R5) — chave nova nasce bloqueada para os três
 // administradores (decisoes-dono.md:1144(5)); a herança só passa a chave da baseline do marco ou a chave
 // com aprovação nominal (ADMIN_EXPLICIT_GRANTS). Provas sem banco:
-//   T-R7-MONO   P1 (gated ⊆ ungated) e P2 (ungated − gated = ADMIN_POST_MARK_WITHDRAWN) nos três papéis;
+//   T-R7-MONO   P1 (adições de perfil nominais de 01/01) e P2 (ungated − gated = ADMIN_POST_MARK_WITHDRAWN) nos três papéis;
 //   T-R7-CLASS  P3 (catraca), P4 (grant vivo), P5 (tenant_admin sem platform:*);
 //   T-R7-BORN   efetivo do resolvedor persistente para 6 atores, com allow individual de todas as chaves;
 //   T-R7-SCREEN a derivação de tela não reabre born-block nem chave pós-marco sem aprovação;
@@ -51,18 +51,51 @@ const withdrawnFor = (role: AdminRole): string[] =>
 const hasGrant = (role: AdminRole, key: string): boolean =>
   ADMIN_EXPLICIT_GRANTS.some((grant) => grant.permission === key && grant.roles.includes(role));
 
-test("T-R7-MONO: P1 gated ⊆ ungated e P2 ungated − gated = retiradas nominais, nos três administradores", () => {
-  for (const role of ADMINS) {
-    const u = ungated(role);
-    const g = gated(role);
-    assert.deepEqual([...g].filter((key) => !u.has(key)), [], `P1 ${role}: o filtro nunca concede`);
-    assert.deepEqual([...u].filter((key) => !g.has(key)).sort(), withdrawnFor(role), `P2 ${role}: só retira o nominal`);
-  }
+// Oráculo literal, independente da montagem do catálogo: D-DONO-0101-VIATURAS-E-COMPRAS-NO-PERFIL,
+// COTACAO-QUEM-PEDE-E-APROVA e FROTA-TABELA-APROVADA. ROLE_PERMISSIONS inclui os padrões
+// de perfil depois do filtro; ADMIN_ROLE_PERMISSIONS_UNGATED é a fonte anterior a eles.
+const PROFILE_ADDITIONS: Record<AdminRole, readonly string[]> = {
+  super_admin: [],
+  platform_admin: [],
+  tenant_admin: [
+    "screen:fleet.purchase-quotes", "purchase_quotes:read", "purchase_quotes:create",
+    "purchase_quotes:share", "purchase_quotes:approve", "screen:registry.vehicles",
+    "screen:fleet.fuel", "screen:fleet.maintenance", "maintenance_orders:workshop",
+    "screen:fleet.purchase-orders", "purchase_orders:update", "purchase_orders:receive",
+    "screen:fleet.fines", "screen:fleet.insurance", "screen:fleet.damages",
+    "screen:fleet.statement", "screen:fleet.statementDetail", "screen:telemetry.quilometragem",
+    "screen:telemetry.rastreamento", "suppliers:workshop",
+  ],
+};
+
+function assertAdminInheritance(role: AdminRole, u: Set<string>, g: Set<string>) {
+  assert.deepEqual([...g].filter((key) => !u.has(key)).sort(), [...PROFILE_ADDITIONS[role]].sort(),
+    `P1 ${role}: só acrescenta as chaves nominais do perfil aprovado`);
+  assert.deepEqual([...u].filter((key) => !g.has(key)).sort(), withdrawnFor(role), `P2 ${role}: só retira o nominal`);
+}
+
+test("T-R7-MONO: P1 adições nominais do perfil e P2 retiradas nominais, nos três administradores", () => {
+  for (const role of ADMINS) assertAdminInheritance(role, ungated(role), gated(role));
   // Instantâneo do desenho (decisoes-dono.md:1206): reverse sai de super/platform e fica no tenant_admin.
   assert.equal(gated("super_admin").has(REVERSE), false);
   assert.equal(gated("platform_admin").has(REVERSE), false);
   assert.equal(gated("tenant_admin").has(REVERSE), true);
   assert.equal((ROLE_PERMISSIONS.finance as readonly string[]).includes(REVERSE), true);
+});
+
+test("T-R7-MONO: mutações de concessão extra, perfil incompleto e retirada indevida são detectadas", () => {
+  for (const role of ADMINS) {
+    const extra = gated(role);
+    extra.add("platform:unapproved");
+    assert.throws(() => assertAdminInheritance(role, ungated(role), extra), /P1/);
+    const missing = gated(role);
+    missing.delete("dashboard:read");
+    assert.ok(ungated(role).has("dashboard:read"));
+    assert.throws(() => assertAdminInheritance(role, ungated(role), missing), /P2/);
+  }
+  const missingQuote = gated("tenant_admin");
+  missingQuote.delete("screen:fleet.purchase-quotes");
+  assert.throws(() => assertAdminInheritance("tenant_admin", ungated("tenant_admin"), missingQuote), /P1/);
 });
 
 test("T-R7-CLASS: P3 catraca, P4 grant vivo, P5 tenant_admin sem platform:*", () => {
