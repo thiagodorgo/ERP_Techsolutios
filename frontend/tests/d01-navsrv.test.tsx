@@ -7,11 +7,14 @@ const dom = installMiniDom();
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { PlatformAppMapCard } = await import("../src/modules/platform/pages/PlatformAppMapCard");
-const { canManageAppMap } = await import("../src/modules/platform/navigation-settings.service");
+const { canManageAppMap, canOpenAppMapSettings } = await import("../src/modules/platform/navigation-settings.service");
 test("T-NAV-W01: cartão só aparece para platform_admin com a permissão da rota", () => {
   assert.equal(canManageAppMap(["platform_admin"], ["platform:modules:manage"]), true);
   for (const roles of [["super_admin"], ["tenant_admin"], [], ["manager"]]) assert.equal(canManageAppMap(roles, ["platform:modules:manage"]), false);
   assert.equal(canManageAppMap(["platform_admin"], []), false);
+  assert.equal(canOpenAppMapSettings(["platform_admin"], ["platform:modules:manage", "platform:health:read"]), true);
+  assert.equal(canOpenAppMapSettings(["platform_admin"], ["platform:modules:manage"]), false);
+  assert.equal(canOpenAppMapSettings(["super_admin"], ["platform:modules:manage", "platform:health:read"]), false);
 });
 test("T-NAV-W02: servidor ausente desabilita opção com motivo e alteração exige confirmação", async () => {
   const oldFetch = globalThis.fetch;
@@ -29,14 +32,14 @@ test("T-NAV-W02: servidor ausente desabilita opção com motivo e alteração ex
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(container as unknown as Element);
   const find = (tag: string, label?: string) => elements(container, el => el.localName === tag && (!label || text(el).includes(label)))[0]!;
-  async function invoke(el: MiniDomElement, key: string, target: object = {}) {
+  async function invoke(el: MiniDomElement, key: string, target: object = {}, extra: object = {}) {
     const handler = propsOf(el)[key] as (event: object) => void;
-    await React.act(async () => { handler({ target, currentTarget: target }); });
+    await React.act(async () => { handler({ target, currentTarget: target, preventDefault() {}, ...extra }); });
   }
   try {
     await React.act(async () => { root.render(React.createElement(PlatformAppMapCard)); });
     assert.match(text(container), /Grupo de teste/);
-    await invoke(find("button", "Grupo de teste"), "onClick");
+    await invoke(find("tr", "Grupo de teste"), "onKeyDown", {}, { key: "Enter" });
     const open = find("option", "Mapa aberto");
     assert.equal(propsOf(open).disabled, true);
     assert.match(text(container), /Configure o servidor aberto/);

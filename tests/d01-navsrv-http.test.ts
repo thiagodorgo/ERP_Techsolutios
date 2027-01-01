@@ -27,7 +27,8 @@ test("T-NAV-HTTP: JWT, bootstrap seguinte, atribuição real da OS, destino, off
     openRoutingBaseUrl: "http://routing:8002", awsServerKey: "never-public", awsMobileMapKey: "only-map", awsRoutesEnabled: true, awsRegion: "sa-east-1", dailyTenantCap: 5, dailyGlobalCap: 15, minIntervalSeconds: 30,
   });
   const repo = new InMemoryWorkOrderRepository();
-  const wo = await repo.create({ tenantId: tenant.id, code: "NAV-1", title: "Navegação", priority: "medium", yardId: "yard-a", assignedUserId: user.id, serviceLatitude: -23, serviceLongitude: -46, destinationLatitude: -24, destinationLongitude: -47 });
+  const wo = await repo.create({ tenantId: tenant.id, code: "NAV-1", title: "Navegação", priority: "medium", yardId: "yard-a", assignedOperatorId: user.id, assignedUserId: user.id, serviceLatitude: -23, serviceLongitude: -46, destinationLatitude: -24, destinationLongitude: -47 });
+  const wrongAssignment = await repo.create({ tenantId: tenant.id, code: "NAV-2", title: "Outra atribuição", priority: "medium", yardId: "yard-b", assignedOperatorId: randomUUID(), assignedUserId: user.id, serviceLatitude: -23, serviceLongitude: -46 });
   const workOrders = new WorkOrderService(repo, { resolveActorOperatorProfileIdStrict: async () => undefined });
   const destinations: unknown[] = [];
   let allowed = true, upstream = true;
@@ -80,6 +81,8 @@ test("T-NAV-HTTP: JWT, bootstrap seguinte, atribuição real da OS, destino, off
     assert.equal((await request(path, await token("technician", tenant.id), body)).status, 403);
     assert.equal((await request(path, await token("technician", tenant.id, "no-permission"), body)).status, 403);
     assert.equal((await request(path, tech, { ...body, destination: [-1, -2] })).status, 400);
+    assert.equal(destinations.length, 2);
+    assert.equal((await request(`/mobile/work-orders/${wrongAssignment.id}/navigation-route`, tech, body)).status, 403, "assigned_user_id não concede a OS atribuída a outro operador");
     assert.equal(destinations.length, 2);
     allowed = false;
     assert.equal((await request(path, tech, body)).body.error.reason, "navigation_limit_reached");

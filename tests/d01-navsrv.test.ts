@@ -151,3 +151,16 @@ test("T-NAV-11: AWS preserva índice global em várias pernas e número da saíd
   assert.deepEqual(route.steps.map(step => step.exit_number), [3, 3]);
   assert.equal(route.steps[1]?.type, "roundabout_exit");
 });
+test("T-NAV-12: falha de leitura da configuração mantém bootstrap disponível em off", async () => {
+  const { settings, store } = fixture();
+  store.forTenant = async () => { throw new Error("database unavailable"); };
+  assert.deepEqual(await settings.bootstrap("org-a"), { mode: "off", map_style_url: null });
+});
+test("T-NAV-13: escolha AWS não chama o fornecedor aberto", async () => {
+  const { settings } = fixture();
+  await settings.change(admin, "group-a", { ...change, mode: "aws" });
+  const { service, calls } = routing(settings);
+  await service.route(tech, "wo-a", request);
+  assert.equal((calls[0] as { mode: string }).mode, "aws");
+  assert.equal((await settings.bootstrap("org-a")).mode, "aws");
+});

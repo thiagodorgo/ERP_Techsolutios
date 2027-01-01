@@ -8,7 +8,7 @@ import { PrismaNavigationSettingsStore } from "../src/modules/mobile-navigation/
 // O banco é injetado explicitamente no store; o contexto JWT do teste não consulta cadastros de produção.
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 
-// Só na janela, em banco descartável explicitamente indicado. Não lê .env.
+// Só na janela, em banco descartável explicitamente indicado. Sem fallback para DATABASE_URL.
 const connection = process.env.NAVIGATION_TEST_DATABASE_URL;
 test("T-NAV-db-01: versão e auditoria crítica são atômicas no Postgres", { skip: !connection && "Janela: exige NAVIGATION_TEST_DATABASE_URL descartável." }, async () => {
   const url = new URL(connection!);
@@ -92,5 +92,41 @@ test("T-NAV-db-02: reserva real de Redis fecha teto e intervalo sem consumir or�
     assert.equal(Number(await redis.command("GET", globalKey)), 2);
   } finally {
     await redis.command("DEL", tenantKey, globalKey, cooldown, secondKey, `mobile-navigation:interval:${secondTenant}:${user}:${wo}`);
+  }
+});
+
+test("T-NAV-db-03: associação vigente determina o grupo; organização vizinha e vínculo encerrado ficam off", { skip: !connection && "Janela: exige NAVIGATION_TEST_DATABASE_URL descartável." }, async () => {
+  const url = new URL(connection!);
+  assert.ok(["127.0.0.1", "localhost", "postgres"].includes(url.hostname));
+  assert.ok(url.port !== "5432" || process.env.CI === "true");
+  const { withTenantRls } = await import("../src/database/rls.js");
+  const { deriveBusinessDate } = await import("../src/config/business-time.js");
+  const prisma = new PrismaClient({ adapter: createPgAdapter(connection!) });
+  const suffix = randomUUID(), groupA = randomUUID(), groupB = randomUUID();
+  const tenants: string[] = [];
+  try {
+    for (const id of [groupA, groupB]) await prisma.economicGroup.create({ data: { id, name: `navigation-${id}` } });
+    for (const letter of ["a", "b"]) tenants.push((await prisma.tenant.create({ data: { name: `Navigation ${letter}`, slug: `nav-${letter}-${suffix}` } })).id);
+    for (const [index, group] of [groupA, groupB].entries()) {
+      const tenantId = tenants[index]!;
+      await withTenantRls(prisma, tenantId, tx => tx.economicGroupMember.create({ data: { tenant_id: tenantId, group_id: group, valid_from: new Date("2000-01-01T00:00:00Z") } }));
+    }
+    const store = new PrismaNavigationSettingsStore(prisma);
+    await store.put(groupA, { mode: "open", version: 0, reason: "Navegação do primeiro grupo", actorId: randomUUID() });
+    assert.equal(await store.forTenant(tenants[0]!), "open");
+    assert.equal(await store.forTenant(tenants[1]!), "off");
+    assert.equal(await store.forTenant(randomUUID()), "off");
+    const today = deriveBusinessDate(new Date());
+    await withTenantRls(prisma, tenants[0]!, tx => tx.$executeRaw`UPDATE economic_group_members SET valid_to=${today}::date WHERE tenant_id=${tenants[0]}::uuid`);
+    assert.equal(await store.forTenant(tenants[0]!), "off");
+  } finally {
+    for (const tenantId of tenants) await withTenantRls(prisma, tenantId, tx => tx.economicGroupMember.deleteMany({ where: { tenant_id: tenantId } }));
+    for (const id of [groupA, groupB]) {
+      await prisma.platformAuditLog.deleteMany({ where: { entity: "economic_group_navigation", entity_id: id } });
+      await prisma.$executeRaw`DELETE FROM economic_group_navigation_settings WHERE group_id=${id}::uuid`;
+      await prisma.economicGroup.deleteMany({ where: { id } });
+    }
+    for (const id of tenants) await prisma.tenant.delete({ where: { id } });
+    await prisma.$disconnect();
   }
 });

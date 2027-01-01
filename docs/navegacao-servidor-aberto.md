@@ -28,7 +28,11 @@ capacidade, não garantia. Não copie os dados para o repositório.
    `OPEN_ROUTING_BASE_URL=http://valhalla:8002`, configure os tetos positivos
    `MOBILE_NAVIGATION_CAP_PER_TENANT_DAY`, `MOBILE_NAVIGATION_CAP_GLOBAL_DAY` e o
    intervalo `MOBILE_NAVIGATION_MIN_INTERVAL_SECONDS`, e reinicie o backend.
-5. Em **Plataforma → Configurações → Mapa do app**, a opção **Mapa aberto (com rota
+   O primeiro teto é por pátio ativo: o ERP multiplica pelo número de pátios ativos
+   para obter o limite da organização. O teto global é compartilhado. Os contadores
+   viram na data de negócio de São Paulo; o intervalo técnico padrão é 30 segundos.
+5. No cabeçalho da plataforma, clique em **Mapa do app** para abrir o cartão de
+   configurações. A opção **Mapa aberto (com rota
    aberta)** aparece habilitada. Selecione o grupo, informe o motivo e confirme.
    O app recebe a escolha no próximo bootstrap. Sem URL, o modo aberto permanece
    indisponível. Sem tetos positivos, as solicitações de rota são recusadas.
@@ -36,6 +40,8 @@ capacidade, não garantia. Não copie os dados para o repositório.
 O servidor não deve ter access log de corpos ou URLs contendo pedidos `/route`:
 esses pedidos carregam localização. Restrinja o acesso à rede do backend. Não
 publique a porta 8002. O healthcheck usa `/status`, sem coordenadas.
+O serviço da receita usa o driver de logs `none` para não reter pedidos do motor;
+não conecte um coletor de corpos nem habilite logs de acesso com localização.
 
 ## Atualização mensal
 
@@ -51,3 +57,9 @@ por esta receita.
 O modo aberto consome recursos de servidor, disco e tráfego por uso. Tudo AWS
 consome consultas de mapa e cálculo de rota por uso. Desligado mantém apenas
 “Abrir no GPS”. Não há preço ou contratação implícita nesta configuração.
+
+Para Tudo AWS, `AWS_LOCATION_MOBILE_MAP_KEY` deve ter escopo exclusivo de leitura
+do mapa, validade e alarme. A chave que autoriza rotas fica em
+`AWS_LOCATION_SERVER_KEY`, somente no servidor. Nunca reutilize a mesma chave;
+o painel recusa essa configuração. O escopo das chaves deve ser conferido pelo
+operador na configuração do provedor, antes de habilitar o grupo.

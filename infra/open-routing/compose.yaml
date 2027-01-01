@@ -14,6 +14,9 @@ services:
     volumes:
       - ./data:/custom_files
     networks: [routing]
+    # A API de rotas recebe localização: não persista stdout/access logs do motor.
+    logging:
+      driver: none
     # Sem ports: somente o backend, na rede routing, acessa valhalla:8002.
     healthcheck:
       test: [CMD, curl, --fail, --silent, http://127.0.0.1:8002/status]

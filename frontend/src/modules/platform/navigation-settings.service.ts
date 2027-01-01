@@ -7,6 +7,9 @@ export type AppMapSettings = { groups: AppMapGroup[]; options: AppMapOption[] };
 export function canManageAppMap(backendRoles: readonly string[], permissions: readonly string[]) {
   return backendRoles.includes("platform_admin") && permissions.includes("platform:modules:manage");
 }
+export function canOpenAppMapSettings(backendRoles: readonly string[], permissions: readonly string[]) {
+  return canManageAppMap(backendRoles, permissions) && permissions.includes("platform:health:read");
+}
 export function getAppMapSettings(signal?: AbortSignal) { return apiData<AppMapSettings>("/platform/mobile-navigation", { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000) }); }
 export function changeAppMapSettings(groupId: string, mode: AppMapMode, version: number, reason: string) {
   return apiData<AppMapGroup>(`/platform/mobile-navigation/${encodeURIComponent(groupId)}`, { method: "PUT", body: { mode, version, reason }, signal: AbortSignal.timeout(15_000) });
