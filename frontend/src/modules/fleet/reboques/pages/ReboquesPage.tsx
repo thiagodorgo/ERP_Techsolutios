@@ -461,7 +461,11 @@ export function ReboquesPage() {
               renderDetail={(item) => detailLoad[item.id] === "error" ? (
                 <StatePanel embedded tone="error" title="Não foi possível carregar o detalhe" detail="Tente novamente para consultar os dados completos do reboque." actions={<StatePanelAction label="Tentar novamente" onClick={() => void loadDetail(item, true).catch(() => undefined)} />} />
               ) : detailLoad[item.id] === "loading" ? (
-                <div role="status" aria-label="Carregando detalhe"><Skeleton lines={4} /></div>
+                <div className="pat-ab-detail-content">
+                  <div role="status" aria-label="Carregando detalhe"><Skeleton lines={4} /></div>
+                  {/* Editar espera a mesma leitura: não precisa esperar o detalhe aparecer. */}
+                  {canUpdate ? <div className="pat-ab-detail-actions"><Button size="sm" variant="secondary" onClick={() => void openEdit(item)}><Pencil size={14} aria-hidden /> Editar</Button></div> : null}
+                </div>
               ) : <ReboqueDetail item={details[item.id] ?? item} supplierName={supplierLabel(details[item.id] ?? item)} yardName={yardById.get((details[item.id] ?? item).yardId ?? "") ?? (yards.error && (details[item.id] ?? item).yardId ? "Não foi possível ler agora" : "—")} owner={<ReboqueOwner partyId={(details[item.id] ?? item).transporterPartyId ?? null} canRead={can("parties:read")} context={context} />} canUpdate={canUpdate} renewing={renewState?.id === item.id && renewState.pending} renewError={renewState?.id === item.id ? renewState.error : null} onRenew={() => void renew(details[item.id] ?? item)} onEdit={() => void openEdit(item)} />}
             />
             </div>

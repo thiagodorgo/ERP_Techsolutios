@@ -96,6 +96,7 @@ async function mount(Page: () => React.ReactElement, { permissions, path = "/", 
     if (url.pathname === "/vehicle-types") return list([{ id: "vt-1", name: "Automóvel", isActive: true }]);
     if (url.pathname === "/yards") return list([{ id: YARD, name: "Pátio Central", isActive: true }, { id: YARD_2, name: "Pátio Sul", isActive: true }, { id: "yard-1", name: "Pátio Um", isActive: true }]);
     if (url.pathname === "/suppliers") return list([{ id: "sup-1", name: "Prestador Um", isActive: true }, { id: "sup-2", name: "Prestador Dois", isActive: true }]);
+    if (url.pathname === "/provider-vehicles/veh-1") return json({ data: { id: "veh-1", plate: "AAA1A11", kind: "RAMPA", supplierId: "sup-1", isActive: true } });
     if (url.pathname === "/provider-vehicles") return list([{ id: "veh-1", plate: "AAA1A11", kind: "RAMPA", supplierId: "sup-1", isActive: true }, { id: "veh-2", plate: "BBB2B22", kind: "MUNK", supplierId: "sup-2", isActive: true }, { id: "veh-3", plate: "CCC3C33", kind: "RAMPA", supplierId: "sup-1", isActive: true }]);
     if (url.pathname === "/tow-drivers/td-1") return method === "PATCH" && patch ? patch() : json({ data: { ...driver, ...detail } });
     if (url.pathname === "/tow-drivers") return method === "POST" ? json({ data: driver }, 201) : list([{ ...driver, usualVehicleId: undefined, yardId: undefined }]);

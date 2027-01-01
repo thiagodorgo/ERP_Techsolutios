@@ -129,6 +129,10 @@ function fonte(arquivo, texto) {
 // O frontend usa estes contratos de domínio diretamente. O censo visita os
 // destinos e continua reprovando qualquer ligação externa que não esteja declarada.
 const CONTRATOS_COMPARTILHADOS = new Map([
+  // Lista fechada das telas da Frota por perfil, a mesma do servidor.
+  ["frontend/src/layouts/appSidebarNav.ts", new Map([
+    ["../../../src/modules/core-saas/permissions/fleet-profile-policy", "src/modules/core-saas/permissions/fleet-profile-policy.ts"],
+  ])],
   ["frontend/src/modules/checklists/checklist-collection.ts", new Map([
     ["../../../../src/modules/checklists/checklist.types", "src/modules/checklists/checklist.types.ts"],
   ])],

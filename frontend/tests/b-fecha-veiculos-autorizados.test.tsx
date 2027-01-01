@@ -271,7 +271,7 @@ test("T-15 · CA-13: bloco Sem autorização usa o total do servidor e o filtro 
     assert.match(text(blockOf(page.container, "Sem autorização")!), /130\s*Sem autorização/, "o bloco mostra os 130, não os 100 carregados");
     assert.ok(server.listCalls().some((c) => c.url.includes("authorization=none") && c.url.includes("limit=100")), "o endereço abre a lista já filtrada no servidor");
     assert.equal(propsOf(blockOf(page.container, "Sem autorização")!)["aria-pressed"], true);
-    assert.equal(text(elements(page.container, (el) => hasClass(el, "fleet-list-note") && text(el).startsWith("mostrando"))[0]!), "mostrando os primeiros 100 de 131 — refine a busca", "a janela carregada é a de 100 e a tela avisa o corte");
+    assert.equal(text(elements(page.container, (el) => hasClass(el, "fleet-list-note") && text(el).startsWith("mostrando"))[0]!), "mostrando os primeiros 100 de 130 — refine a busca", "a janela carregada é a de 100, e o total é o dos reboques sem autorização, não o da lista inteira");
   } finally {
     await page.unmount();
   }

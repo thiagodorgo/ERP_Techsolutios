@@ -44,10 +44,20 @@ class MobileGate {
           : modules.every(enabled.contains);
       if (!temModulo) return false;
     }
+    if (chaves.contains('impound:read') && _readsOnlyTheDossier(sessao)) {
+      return false;
+    }
     final tem = sessao.permissions.contains;
     return modo == Modo.any ? chaves.any(tem) : chaves.every(tem);
   }
 }
+
+/// O Financeiro tem `impound:read` só para a ficha na web; o servidor fecha para ele as listas do app
+/// (`finance-dossier-reader.ts`). Com outro perfil junto, a decisão fica com o servidor.
+bool _readsOnlyTheDossier(BootstrapSession session) => {
+  session.user.tenantRole,
+  ...session.user.tenantRoles,
+}.every(const {'finance', 'legacy_finance'}.contains);
 
 abstract final class MobileGates {
   // Formato fixo: UMA regra por linha (o T4.1 do servidor lê este formato). O `dart format` não reflui estas linhas.
