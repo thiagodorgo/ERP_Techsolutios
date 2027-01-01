@@ -10,7 +10,8 @@ import { seedVehicleType, withSeededVehicleType } from "./helpers/tipo-de-veicul
 
 const connectionString = process.env.DATABASE_URL;
 
-function businessDateOffset(offsetDays: number): string {
+function businessDates() {
+  // Uma âncora por caso: preparação e expectativas usam o mesmo dia de negócio.
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "America/Sao_Paulo",
     year: "numeric",
@@ -19,14 +20,27 @@ function businessDateOffset(offsetDays: number): string {
   }).formatToParts(new Date());
   const part = (type: string): string => parts.find((item) => item.type === type)!.value;
   const today = `${part("year")}-${part("month")}-${part("day")}`;
-  const date = new Date(`${today}T12:00:00.000Z`);
-  date.setUTCDate(date.getUTCDate() + offsetDays);
-  return date.toISOString().slice(0, 10);
+  function businessDateOffset(offsetDays: number): string {
+    const date = new Date(`${today}T12:00:00.000Z`);
+    date.setUTCDate(date.getUTCDate() + offsetDays);
+    return date.toISOString().slice(0, 10);
+  }
+
+  function businessMidnightOffset(offsetDays: number): Date {
+    return new Date(`${businessDateOffset(offsetDays)}T03:00:00.000Z`);
+  }
+  return { businessDateOffset, businessMidnightOffset };
 }
 
-function businessMidnightOffset(offsetDays: number): Date {
-  return new Date(`${businessDateOffset(offsetDays)}T03:00:00.000Z`);
-}
+test("B-P-TESTE-DATAS: a fixture mantém as datas ao atravessar a meia-noite de negócio", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2027-01-01T02:59:59.999Z") });
+  const dates = businessDates();
+  assert.equal(dates.businessDateOffset(0), "2026-12-31");
+  t.mock.timers.setTime(new Date("2027-01-01T03:00:00.001Z").getTime());
+  assert.equal(dates.businessDateOffset(0), "2026-12-31");
+  assert.equal(dates.businessDateOffset(-7), "2026-12-24");
+  assert.equal(dates.businessMidnightOffset(-7).toISOString(), "2026-12-24T03:00:00.000Z");
+});
 
 if (!connectionString) {
   test("B-LEG-M01-03 entry money DB requires DATABASE_URL and a migrated database", {
@@ -34,6 +48,7 @@ if (!connectionString) {
   });
 } else {
   test("B-LEG-M01-03 DB: sweeps após correção retroativa criam quatro diárias uma única vez", async () => {
+    const { businessDateOffset, businessMidnightOffset } = businessDates();
     const { createPrismaClient } = await import("../src/database/pg-connection.js");
     const { RlsPrismaImpoundRepository } = await import("../src/modules/impound/impound-prisma.repository.js");
     const { ImpoundService } = await import("../src/modules/impound/impound.service.js");
@@ -270,6 +285,7 @@ if (!connectionString) {
   // diárias retroativas, eventos financeiros, head/hash e âncoras em audit_logs mudam juntos ou nada muda. O
   // retrato é lido pelo client FORA da transação abortada; comparar só o total não basta.
   test("B-LEG-M01-03 DB (AT1–AT4): correção da entrada é atômica com a reconciliação das diárias", async () => {
+    const { businessDateOffset, businessMidnightOffset } = businessDates();
     const { createPrismaClient } = await import("../src/database/pg-connection.js");
     const { RlsPrismaImpoundRepository } = await import("../src/modules/impound/impound-prisma.repository.js");
     const { ImpoundService } = await import("../src/modules/impound/impound.service.js");
