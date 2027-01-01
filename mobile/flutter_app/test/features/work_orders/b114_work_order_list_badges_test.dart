@@ -102,8 +102,8 @@ void main() {
 
       expect(find.text('Guincho'), findsNothing);
       expect(find.text('Prestador'), findsNothing);
-      expect(find.text('Sync pendente'), findsNothing);
-      expect(find.text('Falha sync'), findsNothing);
+      expect(find.text('A enviar'), findsNothing);
+      expect(find.text('Falha no envio'), findsNothing);
       expect(find.text('Conflito'), findsNothing);
     });
 
@@ -129,23 +129,23 @@ void main() {
       expect(find.text('Guincho'), findsNothing);
     });
 
-    testWidgets('4. Card com syncStatus=pending exibe label Sync pendente', (
+    testWidgets('4. Card com syncStatus=pending exibe label A enviar', (
       t,
     ) async {
       // B-123: rotulo fiel ao prototipo (os-lista.png).
       await t.pumpWidget(_wrap([_wo('a', syncStatus: SyncStatus.pending)]));
       await t.pumpAndSettle();
 
-      expect(find.text('Sync pendente'), findsOneWidget);
+      expect(find.text('A enviar'), findsOneWidget);
     });
 
-    testWidgets('5. Card com syncStatus=failed exibe label Falha sync', (
+    testWidgets('5. Card com syncStatus=failed exibe label Falha no envio', (
       t,
     ) async {
       await t.pumpWidget(_wrap([_wo('a', syncStatus: SyncStatus.failed)]));
       await t.pumpAndSettle();
 
-      expect(find.text('Falha sync'), findsOneWidget);
+      expect(find.text('Falha no envio'), findsOneWidget);
     });
 
     testWidgets('6. Card com syncStatus=conflict exibe label Conflito', (
@@ -163,8 +163,8 @@ void main() {
       await t.pumpWidget(_wrap([_wo('a', syncStatus: SyncStatus.synced)]));
       await t.pumpAndSettle();
 
-      expect(find.text('Sync pendente'), findsNothing);
-      expect(find.text('Falha sync'), findsNothing);
+      expect(find.text('A enviar'), findsNothing);
+      expect(find.text('Falha no envio'), findsNothing);
       expect(find.text('Conflito'), findsNothing);
     });
 
@@ -181,7 +181,7 @@ void main() {
       await t.pumpAndSettle();
 
       expect(find.text('Guincho'), findsOneWidget);
-      expect(find.text('Sync pendente'), findsOneWidget);
+      expect(find.text('A enviar'), findsOneWidget);
     });
 
     testWidgets(
@@ -202,8 +202,8 @@ void main() {
 
         expect(find.text('Guincho'), findsOneWidget);
         expect(find.text('Prestador'), findsOneWidget);
-        expect(find.text('Falha sync'), findsOneWidget);
-        expect(find.text('Sync pendente'), findsNothing);
+        expect(find.text('Falha no envio'), findsOneWidget);
+        expect(find.text('A enviar'), findsNothing);
       },
     );
   });

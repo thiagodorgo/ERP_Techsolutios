@@ -606,16 +606,36 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
                         size: 19,
                         color: context.psCores.textoMudo,
                       ),
-                      suffixIcon: _query.isNotEmpty
-                          ? IconButton(
+                      suffixIcon: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Badge(
+                            isLabelVisible: _priority != null || _tipo != null,
+                            label: Text(
+                              '${(_priority != null ? 1 : 0) + (_tipo != null ? 1 : 0)}',
+                            ),
+                            child: IconButton(
+                              key: const Key('lista-mais-filtros'),
+                              tooltip: 'Filtros',
+                              constraints: const BoxConstraints(
+                                minWidth: 48,
+                                minHeight: 48,
+                              ),
+                              onPressed: _abreFiltros,
+                              icon: const Icon(Icons.tune),
+                            ),
+                          ),
+                          if (_query.isNotEmpty)
+                            IconButton(
                               icon: const Icon(Icons.clear, size: 18),
                               color: context.psCores.textoMudo,
                               onPressed: () {
                                 _searchController.clear();
                                 setState(() => _query = '');
                               },
-                            )
-                          : null,
+                            ),
+                        ],
+                      ),
                       filled: true,
                       fillColor: context.psCores.superficie,
                       border: OutlineInputBorder(
@@ -636,21 +656,6 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
                   ),
                 ),
 
-                // Painel de prioridade e tipo (tLista): abre a folha de filtros.
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: PsSecondaryButton(
-                      key: const Key('lista-mais-filtros'),
-                      label: _priority == null && _tipo == null
-                          ? 'Mais filtros'
-                          : 'Filtros',
-                      icon: Icons.tune,
-                      onPressed: _abreFiltros,
-                    ),
-                  ),
-                ),
                 Expanded(
                   // Primeira busca sem nada guardado: esqueleto, nunca o
                   // "Nenhuma OS" antes da resposta.
@@ -681,23 +686,48 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
                                 _priority == null)
                               // B-SAN3-13 (E1, "Só as abertas") — a OS concluída e sincronizada sai do aparelho; a aba
                               // mostra só as que ainda esperam envio, e diz onde está o histórico.
-                              const EmptyState(
+                              PsEmptyState(
                                 icon: Icons.check_circle_outline,
                                 title: 'Nenhuma OS concluída no aparelho',
-                                message:
-                                    'As OS concluídas saem do aparelho depois de sincronizar. '
-                                    'O histórico fica no portal.',
+                                message: null,
+                                action: TextButton(
+                                  onPressed: () => repo.refresh(),
+                                  child: const Text('Atualizar'),
+                                ),
                               )
                             else
-                              EmptyState(
+                              PsEmptyState(
                                 icon: Icons.build_outlined,
                                 title: 'Nenhuma OS encontrada',
-                                message:
-                                    _query.isNotEmpty ||
+                                message: null,
+                                action: TextButton(
+                                  onPressed: () {
+                                    if (_query.isNotEmpty ||
                                         _group != _WoGroup.all ||
-                                        _priority != null
-                                    ? 'Nenhuma OS corresponde aos filtros selecionados.'
-                                    : 'Você ainda não possui ordens atribuídas.',
+                                        _priority != null ||
+                                        _tipo != null) {
+                                      _searchController.clear();
+                                      setState(() {
+                                        _query = '';
+                                        _group = _WoGroup.all;
+                                        _priority = null;
+                                        _tipo = null;
+                                        _soHoje = false;
+                                        _soPendentesEnvio = false;
+                                      });
+                                    } else {
+                                      repo.refresh();
+                                    }
+                                  },
+                                  child: Text(
+                                    _query.isNotEmpty ||
+                                            _group != _WoGroup.all ||
+                                            _priority != null ||
+                                            _tipo != null
+                                        ? 'Limpar filtros'
+                                        : 'Atualizar',
+                                  ),
+                                ),
                               ),
                             if (others != null)
                               Padding(
@@ -718,6 +748,12 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
                             if (i == filtered.length) return others!;
                             final wo = filtered[i];
                             return _OsCard(
+                              showType:
+                                  filtered
+                                      .map((o) => o.serviceType)
+                                      .toSet()
+                                      .length >
+                                  1,
                               key: ValueKey(wo.localId),
                               wo: wo,
                               daVez: wo.localId == daVez?.localId,
@@ -1244,12 +1280,14 @@ class _OsCard extends StatelessWidget {
   const _OsCard({
     required this.wo,
     required this.daVez,
+    required this.showType,
     required this.onTap,
     super.key,
   });
 
   final WorkOrder wo;
   final bool daVez;
+  final bool showType;
   final VoidCallback onTap;
 
   String get _hora {
@@ -1264,8 +1302,8 @@ class _OsCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.psCores;
     final pendentes = switch (wo.syncStatus) {
-      SyncStatus.pending => const [('Sync pendente', PillTone.scheduled)],
-      SyncStatus.failed => const [('Falha sync', PillTone.danger)],
+      SyncStatus.pending => const [('A enviar', PillTone.scheduled)],
+      SyncStatus.failed => const [('Falha no envio', PillTone.danger)],
       SyncStatus.conflict => const [('Conflito', PillTone.danger)],
       _ => const <(String, PillTone)>[],
     };
@@ -1390,11 +1428,13 @@ class _OsCard extends StatelessWidget {
                         runSpacing: 6,
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          MobilePill(
-                            label: wo.priority.label,
-                            tone: pillToneFromStatus(wo.priority.statusTone),
-                          ),
-                          if (wo.serviceType != null)
+                          if (wo.priority == WorkOrderPriority.high ||
+                              wo.priority == WorkOrderPriority.critical)
+                            MobilePill(
+                              label: wo.priority.label,
+                              tone: pillToneFromStatus(wo.priority.statusTone),
+                            ),
+                          if (showType && wo.serviceType != null)
                             MobilePill(
                               label: wo.serviceType!.label,
                               tone: PillTone.info,
@@ -1485,7 +1525,7 @@ class _LastUpdatedBanner extends StatelessWidget {
           Icon(Icons.sync_outlined, size: 14, color: context.psCores.sucesso),
           const SizedBox(width: 6),
           Text(
-            'Atualizado as $h:$m',
+            'Atualizado às $h:$m',
             style: TextStyle(
               fontSize: PsLetra.legenda,
               color: context.psCores.textoMudo,
