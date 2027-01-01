@@ -131,7 +131,7 @@ export function CycleCountSessionDrawer({
     setWorking(true);
     setActionError(null);
     try {
-      const cc = await cancelCycleCount(context, cycleCountId);
+      const cc = await cancelCycleCount(context, cycleCountId, entries);
       if (cc) {
         setState((prev) => ({ ...prev, cycleCount: cc }));
         seedEntries(cc);

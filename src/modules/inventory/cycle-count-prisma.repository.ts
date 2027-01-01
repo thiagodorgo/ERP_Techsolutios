@@ -106,8 +106,20 @@ export class PrismaCycleCountRepository implements CycleCountRepository {
       this.client.cycleCount.count({ where }),
     ]);
 
+    // Apenas os contadores das sessões da página; as entradas continuam no endpoint de detalhe.
+    const counts = rows.length === 0 ? [] : await this.client.cycleCountEntry.groupBy({
+      by: ["cycle_count_id"],
+      where: { tenant_id: input.tenantId, cycle_count_id: { in: rows.map((row) => row.id) } },
+      _count: { _all: true, counted_quantity: true },
+    });
+    const countsBySession = new Map(counts.map((row) => [row.cycle_count_id, row._count]));
+
     return {
-      items: rows.map(mapSessionRecord),
+      items: rows.map((row) => ({
+        ...mapSessionRecord(row),
+        totalCount: countsBySession.get(row.id)?._all ?? 0,
+        countedCount: countsBySession.get(row.id)?.counted_quantity ?? 0,
+      })),
       total,
       limit: input.limit,
       offset: input.offset,
@@ -414,6 +426,7 @@ export async function createPrismaCycleCountRepository(): Promise<RlsPrismaCycle
 function buildSessionWhere(input: ListCycleCountsInput): Prisma.CycleCountWhereInput {
   return {
     tenant_id: input.tenantId,
+    ...(input.abcClass !== undefined ? { abc_class: input.abcClass } : {}),
     ...(input.status !== undefined ? { status: input.status } : {}),
     ...(input.isActive !== undefined ? { is_active: input.isActive } : {}),
   };

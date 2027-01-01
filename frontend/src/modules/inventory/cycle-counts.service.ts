@@ -84,13 +84,20 @@ export async function closeCycleCount(context: InventoryApiContext, id: string):
 }
 
 // POST /cycle-counts/:id/cancel — cancela sem gerar ajustes.
-export async function cancelCycleCount(context: InventoryApiContext, id: string): Promise<CycleCount | null> {
+export async function cancelCycleCount(context: InventoryApiContext, id: string, currentEntries: CycleCountEntry[]): Promise<CycleCount | null> {
   const response = await apiRequest<unknown>(`/cycle-counts/${id}/cancel`, {
     ...context,
     method: "POST",
     body: {},
   });
-  return adaptCycleCountResponse(response);
+  const cancelled = adaptCycleCountResponse(response);
+  // A rota devolve o cabeçalho cancelado. As entradas não mudam com o cancelamento.
+  return cancelled ? {
+    ...cancelled,
+    entries: currentEntries,
+    totalCount: currentEntries.length,
+    countedCount: currentEntries.filter((entry) => entry.countedQuantity !== null).length,
+  } : null;
 }
 
 function buildCycleCountsQuery(params: Partial<CycleCountsFilters>): string {

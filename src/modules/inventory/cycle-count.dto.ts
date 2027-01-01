@@ -44,7 +44,11 @@ export function toCycleCountDto(session: CycleCountWithEntries) {
 
 export function toCycleCountListDto(result: ListCycleCountsResult) {
   return {
-    items: result.items.map(toCycleCountSummaryDto),
+    items: result.items.map((session) => ({
+      ...toCycleCountSummaryDto(session),
+      totalCount: session.totalCount,
+      countedCount: session.countedCount,
+    })),
     pagination: {
       limit: result.limit,
       offset: result.offset,
