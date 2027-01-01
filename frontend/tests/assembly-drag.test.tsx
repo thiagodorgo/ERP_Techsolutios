@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import React from "react";
 import { renderToString } from "react-dom/server";
-import type { DragEvent } from "react";
+import type { DragEvent, KeyboardEvent } from "react";
 import { ASSEMBLY_MIME, useAssemblyDrag, type AssemblyPosition, type AssemblySource } from "../src/components/useAssemblyDrag";
 
 function mount(enabled = true) {
@@ -99,4 +99,30 @@ test("T-peça-alterado: payload de outro item ou arquivo durante arraste é reje
     assembly.targetProps({ section: 0, beforeId: null }).onDrop(drag.event);
     assert.equal(placed.length, 0);
   }
+});
+
+
+test("T-peça-teclado: Shift+Espaço escolhe e Escape cancela sem interceptar Espaço nativo", () => {
+  const { assembly, placed, html } = mount();
+  const source = assembly.sourceProps({ kind: "available", id: "observation" });
+  function keyEvent(shiftKey: boolean, key = " ") {
+    let prevented = false;
+    const button = { tagName: "BUTTON" };
+    const event = { target: button, currentTarget: button, altKey: false, shiftKey, key, code: key === " " ? "Space" : key, preventDefault: () => { prevented = true; }, stopPropagation() {} };
+    return { event: event as unknown as KeyboardEvent<HTMLElement>, prevented: () => prevented };
+  }
+  const native = keyEvent(false);
+  source.onKeyDown(native.event);
+  assert.equal(native.prevented(), false);
+  const pick = keyEvent(true);
+  source.onKeyDown(pick.event);
+  assert.equal(pick.prevented(), true, "Shift+Espaço inicia o gesto sem ativar o clique nativo");
+  const escape = keyEvent(false, "Escape");
+  source.onKeyDown(escape.event);
+  assert.equal(escape.prevented(), true);
+  assert.equal(placed.length, 0);
+  const nativeAfterCancel = keyEvent(false);
+  source.onKeyDown(nativeAfterCancel.event);
+  assert.equal(nativeAfterCancel.prevented(), false);
+  assert.match(html, /aria-keyshortcuts="Shift\+Space"/);
 });

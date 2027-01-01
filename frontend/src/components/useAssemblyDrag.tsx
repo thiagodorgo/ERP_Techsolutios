@@ -46,7 +46,7 @@ export function useAssemblyDrag({ enabled, positions, onPlace }: {
 
   function keyboard(event: KeyboardEvent<HTMLElement>, picked?: AssemblySource) {
     if (event.target !== event.currentTarget && (event.target as HTMLElement).tagName !== "BUTTON") return;
-    if (enabled && picked && event.altKey && event.code === "Space") {
+    if (enabled && picked && event.shiftKey && event.code === "Space") {
       event.preventDefault();
       event.stopPropagation();
       active.current = { source: picked, keyboard: true };
@@ -79,8 +79,8 @@ export function useAssemblyDrag({ enabled, positions, onPlace }: {
       draggable: enabled,
       "data-assembly-item": picked.kind === "existing" ? picked.id : undefined,
       "data-assembly-dragging": source?.kind === picked.kind && source.id === picked.id || undefined,
-      "aria-description": enabled ? `${picked.kind === "available" ? "Clique para adicionar." : "Clique para selecionar."} Alt+Espaço para arrastar; setas posicionam, Enter solta e Escape cancela.` : undefined,
-      "aria-keyshortcuts": enabled ? "Alt+Space" : undefined,
+      "aria-description": enabled ? `${picked.kind === "available" ? "Clique para adicionar." : "Clique para selecionar."} Shift+Espaço para arrastar; setas posicionam, Enter solta e Escape cancela.` : undefined,
+      "aria-keyshortcuts": enabled ? "Shift+Space" : undefined,
       onDragStart(event: DragEvent<HTMLElement>) {
         if (!enabled) { event.preventDefault(); return; }
         event.stopPropagation();

@@ -1500,7 +1500,7 @@ function EditorFieldCard({
       {...dragProps}
       data-campo={component.id}
     >
-      {/* Alt+Espaço no rótulo inicia o arraste pelo teclado; ↑/↓ continuam disponíveis. */}
+      {/* Shift+Espaço no rótulo inicia o arraste pelo teclado; ↑/↓ continuam disponíveis. */}
       <span className="ckb-ed-field-grip" title="Arrastar para reordenar" aria-hidden="true">
         <GripVertical size={15} />
       </span>
@@ -1511,7 +1511,7 @@ function EditorFieldCard({
         type="button"
         className="ckb-ed-field-main"
         aria-description={dragProps?.["aria-description"]}
-        aria-keyshortcuts={dragProps?.draggable ? "Alt+Space" : undefined}
+        aria-keyshortcuts={dragProps?.["aria-keyshortcuts"]}
         aria-pressed={selected}
         aria-label={`Configurar o campo ${component.label}`}
         onClick={(event) => {
