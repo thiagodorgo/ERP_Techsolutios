@@ -7,6 +7,7 @@ import '../../core/network/connectivity_repository.dart';
 
 import '../../features/checklists/data/checklist_remote_api.dart';
 import '../../features/checklists/domain/checklist_models.dart';
+import '../../features/checklists/ui/checklist_partes.dart';
 import '../../features/work_orders/domain/field_dispatch_models.dart';
 import '../../features/work_orders/domain/tow_intake_draft.dart';
 import '../../features/work_orders/domain/work_order_models.dart';
@@ -304,6 +305,16 @@ class _TowHomeState extends State<_TowHome> {
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
                 Text(order.status.label),
+                if (VistoriaVeiculoCard.temDados(
+                  order.attendedVehiclePlateForDisplay,
+                  order.attendedVehicleModel,
+                  order.attendedVehicleColor,
+                ))
+                  VistoriaVeiculoCard(
+                    placa: order.attendedVehiclePlateForDisplay,
+                    modelo: order.attendedVehicleModel,
+                    cor: order.attendedVehicleColor,
+                  ),
                 Text(order.serviceAddress),
                 if (abrirGpsNoDetalhe(order.status)) AbrirNoGpsBotao(wo: order),
                 if (widget.api.canExecute) ...[

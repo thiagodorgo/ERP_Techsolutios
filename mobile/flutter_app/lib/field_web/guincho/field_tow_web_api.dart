@@ -356,8 +356,6 @@ class FieldTowWebApi {
         : inspection.schema;
     final missing = schema.requiredFields.where((field) {
       final value = inspection.answers[field.id];
-      if (field.type == MobileChecklistFieldType.damageMap) return false;
-      if (field.type == MobileChecklistFieldType.acknowledgement) return false;
       return value == null ||
           value is String && value.trim().isEmpty ||
           value is List && value.isEmpty;

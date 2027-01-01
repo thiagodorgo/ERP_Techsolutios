@@ -704,7 +704,18 @@ void main() {
   ) async {
     var status = 'assigned';
     final receipt = Completer<Object?>();
-    h.reply = (r) => r.method == 'GET' ? homeGet(r, status) : receipt.future;
+    final sent = Completer<void>();
+    final refreshed = Completer<void>();
+    h.reply = (r) {
+      if (r.method == 'GET') {
+        if (status == 'on_route' && r.path == '/api/v1/mobile/checklist-runs') {
+          refreshed.complete();
+        }
+        return homeGet(r, status);
+      }
+      sent.complete();
+      return receipt.future;
+    };
     await tester.pumpWidget(
       ProviderScope(
         child: MaterialApp(home: FieldTowWebHomeScreen(api: h.api)),
@@ -713,8 +724,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('OS-001'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Saí para o local'));
-    await tester.pump();
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Saí para o local'));
+      await sent.future.timeout(const Duration(seconds: 5));
+    });
     await tester.pump();
     expect(find.byKey(const Key('tow-web-confirmed')), findsNothing);
     expect(
@@ -726,8 +739,11 @@ void main() {
       isNull,
     );
     expect(h.requests.where((r) => r.method == 'POST').length, 1);
-    status = 'on_route';
-    receipt.complete(Harness.positive(h.requests.last));
+    await tester.runAsync(() async {
+      status = 'on_route';
+      receipt.complete(Harness.positive(h.requests.last));
+      await refreshed.future.timeout(const Duration(seconds: 5));
+    });
     await tester.pumpAndSettle();
     expect(find.text('Confirmado pelo servidor.'), findsOneWidget);
     expect(find.text('A caminho'), findsOneWidget);
@@ -745,10 +761,22 @@ void main() {
     );
     await tester.pumpAndSettle();
     final count = h.requests.length;
-    h.source.emit(NetworkStatus.offline);
+    await tester.runAsync(() async {
+      final delivered = h.source.statusStream.firstWhere(
+        (s) => s == NetworkStatus.offline,
+      );
+      h.source.emit(NetworkStatus.offline);
+      await delivered.timeout(const Duration(seconds: 5));
+    });
     await tester.pump();
     expect(find.textContaining('Sem internet.'), findsOneWidget);
-    h.source.emit(NetworkStatus.online);
+    await tester.runAsync(() async {
+      final delivered = h.source.statusStream.firstWhere(
+        (s) => s == NetworkStatus.online,
+      );
+      h.source.emit(NetworkStatus.online);
+      await delivered.timeout(const Duration(seconds: 5));
+    });
     await tester.pump();
     expect(h.requests.length, count);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -762,6 +790,8 @@ void main() {
     );
     final picker = TestPhotoPicker(png);
     final uploadReceipt = Completer<Object?>();
+    final uploadStarted = Completer<void>();
+    final refreshed = Completer<void>();
     final answers = <Map<String, Object?>>[];
     final attachments = <Map<String, Object?>>[];
     h.reply = (r) {
@@ -784,6 +814,7 @@ void main() {
         };
       }
       if (r.method == 'GET' && r.path.endsWith('/comparison')) {
+        if (answers.isNotEmpty) refreshed.complete();
         return {
           'data': {
             'run': {'id': run.id, 'status': 'in_progress'},
@@ -792,7 +823,10 @@ void main() {
           },
         };
       }
-      if (r.data is FormData) return uploadReceipt.future;
+      if (r.data is FormData) {
+        uploadStarted.complete();
+        return uploadReceipt.future;
+      }
       final payload =
           ((r.data as Map)['actions'] as List).single['payload'] as Map;
       answers.add({
@@ -809,13 +843,18 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Escolher arquivo'));
-    await tester.tap(find.text('Escolher arquivo'));
-    await tester.pump();
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Escolher arquivo'));
+      await uploadStarted.future.timeout(const Duration(seconds: 5));
+    });
     await tester.pump();
     expect(find.text('Confirmado pelo servidor.'), findsNothing);
     expect(picker.sources, [EvidenceCaptureSource.gallery]);
-    uploadReceipt.complete({
-      'data': {'id': 'photo-1', 'status': 'stored'},
+    await tester.runAsync(() async {
+      uploadReceipt.complete({
+        'data': {'id': 'photo-1', 'status': 'stored'},
+      });
+      await refreshed.future.timeout(const Duration(seconds: 5));
     });
     await tester.pumpAndSettle();
     expect(find.text('Confirmado pelo servidor.'), findsOneWidget);
@@ -966,6 +1005,76 @@ void main() {
       );
     });
   }
+
+  testWidgets(
+    'T-29 duplo toque na assinatura abre uma janela e envia uma recusa',
+    (tester) async {
+      Map<String, Object?>? answer;
+      h.reply = (r) {
+        if (r.path.endsWith('/render')) {
+          return {
+            'data': {
+              'id': 'template-1',
+              'version': 1,
+              'name': 'Coleta',
+              'fields': [
+                {
+                  'id': 'signature-field',
+                  'type': 'signature',
+                  'label': 'Assinatura',
+                  'required': true,
+                  'order': 1,
+                },
+              ],
+            },
+          };
+        }
+        if (r.method == 'GET') {
+          return {
+            'data': {
+              'run': {'status': 'in_progress'},
+              'answers': [?answer],
+              'attachments': <Object>[],
+            },
+          };
+        }
+        final payload =
+            ((r.data as Map)['actions'] as List).single['payload'] as Map;
+        answer = {
+          'componentId': payload['component_id'],
+          'value': payload['value'],
+        };
+        return Harness.positive(r);
+      };
+      await tester.pumpWidget(
+        MaterialApp(
+          home: FieldTowWebInspectionScreen(api: h.api, run: run),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final button = find.widgetWithText(OutlinedButton, 'Colher a assinatura');
+      await tester.ensureVisible(button);
+      final openPoint = tester.getCenter(button);
+      await tester.tapAt(openPoint);
+      await tester.tapAt(openPoint);
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(TextField),
+        ),
+        'Responsável de teste',
+      );
+      final refusePoint = tester.getCenter(find.text('Recusou assinar'));
+      await tester.tapAt(refusePoint);
+      await tester.tapAt(refusePoint);
+      await tester.pumpAndSettle();
+      expect(h.requests.where((r) => r.method == 'POST').length, 1);
+      expect(find.byType(FieldTowWebInspectionScreen), findsOneWidget);
+      expect(find.text('Recusa de assinatura confirmada'), findsOneWidget);
+    },
+  );
 
   testWidgets('T-14 sem acesso oculta operação e não consulta OS', (
     tester,

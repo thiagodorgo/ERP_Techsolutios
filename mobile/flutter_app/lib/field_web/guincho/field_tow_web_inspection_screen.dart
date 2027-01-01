@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/evidence/evidence_picker.dart';
+import '../../shared/ui/campo_kit.dart';
+import '../../features/campo/ui/checklist_coleta_tela.dart';
 import '../../core/network/api_contracts.dart';
 import '../../features/authority_web/authority_web_photo.dart';
 import '../../features/checklists/data/checklist_remote_api.dart';
@@ -411,118 +413,105 @@ class _InspectionState extends State<FieldTowWebInspectionScreen> {
     final active = groups.isEmpty
         ? null
         : groups[_part.clamp(0, groups.length - 1)];
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          widget.run.kind == MobileChecklistRunKind.delivery
-              ? 'Vistoria de entrega'
-              : 'Vistoria de coleta',
-        ),
-        actions: [
-          IconButton(
+    return ChecklistColetaTela(
+      titulo: widget.run.kind == MobileChecklistRunKind.delivery
+          ? 'Vistoria de entrega'
+          : 'Vistoria de coleta',
+      etapaOs: widget.run.kind == MobileChecklistRunKind.delivery ? 4 : 2,
+      situacao: data == null && _error == null
+          ? CampoSituacao.carregando
+          : CampoSituacao.normal,
+      onVoltar: () => Navigator.of(context).maybePop(),
+      onTentarDeNovo: _load,
+      campos: [
+        Align(
+          alignment: Alignment.centerRight,
+          child: IconButton(
             tooltip: 'Atualizar',
             onPressed: _busy ? null : _load,
             icon: const Icon(Icons.refresh),
           ),
-        ],
-      ),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 880),
-          child: ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              if (_busy || data == null && _error == null)
-                const LinearProgressIndicator(),
-              if (_error != null)
-                Text(
-                  _error!,
-                  key: const Key('inspection-error'),
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              if (_confirmed != null)
-                Text(_confirmed!, key: const Key('inspection-confirmed')),
-              if (data != null) ...[
-                Text(
-                  data.schema.title,
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-                if (data.closed)
-                  const Text(
-                    'Vistoria encerrada no servidor. Consulta somente.',
-                  ),
-                if (_draft.isNotEmpty)
-                  const Text(
-                    'Há respostas ainda não enviadas. Salve cada resposta antes de concluir.',
-                  ),
-                if (widget.run.kind == MobileChecklistRunKind.delivery)
-                  _comparison(),
-                if (_part == 0 &&
-                    widget.run.kind == MobileChecklistRunKind.collection)
-                  _instruments(locked),
-                if (active != null) ...[
-                  VistoriaParteIndicador(
-                    atual: _part,
-                    total: groups.length,
-                    rotulo: active.parte.rotulo,
-                  ),
-                  for (final field in active.campos)
-                    if (widget.run.kind != MobileChecklistRunKind.collection ||
-                        !collectionInstrumentIds(
-                          data.schema.fields,
-                        ).contains(field.id))
-                      _field(field, locked),
-                  Wrap(
-                    spacing: 12,
-                    children: [
-                      if (_part > 0)
-                        OutlinedButton(
-                          onPressed: _busy
-                              ? null
-                              : () => setState(() => _part--),
-                          child: const Text('Voltar'),
-                        ),
-                      if (_part < groups.length - 1)
-                        FilledButton(
-                          onPressed: _busy
-                              ? null
-                              : () => setState(() => _part++),
-                          child: Text(groups[_part + 1].parte.acao),
-                        ),
-                    ],
-                  ),
-                ],
-                if (!data.closed &&
-                    widget.api.canInspect &&
-                    widget.api.session.permissions.contains(
-                      'checklist_runs:complete',
-                    ))
-                  FilledButton(
-                    onPressed: locked || _draft.isNotEmpty
-                        ? null
-                        : () =>
-                              _send(() => widget.api.completeInspection(data)),
-                    child: const Text('Concluir vistoria'),
-                  ),
-                if (data.pendingAcknowledgement && widget.api.canAcknowledge)
-                  for (final field
-                      in data.schema.fields
-                          .where(
-                            (f) =>
-                                f.type ==
-                                    MobileChecklistFieldType.acknowledgement ||
-                                f.type == MobileChecklistFieldType.signature,
-                          )
-                          .take(1))
-                    FilledButton(
-                      onPressed: _busy ? null : () => _acknowledge(field),
-                      child: const Text('Registrar ciência do responsável'),
-                    ),
-              ],
-            ],
-          ),
         ),
-      ),
+
+        if (_busy || data == null && _error == null)
+          const LinearProgressIndicator(),
+        if (_error != null)
+          Text(
+            _error!,
+            key: const Key('inspection-error'),
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        if (_confirmed != null)
+          Text(_confirmed!, key: const Key('inspection-confirmed')),
+        if (data != null) ...[
+          Text(
+            data.schema.title,
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          if (data.closed)
+            const Text('Vistoria encerrada no servidor. Consulta somente.'),
+          if (_draft.isNotEmpty)
+            const Text(
+              'Há respostas ainda não enviadas. Salve cada resposta antes de concluir.',
+            ),
+          if (widget.run.kind == MobileChecklistRunKind.delivery) _comparison(),
+          if (_part == 0 &&
+              widget.run.kind == MobileChecklistRunKind.collection)
+            _instruments(locked),
+          if (active != null) ...[
+            VistoriaParteIndicador(
+              atual: _part,
+              total: groups.length,
+              rotulo: active.parte.rotulo,
+            ),
+            for (final field in active.campos)
+              if (widget.run.kind != MobileChecklistRunKind.collection ||
+                  !collectionInstrumentIds(
+                    data.schema.fields,
+                  ).contains(field.id))
+                _field(field, locked),
+            Wrap(
+              spacing: 12,
+              children: [
+                if (_part > 0)
+                  OutlinedButton(
+                    onPressed: _busy ? null : () => setState(() => _part--),
+                    child: const Text('Voltar'),
+                  ),
+                if (_part < groups.length - 1)
+                  FilledButton(
+                    onPressed: _busy ? null : () => setState(() => _part++),
+                    child: Text(groups[_part + 1].parte.acao),
+                  ),
+              ],
+            ),
+          ],
+          if (!data.closed &&
+              widget.api.canInspect &&
+              widget.api.session.permissions.contains(
+                'checklist_runs:complete',
+              ))
+            FilledButton(
+              onPressed: locked || _draft.isNotEmpty
+                  ? null
+                  : () => _send(() => widget.api.completeInspection(data)),
+              child: const Text('Concluir vistoria'),
+            ),
+          if (data.pendingAcknowledgement && widget.api.canAcknowledge)
+            for (final field
+                in data.schema.fields
+                    .where(
+                      (f) =>
+                          f.type == MobileChecklistFieldType.acknowledgement ||
+                          f.type == MobileChecklistFieldType.signature,
+                    )
+                    .take(1))
+              FilledButton(
+                onPressed: _busy ? null : () => _acknowledge(field),
+                child: const Text('Registrar ciência do responsável'),
+              ),
+        ],
+      ],
     );
   }
 
