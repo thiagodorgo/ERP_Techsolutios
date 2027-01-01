@@ -217,8 +217,11 @@ class _AuthorityLocationCardState extends ConsumerState<AuthorityLocationCard>
                   side: BorderSide(color: c.borda, width: c.larguraBorda),
                 ),
                 child: Semantics(
+                  container: true,
                   label: 'Centralizar na minha posição',
                   button: true,
+                  onTap: _center,
+                  excludeSemantics: true,
                   child: IconButton(
                     constraints: const BoxConstraints(
                       minWidth: kAuthorityMinTouchTarget,

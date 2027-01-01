@@ -1,3 +1,5 @@
+import 'dart:ui' show SemanticsAction;
+
 import 'package:erp_techsolutions_mobile/features/authority/data/authority_position_source.dart';
 import 'package:erp_techsolutions_mobile/features/authority/domain/authority_position.dart';
 import 'package:erp_techsolutions_mobile/features/authority/ui/authority_home_screen.dart';
@@ -116,6 +118,13 @@ void main() {
     expect(
       find.bySemanticsLabel('Centralizar na minha posição'),
       findsOneWidget,
+    );
+    expect(
+      t
+          .getSemantics(find.bySemanticsLabel('Centralizar na minha posição'))
+          .getSemanticsData()
+          .hasAction(SemanticsAction.tap),
+      isTrue,
     );
     expect(find.byTooltip('Centralizar na minha posição'), findsNothing);
     expect(find.byTooltip('Perfil'), findsNothing);
