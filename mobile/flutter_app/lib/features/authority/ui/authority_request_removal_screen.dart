@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import '../../../shared/ui/pending_work.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -36,7 +37,21 @@ class AuthorityRequestRemovalScreen extends ConsumerStatefulWidget {
 const int _maxPhotos = 4;
 
 class _AuthorityRequestRemovalScreenState
-    extends ConsumerState<AuthorityRequestRemovalScreen> {
+    extends ConsumerState<AuthorityRequestRemovalScreen>
+    with PendingWorkState<AuthorityRequestRemovalScreen> {
+  @override
+  bool get hasPendingWork =>
+      (_webRequestId != null &&
+          (_webController?.pendingPhotosFor(_webRequestId!).isNotEmpty ??
+              false)) ||
+      _done == null &&
+          (_saving ||
+              _picking ||
+              _plate.text.isNotEmpty ||
+              _location.text.isNotEmpty ||
+              _reason.text.isNotEmpty ||
+              _photos.isNotEmpty);
+
   Object? _owner;
   final _plate = TextEditingController();
   final _location = TextEditingController();

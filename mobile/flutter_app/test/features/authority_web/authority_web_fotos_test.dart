@@ -17,6 +17,7 @@ import 'package:erp_techsolutions_mobile/features/authority_web/authority_web_ph
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/ps_componentes.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/ps_fotos.dart';
+import 'package:erp_techsolutions_mobile/shared/ui/pending_work.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -164,7 +165,9 @@ void main() {
     for (var i = 0; i < 3; i++) {
       await ui.addPhoto();
     }
+    expect(tab.container.read(pendingWorkProvider).hasPending, isTrue);
     await ui.send();
+    expect(tab.container.read(pendingWorkProvider).hasPending, isTrue);
     expect(_uploads(tab), hasLength(3));
     expect(tab.posts, hasLength(1));
     expect(find.byType(PsPhotoThumb), findsOneWidget);
@@ -177,6 +180,7 @@ void main() {
     expect(tab.posts, hasLength(1));
     expect(retry, findsNothing);
     expect(find.text('3 fotos enviadas.'), findsOneWidget);
+    expect(tab.container.read(pendingWorkProvider).hasPending, isFalse);
     await ui.close();
   });
   test(

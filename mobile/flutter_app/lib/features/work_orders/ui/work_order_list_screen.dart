@@ -6,6 +6,9 @@ import 'package:go_router/go_router.dart';
 
 import '../../../shared/theme/ps_medidas.dart';
 import '../../../shared/ui/ps_componentes.dart';
+import '../../../shared/ui/session_list_refresh.dart';
+export '../../../shared/ui/session_list_refresh.dart'
+    show workOrderListAutoRefresh;
 import '../../../core/auth/auth_notifier.dart';
 import '../../../core/auth/auth_repository.dart';
 import '../../../core/auth/listen_sessions.dart';
@@ -67,7 +70,6 @@ enum _PendingChoice { sendFirst, switchAnyway }
 /// Lista (tarefa 2): a lista se atualiza sozinha a cada 15 min, como as outras
 /// telas que já têm o relógio de 15 min (`field_dispatch_decision_screen.dart`,
 /// `yard_processes_screen.dart`).
-const workOrderListAutoRefresh = Duration(minutes: 15);
 
 // ---------------------------------------------------------------------------
 // Status group filter
@@ -139,9 +141,9 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
       _soHoje = true;
     }
     // A lista se atualiza sozinha (#1165/#1173), com o filtro da rota.
-    _refreshTimer = Timer.periodic(workOrderListAutoRefresh, (_) {
+    _refreshTimer = SessionListRefresh(() async {
       if (!mounted) return;
-      ref.read(workOrderRepositoryProvider).refresh();
+      await ref.read(workOrderRepositoryProvider).refresh();
     });
   }
 
@@ -155,7 +157,7 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
   int _dispatchInboxToken = 0;
   final _searchController = TextEditingController();
   WorkOrderRepository? _repo;
-  Timer? _refreshTimer;
+  SessionListRefresh? _refreshTimer;
 
   // ── "Outros pátios" (A2) ──
   /// Os blocos do último ciclo; `null` = ainda nenhum ciclo nesta sessão.
@@ -189,7 +191,7 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
 
   @override
   void dispose() {
-    _refreshTimer?.cancel();
+    _refreshTimer?.dispose();
     _repo?.removeListener(_onRepoChanged);
     _searchController.dispose();
     super.dispose();

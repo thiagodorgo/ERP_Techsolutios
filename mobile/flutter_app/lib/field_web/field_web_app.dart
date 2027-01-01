@@ -7,6 +7,8 @@ import 'package:go_router/go_router.dart';
 import '../core/network/connectivity_bridge.dart';
 import '../core/network/connectivity_repository.dart';
 import '../shared/brand/patiosul_brand.dart';
+import '../core/theme/theme_mode_notifier.dart';
+import '../shared/ui/pending_work.dart';
 import '../shared/theme/erp_mobile_theme.dart';
 import '../features/authority/state/authority_auth_notifier.dart';
 import '../features/authority/ui/authority_home_screen.dart';
@@ -19,11 +21,19 @@ import 'field_web_session.dart';
 
 final fieldWebRouterProvider = Provider<GoRouter>((ref) {
   final session = ref.watch(fieldWebSessionProvider);
+  final pending = ref.read(pendingWorkProvider);
   final router = GoRouter(
     initialLocation: '/operacoes',
     refreshListenable: session,
     redirect: (_, state) {
       final path = state.uri.path;
+      if (pending.hasPending &&
+          !session.busy &&
+          (!session.authenticated ||
+              !(session.access?.allows(path) ?? false))) {
+        session.notice =
+            'O acesso terminou. Há trabalho não enviado nesta aba.';
+      }
       if (!session.authenticated) return path == '/entrar' ? null : '/entrar';
       if (session.busy) return path == '/conferindo' ? null : '/conferindo';
       final access = session.access;
@@ -52,6 +62,14 @@ final fieldWebRouterProvider = Provider<GoRouter>((ref) {
         GoRoute(
           path: path,
           builder: (_, _) => _FieldPage(path: path),
+          onExit: (context, _) {
+            if (!session.authenticated ||
+                session.busy ||
+                !(session.access?.allows(path) ?? false)) {
+              return true;
+            }
+            return pending.confirm(context);
+          },
         ),
     ],
   );
@@ -66,7 +84,11 @@ class FieldWebApp extends ConsumerWidget {
     ref.watch(connectivityBridgeProvider);
     return MaterialApp.router(
       title: patiosulNome,
-      theme: ErpMobileTheme.light(),
+      theme: switch (themeModeOf(ref.watch(themeModeProvider))) {
+        AppThemeMode.light => ErpMobileTheme.light(),
+        AppThemeMode.dark => ErpMobileTheme.dark(),
+        AppThemeMode.highContrast => ErpMobileTheme.highContrast(),
+      },
       themeAnimationDuration: Duration.zero,
       routerConfig: ref.watch(fieldWebRouterProvider),
     );
@@ -95,8 +117,11 @@ class _FieldPage extends ConsumerWidget {
               if (access != null && access.organizations.length > 1)
                 PopupMenuButton<String>(
                   tooltip: 'Trocar organização',
-                  onSelected: (id) =>
-                      _attempt(context, () => session.switchOrganization(id)),
+                  onSelected: (id) => _leave(
+                    context,
+                    ref,
+                    () => session.switchOrganization(id),
+                  ),
                   itemBuilder: (_) => [
                     for (final org in access.organizations.entries)
                       PopupMenuItem(value: org.key, child: Text(org.value)),
@@ -104,7 +129,7 @@ class _FieldPage extends ConsumerWidget {
                 ),
               IconButton(
                 tooltip: 'Sair',
-                onPressed: () => unawaited(session.logout()),
+                onPressed: () => _leave(context, ref, session.logout),
                 constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
                 icon: const Icon(Icons.logout),
               ),
@@ -211,7 +236,7 @@ class _FieldPage extends ConsumerWidget {
           '/authority/my-requests' => const AuthorityMyRequestsScreen(),
           '/authority/profile' => AuthorityProfileScreen(
             session: principal,
-            onLogout: () => unawaited(session.logout()),
+            onLogout: () => _leave(context, ref, session.logout),
           ),
           _ => AuthorityHomeScreen(session: principal),
         },
@@ -305,4 +330,16 @@ Future<void> _attempt(
       );
     }
   }
+}
+
+Future<void> _leave(
+  BuildContext context,
+  WidgetRef ref,
+  Future<void> Function() action,
+) async {
+  if (!await ref.read(pendingWorkProvider).confirm(context) ||
+      !context.mounted) {
+    return;
+  }
+  await _attempt(context, action);
 }

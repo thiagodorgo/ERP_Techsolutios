@@ -23,6 +23,7 @@ class TowIntakeForm extends StatefulWidget {
     required this.busy,
     this.safeError,
     this.queueHeader,
+    this.embedded = false,
     this.onReturnAfterAcceptance,
     super.key,
   });
@@ -36,6 +37,7 @@ class TowIntakeForm extends StatefulWidget {
   final bool busy;
   final String? safeError;
   final Widget? queueHeader;
+  final bool embedded;
   final VoidCallback? onReturnAfterAcceptance;
 
   @override
@@ -127,6 +129,8 @@ class _TowIntakeFormState extends State<TowIntakeForm> {
     );
 
     return ListView(
+      shrinkWrap: widget.embedded,
+      physics: widget.embedded ? const NeverScrollableScrollPhysics() : null,
       key: const ValueKey(
         'tow-intake-single-layout',
       ), // EM-M1003-B-R5:single-layout
