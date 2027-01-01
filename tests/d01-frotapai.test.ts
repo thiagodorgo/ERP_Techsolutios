@@ -65,7 +65,7 @@ test("T-05 pátio: veículos disponíveis, telas sem recorte fechadas mesmo para
   }
 });
 
-test("T-06 veículos: lista e detalhe do pátio não incluem veículos sem base", async () => {
+test("T-06 veículos: lista e detalhe do pátio incluem veículos sem base", async () => {
   const { randomUUID } = await import("node:crypto");
   const { PrismaVehicleRepository } = await import("../src/modules/vehicles/vehicle-prisma.repository.js");
   const tenantId = randomUUID(), userId = randomUUID(), yardId = randomUUID();
@@ -177,7 +177,7 @@ test("T-11 JWT nas rotas reais: administrador chega às treze telas; consulta n�
   } finally { await closeServer(server); }
 });
 
-test("T-12 reboques: lista aplica pátio estrito também quando a pessoa tem vínculo de motorista", async () => {
+test("T-12 reboques: lista preserva sem base e o vínculo de motorista da regra anterior", async () => {
   const { randomUUID } = await import("node:crypto");
   const { PrismaProviderVehicleRepository } = await import("../src/modules/provider-vehicles/provider-vehicle-prisma.repository.js");
   for (const linked of [false, true]) {
