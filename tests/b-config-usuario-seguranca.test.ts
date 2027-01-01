@@ -302,27 +302,28 @@ test("B-CONFIG-USUARIO T-08: situação do segundo fator", async () => {
       return { status: resposta.status, json: (await resposta.json()) as Record<string, any>, cache: resposta.headers.get("cache-control") };
     };
 
-    // Nunca ativou e o perfil não obriga.
+    // Operador recebe Caixa no perfil e por isso o segundo fator é obrigatório.
     const nunca = await ler(["operator"]);
     assert.equal(nunca.status, 200, "na main a rota dá 404");
-    assert.deepEqual(nunca.json, { data: { secondFactorActive: false, secondFactorRequired: false, recoveryCodesRemaining: 0 } });
+    assert.deepEqual(nunca.json, { data: { secondFactorActive: false, secondFactorRequired: true, recoveryCodesRemaining: 0 } });
     assert.equal(nunca.cache, "no-store");
     assert.deepEqual(pedidos.at(-1), { tenantId, userId }, "a pessoa vem do token, nunca do endereço");
 
     // Começou e não confirmou, ou foi refeito por quem administra: não está ativo, e códigos velhos não contam.
     for (const status of ["pending", "revoked"]) {
       estado = { enrollment: { status }, unusedRecoveryCodes: 7, grantedPermissions: [] };
-      assert.deepEqual((await ler(["operator"])).json.data, { secondFactorActive: false, secondFactorRequired: false, recoveryCodesRemaining: 0 }, status);
+      assert.deepEqual((await ler(["operator"])).json.data, { secondFactorActive: false, secondFactorRequired: true, recoveryCodesRemaining: 0 }, status);
     }
 
     estado = { enrollment: { status: "active" }, unusedRecoveryCodes: 8, grantedPermissions: [] };
-    assert.deepEqual((await ler(["operator"])).json.data, { secondFactorActive: true, secondFactorRequired: false, recoveryCodesRemaining: 8 });
-    for (const papel of ["tenant_admin", "manager", "finance"]) {
+    assert.deepEqual((await ler(["operator"])).json.data, { secondFactorActive: true, secondFactorRequired: true, recoveryCodesRemaining: 8 });
+    for (const papel of ["tenant_admin", "manager", "finance", "operator"]) {
       assert.equal((await ler([papel])).json.data.secondFactorRequired, true, papel);
     }
+    assert.equal((await ler(["field_technician"])).json.data.secondFactorRequired, false);
     // Permissão dada direto à pessoa também obriga, como na entrada.
     estado = { ...estado, grantedPermissions: ["financial_period:close"] };
-    assert.equal((await ler(["operator"])).json.data.secondFactorRequired, true);
+    assert.equal((await ler(["field_technician"])).json.data.secondFactorRequired, true);
 
     // Sem sessão, 401; com a senha provisória, nada daqui abre.
     for (const [metodo, rota] of [
