@@ -27,6 +27,7 @@ import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/ps_cores.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/ps_letra.dart';
 import 'package:flutter/rendering.dart';
+import '../../support/mobile_access_test_support.dart';
 import '../../capturas/captura_helper.dart'
     show
         loadRoboto,
@@ -115,6 +116,7 @@ Widget _wrap(
   );
   return ProviderScope(
     overrides: [
+      towMobileScreenOverride,
       bootstrapSessionProvider.overrideWith((_) async => _session),
       workOrderLocalStoreProvider.overrideWithValue(store),
       expenseLocalStoreProvider.overrideWithValue(InMemoryExpenseLocalStore()),
@@ -195,7 +197,7 @@ ThemeData _comFonteNosBotoes(ThemeData t) {
 }
 
 void main() {
-  group('Capturas das telas de OS a 130%', () {
+  group('Capturas das telas de OS', () {
     final skip = capturasDir == null;
     setUpAll(() async {
       if (skip) return;
@@ -231,7 +233,7 @@ void main() {
           ),
         );
         await t.pumpAndSettle();
-        await capturar(t, 'lista-${tema.key}-390-130', pixelRatio: 1);
+        await capturar(t, 'lista-${tema.key}-390-150', pixelRatio: 1);
       });
       testWidgets('detalhe ${tema.key}', skip: skip, (t) async {
         fixarTela(t, const Size(390, 812));
@@ -263,6 +265,7 @@ void main() {
             key: capturaKey,
             child: ProviderScope(
               overrides: [
+                towMobileScreenOverride,
                 bootstrapSessionProvider.overrideWith((_) async => _session),
               ],
               child: MaterialApp.router(

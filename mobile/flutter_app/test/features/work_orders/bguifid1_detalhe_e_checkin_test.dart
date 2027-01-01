@@ -337,6 +337,7 @@ Widget _vista({
   );
   return ProviderScope(
     overrides: [
+      towMobileScreenOverride,
       bootstrapSessionProvider.overrideWith((_) async => _session(_todas)),
     ],
     child: MaterialApp.router(
