@@ -289,13 +289,10 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        find.text('Não foi possível atualizar os modelos de checklist agora.'),
+        find.text('Não foi possível atualizar. Tente de novo.'),
         findsOneWidget,
       );
-      expect(
-        find.text('Toque para tentar atualizar novamente'),
-        findsOneWidget,
-      );
+      expect(find.text('Tentar de novo'), findsOneWidget);
     });
   });
 
@@ -546,7 +543,7 @@ void main() {
         await tester.tap(checklistButton);
         await tester.pumpAndSettle();
 
-        expect(find.text('Checklists da OS'), findsOneWidget);
+        expect(find.text('Vistorias da OS'), findsOneWidget);
         expect(find.text('Checklist de Instalacao'), findsOneWidget);
       },
     );
