@@ -7,6 +7,7 @@ import { Alert, Badge, Button, Card } from "../../../../components/ui";
 import { accountDayHref, titleFocusHref } from "../../../finance/pages/financeiro.state";
 import { formatMoney } from "../../charges/charges.adapter";
 import type { ChargeStatementView } from "../../charges/charges.types";
+import { DailyPendingAlert } from "../../charges/components/DailyPendingAlert";
 import { AMOUNT_NOT_AVAILABLE_MESSAGE, hasEarlierPayments } from "../release.adapter";
 import type { RegisteredSettlement } from "../release.types";
 // §11 + honestidade de dinheiro — a quitação registra o ATO DE DINHEIRO (charging:settle, SEM PSP/PIX — D-Ω5P-07).
@@ -46,6 +47,7 @@ export function QuitacaoPanel({
     statement !== null &&
     !underReconciliation &&
     !statement.exemption &&
+    !statement.dailyPending &&
     statement.balance !== null && !/[1-9]/.test(statement.balance) &&
     /[1-9]/.test(statement.paidTotal) &&
     !statement.lines.some((line) => line.kind !== "ADJUSTMENT" && !line.settledAt);
@@ -71,6 +73,7 @@ export function QuitacaoPanel({
             <span>{underReconciliation ? "Total apurado (memória de cálculo)" : "Total devido"}</span>
             <span>{formatMoney(statement.balance, currency)}</span>
           </div>
+          <DailyPendingAlert pending={statement.dailyPending} />
           {/[1-9]/.test(statement.paidTotal) ? <p className="ondas-quitacaopanel-2" >{`Já pago: ${formatMoney(statement.paidTotal, currency)}.`}</p> : null}
           <p className="ondas-quitacaopanel-2" >
             A quitação registra o pagamento presencial que já entrou na conta do pátio e acerta as diárias lançadas além do

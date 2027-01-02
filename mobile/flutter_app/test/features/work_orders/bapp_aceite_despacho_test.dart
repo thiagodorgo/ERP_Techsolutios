@@ -126,9 +126,11 @@ WorkOrder _order({String? color = 'Prata'}) => WorkOrder(
 class _OrderRemote extends PendingBackendWorkOrderRemoteApi {
   List<WorkOrder> items = [];
   int reads = 0;
+  ApiError? error;
   @override
   Future<List<WorkOrder>> fetchWorkOrders({String? tenantId}) async {
     reads++;
+    if (error case final failure?) throw failure;
     return items;
   }
 }
@@ -454,7 +456,8 @@ void main() {
     t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
     t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await t.pumpAndSettle();
-    expect(orders.reads, before + 1);
+    // Uma da lista e uma da OS recebida que ainda não está no aparelho (D-24).
+    expect(orders.reads, before + 2);
     expect(find.byKey(const Key('dispatch-inbox-$_despacho')), findsOneWidget);
     await t.pumpWidget(const SizedBox());
   });
@@ -470,7 +473,6 @@ void main() {
       'in_service',
       'completed',
       'cancelled',
-      'failed',
     ]) {
       testWidgets('G2 $status próprio não significa outra pessoa', (t) async {
         final a = _Arnes(
@@ -553,6 +555,119 @@ void main() {
       expect(find.text('execução liberada'), findsOneWidget);
       await t.pumpWidget(const SizedBox());
     });
+  });
+
+  group('D-24 — OS recebida sem os dados', () {
+    testWidgets('a tela de aceite busca e mostra cliente e endereço', (
+      t,
+    ) async {
+      final orders = _OrderRemote()..items = [_order()];
+      final a = _Arnes(withOrder: false, ordersRemote: orders);
+      await a.open(t);
+      expect(find.text('Cliente de Teste'), findsOneWidget);
+      expect(find.textContaining('Rua das Flores, 100'), findsOneWidget);
+      expect(orders.reads, 1);
+      await t.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a caixa busca e mostra a OS', (t) async {
+      final orders = _OrderRemote()..items = [_order()];
+      final a = _Arnes(withOrder: false, ordersRemote: orders);
+      await t.pumpWidget(a.app(const Scaffold(body: FieldDispatchInbox())));
+      await t.pumpAndSettle();
+      expect(find.text('OS recebida da central'), findsNothing);
+      expect(find.textContaining('OS-2412'), findsOneWidget);
+      expect(orders.reads, 1);
+      await t.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('sem internet fica o texto e pede uma vez só', (t) async {
+      final orders = _OrderRemote()..error = const ApiNetworkError();
+      final a = _Arnes(withOrder: false, ordersRemote: orders);
+      await a.open(t);
+      await t.pump(fieldDispatchAutoRefresh);
+      await t.pumpAndSettle();
+      expect(
+        find.text('Os dados da OS chegam na próxima atualização da sua lista.'),
+        findsOneWidget,
+      );
+      expect(orders.reads, 1);
+      await t.pumpWidget(const SizedBox());
+    });
+  });
+
+  group('D-46 — OS recusada', () {
+    const bloqueio = 'Você não tem despacho ativo nesta OS';
+    const outro = '7d000000-0000-4000-8000-0000000000b7';
+    Widget gate() => const FieldDispatchExecutionGate(
+      workOrderId: 'wo-local-aceite',
+      child: Text('execução liberada'),
+    );
+
+    testWidgets('não deixa iniciar o atendimento', (t) async {
+      final a = _Arnes(
+        remote: _Remote(one: _summary(status: 'failed')),
+      );
+      await t.pumpWidget(
+        a.app(const WorkOrderExecuteScreen(workOrderId: 'wo-local-aceite')),
+      );
+      await t.pumpAndSettle();
+      expect(find.text('Iniciar atendimento'), findsNothing);
+      expect(find.text(bloqueio), findsOneWidget);
+      expect(find.text('Fale com a central.'), findsOneWidget);
+      expect(await a.queue.actionsForTenant(_tenant), isEmpty);
+      await t.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('despacho novo reabre ao atualizar', (t) async {
+      final a = _Arnes(
+        remote: _Remote(one: _summary(status: 'failed')),
+      );
+      await t.pumpWidget(a.app(gate()));
+      await t.pumpAndSettle();
+      expect(find.text(bloqueio), findsOneWidget);
+      a.remote.one = _summary(id: outro);
+      a.remote.mine = [_summary(status: 'failed'), a.remote.one!];
+      await t.tap(find.text('Atualizar'));
+      await t.pumpAndSettle();
+      expect(find.text('Aceitar OS'), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('outro despacho ativo libera', (t) async {
+      final a = _Arnes(
+        remote: _Remote(
+          mine: [
+            _summary(status: 'failed', updatedAt: DateTime.utc(2027, 1, 3)),
+            _summary(id: outro, status: 'accepted'),
+          ],
+        ),
+      );
+      await t.pumpWidget(a.app(gate()));
+      await t.pumpAndSettle();
+      expect(find.text('execução liberada'), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+    });
+
+    for (final status in [SyncStatus.pending, SyncStatus.synced]) {
+      testWidgets('sem internet, a recusa guardada ($status) trava', (t) async {
+        final a = _Arnes(offline: true);
+        final action = await a.repo.decide(
+          dispatch: _summary(),
+          decision: FieldDispatchDecision.decline,
+          reasonText: 'Guincho quebrado',
+        );
+        final saved = action.copyWith(status: status);
+        await a.queue.update(saved);
+        a.remote.fail = true;
+        await t.pumpWidget(a.app(gate()));
+        await t.pumpAndSettle();
+        expect(find.text('execução liberada'), findsNothing);
+        expect(find.text(bloqueio), findsOneWidget);
+        expect((await a.queued()).status, status);
+        await t.pumpWidget(const SizedBox());
+      });
+    }
   });
 
   testWidgets(

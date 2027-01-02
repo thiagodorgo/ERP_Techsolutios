@@ -350,7 +350,7 @@ test("T-VAR-01/02 · censo + varredura de dinheiro em toda rota alcançável por
       exitToOtherDestination: async () => ({ exit: otherDestinationExitFixture }),
       // Lista com uma linha; o "total" da resposta é a contagem de processos.
       list: async () => ({ items: [processo], total: 1, limit: 20, offset: 0 }),
-      getDetail: async () => ({ process: processo, legalRestrictions: [], operationalProfile: perfilOperacional }),
+      getDetail: async () => ({ process: processo, legalRestrictions: [], operationalProfile: perfilOperacional, place: { yardName: null, vehicleTypeName: null, currentSpot: null } }),
       updateOperationalProfile: async () => perfilOperacional,
       // Lista de pátios de destino, com valores plantados que a resposta tem de descartar.
       listYardTransferOptions: async () => [{ ...uniaoRica(), id: randomUUID(), name: "Pátio 2", spots: [{ ...uniaoRica(), code: "A1" }] }],

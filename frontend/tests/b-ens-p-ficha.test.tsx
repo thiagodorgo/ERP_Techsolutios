@@ -219,7 +219,7 @@ test("P8 e P17: a autoridade aparece em Órgão / agente, e a tela não fala de 
     assert.match(shown(), /Teto: sem foto/, "a foto invalidada não conta");
     assert.match(shown(), /Falta a vistoria de saída/);
     assert.match(shown(), /Situação do veículo/);
-    assert.match(shown(), /Siga pela vistoria\./);
+    assert.match(shown(), /Você não pode mudar a situação do veículo\./);
     assert.doesNotMatch(shown(), /Agente da vistoria/, "sem o nome, o campo não aparece");
     assert.doesNotMatch(shown(), /Sem dado do servidor|Transição de estado|\(t0\)|estado atual do processo/);
   });

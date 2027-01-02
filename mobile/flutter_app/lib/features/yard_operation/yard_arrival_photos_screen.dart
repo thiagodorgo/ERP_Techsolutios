@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../shared/ui/pending_work.dart';
+import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,6 +12,7 @@ import '../../shared/theme/ps_cores.dart';
 import '../checklists/domain/yard_entry_photo.dart';
 import 'yard_operation_access.dart';
 import 'yard_operation_backend.dart';
+import 'yard_pending_count.dart' show yardSentSignalProvider;
 
 class YardArrivalPhotosScreen extends ConsumerStatefulWidget {
   const YardArrivalPhotosScreen({
@@ -40,6 +42,21 @@ class _YardArrivalPhotosScreenState
 
   Future<YardArrivalPhotos> _load() =>
       widget.backend.arrivalPhotos(widget.processId, online: _online);
+
+  /// O envio terminou: as fotos na tela só saem quando a nova situação chega.
+  Future<void> _refresh() async {
+    final before = _photos;
+    try {
+      final next = SynchronousFuture(await _load());
+      if (mounted && identical(before, _photos)) {
+        setState(() {
+          _photos = next;
+        });
+      }
+    } catch (_) {
+      // Sem resposta: continua o que já estava na tela.
+    }
+  }
 
   Future<void> _pick(YardPhotoRequirement slot) async {
     if (!_allowed || _busy || (widget.backend.onlineOnly && !_online)) return;
@@ -159,6 +176,7 @@ class _YardArrivalPhotosScreenState
   Widget build(BuildContext context) {
     final access = ref.watch(yardOperationAccessProvider);
     final online = ref.watch(networkStatusProvider) == NetworkStatus.online;
+    ref.listen(yardSentSignalProvider, (_, _) => _refresh());
     if (!access.enabled) {
       return const Scaffold(
         body: Center(child: Text('Sem acesso à operação do pátio.')),
@@ -242,6 +260,12 @@ class _YardArrivalPhotosScreenState
                               label: Text(
                                 _pending.containsKey(slot.position)
                                     ? 'Tentar enviar · ${slot.label}'
+                                    : plan.photos.any(
+                                        (photo) =>
+                                            photo.position == slot.position &&
+                                            photo.status == 'Enviada',
+                                      )
+                                    ? '${slot.label}\nEnviada · trocar'
                                     : '${slot.label}${slot.required ? ' · obrigatória' : ''}${slot.howTo.isEmpty ? '' : '\n${slot.howTo}'}',
                                 textAlign: TextAlign.center,
                               ),

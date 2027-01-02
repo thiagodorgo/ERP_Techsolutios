@@ -93,8 +93,11 @@ String _greetingFor(DateTime now) {
 bool _sameDay(DateTime a, DateTime b) =>
     a.year == b.year && a.month == b.month && a.day == b.day;
 
-String _hhmm(DateTime dt) =>
-    '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+String _hhmm(DateTime at) {
+  final local = at.toLocal();
+  return '${local.hour.toString().padLeft(2, '0')}:'
+      '${local.minute.toString().padLeft(2, '0')}';
+}
 
 /// A OS que já saiu da prancheta: o mesmo conjunto do grupo "Em campo" da lista
 /// (`_WoGroup.field`), para o bloco "Andamento" bater com a lista que ele abre.
@@ -237,7 +240,10 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
         return c != 0 ? c : a.code.compareTo(b.code);
       });
     final hoje = abertas
-        .where((o) => o.scheduledAt != null && _sameDay(o.scheduledAt!, now))
+        .where(
+          (o) =>
+              o.scheduledAt != null && _sameDay(o.scheduledAt!.toLocal(), now),
+        )
         .toList();
     final andamento = abertas.where((o) => _emCampo(o.status)).toList();
     final osPendentes = allTenantOrders

@@ -182,6 +182,7 @@ void main() {
             find.byKey(const Key('field-email')),
             'test@example.invalid',
           );
+          expect(find.byTooltip('Mostrar senha'), findsOneWidget);
           await tester.enterText(
             find.byKey(const Key('field-password')),
             'test-only',

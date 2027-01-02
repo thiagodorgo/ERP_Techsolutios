@@ -2312,6 +2312,14 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /expense-reports/:reportId/rejection",
     "POST /expense-reports/:reportId/return",
   ]),
+  // Quem liquida a remuneração recebe só a lista de escolha (nome e situação).
+  ...area({
+    area: "outras-pessoas", class: "ABERTA", owner: "B-SEG-USUARIO-ALVO (B)",
+    reach: ["commissions:settle", "operator_profiles:read"],
+    evidence: null,
+  }, [
+    "GET /operator-profiles",
+  ]),
   ...area({
     area: "outras-pessoas", class: "ABERTA", owner: "B-SEG-USUARIO-ALVO (B)",
     reach: [
@@ -2320,7 +2328,6 @@ export const YARD_AREAS: readonly YardArea[] = [
     ],
     evidence: null,
   }, [
-    "GET /operator-profiles",
     "POST /operator-profiles",
     "GET /operator-profiles/:profileId",
     "PATCH /operator-profiles/:profileId",

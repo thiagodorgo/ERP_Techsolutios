@@ -71,6 +71,13 @@ class _FieldDispatchInboxState extends ConsumerState<FieldDispatchInbox> {
     try {
       final items = await repo.loadInbox();
       _last = items;
+      if (mounted) {
+        final fetcher = ref.read(dispatchOrderFetcherProvider);
+        for (final item in items) {
+          if (item.workOrder != null) continue;
+          unawaited(fetcher.fetch(item.dispatch.id)?.then((_) => _reload()));
+        }
+      }
       return items;
     } catch (_) {
       // Sem rede: fica o último destaque que o aparelho conhecia.

@@ -26,6 +26,7 @@ import '../../../shared/theme/ps_cores.dart';
 import '../../../shared/theme/ps_letra.dart';
 import '../data/field_dispatch_repository.dart';
 import '../domain/field_dispatch_models.dart';
+import '../data/work_order_repository.dart';
 import '../domain/work_order_models.dart';
 
 /// Dispara um passe de envio depois de guardar a resposta. Nos testes, um substituto sem rede.
@@ -34,6 +35,46 @@ final fieldDispatchSyncKickProvider = Provider<void Function()>(
     unawaited(ref.read(autoSyncCoordinatorProvider.notifier).triggerManual());
   },
 );
+
+/// D-24 — a OS chegou sem os dados: busca a lista uma vez por despacho, para a
+/// caixa e para a tela de aceite juntas.
+final dispatchOrderFetcherProvider = Provider<DispatchOrderFetcher>(
+  (ref) => DispatchOrderFetcher(ref.watch(workOrderRepositoryProvider)),
+);
+
+class DispatchOrderFetcher {
+  DispatchOrderFetcher(this._orders);
+
+  final WorkOrderRepository _orders;
+  final _running = <String, Future<void>>{};
+  final _asked = <String>{};
+
+  /// A busca em curso deste despacho, ou `null` se ela já foi feita.
+  Future<void>? fetch(String dispatchId) {
+    if (!_orders.hasRemote) return null;
+    if (!_asked.add(dispatchId)) return _running[dispatchId];
+    // Com chaves: devolver o próprio `Future` aqui o faria esperar por si.
+    return _running[dispatchId] = _pull().whenComplete(() {
+      _running.remove(dispatchId);
+    });
+  }
+
+  Future<void> _pull() async {
+    // Uma busca começada antes de a OS chegar pode não trazê-la: espera e
+    // busca de novo.
+    while (_orders.isPulling) {
+      final done = Completer<void>();
+      void listen() {
+        if (!_orders.isPulling && !done.isCompleted) done.complete();
+      }
+
+      _orders.addListener(listen);
+      await done.future;
+      _orders.removeListener(listen);
+    }
+    await _orders.refresh();
+  }
+}
 
 /// O intervalo em que a tela relê a OS sozinha.
 const fieldDispatchAutoRefresh = Duration(minutes: 15);
@@ -128,6 +169,16 @@ class _FieldDispatchDecisionScreenState
       if (view.dispatch?.trackingStatus ==
           FieldDispatchTrackingStatus.finished) {
         _timer?.cancel();
+      }
+      if (view.workOrder == null &&
+          view.dispatch != null &&
+          view.state != FieldDispatchViewState.gone) {
+        unawaited(
+          ref
+              .read(dispatchOrderFetcherProvider)
+              .fetch(view.dispatch!.id)
+              ?.then((_) => _reload()),
+        );
       }
     }
     return view;

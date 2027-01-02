@@ -79,6 +79,8 @@ async function montar(qual: Qual, cenario: Cenario = {}) {
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? "GET";
+    // O 401 só encerra a sessão quando a renovação também é recusada; renovação fora do ar mantém a sessão.
+    if (url.includes("/auth/refresh")) return json({ error: { message: "sessão encerrada" } }, 401);
     const menu = fixtureMenuResponse(input, method);
     if (menu) return menu;
     pedidos.push(`${method} ${url}`);

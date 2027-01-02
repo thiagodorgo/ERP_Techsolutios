@@ -22,38 +22,55 @@ export function permitsPersonalDataCompletion(method: string, path: string): boo
   return method === 'PATCH' && path === '/users/me/personal-data';
 }
 
-const personalDataByRequest = new WeakMap<Request, Promise<boolean>>();
-
 export type AttachAuthenticatedActorOptions = {
   readonly acceptPasswordChangeSession?: boolean;
 };
 
 // B-USERS-SEG-DESATIVADO (P-SESSAO-VIVA) — o portão é o ÚNICO verificador do access token e está em todas as
 // montagens; aqui ele também confere, a cada requisição, se a sessão do token está viva e o usuário ativo
-// (`session-liveness.service.ts`). A conferência roda UMA vez por requisição (memo): uma requisição atravessa até 60
-// montagens do portão, e a primeira consulta enquanto as outras reaproveitam o mesmo veredito (T14). WeakMap: o
-// veredito some com a requisição.
-const livenessByRequest = new WeakMap<Request, Promise<SessionLivenessVerdict>>();
+// (`session-liveness.service.ts`). As conferências rodam UMA vez por requisição (memo): uma requisição atravessa dezenas
+// de montagens do portão, e a primeira confere enquanto as outras reaproveitam o mesmo veredito (T14). WeakMap: o
+// veredito some com a requisição. Ele vale só para o MESMO texto de token: cabeçalho trocado no meio confere tudo de novo.
+// O que fica guardado é a promessa, então recusa continua recusa. Escopo e organização da tela seguem em cada portão.
+type TokenChecks = {
+  readonly token: string;
+  readonly payload: Promise<AuthenticatedTokenPayload>;
+  liveness?: Promise<SessionLivenessVerdict>;
+  personalData?: Promise<boolean>;
+};
 
-function checkSessionLivenessOnce(
-  request: Request,
-  payload: AuthenticatedTokenPayload,
-): Promise<SessionLivenessVerdict> {
-  const cached = livenessByRequest.get(request);
+const checksByRequest = new WeakMap<Request, TokenChecks>();
 
-  if (cached) {
+function checksFor(request: Request, token: string): TokenChecks {
+  const cached = checksByRequest.get(request);
+
+  if (cached?.token === token) {
     return cached;
   }
 
-  const pending = sessionLiveness.check({
+  const checks: TokenChecks = { token, payload: verifyAccessToken(token) };
+
+  checksByRequest.set(request, checks);
+
+  return checks;
+}
+
+// A validade continua conferida em cada portão, com a mesma régua da assinatura (segundo inteiro, limite excluído).
+function assertNotExpired(payload: AuthenticatedTokenPayload): void {
+  if (payload.exp <= Math.floor(Date.now() / 1000)) {
+    throw new Error("Expired access token.");
+  }
+}
+
+function checkSessionLivenessOnce(
+  checks: TokenChecks,
+  payload: AuthenticatedTokenPayload,
+): Promise<SessionLivenessVerdict> {
+  return (checks.liveness ??= sessionLiveness.check({
     userId: payload.sub,
     tenantId: payload.tenant_id,
     ...(payload.sid ? { sessionId: payload.sid } : {}),
-  });
-
-  livenessByRequest.set(request, pending);
-
-  return pending;
+  }));
 }
 
 export function attachAuthenticatedActor(options: AttachAuthenticatedActorOptions = {}) {
@@ -77,14 +94,16 @@ export function attachAuthenticatedActor(options: AttachAuthenticatedActorOption
     }
 
     try {
-      const payload = await verifyAccessToken(token);
+      const checks = checksFor(request, token);
+      const payload = await checks.payload;
+      assertNotExpired(payload);
       let verdict: SessionLivenessVerdict;
 
       // A sessão é conferida ANTES do escopo restrito: a provisória com sessão viva segue no 403 dela (R8 do plano).
       // Falha da conferência (banco fora, tempo esgotado) é 503 e NUNCA 401: 401 desloga os clientes, e banco
       // instável não pode derrubar a sessão de todo mundo.
       try {
-        verdict = await checkSessionLivenessOnce(request, payload);
+        verdict = await checkSessionLivenessOnce(checks, payload);
       } catch {
         sendSessionCheckUnavailable(response);
         return;
@@ -98,12 +117,8 @@ export function attachAuthenticatedActor(options: AttachAuthenticatedActorOption
       let personalRestricted = payload.scope === "personal_data_restricted";
       if (payload.scope !== "password_change" && !personalRestricted) {
         try {
-          let pending = personalDataByRequest.get(request);
-          if (!pending) {
-            pending = personalDataAccess.check({ tenantId: payload.tenant_id, userId: payload.sub });
-            personalDataByRequest.set(request, pending);
-          }
-          personalRestricted = await pending;
+          checks.personalData ??= personalDataAccess.check({ tenantId: payload.tenant_id, userId: payload.sub });
+          personalRestricted = await checks.personalData;
         } catch {
           sendSessionCheckUnavailable(response);
           return;

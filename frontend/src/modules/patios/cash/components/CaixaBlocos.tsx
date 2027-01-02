@@ -12,7 +12,7 @@ import { CASH_METHODS, type CashDayTotals, type CashMethod, type CashToReview } 
 // B-PAGINA-DO-CAIXA F2 — os quatro blocos e a faixa por forma de pagamento. Nenhum número nasce aqui: o que o servidor não
 // manda aparece como "—".
 
-export const CASH_METHOD_LABELS: Readonly<Record<CashMethod, string>> = { cash: "Dinheiro", pix: "Pix", card: "Cartão", transfer: "Transferência", boleto: "Boleto", counter_received: "Recebido no balcão" };
+export const CASH_METHOD_LABELS: Readonly<Record<CashMethod, string>> = { cash: "Dinheiro", pix: "Pix", card: "Cartão", transfer: "Transferência", boleto: "Boleto", counter_received: "Balcão, sem meio informado" };
 export const CASH_METHOD_ICONS: Readonly<Record<CashMethod, LucideIcon>> = { cash: Banknote, pix: QrCode, card: CreditCard, transfer: ArrowLeftRight, boleto: FileText, counter_received: CreditCard };
 export const OUTSIDE_DRAWER = "Não passa pela gaveta";
 

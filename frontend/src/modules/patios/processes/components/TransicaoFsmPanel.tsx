@@ -58,16 +58,14 @@ export function TransicaoFsmPanel({
 
   return (
     <Card title="Situação do veículo">
-      {!canTransition ? (
+      {!holdActive && actions.length === 0 ? (
         <StatePanel tone="empty" title="Nada a fazer aqui agora."
-          detail="Siga pela vistoria." />
-      ) : actions.length === 0 ? (
-        holdActive ? (
-          <StatePanel tone="empty" title="Bloqueio ativo" detail="Use Levantar bloqueio, em Atos do processo." />
-        ) : (
-          <StatePanel tone="empty" title="Nada a fazer aqui agora."
-            detail="A situação atual do veículo não tem um próximo passo por aqui." />
-        )
+          detail="A situação atual do veículo não tem um próximo passo por aqui." />
+      ) : !canTransition ? (
+        <StatePanel tone="empty" title="Sem permissão"
+          detail="Você não pode mudar a situação do veículo." />
+      ) : holdActive ? (
+        <StatePanel tone="empty" title="Bloqueio ativo" detail="Use Levantar bloqueio, em Atos do processo." />
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           {error ? (

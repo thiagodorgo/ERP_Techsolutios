@@ -19,6 +19,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../support/mobile_access_test_support.dart';
+
 // B-APP-GUINCHO-ENXUTO F4 — coleta feita e entrega sem resposta: a execução
 // mostra "A caminho do pátio", o GPS leva ao DESTINO e "Cheguei no pátio" abre a
 // vistoria de ENTREGA, com ou sem rede. Fora dessa perna, nada muda.
@@ -212,6 +214,7 @@ Widget _app(WorkOrder wo, ChecklistRepository clRepo, _Lancador gps) {
   );
   return ProviderScope(
     overrides: [
+      towMobileScreenOverride,
       bootstrapSessionProvider.overrideWith((ref) async => _session),
       workOrderRepositoryProvider.overrideWithValue(woRepo),
       checklistRepositoryProvider.overrideWithValue(clRepo),
@@ -263,6 +266,7 @@ Future<_Lancador> _pump(
   WorkOrder wo,
   List<MobileChecklistRun> runs, {
   bool offline = false,
+  InMemoryChecklistLocalStore? store,
 }) async {
   t.view.physicalSize = const Size(800, 4000);
   t.view.devicePixelRatio = 1.0;
@@ -270,7 +274,7 @@ Future<_Lancador> _pump(
   addTearDown(t.view.resetDevicePixelRatio);
   final gps = _Lancador();
   final repo = _checklists(
-    await _storeWith(runs),
+    store ?? await _storeWith(runs),
     _FakeRemoteApi(offline: offline),
   );
   await t.pumpWidget(_app(wo, repo, gps));
@@ -329,6 +333,66 @@ void main() {
       findsNothing,
     );
   });
+
+  for (final entrega in [false, true]) {
+    final fase = entrega ? 'entrega' : 'coleta';
+    testWidgets('D-57 — concluir a $fase e voltar já mostra o passo seguinte', (
+      t,
+    ) async {
+      final store = await _storeWith([
+        if (entrega)
+          _collectionDone()
+        else
+          _local(
+            'clrun-c_1',
+            MobileChecklistRunKind.collection,
+            serverId: 'srv-c',
+          ),
+        _entrega(),
+      ]);
+      await _pump(t, _towOrder(), const [], store: store);
+      expect(_cartao, entrega ? findsOneWidget : findsNothing);
+
+      await t.tap(
+        entrega
+            ? find.text('Cheguei no pátio')
+            : find
+                  .descendant(
+                    of: find.byKey(const ValueKey('bsan314-fase-coleta')),
+                    matching: find.byWidgetPredicate(
+                      (w) => w is ButtonStyleButton,
+                    ),
+                  )
+                  .first,
+      );
+      await t.pumpAndSettle();
+      expect(find.textContaining('Vistoria /checklists'), findsOneWidget);
+      await store.saveRun(
+        entrega
+            ? _local(
+                'clrun-e_1',
+                MobileChecklistRunKind.delivery,
+                serverId: 'srv-e',
+                status: MobileChecklistRunStatus.completed,
+                answered: true,
+              )
+            : _collectionDone(),
+      );
+      GoRouter.of(t.element(find.textContaining('Vistoria /checklists'))).pop();
+      await t.pumpAndSettle();
+
+      if (entrega) {
+        expect(find.text('Concluir OS'), findsOneWidget);
+        final concluir = t.widget<FilledButton>(
+          find.widgetWithText(FilledButton, 'Concluir OS'),
+        );
+        expect(concluir.onPressed, isNotNull);
+      } else {
+        expect(_cartao, findsOneWidget);
+        expect(find.text('Cheguei no pátio'), findsOneWidget);
+      }
+    });
+  }
 
   testWidgets('T4-2 — "Cheguei no pátio" abre a vistoria de entrega sem rede', (
     t,

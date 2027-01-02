@@ -130,7 +130,11 @@ class DioYardEntryPhotoApi implements YardEntryPhotoApi {
             contentType: DioMediaType.parse(draft.mimeType),
           ),
         }),
-        options: Options(contentType: 'multipart/form-data'),
+        // Sem prazo, uma conexão que morreu prenderia a fila inteira.
+        options: Options(
+          contentType: 'multipart/form-data',
+          sendTimeout: const Duration(minutes: 2),
+        ),
       );
       final body = _asMap(response.data);
       final status = _asMap(body['data'] ?? body)['status'];
@@ -178,9 +182,12 @@ class YardEntryPhotoService {
        _clock = clock ?? DateTime.now,
        _uuid = uuid;
 
-  /// Depois disto a foto continua na fila e sai nas passadas do app (abrir,
-  /// voltar, rede de volta, "Sincronizar agora"), sem provocar uma por minuto.
+  /// Depois disto a foto continua na fila, com tentativas mais espaçadas: ao
+  /// abrir o app, ao voltar, com a rede de volta e a cada poucos minutos.
   static const _attemptsThatWakeSync = 5;
+
+  /// Falhas de conexão seguidas que encerram a passada: uma só pode ser da foto.
+  static const _failuresThatStop = 2;
 
   final YardEntryPhotoStore _store;
   final EvidenceBlobStore _blobStore;
@@ -318,20 +325,26 @@ class YardEntryPhotoService {
     _changed();
   }
 
-  /// Há foto que justifica uma passada automática?
-  Future<bool> hasPendingUpload(String tenantId) async {
+  /// Há foto que justifica uma passada automática? [tired] inclui as que já
+  /// falharam várias vezes.
+  Future<bool> hasPendingUpload(String tenantId, {bool tired = false}) async {
     if (!_live || _owner!.tenantId != tenantId) return false;
     await _recoverInterrupted();
     return (await _store.loadWithFile(_owner)).any(
       (draft) =>
           draft.status == YardEntryPhotoStatus.stored ||
-          (draft.status.retriesAlone && draft.attempts < _attemptsThatWakeSync),
+          (draft.status.retriesAlone &&
+              (tired || draft.attempts < _attemptsThatWakeSync)),
     );
   }
 
   /// Envia o que está na fila desta organização e deste usuário. Uma passada
   /// por vez: a segunda chamada espera a primeira e envia o que sobrou.
-  Future<void> uploadTenant(String tenantId) async {
+  /// [shouldStop] é lido antes de cada foto.
+  Future<void> uploadTenant(
+    String tenantId, {
+    bool Function()? shouldStop,
+  }) async {
     while (_running != null) {
       await _running;
     }
@@ -339,7 +352,7 @@ class YardEntryPhotoService {
     final done = Completer<void>();
     _running = done.future;
     try {
-      await _uploadAll();
+      await _uploadAll(shouldStop ?? () => false);
     } finally {
       _running = null;
       done.complete();
@@ -347,12 +360,30 @@ class YardEntryPhotoService {
     }
   }
 
-  Future<void> _uploadAll() async {
+  Future<void> _uploadAll(bool Function() shouldStop) async {
     // Por processo: nulo = a vistoria existe; senão, a situação das fotos dele.
     final inspections = <String, YardEntryPhotoStatus?>{};
+    final tried = <String>{};
+    var failures = 0;
     await _recoverInterrupted();
-    for (final draft in await _store.loadWithFile(_owner!)) {
-      if (!_live) return;
+
+    // Relê a fila a cada foto: a que foi tirada durante o envio também sai.
+    Future<YardEntryPhotoDraft?> nextDraft() async {
+      for (final draft in await _store.loadWithFile(_owner!)) {
+        if (draft.status != YardEntryPhotoStatus.saving &&
+            tried.add(draft.clientActionId)) {
+          return draft;
+        }
+      }
+      return null;
+    }
+
+    for (
+      var draft = await nextDraft();
+      draft != null;
+      draft = await nextDraft()
+    ) {
+      if (!_live || shouldStop()) return;
       final blobRef = draft.localBlobRef;
       if (blobRef == null) continue;
       if (draft.status == YardEntryPhotoStatus.stored) {
@@ -363,7 +394,7 @@ class YardEntryPhotoService {
       if (!draft.status.retriesAlone) continue;
 
       YardEntryPhotoStatus next;
-      var stop = false;
+      var disconnected = false;
       try {
         final bytes = await _blobStore.load(blobRef);
         if (bytes == null) {
@@ -384,7 +415,10 @@ class YardEntryPhotoService {
         return; // sessão encerrada: a foto espera o próximo login desta pessoa
       } on ApiNetworkError {
         next = draft.status; // sem conexão: continua aguardando
-        stop = true;
+        disconnected = true;
+      } on ApiTimeoutError {
+        next = YardEntryPhotoStatus.failed;
+        disconnected = true;
       } on YardEntryPhotoRefusal catch (refusal) {
         next = _statusOfRefusal(refusal);
       } catch (_) {
@@ -398,7 +432,9 @@ class YardEntryPhotoService {
       if (next == YardEntryPhotoStatus.stored) {
         await _discardFile(saved, blobRef);
       }
-      if (stop) return;
+      _changed();
+      failures = disconnected ? failures + 1 : 0;
+      if (failures == _failuresThatStop) return;
     }
   }
 
@@ -467,6 +503,21 @@ final yardEntryPhotoApiProvider = Provider<YardEntryPhotoApi>((ref) {
   if (config.accessToken == null) return const PendingYardEntryPhotoApi();
   return DioYardEntryPhotoApi(sessionHttpClient(ref, config));
 });
+
+/// Quantas fotos da chegada desta pessoa faltam sair do aparelho.
+final pendingEntryPhotosProvider = FutureProvider.family<int, String>((
+  ref,
+  tenantId,
+) async {
+  // Quem mostra a conta a pede na montagem da tela, e ler a pessoa ali avisaria
+  // outras telas no meio da montagem. Lê logo depois.
+  await Future<void>.value();
+  if (!ref.mounted) return 0;
+  final service = ref.watch(yardEntryPhotoServiceProvider);
+  final changes = service.changes.listen((_) => ref.invalidateSelf());
+  ref.onDispose(changes.cancel);
+  return service.pendingCount(tenantId);
+}, retry: (_, _) => null);
 
 final yardEntryPhotoServiceProvider = Provider<YardEntryPhotoService>((ref) {
   final userId = ref.watch(currentSyncUserIdProvider);

@@ -164,6 +164,9 @@ SyncAction? _actionForAssignment(
   return action;
 }
 
+/// O despacho que trava a OS; sem id, a OS foi recusada.
+typedef FieldDispatchOrderBlock = ({String? awaitingId});
+
 class FieldDispatchRepository {
   FieldDispatchRepository({
     required this.tenantId,
@@ -285,8 +288,10 @@ class FieldDispatchRepository {
     return items;
   }
 
-  /// Só o despacho atual conhecido como aguardando exige resposta local.
-  Future<String?> blockingDispatchForOrder(String serverId) async {
+  /// O que trava a OS: o despacho que espera resposta (com o id) ou a recusa,
+  /// sem outro despacho ativo (sem id). `null` libera.
+  Future<FieldDispatchOrderBlock?> blockForOrder(String serverId) async {
+    var listed = true;
     try {
       await loadInbox();
     } on ApiError catch (error) {
@@ -298,28 +303,28 @@ class FieldDispatchRepository {
               error.statusCode < 600)) {
         rethrow;
       }
+      listed = false;
     }
-    final dispatches =
+    final known =
         _lastKnown.entries
             .where((e) => e.key.startsWith(_key('')))
             .map((e) => e.value)
             .where((d) => d.workOrderId.toLowerCase() == serverId.toLowerCase())
-            .where(
-              (d) =>
-                  d.awaitsDecision ||
-                  const {
-                    'accepted',
-                    'on_route',
-                    'arrived',
-                    'in_service',
-                    'completed',
-                  }.contains(d.status),
-            )
             .toList()
           ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-    if (dispatches.isEmpty) return null;
-    final dispatch = dispatches.first;
     final actions = await _myActions(requireOwner: true);
+    if (!known.any((d) => d.awaitsDecision || _inProgress.contains(d.status))) {
+      final declined = known.isEmpty
+          ? _declinedOnDevice(serverId, actions.values, listed: listed)
+          : known.first.status == 'failed';
+      return declined ? (awaitingId: null) : null;
+    }
+    final dispatch = known.firstWhere(
+      (d) =>
+          d.awaitsDecision ||
+          d.status == 'completed' ||
+          _inProgress.contains(d.status),
+    );
     if (!dispatch.awaitsDecision) return null;
     final action = _actionForAssignment(
       dispatch,
@@ -329,7 +334,30 @@ class FieldDispatchRepository {
         action != null &&
         decisionOf(action) == FieldDispatchDecision.accept &&
         action.status != SyncStatus.conflict;
-    return locallyAccepted ? null : dispatch.id;
+    return locallyAccepted ? null : (awaitingId: dispatch.id);
+  }
+
+  static const _inProgress = {'accepted', 'on_route', 'arrived', 'in_service'};
+
+  /// Sem despacho conhecido, vale a última resposta guardada no aparelho. Com a
+  /// lista da central na mão, só a recusa que ainda não chegou a ela.
+  bool _declinedOnDevice(
+    String serverId,
+    Iterable<SyncAction> actions, {
+    required bool listed,
+  }) {
+    SyncAction? last;
+    for (final action in actions) {
+      final id = _string(action.payload['work_order_id']);
+      if (id?.toLowerCase() != serverId.toLowerCase()) continue;
+      if (last == null || !action.createdAt.isBefore(last.createdAt)) {
+        last = action;
+      }
+    }
+    return last != null &&
+        decisionOf(last) == FieldDispatchDecision.decline &&
+        last.status != SyncStatus.conflict &&
+        (!listed || last.status != SyncStatus.synced);
   }
 
   /// A tela de uma OS recebida.

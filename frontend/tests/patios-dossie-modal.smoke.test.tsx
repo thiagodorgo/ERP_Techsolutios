@@ -171,7 +171,7 @@ test("aba Visão Geral inclui a Transição de estado (impound:transition) — a
   // sem permissão: o mesmo card aparece em modo somente-leitura honesto (paridade com a página)
   const semPermissao = renderView({ activeTab: "overview", canTransition: false });
   assert.match(semPermissao, /Situação do veículo/);
-  assert.match(semPermissao, /Nada a fazer aqui agora/);
+  assert.match(semPermissao, /Você não pode mudar a situação do veículo/);
   assert.doesNotMatch(semPermissao, /Registrar bloqueio judicial/);
   // a transição NÃO polui as outras abas
   assert.doesNotMatch(renderView({ activeTab: "charges", canTransition: true }), /Situação do veículo/);
