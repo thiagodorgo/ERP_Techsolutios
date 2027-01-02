@@ -475,6 +475,8 @@ export type CloseAuctionInput = {
 // p/ a rodada de reintegração; a linha SOLD original permanece imutável I2) + STATUS_CHANGE default_reintegrated.
 export type DefaultAuctionInput = {
   readonly requestKey?: string;
+  // Sem sequência enviada, a rodada é a única referência à leitura do cliente.
+  readonly readingFromRound?: boolean;
   readonly tenantId: string;
   readonly processId: string;
   readonly expectedFrom: ImpoundStatus; // AUCTIONED
@@ -505,6 +507,8 @@ export type ReclaimAuctionInput = {
 
 export type DesertAfterLotInput = {
   readonly requestKey?: string;
+  // Sem sequência enviada, a rodada é a única referência à leitura do cliente.
+  readonly readingFromRound?: boolean;
   readonly tenantId: string;
   readonly processId: string;
   readonly expectedFrom: ImpoundStatus;

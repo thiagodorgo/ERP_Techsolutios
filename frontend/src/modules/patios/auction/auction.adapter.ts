@@ -273,6 +273,7 @@ export function auctionActionErrorMessage(reason: string | null | undefined, sta
       return "Esta rodada já foi a leilão. Registre o edital de uma rodada nova.";
     case "attempt_round_not_new":
     case "default_round_not_new":
+    case "auction_round_conflict":
       return "Já existe resultado numa rodada de número igual ou maior. Registre na rodada nova.";
     case "resale_not_pending":
       return "Este veículo não está aguardando revenda.";

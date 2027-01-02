@@ -2060,13 +2060,13 @@ export class InMemoryAuctionRepository implements AuctionRepository, AuctionResu
       if (existing.outcome === "NO_PAYMENT") {
         return { attempt: existing, created: false, status: process.status };
       }
-      throw new AuctionError(409, "AUCTION_CONFLICT", "auction_reading_stale", "A rodada do leilão mudou. Atualize a tela e tente novamente.");
+      throw new AuctionError(409, "AUCTION_CONFLICT", input.readingFromRound ? "auction_reading_stale" : "auction_round_conflict", "A rodada do leilão mudou. Atualize a tela e tente novamente.");
     }
     if (process.status !== input.expectedFrom) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
     const memoryDefaultRoundNotNew = input.roundNumber !== Math.max(0, ...this.attemptsFor(input.tenantId, input.processId).map((attempt) => attempt.roundNumber)) + 1;
-    if (memoryDefaultRoundNotNew) throw new AuctionError(409, "AUCTION_CONFLICT", "auction_reading_stale", "A rodada do leilão mudou. Atualize a tela e tente novamente.");
+    if (memoryDefaultRoundNotNew) throw new AuctionError(409, "AUCTION_CONFLICT", input.readingFromRound ? "auction_reading_stale" : "default_round_not_new", "A rodada do leilão mudou. Atualize a tela e tente novamente.");
     // MÉDIO-3: a SOLD EFETIVA superada (a que ainda não foi inadimplida). NO_PAYMENT amarra-se a ela via defaultedSaleRound.
     const defaultedSaleRound = findActiveSoldRound(this.attemptsFor(input.tenantId, input.processId));
     if (defaultedSaleRound === undefined) {
@@ -2156,7 +2156,7 @@ export class InMemoryAuctionRepository implements AuctionRepository, AuctionResu
     if (!memoryDesertSeqMatches) throw new AuctionError(409, "AUCTION_CONFLICT", "auction_reading_stale", "The auction reading is stale; reload and retry.");
     const memoryDesertLottedRound = this.edictsFor(input.tenantId, input.processId).find((edict) => edict.status === "LOTTED")?.roundNumber;
     const memoryDesertRoundIsLotted = memoryDesertLottedRound === input.roundNumber;
-    if (!memoryDesertRoundIsLotted) throw new AuctionError(409, "AUCTION_CONFLICT", "auction_reading_stale", "A rodada do leilão mudou. Atualize a tela e tente novamente.");
+    if (!memoryDesertRoundIsLotted) throw new AuctionError(409, "AUCTION_CONFLICT", input.readingFromRound ? "auction_reading_stale" : "deserted_round_not_lotted", "A rodada do leilão mudou. Atualize a tela e tente novamente.");
     const memoryDesertRoundHasResult = this.attemptsFor(input.tenantId, input.processId).some((attempt) => attempt.roundNumber === input.roundNumber);
     if (memoryDesertRoundHasResult) throw new AuctionError(409, "AUCTION_CONFLICT", "deserted_round_has_result", "The lotted round already has a recorded outcome.");
     const now = new Date();

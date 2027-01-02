@@ -584,6 +584,32 @@ test("T-R4: saldo_devedor_residual = max(0, debt_snapshot - sold) derivado no DT
 });
 
 // Conserto único #1366: cada volta fica vinculada à leitura que o operador confirmou.
+test("P01-C5 · motivo da rodada distingue leitura explícita atual, antiga e apenas rodada", async () => {
+  const tenantId = await reset();
+  const ctx = await makeEligibleProcess(tenantId);
+  const auction = createMemoryAuctionService();
+  const who = actor(tenantId);
+  await makeLotted(ctx, auction, who);
+  const repo = getMemoryAuctionRepositoryForTests();
+  const impound = getMemoryImpoundRepositoryForTests();
+  const snapshot = async () => structuredClone({ state: await repo.getState(tenantId, ctx.processId), events: await impound.listEvents(tenantId, ctx.processId) });
+  const lotted = await snapshot();
+  const seq = lotted.state!.custodySeqHead!;
+  await assert.rejects(auction.recordDesertedAfterLot(who, ctx.processId, { round_number: 2, custody_seq: seq }, true), is409("deserted_round_not_lotted"));
+  await assert.rejects(auction.recordDesertedAfterLot(who, ctx.processId, { round_number: 2, custody_seq: seq - 1 }, true), is409("auction_reading_stale"));
+  await assert.rejects(auction.recordDesertedAfterLot(who, ctx.processId, { round_number: 2 }, true), is409("auction_reading_stale"));
+  assert.deepEqual(await snapshot(), lotted);
+  await auction.recordSale(who, ctx.processId, { round_number: 1, sold_amount: "9000.00", winner_ref: "WINNER", sale_note_reference: "NOTE", auction_on: localDateStr(new Date(), "America/Sao_Paulo") });
+  const sold = await snapshot();
+  const soldSeq = sold.state!.custodySeqHead!;
+  for (const [round, reason] of [[1, "auction_round_conflict"], [3, "default_round_not_new"]] as const) {
+    await assert.rejects(auction.defaultAuction(who, ctx.processId, { round_number: round, custody_seq: soldSeq }, true), is409(reason));
+    await assert.rejects(auction.defaultAuction(who, ctx.processId, { round_number: round, custody_seq: soldSeq - 1 }, true), is409("auction_reading_stale"));
+    await assert.rejects(auction.defaultAuction(who, ctx.processId, { round_number: round }, true), is409("auction_reading_stale"));
+  }
+  assert.deepEqual(await snapshot(), sold);
+});
+
 test("P01-A1/A2 · lista preserva leitura, recusa cliente antigo e fecha o lote sem perder o recibo", async () => {
   const tenantId = await reset();
   const ctx = await makeEligibleProcess(tenantId);

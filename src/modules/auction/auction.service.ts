@@ -812,6 +812,7 @@ export class AuctionService {
       expectedFrom: decision.from,
       requestKey,
       expectedCustodySeq,
+      readingFromRound: reading.readingFromRound,
       roundNumber,
       actorId: actor.userId,
       occurredAt: new Date(),
@@ -830,7 +831,7 @@ export class AuctionService {
     const roundNumber = replay?.roundNumber ?? await this.resolveRoundNumber(actor.tenantId, processId, body, outcome === "NO_PAYMENT" ? "default" : "lotted");
     // Uma rodada explícita também identifica a leitura. Sequência enviada nunca é substituída.
     const expectedCustodySeq = seq == null ? state?.custodySeqHead ?? 0 : parseCustodySeq(seq);
-    return { requestKey, roundNumber, expectedCustodySeq, replay, state };
+    return { requestKey, roundNumber, expectedCustodySeq, readingFromRound: seq == null, replay, state };
   }
 
   // POST .../auction/reclaim (impound:transition). LOTTED→ACTIVE_CUSTODY (reclamado art. 26 §1º, antes da consumação).
@@ -863,7 +864,7 @@ export class AuctionService {
     const reading = await this.returnReading(actor, normalizedId, "DESERTED", body);
     if (!allowRoundReading) parseCustodySeq(body.custody_seq ?? body.custodySeq);
     const { roundNumber, requestKey } = reading;
-    if (reading.replay && reading.state) return this.toView(reading.state);
+    if (reading.replay && reading.state && (allowRoundReading || process.custodySeqHead === reading.expectedCustodySeq)) return this.toView(reading.state);
     const notes = parseNotes(body.notes);
     const desertExpectedSeq = reading.expectedCustodySeq;
     const desertReadingFresh = process.custodySeqHead === desertExpectedSeq;
@@ -876,6 +877,7 @@ export class AuctionService {
       expectedFrom: decision.from,
       roundNumber,
       expectedCustodySeq: desertExpectedSeq,
+      readingFromRound: reading.readingFromRound,
       requestKey,
       notes,
       actorId: actor.userId,

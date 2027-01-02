@@ -1868,6 +1868,36 @@ ${thaw.out}`;
     assert.deepEqual(await dailySeqs(ctx), Array.from({ length: 180 }, (_, i) => i + 1));
   });
 
+  test("P01-C5-db · motivo da rodada preserva leitura explícita e recusa rodada isolada sem efeitos", async () => {
+    const { enteredAt, auctionOn } = auctionSaleFixture(95);
+    const ctx = await seed("P01-C5", { status: "AUCTION_ELIGIBLE", enteredAt });
+    const t0 = enteredAt.getTime();
+    await prepBackdated(ctx, new Date(t0 + 90 * MS_PER_DAY), new Date(t0 + 92 * MS_PER_DAY));
+    const lotted = await auctionRepo.getState(ctx.tenantId, ctx.processId);
+    const base = { tenantId: ctx.tenantId, processId: ctx.processId, occurredAt: new Date(), actorId: ctx.userId };
+    for (const [expectedCustodySeq, readingFromRound, reason] of [
+      [lotted!.custodySeqHead!, false, "deserted_round_not_lotted"],
+      [lotted!.custodySeqHead! - 1, false, "auction_reading_stale"],
+      [lotted!.custodySeqHead!, true, "auction_reading_stale"],
+    ] as const) {
+      assert.equal(await outcome(() => auctionRepo.desertAfterLotAtomic({ ...base, expectedFrom: "LOTTED", roundNumber: 2, expectedCustodySeq, readingFromRound })), `409 ${reason}`);
+      assert.deepEqual(await auctionRepo.getState(ctx.tenantId, ctx.processId), lotted);
+    }
+    const auction = await createDefaultAuctionService();
+    await auction.recordSale(actor(ctx), ctx.processId, saleBody(undefined, undefined, auctionOn));
+    const sold = await auctionRepo.getState(ctx.tenantId, ctx.processId);
+    for (const [roundNumber, freshReason] of [[1, "auction_round_conflict"], [3, "default_round_not_new"]] as const) {
+      for (const [expectedCustodySeq, readingFromRound, reason] of [
+        [sold!.custodySeqHead!, false, freshReason],
+        [sold!.custodySeqHead! - 1, false, "auction_reading_stale"],
+        [sold!.custodySeqHead!, true, "auction_reading_stale"],
+      ] as const) {
+        assert.equal(await outcome(() => auctionRepo.defaultAuctionAtomic({ ...base, expectedFrom: "AUCTIONED", roundNumber, expectedCustodySeq, readingFromRound })), `409 ${reason}`);
+        assert.deepEqual(await auctionRepo.getState(ctx.tenantId, ctx.processId), sold);
+      }
+    }
+  });
+
   test("P01-N4-db · repositório Prisma relê custody_seq antes de qualquer gravação", async () => {
     const { enteredAt, auctionOn } = auctionSaleFixture(95);
     const ctx = await seed("P01-N4", { status: "AUCTION_ELIGIBLE", enteredAt });
