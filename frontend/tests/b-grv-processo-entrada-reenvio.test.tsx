@@ -147,6 +147,49 @@ test("T-11 a tela guarda a chave no rascunho e mostra repetição, conflito, avi
   await modal.unmount();
 });
 
+const input = (m: Mounted, label: string) => {
+  const wrapper = elements(m.container, (el) => el.localName === "label" && text(el).includes(label))[0];
+  assert.ok(wrapper, `campo "${label}" na tela`);
+  return elements(wrapper, (el) => el.localName === "input")[0]!;
+};
+const fill = (m: Mounted, label: string, value: string) => act(async () => (propsOf(input(m, label)).onChange as (event: unknown) => void)({ target: { value } }));
+
+test("fechar e reabrir: a hora que ninguém tocou volta a ser a de agora; a digitada e o resto ficam", async () => {
+  const stale = "2026-01-02T03:04";
+  for (const touched of [false, true]) {
+    start([]);
+    const key = processDraftKey(ORG, ANA);
+    writeProcessDraft(key, { ...readProcessDraft(key)!, step: 1, enteredAt: stale, enteredAtTouched: touched });
+    const modal = await mount();
+    const shown = String(propsOf(input(modal, "Entrada (data e hora)")).value);
+    if (touched) assert.equal(shown, stale);
+    else assert.ok(Math.abs(new Date(shown).getTime() - Date.now()) < 120_000, `hora atual, veio ${shown}`);
+    assert.equal(storedDraft()!.plate, "ABC1D23");
+    await modal.unmount();
+  }
+  start([]);
+  const modal = await mount();
+  await click(modal, "Voltar");
+  await fill(modal, "Entrada (data e hora)", stale);
+  await modal.unmount();
+  assert.deepEqual([storedDraft()!.enteredAt, storedDraft()!.enteredAtTouched], [stale, true]);
+});
+
+test("preencher o campo tira o erro dele, e só o dele", async () => {
+  start([]);
+  const key = processDraftKey(ORG, ANA);
+  writeProcessDraft(key, { ...readProcessDraft(key)!, step: 0, plate: "", brand: "" });
+  const modal = await mount();
+  await save(modal);
+  assert.ok(text(modal.container).includes("Informe a placa."), text(modal.container));
+  const errors = () => elements(modal.container, (el) => el.getAttribute("aria-invalid") === "true").length;
+  const before = errors();
+  await fill(modal, "Placa", "ABC1D23");
+  assert.ok(!text(modal.container).includes("Informe a placa."), "o erro da placa sai");
+  assert.equal(errors(), before - 1, "os outros erros ficam");
+  await modal.unmount();
+});
+
 test("T-11b salvar ou cancelar troca a chave", async () => {
   start([created]);
   let modal = await mount();

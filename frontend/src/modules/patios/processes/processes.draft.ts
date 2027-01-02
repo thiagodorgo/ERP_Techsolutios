@@ -44,6 +44,8 @@ export type ProcessDraft = {
   // B-LEG-M12-12C — data de entrada (valor do campo datetime-local), motivo de lançamento de outro dia, os itens de
   // cobrança confirmados e se a pessoa já mexeu neles (sem mexer, a prévia marca todos os sugeridos).
   readonly enteredAt: string;
+  /** A pessoa mexeu na hora (ou já a enviou): só assim ela sobrevive a fechar a janela. */
+  readonly enteredAtTouched: boolean;
   readonly entryDateReason: string;
   readonly chargeItems: readonly ProcessChargeItemInput[];
   readonly chargeItemsTouched: boolean;
@@ -86,6 +88,7 @@ export const EMPTY_PROCESS_DRAFT: ProcessDraft = {
   legalBasis: "",
   caseNumber: "",
   enteredAt: "",
+  enteredAtTouched: false,
   entryDateReason: "",
   chargeItems: [],
   chargeItemsTouched: false,
@@ -134,6 +137,8 @@ export function readProcessDraft(key: string, storage: DraftStorage | null = bro
         draft.chargeItems = value.map(readDraftChargeItem).filter((item): item is ProcessChargeItemInput => item !== null);
       }
     }
+    // Rascunho de antes da marca: não se sabe se a hora foi digitada, então ela fica.
+    if (typeof record.enteredAtTouched !== "boolean") draft.enteredAtTouched = draft.enteredAt !== "";
     return draft as ProcessDraft;
   } catch {
     return null;

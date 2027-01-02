@@ -6,7 +6,7 @@ import { Alert, Button, Input, Select, Tabs } from "../../../../components/ui";
 import { AddressFields, type AddressValue } from "../../../../components/patterns/AddressFields";
 import { ApiError } from "../../../../services/api/client";
 import { listVehicleTypesFromApi } from "../../../registry/vehicle-types/vehicle-types.service";
-import type { VehicleTypeItem } from "../../../registry/vehicle-types/vehicle-types.types";
+import { getEntryOptions, type EntryOption } from "../entry-options.service";
 import { entryDateInputValue, entryDateToIso, REMOVAL_PARTY_MESSAGES } from "../processes.adapter";
 import { updateProcess } from "../processes.service";
 import type { ProcessDetail, ProcessesApiContext } from "../processes.types";
@@ -35,8 +35,10 @@ export function EditarProcessoModal({
   readonly onClose: () => void;
   readonly onSaved: () => void;
 }) {
+  const readsRegister = context.permissions?.includes("vehicle_types:read") === true;
+  const canOpenProcess = context.permissions?.includes("impound:create") === true;
   const [section, setSection] = useState("main");
-  const [vehicleTypes, setVehicleTypes] = useState<VehicleTypeItem[]>([]);
+  const [vehicleTypes, setVehicleTypes] = useState<readonly EntryOption[]>([]);
   const [plate, setPlate] = useState(process.vehiclePlate ?? "");
   const [chassis, setChassis] = useState(process.vehicleChassis ?? "");
   const [renavam, setRenavam] = useState(process.vehicleRenavam ?? "");
@@ -80,11 +82,15 @@ export function EditarProcessoModal({
 
   useEffect(() => {
     let active = true;
-    void readAllPages((page) => listVehicleTypesFromApi(context, page)).then((data) => {
-      if (active) setVehicleTypes(data.items);
-    });
+    const show = (items: readonly EntryOption[]) => { if (active) setVehicleTypes(items); };
+    if (readsRegister) void readAllPages((page) => listVehicleTypesFromApi(context, page)).then((data) => show(data.items));
+    else if (canOpenProcess) void getEntryOptions(context).then((options) => show(options.vehicleTypes), () => undefined);
     return () => { active = false; };
-  }, [context]);
+  }, [context, readsRegister, canOpenProcess]);
+  // O tipo gravado fica à vista mesmo fora da lista (inativo, ou cadastro que não veio).
+  const typeChoices = opened.vehicleTypeId && !vehicleTypes.some((item) => item.id === opened.vehicleTypeId)
+    ? [{ id: opened.vehicleTypeId, name: opened.vehicleTypeName ?? "Tipo gravado" }, ...vehicleTypes]
+    : vehicleTypes;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -156,7 +162,7 @@ export function EditarProcessoModal({
           <div>
           <Select label="Tipo de veículo" value={vehicleTypeId} aria-invalid={vehicleTypeError ? true : undefined} onChange={(event) => { setVehicleTypeId(event.target.value); setVehicleTypeError(null); }}>
             {!opened.vehicleTypeId ? <option value="">Escolha o tipo</option> : null}
-            {vehicleTypes.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+            {typeChoices.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           </Select>
           {vehicleTypeError ? <small className="form-error" role="alert">{vehicleTypeError}</small> : null}
           </div>
