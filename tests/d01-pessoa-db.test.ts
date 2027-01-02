@@ -168,7 +168,7 @@ test("D01-DB · rota individual, política persistida, gestor vigente e históri
       assert.equal((await call(target.id, { reason: "Retirar operação" }, "DELETE", operation.body.data.id)).status, 204);
     });
     await t.test("T-DB-5 · só a marca vigente do gestor libera para si e acima do próprio perfil", async () => {
-      const platform = await db.tenant.findUniqueOrThrow({ where: { slug: "platform" } });
+      const platform = await db.tenant.upsert({ where: { slug: "platform" }, update: {}, create: { name: "Plataforma", slug: "platform" } });
       const mark = await db.economicGroupManager.create({ data: { tenant_id: platform.id, group_id: group.id, identity_id: identityId, origin_tenant_id: tenant.id, origin_user_id: actor.id } });
       assert.equal((await call(actor.id, { permission: "cheques:read", effect: "allow", reason: "Gestor do grupo", expiresAt: "2090-01-01T00:00:00Z" })).status, 200);
       // D01-FROTAFIM: o mesmo fluxo persistido confirma Frota e Rastreamento com marca vigente.
