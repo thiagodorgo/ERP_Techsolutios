@@ -82,8 +82,9 @@ export function nextDispatchStatuses(status: DispatchStatus, { viewerIsAssigned 
   });
 }
 
-/** D-DONO-0101-VIATURA-TRAVA-COMO-TECNICO: a chegada trava as duas trocas. */
-export function dispatchAssignmentLocked(dispatch: Pick<DispatchListItem, "status" | "arrivedAt">): boolean {
+/** D-DONO-0101-VIATURA-TRAVA-COMO-TECNICO: a chegada (do despacho ou da OS) trava as duas trocas. */
+export function dispatchAssignmentLocked(dispatch: Pick<DispatchListItem, "status" | "arrivedAt" | "workOrderStatus">): boolean {
+  if (["on_site", "in_progress", "paused"].includes(dispatch.workOrderStatus ?? "")) return true; // VIATURA-TRAVA:tela-os
   return Boolean(dispatch.arrivedAt) || ["arrived", "in_service", "completed"].includes(dispatch.status);
 }
 
@@ -102,6 +103,8 @@ export function describeDispatchRefusal(error: unknown): string {
     vehicle_choice_required: "Escolha uma viatura ou Sem viatura para confirmar a troca de técnico.",
     tow_vehicle_unavailable: "Esta viatura não está disponível. Escolha outra viatura.",
     tow_vehicle_required: "Escolha uma viatura ou Sem viatura.",
+    vehicle_change_after_arrival: "Atendimento iniciado. Não é possível trocar a viatura.",
+    previous_vehicle_required: "Atendimento iniciado. Use a viatura da tentativa anterior.",
     target_not_field_technician: "A pessoa escolhida não é um Técnico de Campo válido.",
     cancel_reason_required: "Informe o motivo do cancelamento.",
     idempotency_key_reused: "Os dados desta tentativa mudaram. Confira o despacho antes de tentar novamente.",

@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 
 import { DetailProp } from "../../../../components/patterns";
 import { formatDispatchDate, getDispatchPriorityLabel, getDispatchStatusLabel } from "../dispatches.adapter";
-import { DISPATCH_STAGES } from "../dispatches-view.logic";
+import { DISPATCH_STAGES, dispatchAssignmentLocked } from "../dispatches-view.logic";
 import type { DispatchDetail, DispatchListItem } from "../dispatches.types";
 
 export type DispatchPanel = "status" | "reassign" | "tracking";
@@ -100,7 +100,16 @@ export function DispatchDetailPanel({
               </button>
             ) : null}
             {canReassign ? (
-              <button type="button" className="pat-btn" aria-haspopup="dialog" aria-expanded={panel === "reassign"} onClick={() => toggle("reassign")}>
+              <button
+                type="button"
+                className="pat-btn"
+                aria-haspopup="dialog"
+                aria-expanded={panel === "reassign"}
+                disabled={dispatchAssignmentLocked(item)}
+                title={dispatchAssignmentLocked(item) ? "Atendimento iniciado" : undefined}
+                style={dispatchAssignmentLocked(item) ? { opacity: 0.55, cursor: "not-allowed" } : undefined}
+                onClick={() => toggle("reassign")}
+              >
                 <UserRound size={14} aria-hidden="true" /> Reatribuir
               </button>
             ) : null}
