@@ -341,3 +341,10 @@ test("C3-UI-ARQUIVO · recibo explica em português que o veículo já voltou", 
   assert.match(result.rows[0].message ?? "", /veículo já voltou ao pátio/i);
   assert.doesNotMatch(result.rows[0].message ?? "", /technical|internal/);
 });
+
+test("N1 · conferência de resultado superado usa o texto do servidor sobre resultado mais novo", () => {
+  const reason = "O resultado enviado é diferente do que já está gravado. Há resultado mais novo para este veículo. Nada foi alterado.";
+  const result = adaptResultImportReceipt({ data: { row_count: 1, applied_count: 0, replayed_count: 0, rejected_count: 1,
+    rows: [{ row: 2, status: "REJECTED", code: "RESULT_DIFFERS", reason }] } });
+  assert.equal(result.rows[0]!.message, reason);
+});

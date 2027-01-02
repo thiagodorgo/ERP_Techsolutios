@@ -169,6 +169,9 @@ export function returnErrorMessage(reason: string | null, status: number | null)
     case "self_confirmation_forbidden": return "Quem pediu a correção não pode decidir. Peça a outra pessoa.";
     case "vehicle_moved_on": return "O veículo seguiu adiante (pagamento confirmado, entrega ou outro lote). A correção não pode mais ser feita aqui.";
     case "result_difference_stale": return "O resultado gravado mudou depois do pedido. Recuse esta correção e peça outra.";
+    case "default_round_not_new":
+    case "auction_round_conflict":
+    case "auction_reading_stale": return "Atualize a tela do leilão. A falta de pagamento usa a rodada seguinte à da venda.";
     case "result_difference_settled": return "O dinheiro deste leilão já foi acertado. A correção fica para o acerto.";
     case "result_difference_not_pending":
     case "result_difference_not_found": return "Esta correção já foi decidida ou não está disponível para você. A lista foi atualizada.";

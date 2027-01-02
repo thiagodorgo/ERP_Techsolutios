@@ -85,6 +85,11 @@ function record(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
+function resultLineMessage(row: Record<string, unknown>, status: number): string {
+  if ((row.code === "RESULT_DIFFERS" || row.code === "auction_result_differs") && typeof row.reason === "string" && row.reason.trim()) return row.reason;
+  return LINE_MESSAGES[String(row.code)] ?? auctionActionErrorMessage(typeof row.code === "string" ? row.code.toLowerCase() : null, status);
+}
+
 function boundedSignal(signal: AbortSignal): AbortSignal {
   return AbortSignal.any([signal, AbortSignal.timeout(60_000)]);
 }
@@ -99,7 +104,7 @@ export function adaptResultImportReceipt(value: unknown): ResultImportReceipt {
     const row = record(value);
     if (typeof row.row !== "number" || !Number.isSafeInteger(row.row) || row.row < 2 || typeof row.status !== "string" || !labels[row.status]) throw new Error("Não foi possível ler o recibo. Confira os veículos antes de reenviar o arquivo.");
     const message = row.status === "REJECTED" || row.status === "INTERRUPTED" || row.status === "PENDING"
-      ? LINE_MESSAGES[String(row.code)] ?? auctionActionErrorMessage(typeof row.code === "string" ? row.code.toLowerCase() : null, 422) : null;
+      ? resultLineMessage(row, 422) : null;
     return { row: row.row, label: labels[row.status]!, message };
   });
   if (applied! + replayed! + rejected! > total! || rows.length !== total || new Set(rows.map((r) => r.row)).size !== rows.length) throw new Error("O recibo está incompleto. Confira os veículos antes de reenviar o arquivo.");
@@ -170,7 +175,7 @@ export async function recordResultBatch(context: AuctionApiContext, eventId: str
       if (!rejected && typeof row.created !== "boolean") throw invalid();
       return { row: row.row, vehicleLabel: lines[row.row - 1]!.vehicleLabel,
         label: rejected ? "Recusado" : row.created === false ? "Já registrado" : "Registrado",
-        message: rejected ? LINE_MESSAGES[String(row.code)] ?? auctionActionErrorMessage(String(row.code), 409) : null };
+        message: rejected ? resultLineMessage(row, 409) : null };
     });
     const rejected = rows.filter((row) => row.label === "Recusado").length;
     if (new Set(rows.map((row) => row.row)).size !== rows.length || data.applied_count !== lines.length - rejected || data.failed_count !== rejected) throw invalid();

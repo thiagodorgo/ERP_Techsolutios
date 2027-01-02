@@ -153,7 +153,7 @@ if (!connectionString) {
   const importFile = async (person: Person, eventId: string, content: string) => {
     const { status, body } = await call(person, "POST", `/auction-events/${eventId}/result-import`, { content, file_name: "resultado.csv" });
     assert.ok(body.data, `${status} ${JSON.stringify(body)}`);
-    return { status, data: body.data as { status: string; rows: Array<{ status: string; code?: string; changed?: string[] }> } };
+    return { status, data: body.data as { status: string; rows: Array<{ status: string; code?: string; reason?: string; changed?: string[] }> } };
   };
 
   const listDifferences = async (person: Person, eventId: string) => {
@@ -486,6 +486,244 @@ if (!connectionString) {
   }
 
   // T-E20 · CA-E19 — depois de uma correção confirmada, reenviar o arquivo antigo mostra a diferença; nunca "completo".
+  // Fatia C: a semeadura das rodadas posteriores representa a sequência SOLD / NO_PAYMENT / SOLD.
+  async function correctionFixture(proposed: Partial<Line> = { outcome: "DESERTED" }) {
+    const org = await sharedOrg();
+    const processId = await lottedProcess(org);
+    const eventId = await eventWith(org, [processId]);
+    await (await mounted()).admin.$executeRaw`UPDATE auction_edicts SET min_bid_amount = 100.00 WHERE tenant_id = ${org.tenantId}::uuid AND process_id = ${processId}::uuid`;
+    const first = await importFile(org.a, eventId, csv([{ process_id: processId, outcome: "SOLD", sold_amount: "100.00", winner_ref: "Um", sale_note_reference: "NF-1" }]));
+    assert.equal(first.data.status, "COMPLETE", JSON.stringify(first.data));
+    const correction = await importFile(org.a, eventId, csv([{ process_id: processId, outcome: "SOLD", sold_amount: "100.00", winner_ref: "Um", sale_note_reference: "NF-1", ...proposed }]));
+    assert.equal(correction.data.status, "PARTIAL", JSON.stringify(correction.data));
+    const [pending] = await listDifferences(org.a, eventId);
+    assert.ok(pending);
+    return { org, processId, eventId, id: String(pending.id) };
+  }
+
+  async function newerRounds(f: Awaited<ReturnType<typeof correctionFixture>>) {
+    const { admin } = await mounted();
+    await admin.$executeRaw`
+      INSERT INTO auction_attempts (tenant_id, process_id, round_number, outcome, sold_amount, auctioned_on, winner_ref, sale_note_reference, defaulted_sale_round, recorded_by)
+      VALUES (${f.org.tenantId}::uuid, ${f.processId}::uuid, 2, 'NO_PAYMENT', NULL, NULL, NULL, NULL, 1, ${f.org.a.userId}::uuid),
+        (${f.org.tenantId}::uuid, ${f.processId}::uuid, 3, 'SOLD', 300.00, ${today()}::date, 'Novo', 'NF-3', NULL, ${f.org.a.userId}::uuid)`;
+  }
+
+  async function correctionSnapshot(org: Org, processIds: string[]) {
+    const { admin } = await mounted();
+    const snapshot: Record<string, unknown> = {};
+    for (const table of ["impound_processes", "auction_attempts", "auction_result_differences", "process_charges", "custody_events", "auction_edicts", "impound_daily_suspensions"]) {
+      const key = table === "impound_processes" ? "id" : "process_id";
+      snapshot[table] = await admin.$queryRawUnsafe(
+        `SELECT to_jsonb(t) AS row FROM ${table} t WHERE tenant_id = $1::uuid AND ${key} = ANY($2::uuid[]) ORDER BY id`, org.tenantId, processIds);
+    }
+    return snapshot;
+  }
+
+  for (const [label, proposed] of [
+    ["T-C1-db sem lance", { outcome: "DESERTED" }],
+    ["T-C2-db valor", { sold_amount: "150.00" }],
+    ["T-C2-db arrematante", { winner_ref: "Outro" }],
+    ["T-C2-db nota", { sale_note_reference: "NF-outra" }],
+  ] as const) {
+    test(`${label} · CA-C1/C2 rodada superada recusa pela rota sem gravar`, async () => {
+      const f = await correctionFixture(proposed);
+      await newerRounds(f);
+      const before = await correctionSnapshot(f.org, [f.processId]);
+      const result = await decide(f.org.b, f.eventId, [f.id], "confirm", "corrigir resultado antigo");
+      assert.equal(result.status, 409, JSON.stringify(result.body));
+      assert.equal((result.body as { error: { reason: string } }).error.reason, "vehicle_moved_on");
+      assert.deepEqual(await correctionSnapshot(f.org, [f.processId]), before);
+      const charges = await (await import("../src/modules/charging/charge.service.js")).createDefaultChargeService();
+      const accrued = await charges.accrueProcess(f.org.tenantId, f.processId, new Date(Date.now() + 20 * MS_PER_DAY), f.org.b.userId);
+      assert.equal(accrued.errors, 0);
+      assert.deepEqual(await correctionSnapshot(f.org, [f.processId]), before);
+    });
+  }
+
+  test("T-C3-db · CA-C3 rejeitar pendência antiga libera o pagamento da venda vigente", async () => {
+    const f = await correctionFixture();
+    await newerRounds(f);
+    const blocked = await call(f.org.b, "POST", `/impound-processes/${f.processId}/auction/close`, { round_number: 3, payment_confirmed: true });
+    assert.equal(blocked.status, 409, JSON.stringify(blocked.body));
+    assert.equal((blocked.body as { error: { reason: string } }).error.reason, "result_difference_pending");
+    const rejected = await decide(f.org.b, f.eventId, [f.id], "reject", "rodada superada");
+    assert.equal(rejected.status, 200, JSON.stringify(rejected.body));
+    const closed = await call(f.org.b, "POST", `/impound-processes/${f.processId}/auction/close`, { round_number: 3, payment_confirmed: true });
+    assert.equal(closed.status, 200, JSON.stringify(closed.body));
+    assert.equal((await attemptOf(f.org, f.processId, 3)).status, "AUCTION_CLOSED");
+  });
+
+  test("T-C5-db · CA-C5 reenvio sem rodada após revenda não desfaz a venda", async () => {
+    const f = await correctionFixture();
+    await newerRounds(f);
+    const before = await correctionSnapshot(f.org, [f.processId]);
+    const returned = await call(f.org.b, "POST", `/impound-processes/${f.processId}/auction/default`, {});
+    assert.equal(returned.status, 409, JSON.stringify(returned.body));
+    assert.equal((returned.body as { error: { reason: string } }).error.reason, "auction_reading_stale");
+    assert.deepEqual(await correctionSnapshot(f.org, [f.processId]), before);
+  });
+
+  test("T-C6-db · CA-C6 conjunto com diferença superada não grava nem a correção válida", async () => {
+    const org = await sharedOrg();
+    const ids = [await lottedProcess(org), await lottedProcess(org)].sort();
+    const eventId = await eventWith(org, ids);
+    await (await mounted()).admin.$executeRaw`UPDATE auction_edicts SET min_bid_amount = 100.00 WHERE tenant_id = ${org.tenantId}::uuid AND process_id = ANY(${ids}::uuid[])`;
+    assert.equal((await importFile(org.a, eventId, csv(ids.map(process_id => ({ process_id, outcome: "SOLD", sold_amount: "100.00", winner_ref: "Um", sale_note_reference: "NF-1" }))))).data.status, "COMPLETE");
+    await importFile(org.a, eventId, csv(ids.map(process_id => ({ process_id, outcome: "DESERTED" }))));
+    const pending = await listDifferences(org.a, eventId);
+    assert.equal(pending.length, 2);
+    await newerRounds({ org, eventId, processId: ids[1]!, id: "unused" });
+    const before = await correctionSnapshot(org, ids);
+    const result = await decide(org.b, eventId, pending.map(row => String(row.id)), "confirm", "corrigir conjunto");
+    assert.equal(result.status, 409, JSON.stringify(result.body));
+    assert.equal((result.body as { error: { reason: string } }).error.reason, "vehicle_moved_on");
+    assert.deepEqual(await correctionSnapshot(org, ids), before);
+  });
+
+  test("T-C7-db · CA-C7 arquivo de rodada superada não cria pendência nem bloqueia pagamento", async () => {
+    const f = await correctionFixture();
+    assert.equal((await decide(f.org.b, f.eventId, [f.id], "reject", "descartar proposta")).status, 200);
+    await newerRounds(f);
+    const before = await correctionSnapshot(f.org, [f.processId]);
+    const replay = await importFile(f.org.a, f.eventId, csv([{ process_id: f.processId, outcome: "SOLD", sold_amount: "150.00" }]));
+    assert.equal(replay.data.status, "PARTIAL");
+    assert.deepEqual(await listDifferences(f.org.a, f.eventId), []);
+    assert.deepEqual(await correctionSnapshot(f.org, [f.processId]), before);
+    const close = await call(f.org.b, "POST", `/impound-processes/${f.processId}/auction/close`, { round_number: 3, payment_confirmed: true });
+    assert.equal(close.status, 200, JSON.stringify(close.body));
+  });
+
+  test("N3-c-db · só não pagou depois, sem revenda, recusa correção e reenvio não cria pendência", async () => {
+    const f = await correctionFixture({ sold_amount: "150.00" });
+    const { admin } = await mounted();
+    // Guarda um recibo aceito antes da falta de pagamento. Reenviar esse MESMO arquivo
+    // exercita a revalidação do recibo e noteResultDifference, mesmo com o lote já encerrado.
+    const acceptedContent = csv([{ process_id: f.processId, outcome: "SOLD", sold_amount: "100.00", winner_ref: "Um", sale_note_reference: "NF-1" }]);
+    assert.equal((await importFile(f.org.a, f.eventId, acceptedContent)).data.status, "COMPLETE");
+    const process = await admin.impoundProcess.findUniqueOrThrow({ where: { id: f.processId } });
+    const returned = await call(f.org.c, "POST", `/impound-processes/${f.processId}/auction/default`, { round_number: 2, custody_seq: process.custody_seq_head });
+    assert.equal(returned.status, 201, JSON.stringify(returned.body));
+    const before = await correctionSnapshot(f.org, [f.processId]);
+    const result = await decide(f.org.b, f.eventId, [f.id], "confirm", "corrigir valor antigo");
+    assert.equal(result.status, 409, JSON.stringify(result.body));
+    assert.equal((result.body as { error: { reason: string } }).error.reason, "vehicle_moved_on");
+    assert.deepEqual(await correctionSnapshot(f.org, [f.processId]), before);
+    assert.equal((await decide(f.org.b, f.eventId, [f.id], "reject", "rodada superada")).status, 200);
+    const rejected = await correctionSnapshot(f.org, [f.processId]);
+    const newContent = csv([{ process_id: f.processId, outcome: "SOLD", sold_amount: "175.00" }]);
+    for (const content of [acceptedContent, newContent]) {
+      for (let replay = 0; replay < 2; replay++) {
+        const imported = await importFile(f.org.a, f.eventId, content);
+        assert.equal(imported.data.status, "PARTIAL");
+        assert.equal(imported.data.rows[0]!.code, "RESULT_DIFFERS");
+        assert.match(imported.data.rows[0]!.reason!, /Há resultado mais novo para este veículo\./);
+        assert.deepEqual(await listDifferences(f.org.a, f.eventId), []);
+        assert.deepEqual(await correctionSnapshot(f.org, [f.processId]), rejected);
+      }
+    }
+  });
+
+  async function raceCorrection(first?: "correction" | "default") {
+    const f = await correctionFixture({ sold_amount: "150.00" });
+    const { admin } = await mounted();
+    const process = await admin.impoundProcess.findUniqueOrThrow({ where: { id: f.processId } });
+    const before = await correctionSnapshot(f.org, [f.processId]);
+    const runCorrection = () => decide(f.org.b, f.eventId, [f.id], "confirm", "corrigir valor");
+    const runDefault = () => call(f.org.c, "POST", `/impound-processes/${f.processId}/auction/default`, { round_number: 2, custody_seq: process.custody_seq_head });
+    let results: Awaited<ReturnType<typeof runCorrection>>[];
+    if (!first) {
+      results = await Promise.all([runCorrection(), runDefault()]);
+    } else {
+      // Uma conexão independente segura a linha. A fila real de locks comprova que a primeira
+      // operação já está esperando antes de iniciar a segunda; só então a barreira é liberada.
+      let release!: () => void;
+      let locked!: (pid: number) => void;
+      const held = new Promise<void>(resolve => { release = resolve; });
+      const ready = new Promise<number>(resolve => { locked = resolve; });
+      const barrier = admin.$transaction(async tx => {
+        await tx.$queryRaw`SELECT id FROM impound_processes WHERE id = ${f.processId}::uuid FOR UPDATE`;
+        const [row] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+        locked(row!.pid);
+        await held;
+      }, { timeout: 30_000 });
+      const blocker = await Promise.race([ready, barrier.then(() => { throw new Error("barreira terminou sem trava"); })]);
+      async function waitForBlocked(count: number) {
+        const deadline = Date.now() + 10_000;
+        do {
+          const rows = await admin.$queryRaw<Array<{ pid: number }>>`
+            WITH RECURSIVE waiters(pid) AS (
+              SELECT pid FROM pg_stat_activity WHERE ${blocker} = ANY(pg_blocking_pids(pid))
+              UNION
+              SELECT a.pid FROM pg_stat_activity a JOIN waiters w ON w.pid = ANY(pg_blocking_pids(a.pid))
+            ) SELECT DISTINCT pid FROM waiters`;
+          if (rows.length >= count) return;
+        } while (Date.now() < deadline);
+        assert.fail(`barreira: esperava ${count} operações bloqueadas no processo`);
+      }
+      const operations: Array<ReturnType<typeof runCorrection>> = [];
+      try {
+        operations.push(first === "correction" ? runCorrection() : runDefault());
+        await waitForBlocked(1);
+        operations.push(first === "correction" ? runDefault() : runCorrection());
+        await waitForBlocked(2);
+      } finally {
+        release();
+        await barrier;
+        await Promise.allSettled(operations);
+      }
+      const ordered = await Promise.all(operations);
+      results = first === "correction" ? ordered : ordered.reverse();
+    }
+    const confirmed = results[0]!.status === 200;
+    assert.equal(results.filter(result => result.status < 300).length, 1, JSON.stringify(results));
+    if (first) assert.equal(confirmed, first === "correction", "a ordem forçada precisa vencer");
+    assert.deepEqual(results.map(result => result.status), confirmed ? [200, 409] : [409, 201], JSON.stringify(results));
+    const loser = results[confirmed ? 1 : 0]!;
+    assert.equal((loser.body as { error: { reason: string } }).error.reason, confirmed ? "auction_reading_stale" : "vehicle_moved_on");
+    const [difference] = await admin.$queryRaw<Array<{ status: string }>>`SELECT status FROM auction_result_differences WHERE id = ${f.id}::uuid`;
+    const state = await (await service()).get(actor(f.org), f.processId);
+    if (confirmed) {
+      assert.equal(difference!.status, "CONFIRMED");
+      assert.equal((await attemptOf(f.org, f.processId)).sold_amount, "150.00");
+      assert.equal(state.attempts.length, 1);
+      assert.equal(state.status, "AUCTIONED");
+    } else {
+      assert.equal(difference!.status, "PENDING");
+      assert.equal((await attemptOf(f.org, f.processId)).sold_amount, "100.00");
+      assert.equal(state.attempts.length, 2);
+      assert.equal(state.status, "ACTIVE_CUSTODY");
+      const newer = state.attempts.find(attempt => attempt.roundNumber === 2)!;
+      assert.equal(newer.outcome, "NO_PAYMENT");
+      assert.equal(newer.defaultedSaleRound, 1);
+    }
+    const after = await correctionSnapshot(f.org, [f.processId]);
+    assert.deepEqual(after.process_charges, before.process_charges, "a corrida de valor não altera diárias");
+    const current = await admin.impoundProcess.findUniqueOrThrow({ where: { id: f.processId } });
+    assert.equal(current.custody_seq_head, process.custody_seq_head + 1, "só o vencedor grava evento");
+    assert.deepEqual(current.frozen_at, confirmed ? process.frozen_at : null);
+    const events = await admin.custodyEvent.findMany({ where: { tenant_id: f.org.tenantId, process_id: f.processId, seq: { gt: process.custody_seq_head } } });
+    assert.equal(events.length, 1);
+    assert.equal(events[0]!.type, confirmed ? "AUCTION_RESULT_CORRECTED" : "STATUS_CHANGE");
+    assert.equal(events[0]!.actor_id, confirmed ? f.org.b.userId : f.org.c.userId);
+    const payload = events[0]!.payload as Record<string, unknown>;
+    assert.equal(payload.reason, confirmed ? "corrigir valor" : "default_reintegrated");
+    if (confirmed) {
+      assert.deepEqual(after.auction_edicts, before.auction_edicts);
+      assert.deepEqual(after.impound_daily_suspensions, before.impound_daily_suspensions);
+    } else {
+      const open = await admin.$queryRaw<unknown[]>`SELECT id FROM impound_daily_suspensions WHERE process_id = ${f.processId}::uuid AND ended_at IS NULL`;
+      assert.deepEqual(open, []);
+    }
+  }
+
+  for (const first of ["correction", "default"] as const) {
+    test(`T-C8-db · CA-C8 barreira força ${first} primeiro`, () => raceCorrection(first));
+  }
+  for (let iteration = 1; iteration <= 10; iteration++) {
+    test(`T-C8-db · CA-C8 corrida livre ${iteration}/10 tem um vencedor e retrato consistente`, () => raceCorrection());
+  }
+
   test("correcao: arquivo antigo reenviado mostra a diferenca", async () => {
     const org = await sharedOrg();
     const processId = await lottedProcess(org);

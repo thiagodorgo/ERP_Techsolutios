@@ -1016,7 +1016,7 @@ export class AuctionService {
         const roundNumber = Number(returnBody.round_number ?? returnBody.roundNumber);
         const attempt = state?.attempts.find((candidate) => candidate.roundNumber === roundNumber);
         if (state && attempt?.outcome === "SOLD" && standingResult(attempt, state.attempts).outcome !== "SOLD") {
-          throw resultDiffersError({ outcome: "NO_PAYMENT" }, { outcome: "SOLD" });
+          throw resultDiffersError({ outcome: "NO_PAYMENT" }, { outcome: "SOLD" }, state.attempts.some((other) => other.roundNumber > roundNumber));
         }
       }
     }
@@ -1040,7 +1040,9 @@ export class AuctionService {
   private async assertSameOutcome(tenantId: string, processId: string, roundNumber: number, outcome: AuctionOutcome): Promise<void> {
     const state = await this.repository.getState(tenantId, processId);
     const existing = state?.attempts.find((attempt) => attempt.roundNumber === roundNumber);
-    if (existing && existing.outcome !== outcome) throw resultDiffersError({ outcome: existing.outcome }, { outcome });
+    if (existing && existing.outcome !== outcome) {
+      throw resultDiffersError({ outcome: existing.outcome }, { outcome }, state!.attempts.some((attempt) => attempt.roundNumber > roundNumber));
+    }
   }
 
   // Arquivo já processado: o recibo conta o que aconteceu naquele dia. A venda dele que hoje não vale mais (não paga, ou
@@ -1411,10 +1413,12 @@ export class AuctionService {
       } catch (err) {
         const ae = err instanceof AuctionError ? err : null;
         rejectedCount++;
-        const alreadyReturned = err instanceof ImpoundError && targetProcessId !== undefined
-          && (await this.impound.findProcessById(actor.tenantId, targetProcessId))?.status === "ACTIVE_CUSTODY";
+        const currentProcess = err instanceof ImpoundError && targetProcessId !== undefined
+          ? await this.impound.findProcessById(actor.tenantId, targetProcessId) : undefined;
+        const alreadyReturned = currentProcess?.status === "ACTIVE_CUSTODY";
         const code = alreadyReturned ? "auction_already_returned" : resultLineCode(ae?.reason) ?? "ERROR";
         const reason = alreadyReturned ? "Este veículo já voltou ao pátio. Atualize a tela antes de registrar outro resultado."
+          : currentProcess?.status === "AUCTION_CLOSED" ? "A venda deste veículo já foi encerrada. Confira o processo antes de enviar outro resultado."
           : ae?.message ?? (err instanceof ImpoundError ? err.message : "Não foi possível registrar o resultado.");
         rows.push({ row: lineNo, status: "REJECTED", code, reason, ...(ae?.changed ? { changed: ae.changed } : {}) });
         await this.saveImportReceipt(actor.tenantId, importId, lineNo, { outcome: outcome || undefined, externalRef, processId: ae?.changed ? targetProcessId : undefined, status: "REJECTED", errorCode: code, errorReason: reason });
@@ -1485,6 +1489,7 @@ export class AuctionService {
     const state = await this.repository.getState(actor.tenantId, processId);
     const attempt = state?.attempts.find((candidate) => candidate.roundNumber === roundNumber);
     if (!state || !attempt) return;
+    if (state.attempts.some((candidate) => candidate.roundNumber > roundNumber)) return;
     const saved = standingResult(attempt, state.attempts);
     const money = (value: string | undefined): string | undefined => {
       const text = (value ?? "").trim();
