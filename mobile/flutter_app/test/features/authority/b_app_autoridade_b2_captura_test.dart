@@ -88,6 +88,7 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
+    expect(find.text('Fotos (opcional)'), findsOneWidget);
     await t.enterText(find.byKey(const Key('authority-plate')), 'ABC1D23');
     await _foto(t);
     await _toca(t, find.widgetWithText(PsPrimaryButton, 'Pedir remoção'));
