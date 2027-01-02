@@ -81,7 +81,8 @@ function fixedVehicleOf(vehicles: readonly AllocationVehicle[], operatorUserId: 
 
 /** A placa que o servidor usaria na escolha automática: a da ordem e, sem ela, a fixa do técnico. */
 export function automaticVehicle(vehicles: readonly AllocationVehicle[], orderVehicleId: string | null | undefined, operatorUserId: string | undefined): AllocationVehicle | undefined {
-  return vehicles.find((vehicle) => vehicle.id === orderVehicleId) ?? fixedVehicleOf(vehicles, operatorUserId);
+  // A viatura da ordem vence mesmo fora da lista: aí não há placa para anunciar, e a fixa seria a errada.
+  return orderVehicleId ? vehicles.find((vehicle) => vehicle.id === orderVehicleId) : fixedVehicleOf(vehicles, operatorUserId);
 }
 
 export function DispatchProperty({ label, value, wide }: { readonly label: string; readonly value: ReactNode; readonly wide?: boolean }) {

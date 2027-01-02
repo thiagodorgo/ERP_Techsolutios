@@ -4,7 +4,7 @@ import { Button, Input, Select } from "../../../../components/ui";
 import { vehicleChoicePayload } from "../../dispatches/components/DispatchVehiclePicker";
 import { DispatchActionDialog } from "../../dispatches/components/DispatchActionDialog";
 import { getDispatchStatusLabel } from "../../dispatches/dispatches.adapter";
-import type { DispatchReassignPayload, DispatchStatus } from "../../dispatches/dispatches.types";
+import type { DispatchListItem, DispatchReassignPayload, DispatchStatus } from "../../dispatches/dispatches.types";
 import type { AllocationVehicle } from "../vehicle-assignments.service";
 import {
   DispatchProperty,
@@ -71,6 +71,10 @@ export type OperationsDispatchWindowsProps = {
   readonly close: () => void;
   /** A releitura viu que outra pessoa mudou o chamado: a janela não fecha, o gravar para até conferir. */
   readonly changedElsewhere?: boolean;
+  /** Despacho do chamado como a última leitura o trouxe: diz se o que foi enviado já valeu. */
+  readonly current?: DispatchListItem;
+  /** A releitura tirou o chamado da lista: a janela fica, com o que foi digitado, e não envia. */
+  readonly gone?: boolean;
   readonly onAcknowledge?: () => void;
 };
 
@@ -86,10 +90,15 @@ const LANDSCAPE = { landscape: true };
 
 type WindowProps = Omit<OperationsDispatchWindowsProps, "window" | "call"> & { readonly call: DispatchBoxCall };
 
-function useOutcome({ close, changedElsewhere, onAcknowledge }: WindowProps) {
+const CLOSED: readonly DispatchStatus[] = ["completed", "cancelled", "failed"];
+
+/** `applied`: a releitura mostra que o envio desta janela já vale; nada mais é enviado. */
+function useOutcome({ close, changedElsewhere, gone, onAcknowledge }: WindowProps, applied?: string | false) {
   const [issue, setIssue] = useState<DispatchOutcome>();
   const stale = changedElsewhere || issue?.kind === "stale";
-  const alert = stale ? (
+  const alert = applied ? <p className="opmap-dsp-note" role="status">{applied}</p>
+    : gone ? <p className="opmap-dsp-note" role="alert">Chamado encerrado ou fora da lista</p>
+    : stale ? (
     <div className="opmap-dsp-note" role="alert">
       <span>{REFUSALS.stale}</span>
       <Button type="button" size="sm" variant="secondary" onClick={() => { setIssue(undefined); onAcknowledge?.(); }}>Conferir</Button>
@@ -105,7 +114,7 @@ function useOutcome({ close, changedElsewhere, onAcknowledge }: WindowProps) {
     return outcome;
   }
 
-  return { alert, stale: Boolean(stale), run };
+  return { alert, stale: Boolean(stale || gone || applied), run };
 }
 
 function focusLater(container: RefObject<HTMLElement | null>, selector: string) {
@@ -115,13 +124,27 @@ function focusLater(container: RefObject<HTMLElement | null>, selector: string) 
 
 function ConfirmWindow(props: WindowProps & { readonly spec: Extract<DispatchWindow, { kind: "confirm" }> }) {
   const { call, spec, vehicles, close } = props;
-  const { alert, stale, run } = useOutcome(props);
-  const draft = spec.draftVehiclePlate !== undefined;
   const [request, setRequest] = useState(spec.request);
+  // A intenção enviada (rascunho a ativar ou despacho novo, e a situação) não muda com a releitura.
+  const [sent, setSent] = useState<{ readonly plate: string | null | undefined; readonly request: DispatchConfirmRequest }>();
+  const [frozen, setFrozen] = useState(false);
+  const draftPlate = frozen ? sent?.plate : spec.draftVehiclePlate;
+  const draft = draftPlate !== undefined;
+  const dispatch = props.current;
+  const applied = sent && dispatch && dispatch.operatorUserId === sent.request.operatorUserId && !CLOSED.includes(dispatch.status)
+    && (dispatch.status === "draft") === (sent.request.status === "draft")
+    && (sent.request.status === "draft" ? "Rascunho já salvo" : "Despacho já registrado");
+  const { alert, stale, run } = useOutcome(props, applied);
   const technician = spec.technician;
   return (
     <DispatchActionDialog {...LANDSCAPE} title="Confirmar despacho" submitLabel="Despachar" busyLabel="Despachando…" close={close} issue={alert} blocked={stale}
-      submit={async () => { await run(() => spec.onSubmit(draft ? { ...request, vehicle: "", status: "assigned" } : request)); }}>
+      submit={async () => {
+        const next = draft ? { ...request, vehicle: "", status: "assigned" as const } : request;
+        setSent({ plate: draftPlate, request: next });
+        const outcome = await run(() => spec.onSubmit(next));
+        // "Atualizado por outra pessoa" é recusado antes de gravar: a janela ainda pode se ajustar.
+        if (outcome.kind !== "stale") setFrozen(true);
+      }}>
       <div className="opmap-dsp-window">
         <dl className="opmap-dsp-props opmap-dsp-props--three">
           <DispatchProperty label="Chamado" value={call.code} />
@@ -130,7 +153,7 @@ function ConfirmWindow(props: WindowProps & { readonly spec: Extract<DispatchWin
           <DispatchProperty label={call.agency ? "Órgão" : "Cliente"} value={call.agency ?? call.customerName} />
           <DispatchProperty label="Situação do técnico" value={technician?.statusLabel} />
           <DispatchProperty label="Local" value={call.address} />
-          {draft ? <DispatchProperty label="Viatura" value={spec.draftVehiclePlate ?? "Sem viatura"} /> : null}
+          {draft ? <DispatchProperty label="Viatura" value={draftPlate ?? "Sem viatura"} /> : null}
         </dl>
         <div className={draft ? "opmap-dsp-fields opmap-dsp-fields--one" : "opmap-dsp-fields"}>
           {draft ? null : (
@@ -162,17 +185,20 @@ function CurrentDispatch({ call, technicianName, status, children }: { call: Dis
 
 function StatusWindow(props: WindowProps & { readonly spec: Extract<DispatchWindow, { kind: "status" }> }) {
   const { call, spec, close } = props;
-  const { alert, stale, run } = useOutcome(props);
-  const [picked, setPicked] = useState<DispatchStatus>();
+  // A situação escolhida ao abrir não é trocada por outra quando a releitura muda as opções.
+  const [picked, setPicked] = useState<DispatchStatus | undefined>(() => spec.options[0]);
   const [observation, setObservation] = useState("");
-  const chosen = picked && spec.options.includes(picked) ? picked : spec.options[0];
+  const chosen = picked && spec.options.includes(picked) ? picked : undefined;
+  const [sent, setSent] = useState<DispatchStatus>();
+  const { alert, stale, run } = useOutcome(props, sent && props.current?.status === sent && "Situação já alterada");
   return (
     <DispatchActionDialog {...LANDSCAPE} title="Mudar situação" submitLabel="Salvar situação" busyLabel="Salvando…" close={close} issue={alert} blocked={stale || !chosen}
-      submit={async () => { if (chosen) await run(() => spec.onSubmit({ status: chosen, ...(observation.trim() ? { observation: observation.trim() } : {}) })); }}>
+      submit={async () => { if (chosen) { setSent(chosen); await run(() => spec.onSubmit({ status: chosen, ...(observation.trim() ? { observation: observation.trim() } : {}) })); } }}>
       <div className="opmap-dsp-window">
         <CurrentDispatch call={call} technicianName={spec.technicianName} status={spec.status} />
         <div className="opmap-dsp-fields opmap-dsp-fields--two">
           <Select label="Nova situação" value={chosen ?? ""} onChange={(event) => setPicked(event.target.value as DispatchStatus)}>
+            {!chosen ? <option value="" disabled>Escolha a situação</option> : null}
             {spec.options.map((status) => <option key={status} value={status}>{getDispatchStatusLabel(status)}</option>)}
           </Select>
           <Input label="Observação" maxLength={200} value={observation} onChange={(event) => setObservation(event.target.value)} />
@@ -184,7 +210,8 @@ function StatusWindow(props: WindowProps & { readonly spec: Extract<DispatchWind
 
 function CancelWindow(props: WindowProps & { readonly spec: Extract<DispatchWindow, { kind: "cancel" }> }) {
   const { call, spec, close } = props;
-  const { alert, stale, run } = useOutcome(props);
+  const [sent, setSent] = useState(false);
+  const { alert, stale, run } = useOutcome(props, sent && props.current?.status === "cancelled" && "Despacho já cancelado");
   const [reason, setReason] = useState("");
   const [observation, setObservation] = useState("");
   const [reasonMissing, setReasonMissing] = useState(false);
@@ -193,6 +220,7 @@ function CancelWindow(props: WindowProps & { readonly spec: Extract<DispatchWind
 
   async function submit() {
     if (!reason.trim()) return setReasonMissing(true);
+    setSent(true);
     await run(() => spec.onSubmit({ reason: reason.trim(), ...(observation.trim() ? { observation: observation.trim() } : {}) }));
   }
 
@@ -213,7 +241,8 @@ function CancelWindow(props: WindowProps & { readonly spec: Extract<DispatchWind
 
 function TechnicianChangeWindow(props: WindowProps & { readonly spec: Extract<DispatchWindow, { kind: "technician" }> }) {
   const { call, spec, vehicles, close } = props;
-  const { alert, stale, run } = useOutcome(props);
+  const [sent, setSent] = useState<string>();
+  const { alert, stale, run } = useOutcome(props, sent !== undefined && props.current?.operatorUserId === sent && "Técnico já trocado");
   const options = spec.technicians.filter((technician) => technician.userId !== spec.currentOperatorUserId);
   const [picked, setPicked] = useState(() => options[0]?.userId);
   const [vehicle, setVehicle] = useState("");
@@ -226,6 +255,7 @@ function TechnicianChangeWindow(props: WindowProps & { readonly spec: Extract<Di
 
   async function submit() {
     if (!chosen) return;
+    setSent(chosen);
     const outcome = await run(() => spec.onSubmit({
       operatorUserId: chosen,
       ...(reason.trim() ? { reason: reason.trim() } : {}),
@@ -254,7 +284,7 @@ function TechnicianChangeWindow(props: WindowProps & { readonly spec: Extract<Di
               return <option key={technician.userId} value={technician.userId}>{distance ? `${technician.name} · ${distance}` : technician.name}</option>;
             })}
           </Select>
-          <DispatchVehicleSelect vehicles={vehicles} value={vehicle} onChange={setVehicle} operatorUserId={chosen} orderVehicleId={call.orderVehicleId} allowAutomatic={!mustChoose} />
+          <DispatchVehicleSelect vehicles={vehicles} value={vehicle} onChange={setVehicle} operatorUserId={chosen} allowAutomatic={!mustChoose} />
           <Input label="Motivo" maxLength={200} value={reason} onChange={(event) => setReason(event.target.value)} />
           <div className="opmap-dsp-wide">
             <Input label="Observação" maxLength={200} value={observation} onChange={(event) => setObservation(event.target.value)} />
@@ -267,13 +297,16 @@ function TechnicianChangeWindow(props: WindowProps & { readonly spec: Extract<Di
 
 function VehicleChangeWindow(props: WindowProps & { readonly spec: Extract<DispatchWindow, { kind: "vehicle" }> }) {
   const { call, spec, vehicles, close } = props;
-  const { alert, stale, run } = useOutcome(props);
   const currentVehicle = spec.currentVehicleId ?? "none";
-  const [vehicle, setVehicle] = useState(currentVehicle);
+  // Sem escolha, o campo acompanha a atual: uma troca feita por outra pessoa nunca é desfeita sozinha.
+  const [picked, setVehicle] = useState<string>();
+  const vehicle = picked ?? currentVehicle;
   const unchanged = vehicle === currentVehicle;
+  const [sent, setSent] = useState<string>();
+  const { alert, stale, run } = useOutcome(props, sent !== undefined && props.current && (props.current.towVehicleId ?? "none") === sent && "Viatura já trocada");
   return (
     <DispatchActionDialog {...LANDSCAPE} title="Trocar viatura" submitLabel="Trocar viatura" busyLabel="Salvando…" close={close} issue={alert} blocked={stale || unchanged}
-      submit={async () => { if (!unchanged) await run(() => spec.onSubmit(vehicleChoicePayload(vehicle))); }}>
+      submit={async () => { if (!unchanged) { setSent(vehicle); await run(() => spec.onSubmit(vehicleChoicePayload(vehicle))); } }}>
       <div className="opmap-dsp-window">
         <CurrentDispatch call={call} technicianName={spec.technicianName}>
           <DispatchProperty label="Viatura atual" value={spec.currentVehiclePlate ?? "Sem viatura"} />

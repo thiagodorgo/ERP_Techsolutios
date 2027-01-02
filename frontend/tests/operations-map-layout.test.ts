@@ -85,10 +85,10 @@ test("card .opmap-os: border-left 3px por prioridade, radius 9, seleção box-sh
 });
 
 // 9 — savenote verbatim (verde, top 48/right 344, fade) + hint da legenda verbatim.
-test("savenote '✓ Visão do mapa salva' (posição/cores verbatim) e hint 'Esc limpa a seleção · arraste…'", () => {
+test("savenote '✓ Visão do mapa salva' (embaixo, longe dos avisos; cores verbatim) e hint 'Esc limpa a seleção · arraste…'", () => {
   const savenote = ruleBody(".opmap-savenote");
-  assert.match(savenote, /top:\s*48px/);
-  assert.match(savenote, /right:\s*344px/);
+  assert.match(savenote, /bottom:\s*28px/);
+  assert.match(savenote, /right:\s*160px/);
   assert.match(savenote, /background:\s*color-mix\(in srgb, var\(--color-status-success\) 16%, transparent\)/);
   assert.match(savenote, /color:\s*var\(--color-status-success\)/);
   assert.match(PAGE, /✓ Visão do mapa salva/);

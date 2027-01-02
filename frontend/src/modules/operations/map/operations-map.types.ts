@@ -88,6 +88,8 @@ export type OperationsMapWorkOrderPin = {
   // do nome no painel "Em Atendimento" e o par da rota tracejada. Aditivo/opcional.
   readonly assignedOperatorId?: string | null;
   readonly assignedUserId?: string | null;
+  /** Viatura gravada na ordem: a primeira escolha automática ao despachar. */
+  readonly vehicleId?: string | null;
 };
 
 // Ω1b — OS aberta com endereço mas SEM coordenada válida (vai para o painel "Sem localização").
@@ -109,6 +111,8 @@ export type OperationsMapWorkOrderWithoutLocation = {
   // J-MAPAS-10 — técnico atribuído (mesma resolução do pin). Aditivo/opcional.
   readonly assignedOperatorId?: string | null;
   readonly assignedUserId?: string | null;
+  /** Viatura gravada na ordem: a primeira escolha automática ao despachar. */
+  readonly vehicleId?: string | null;
 };
 
 // M-4 (J-MAPAS-6) — item da LISTA de "chamados que chegam" (triagem do operador de despacho). É uma

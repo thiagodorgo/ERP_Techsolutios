@@ -392,6 +392,7 @@ export function OperationsMapPage() {
     vehicleDescription: [call.removal?.vehicleModel, call.removal?.vehicleColor].filter(Boolean).join(" · ") || null,
     neighborhood: call.neighborhood,
     address: call.serviceAddress,
+    orderVehicleId: call.vehicleId,
     canLocate: Boolean(call.workOrderId && !call.hasLocation && call.serviceAddress && canGeocodeWorkOrders),
   }), [canGeocodeWorkOrders]);
   const boxCall = useMemo(() => (selectedCall ? boxCallOf(selectedCall) : null), [selectedCall, boxCallOf]);
@@ -440,8 +441,10 @@ export function OperationsMapPage() {
   const outcomeOf = useCallback((result: MapDispatchResult): DispatchOutcome => {
     if (result.kind === "busy") return { kind: "refused", message: "Aguarde a gravação em andamento." };
     if (result.kind === "stale") void reloadAll();
+    // A resposta se perdeu, mas a releitura mostrou o efeito: a pessoa fica sabendo.
+    if (result.kind === "ok" && result.recovered) showAllocationToast("✓ Alteração já registrada", "success");
     return { kind: result.kind, ...("message" in result ? { message: result.message } : {}) };
-  }, [reloadAll]);
+  }, [reloadAll, showAllocationToast]);
 
   const confirmDispatch = useCallback(async (call: MapCall, request: DispatchConfirmRequest): Promise<DispatchOutcome> => {
     const workOrderId = call.workOrderId ?? call.id;
@@ -463,8 +466,13 @@ export function OperationsMapPage() {
   }, [actions.confirmDispatch, pendingWindow?.seen, namedLocations, callCoordinateById, candidateRoutesByUser, showAllocationToast, dispatchContext.tenantId, outcomeOf]);
 
   // A janela guarda o despacho que a pessoa viu; mudança de outra pessoa trava o gravar até conferir.
-  const windowCall = pendingWindow ? calls.find((call) => call.id === pendingWindow.callId) ?? null : null;
-  const windowDispatch = windowCall ? (followUp.detail?.id === windowCall.dispatch?.id && followUp.detail ? followUp.detail : windowCall.dispatch) : undefined;
+  const liveCall = pendingWindow ? calls.find((call) => call.id === pendingWindow.callId) ?? null : null;
+  // Chamado que saiu da lista: a janela segue com a última leitura dele, para não perder o que foi digitado.
+  const lastWindowCall = useRef<MapCall | null>(null);
+  if (liveCall) lastWindowCall.current = liveCall;
+  const windowCall = pendingWindow && lastWindowCall.current?.id === pendingWindow.callId ? lastWindowCall.current : null;
+  const readDispatch = liveCall ? liveCall.dispatch : pendingWindow ? dispatchesByWorkOrder?.get(pendingWindow.callId) ?? windowCall?.dispatch : undefined;
+  const windowDispatch = followUp.detail && followUp.detail.id === readDispatch?.id ? followUp.detail : readDispatch;
   const changedElsewhere = Boolean(pendingWindow && (pendingWindow.seen
     ? !windowDispatch || changedSince(pendingWindow.seen, windowDispatch)
     : windowDispatch));
@@ -840,7 +848,14 @@ export function OperationsMapPage() {
         vehicles={vehicles.items}
         close={closeWindow}
         changedElsewhere={changedElsewhere}
-        onAcknowledge={() => setPendingWindow((current) => (current ? { ...current, seen: windowDispatch ?? undefined } : current))}
+        current={windowDispatch}
+        gone={Boolean(pendingWindow && !liveCall)}
+        onAcknowledge={() => setPendingWindow((current) => {
+          if (!current) return current;
+          // Fora da criação, a intenção é sobre aquele despacho: conferir nunca a passa para outro.
+          if (current.kind !== "confirm" && windowDispatch?.id !== current.seen?.id) return current;
+          return { ...current, seen: windowDispatch };
+        })}
       />
       {windowTechnician ? (
         <OperationsTechnicianWindow

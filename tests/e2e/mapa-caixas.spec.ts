@@ -165,13 +165,13 @@ async function expectCountedRowsReachable(page: Page) {
   }
 }
 
-// O aviso de chamado novo não cobre botão de caixa, da janela Despacho nem o zoom.
+// O aviso de chamado novo não cobre botão de caixa, da janela Despacho nem o zoom, e não encosta no selo da visão.
 async function expectToastsClear(page: Page) {
   const toasts = page.locator(".operations-map-toast");
   await expect(toasts.first()).toBeVisible();
   const covered = await page.evaluate(() => {
     const rects = [...document.querySelectorAll(".operations-map-toast")].map((element) => element.getBoundingClientRect());
-    return [...document.querySelectorAll('[data-box] button, .opmap-zoom button')].filter((button) => {
+    return [...document.querySelectorAll('[data-box] button, .opmap-zoom button, .opmap-savenote')].filter((button) => {
       const b = button.getBoundingClientRect();
       return b.width > 0 && rects.some((a) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom);
     }).map((button) => button.getAttribute("aria-label") ?? button.textContent);

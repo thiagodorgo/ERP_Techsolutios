@@ -6702,11 +6702,11 @@ a.pat-cell-main:focus-visible { outline: 2px solid var(--tela-info); outline-off
   .opmap-box:not(.is-moving) { transition: box-shadow 0.15s; }
 }
 
-/* ── Savenote da memória da visão (verbatim: top 48, right 376, verde, fade) ── */
+/* ── Savenote da memória da visão (verde, fade): embaixo, ao lado do zoom, longe dos avisos do alto ── */
 .opmap-savenote {
   position: absolute;
-  top: 48px;
-  right: 344px;
+  bottom: 28px;
+  right: 160px;
   z-index: 700;
   background: color-mix(in srgb, var(--color-status-success) 16%, transparent);
   border: 1px solid color-mix(in srgb, var(--color-status-success) 40%, transparent);

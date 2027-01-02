@@ -157,6 +157,7 @@ export function createMapDispatchActions(options: MapDispatchActionOptions, noti
     if (!intent) { intent = createDispatchIntentKeySource(); intents.set(request.workOrderId, intent); }
     const payload = { ...request, idempotencyKey: intent.keyFor(request), };
     const activateDraft = async (draft: DispatchListItem) => {
+      if (request.status === "draft") return refusal("Rascunho já salvo.");
       if (!seen || seen.id !== draft.id) return { kind: "stale", fresh: draft } as const;
       if (request.towVehicleId !== undefined && request.towVehicleId !== (draft.towVehicleId ?? null)) return refusal("O rascunho mantém a viatura gravada. Use Trocar viatura.", "towVehicleId");
       return mutate(seen, permission.activate, () => updateDispatchStatus(context, draft.id, { status: "assigned", observation: request.observation }), fresh => fresh.status === "assigned" && fresh.operatorUserId === draft.operatorUserId);

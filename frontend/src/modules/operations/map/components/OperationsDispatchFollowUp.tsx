@@ -74,7 +74,8 @@ export function OperationsDispatchFollowUp({
   const locked = dispatchAssignmentLocked(dispatch);
   const reached = stagesReached(dispatch.status);
   const stages = DISPATCH_STAGES.map((stage, index) => {
-    const time = stage.timeOf(detail);
+    // Sem a hora no despacho (Deslocamento), vale a do histórico.
+    const time = stage.timeOf(detail) ?? events.filter((event) => event.toStatus === stage.status).at(-1)?.createdAt;
     return { stage, time: hour(time), done: Boolean(time) || (reached !== null && index < reached) };
   });
   const last = stages.reduce((found, entry, index) => (entry.done ? index : found), -1);

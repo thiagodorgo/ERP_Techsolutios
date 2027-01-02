@@ -142,6 +142,7 @@ export function selectMappableWorkOrders(workOrders: readonly WorkOrderListItem[
         // J-MAPAS-10 — ids do técnico atribuído (rota tracejada + "→ {técnico}" no painel).
         assignedOperatorId: workOrder.assignedOperatorId ?? null,
         assignedUserId: workOrder.assignedUserId ?? null,
+        vehicleId: workOrder.vehicleId ?? null,
       });
       continue;
     }
@@ -162,6 +163,7 @@ export function selectMappableWorkOrders(workOrders: readonly WorkOrderListItem[
         slaDueAt: workOrder.slaDueAt ?? null,
         assignedOperatorId: workOrder.assignedOperatorId ?? null,
         assignedUserId: workOrder.assignedUserId ?? null,
+        vehicleId: workOrder.vehicleId ?? null,
       });
     }
   }
