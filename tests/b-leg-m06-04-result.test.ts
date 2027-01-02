@@ -40,6 +40,7 @@ import {
   resetYardRuntimeForTests,
 } from "../src/modules/yard/yard.service.js";
 import type { AuctionActorContext, AuctionLotRecord } from "../src/modules/auction/auction.types.js";
+import { InMemoryAuctionRepository } from "../src/modules/auction/auction.repository.js";
 import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 
 const MS_PER_DAY = 86_400_000;
@@ -581,4 +582,132 @@ test("T-R4: saldo_devedor_residual = max(0, debt_snapshot - sold) derivado no DT
   // toAuctionAttemptDto (que reusa no lote) NÃO vaza o residual fora do snapshot
   const plain = toAuctionAttemptDto(underAttempt as never);
   assert.ok(!("saldo_devedor_residual" in plain), "o residual só emerge junto de debt_snapshot_amount (toRecordSaleDto)");
+});
+
+// Conserto único #1366: cada volta fica vinculada à leitura que o operador confirmou.
+test("P01-C6 · histórico para replay inclui retorno e exclui cancelamento manual", async () => {
+  const tenantId = await reset();
+  const repository = new InMemoryAuctionRepository(getMemoryImpoundRepositoryForTests(), async () => false);
+  const userId = randomUUID(), eventId = randomUUID(), processId = randomUUID();
+  const lot: AuctionLotRecord = {
+    id: randomUUID(), tenantId, eventId, processId, status: "CANCELLED",
+    classification: null, legacyClassificationLabel: null,
+    balanceSnapshot: null, balanceAsOf: null, balanceAsOfSource: null,
+    createdBy: userId, updatedBy: userId, createdAt: new Date(), updatedAt: new Date(),
+  };
+  repository.addLotForTests(lot);
+  assert.equal(await repository.findActiveLotInEvent(tenantId, eventId, { processId, includeClosed: true }), undefined);
+  lot.closeReason = "DESERTED";
+  assert.equal((await repository.findActiveLotInEvent(tenantId, eventId, { processId, includeClosed: true }))?.id, lot.id);
+  assert.equal(await repository.findActiveLotInEvent(tenantId, eventId, { processId }), undefined);
+  lot.status = "PLANNED";
+  lot.closeReason = undefined;
+  assert.equal((await repository.findActiveLotInEvent(tenantId, eventId, { processId }))?.id, lot.id);
+});
+
+test("P01-C5 · motivo da rodada distingue leitura explícita atual, antiga e apenas rodada", async () => {
+  const tenantId = await reset();
+  const ctx = await makeEligibleProcess(tenantId);
+  const auction = createMemoryAuctionService();
+  const who = actor(tenantId);
+  await makeLotted(ctx, auction, who);
+  const repo = getMemoryAuctionRepositoryForTests();
+  const impound = getMemoryImpoundRepositoryForTests();
+  const snapshot = async () => structuredClone({ state: await repo.getState(tenantId, ctx.processId), events: await impound.listEvents(tenantId, ctx.processId) });
+  const lotted = await snapshot();
+  const seq = lotted.state!.custodySeqHead!;
+  await assert.rejects(auction.recordDesertedAfterLot(who, ctx.processId, { round_number: 2, custody_seq: seq }, true), is409("deserted_round_not_lotted"));
+  await assert.rejects(auction.recordDesertedAfterLot(who, ctx.processId, { round_number: 2, custody_seq: seq - 1 }, true), is409("auction_reading_stale"));
+  await assert.rejects(auction.recordDesertedAfterLot(who, ctx.processId, { round_number: 2 }, true), is409("auction_reading_stale"));
+  assert.deepEqual(await snapshot(), lotted);
+  await auction.recordSale(who, ctx.processId, { round_number: 1, sold_amount: "9000.00", winner_ref: "WINNER", sale_note_reference: "NOTE", auction_on: localDateStr(new Date(), "America/Sao_Paulo") });
+  const sold = await snapshot();
+  const soldSeq = sold.state!.custodySeqHead!;
+  for (const [round, reason] of [[1, "auction_round_conflict"], [3, "default_round_not_new"]] as const) {
+    await assert.rejects(auction.defaultAuction(who, ctx.processId, { round_number: round, custody_seq: soldSeq }, true), is409(reason));
+    await assert.rejects(auction.defaultAuction(who, ctx.processId, { round_number: round, custody_seq: soldSeq - 1 }, true), is409("auction_reading_stale"));
+    await assert.rejects(auction.defaultAuction(who, ctx.processId, { round_number: round }, true), is409("auction_reading_stale"));
+  }
+  assert.deepEqual(await snapshot(), sold);
+});
+
+test("P01-A1/A2 · lista preserva leitura, recusa cliente antigo e fecha o lote sem perder o recibo", async () => {
+  const tenantId = await reset();
+  const ctx = await makeEligibleProcess(tenantId);
+  const auction = createMemoryAuctionService();
+  const who = actor(tenantId);
+  await makeLotted(ctx, auction, who);
+  const eventId = await seedEvent(tenantId, who.userId, ctx.processId);
+  const post = async (item: Record<string, unknown>) => {
+    const response = await auction.recordResults(who, eventId, { results: [{ process_id: ctx.processId, outcome: "NO_PAYMENT", ...item }] });
+    return { ...response, rows: response.rows as Record<string, unknown>[] };
+  };
+  await auction.recordSale(who, ctx.processId, { round_number: 1, sold_amount: "9000.00", winner_ref: "WINNER", sale_note_reference: "NOTE", auction_on: localDateStr(new Date(), "America/Sao_Paulo") });
+  const impound = getMemoryImpoundRepositoryForTests();
+  const seq = (await impound.findProcessById(tenantId, ctx.processId))!.custodySeqHead;
+  const snapshot = async () => ({ state: await getMemoryAuctionRepositoryForTests().getState(tenantId, ctx.processId), events: await impound.listEvents(tenantId, ctx.processId) });
+  const before = await snapshot();
+  assert.equal((await post({})).rows[0].code, "auction_reading_stale");
+  assert.equal((await post({ custody_seq: seq - 1, client_action_id: randomUUID() })).rows[0].code, "auction_reading_stale");
+  assert.equal((await post({ round_number: 99 })).rows[0].code, "auction_reading_stale");
+  assert.equal((await post({ round_number: 1 })).rows[0].code, "auction_reading_stale");
+  assert.deepEqual(await snapshot(), before);
+  const request = { custody_seq: seq, client_action_id: randomUUID() };
+  assert.equal((await post(request)).appliedCount, 1);
+  const lots = await getMemoryAuctionEventRepositoryForTests().listLots(tenantId, eventId, 0, 100);
+  assert.equal(lots.items[0].lot.status, "CANCELLED");
+  assert.ok(lots.items[0].lot.closedAt);
+  const returned = await snapshot();
+  assert.equal((await post(request)).rows[0].created, false);
+  assert.deepEqual(await snapshot(), returned);
+  // Arranjo da disputa seguinte, como na montagem inicial deste arquivo; a venda continua pelo serviço real.
+  await impound.applyTransition({ tenantId, processId: ctx.processId, expectedFrom: "ACTIVE_CUSTODY", to: "AUCTION_ELIGIBLE", setEnteredAt: false, setFrozenAt: false, event: { type: "STATUS_CHANGE", payload: { from: "ACTIVE_CUSTODY", to: "AUCTION_ELIGIBLE", reason: "auction_eligible" }, occurredAt: new Date(), actorId: who.userId } });
+  await auction.registerEdict(who, ctx.processId, { round_number: 3, classification: "CONSERVED", edict_reference: "ED-3", published_at: new Date().toISOString(), business_days: 15 });
+  await auction.setAppraisal(who, ctx.processId, { round_number: 3, appraisal_amount: "10000.00", min_bid_amount: "5000.00" });
+  await auction.prepareForAuction(who, ctx.processId, { round_number: 3 });
+  await auction.lotForAuction(who, ctx.processId, { round_number: 3 });
+  await auction.recordSale(who, ctx.processId, { round_number: 3, sold_amount: "9500.00", winner_ref: "NEW", sale_note_reference: "NEW", auction_on: localDateStr(new Date(), "America/Sao_Paulo") });
+  // Lote legado de API anterior: permanecia ativo depois da volta. A proteção da leitura também precisa valer nesse estado.
+  getMemoryAuctionRepositoryForTests().addLotForTests({ ...lots.items[0].lot, status: "PLANNED", closeReason: undefined, closedAt: undefined });
+  const resold = await snapshot();
+  assert.equal((await post({ custody_seq: seq, client_action_id: randomUUID() })).rows[0].code, "auction_reading_stale");
+  assert.equal((await post(request)).rows[0].created, false);
+  assert.deepEqual(await snapshot(), resold);
+});
+
+test("P01-A3 · edital não nasce na rodada que já recebeu a volta", async () => {
+  const tenantId = await reset();
+  const ctx = await makeEligibleProcess(tenantId);
+  const auction = createMemoryAuctionService();
+  const who = actor(tenantId);
+  await makeLotted(ctx, auction, who);
+  await auction.recordSale(who, ctx.processId, { round_number: 1, sold_amount: "9000.00", winner_ref: "WINNER", sale_note_reference: "NOTE", auction_on: localDateStr(new Date(), "America/Sao_Paulo") });
+  await auction.defaultAuction(who, ctx.processId, { round_number: 2, custody_seq: (await auction.get(who, ctx.processId)).custodySeq });
+  const before = await auction.get(who, ctx.processId);
+  await assert.rejects(auction.registerEdict(who, ctx.processId, { round_number: 2, classification: "CONSERVED", edict_reference: "ED-2", published_at: new Date().toISOString(), business_days: 15 }), is409("resale_round_not_new"));
+  assert.deepEqual(await auction.get(who, ctx.processId), before);
+});
+
+test("P01-A1-DESERTED · volta sem lance usa a leitura exibida e repete sem novo efeito", async () => {
+  const tenantId = await reset();
+  const ctx = await makeEligibleProcess(tenantId);
+  const auction = createMemoryAuctionService();
+  const who = actor(tenantId);
+  await makeLotted(ctx, auction, who);
+  const eventId = await seedEvent(tenantId, who.userId, ctx.processId);
+  const impound = getMemoryImpoundRepositoryForTests();
+  const seq = (await impound.findProcessById(tenantId, ctx.processId))!.custodySeqHead;
+  const post = async (fields: Record<string, unknown>) => {
+    const result = await auction.recordResults(who, eventId, { results: [{ process_id: ctx.processId, outcome: "DESERTED", ...fields }] });
+    return { ...result, rows: result.rows as Record<string, unknown>[] };
+  };
+  assert.equal((await post({})).rows[0].code, "auction_reading_stale");
+  assert.equal((await post({ custody_seq: seq - 1 })).rows[0].code, "auction_reading_stale");
+  assert.equal((await impound.findProcessById(tenantId, ctx.processId))!.custodySeqHead, seq);
+  const request = { custody_seq: seq, client_action_id: randomUUID() };
+  const applied = await post(request);
+  assert.equal(applied.appliedCount, 1, JSON.stringify(applied.rows));
+  const events = await impound.listEvents(tenantId, ctx.processId);
+  assert.equal((await post(request)).rows[0].created, false);
+  assert.deepEqual(await impound.listEvents(tenantId, ctx.processId), events);
 });

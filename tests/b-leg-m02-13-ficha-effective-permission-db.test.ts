@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 
 // B-LEG-M02-13 (13b) — EM-B02/EM-B04: o efetivo do resolvedor REAL de produção para a chave de tela
 // `screen:patios:processo:ficha-avaliacao` (D-DONO-1412-RESPOSTAS). A chave é LIBERADA aos três administradores
@@ -146,6 +147,7 @@ if (!connectionString) {
       }
     } finally {
       await admin.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
         await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
         await tx.$executeRawUnsafe("DELETE FROM user_permission_grants WHERE tenant_id=$1::uuid", tenantId);
         await tx.$executeRawUnsafe("DELETE FROM user_role_assignments WHERE tenant_id=$1::uuid", tenantId);

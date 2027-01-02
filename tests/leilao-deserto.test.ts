@@ -274,7 +274,11 @@ test("LD5/LD6 · recusa rodada diferente, resultado existente e leitura ausente/
 test("LD5 · revenda pendente recusa a rodada com resultado e uma rodada que não está em lote", async () => {
   const ctx = await seedLotted();
   await ctx.auction.recordSaleAtomic({ ...ctx.base, expectedFrom: "LOTTED", roundNumber: 1, winnerRef: "REF-NEUTRA", soldAmount: "8000.00", auctionOn: localDateStr(new Date(), "America/Sao_Paulo"), saleNoteReference: "NOTA-1", occurredAt: new Date() });
-  await ctx.auction.defaultAuctionAtomic({ ...ctx.base, expectedFrom: "AUCTIONED", roundNumber: 2, occurredAt: new Date() });
+  await ctx.auction.defaultAuctionAtomic({ expectedCustodySeq: (await ctx.auction.getState(ctx.base.tenantId, ctx.base.processId))?.custodySeqHead ?? -1, ...ctx.base, expectedFrom: "AUCTIONED", roundNumber: 2, occurredAt: new Date() });
+  assert.equal((await ctx.auction.getState(ctx.tenantId, ctx.processId))?.status, "ACTIVE_CUSTODY");
+  // Arranjo de relote legado: histórico importado em LOTTED, não o retorno novo.
+  Object.assign((await ctx.auction.getState(ctx.tenantId, ctx.processId))?.edicts.find(edict => edict.roundNumber === 1)!, { status: "LOTTED" });
+  await ctx.impound.applyTransition({ ...ctx.base, expectedFrom: "ACTIVE_CUSTODY", to: "LOTTED", setEnteredAt: false, setFrozenAt: false, event: { type: "STATUS_CHANGE", payload: { reason: "legacy_fixture" }, occurredAt: new Date() } });
   const state = await ctx.auction.getState(ctx.tenantId, ctx.processId);
   await withApp(async (baseUrl) => {
     const results = [
@@ -337,11 +341,11 @@ test("LD15 · inadimplência tardia usa somente rodada nova", async () => {
   await ctx.auction.lotAuctionAtomic({ ...ctx.base, expectedFrom: "AUCTION_PREP", roundNumber: 2, occurredAt: new Date() });
   await ctx.auction.recordSaleAtomic({ ...ctx.base, expectedFrom: "LOTTED", roundNumber: 2, winnerRef: "REF-NEUTRA", soldAmount: "8000.00", auctionOn: localDateStr(new Date(), "America/Sao_Paulo"), saleNoteReference: "NOTA-2", occurredAt: new Date() });
   await assert.rejects(
-    () => ctx.auction.defaultAuctionAtomic({ ...ctx.base, expectedFrom: "AUCTIONED", roundNumber: 1, occurredAt: new Date() }),
+    async () => ctx.auction.defaultAuctionAtomic({ expectedCustodySeq: (await ctx.auction.getState(ctx.base.tenantId, ctx.base.processId))?.custodySeqHead ?? -1, ...ctx.base, expectedFrom: "AUCTIONED", roundNumber: 1, occurredAt: new Date() }),
     (error: unknown) => (error as { reason?: string }).reason === "default_round_not_new",
   );
-  const result = await ctx.auction.defaultAuctionAtomic({ ...ctx.base, expectedFrom: "AUCTIONED", roundNumber: 3, occurredAt: new Date() });
-  assert.deepEqual({ status: result.status, round: result.attempt.roundNumber }, { status: "LOTTED", round: 3 });
+  const result = await ctx.auction.defaultAuctionAtomic({ expectedCustodySeq: (await ctx.auction.getState(ctx.base.tenantId, ctx.base.processId))?.custodySeqHead ?? -1, ...ctx.base, expectedFrom: "AUCTIONED", roundNumber: 3, occurredAt: new Date() });
+  assert.deepEqual({ status: result.status, round: result.attempt.roundNumber }, { status: "ACTIVE_CUSTODY", round: 3 });
 });
 
 test("LD12 · controle: deserto antes do lote continua idempotente por rodada em ordem", async () => {

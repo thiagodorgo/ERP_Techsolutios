@@ -175,7 +175,7 @@ export function lotNotInEventError(): AuctionError {
 }
 
 // Referência a um lote do evento: pelo lote, pelo processo ou pelos dois.
-export type AuctionEventLotRef = { readonly lotId?: string; readonly processId?: string };
+export type AuctionEventLotRef = { readonly lotId?: string; readonly processId?: string; readonly includeClosed?: boolean };
 
 type AuctionLotProcessScope = Pick<ScopedResource, "yardId" | "authorityId">;
 
@@ -438,9 +438,9 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
     return marked;
   }
 
-  closeDesertedLot(input: RecordAttemptInput | DesertAfterLotInput, eventId: string | undefined): void {
+  closeDesertedLot(input: RecordAttemptInput | DesertAfterLotInput | DefaultAuctionInput, eventId: string | undefined, allEvents = false): void {
     for (const lot of this.lots) {
-      if (lotMatchesDesertedResult(lot, input, eventId)) markLotDeserted(lot, input);
+      if (lotMatchesDesertedResult(lot, input, eventId, allEvents)) markLotDeserted(lot, input);
     }
   }
 
@@ -998,7 +998,7 @@ export function saleDebtSnapshot(context: AccrualContext, book: readonly Process
 // auction encadeia o CustodyEvent na cadeia EXISTENTE via impound.appendEvent/applyTransition (reusa o código
 // probatório mergeado — NÃO duplica a lógica de hash).
 export type AuctionImpoundDep = Pick<ImpoundRepository, "findProcessById" | "applyTransition" | "appendEvent"> & MemoryImpoundAuctionDep
-  & Partial<Pick<ImpoundRepository, "listLegalRestrictions" | "listActiveLegalRestrictions">>
+  & Partial<Pick<ImpoundRepository, "listLegalRestrictions" | "listActiveLegalRestrictions" | "listEvents">>
   & Partial<Pick<InMemoryImpoundRepository, "assertNoOpenYardTransfer" | "runEntryCorrection" | "releaseBillingEntry" | "captureOnlineSettlementState">>;
 
 // Port da checagem de liberação em curso (dono = release), re-verificada sob o lock em markEligibleAtomic (anti-TOCTOU
@@ -1045,7 +1045,8 @@ export interface AuctionRepository {
   getSaleCalendar(tenantId: string, processId: string, eventId?: string): Promise<AuctionSaleCalendar>;
   recordSaleAtomic(input: AuctionSaleWriteInput, accrue?: AuctionSaleAccrual, checkAccrual?: AuctionSaleAccrualCheck): Promise<RecordSaleResult>;                 // LOTTED→AUCTIONED (grava SOLD)
   closeAuctionAtomic(input: CloseAuctionInput): Promise<AuctionStateSnapshot>;         // AUCTIONED→AUCTION_CLOSED
-  defaultAuctionAtomic(input: DefaultAuctionInput): Promise<DefaultAuctionResult>;     // AUCTIONED→LOTTED (NO_PAYMENT)
+  findReturnReplay?(tenantId: string, processId: string, requestKey: string, outcome: "NO_PAYMENT" | "DESERTED"): Promise<AuctionAttempt | undefined>;
+  defaultAuctionAtomic(input: DefaultAuctionInput): Promise<DefaultAuctionResult>;     // AUCTIONED→ACTIVE_CUSTODY (NO_PAYMENT)
   desertAfterLotAtomic(input: DesertAfterLotInput): Promise<AuctionStateSnapshot>;     // LOTTED→ACTIVE_CUSTODY (DESERTED)
   reclaimAtomic(input: ReclaimAuctionInput): Promise<AuctionStateSnapshot>;            // LOTTED→ACTIVE_CUSTODY
   relotAtomic(input: RelotForResaleInput): Promise<AuctionStateSnapshot>;
@@ -1145,14 +1146,14 @@ export function buildAuctionSaleClosedEventPayload(roundNumber: number): { reado
 }
 
 function lotMatchesDesertedResult(
-  lot: AuctionLotRecord, input: RecordAttemptInput | DesertAfterLotInput, eventId: string | undefined,
+  lot: AuctionLotRecord, input: RecordAttemptInput | DesertAfterLotInput | DefaultAuctionInput, eventId: string | undefined, allEvents = false,
 ): boolean {
   return lot.tenantId === input.tenantId && lot.processId === input.processId
-    && lot.eventId === eventId
+    && (allEvents || lot.eventId === eventId)
     && lot.status === "PLANNED" && !lot.withdrawnAt && lot.createdAt <= input.occurredAt;
 }
 
-function markLotDeserted(lot: AuctionLotRecord, input: RecordAttemptInput | DesertAfterLotInput): void {
+function markLotDeserted(lot: AuctionLotRecord, input: RecordAttemptInput | DesertAfterLotInput | DefaultAuctionInput): void {
   lot.status = "CANCELLED";
   lot.closeReason = "DESERTED";
   lot.closedAt = input.occurredAt;
@@ -1522,7 +1523,7 @@ export class InMemoryAuctionRepository implements AuctionRepository, AuctionResu
     if (!EDICT_REGISTRABLE_STATES.includes(process.status) && !memoryEdictResalePending) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "auction_edict_wrong_state", "An auction edict can only be registered while the process is in active custody or auction-eligible.");
     }
-    if (memoryEdictResalePending && isRoundNotNew(memoryEdictAttempts, input.roundNumber)) {
+    if (isRoundNotNew(memoryEdictAttempts, input.roundNumber)) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "resale_round_not_new", "A resale must use a round newer than every recorded outcome.");
     }
     const existing = this.edicts.find(
@@ -2033,27 +2034,39 @@ export class InMemoryAuctionRepository implements AuctionRepository, AuctionResu
       soldRound, act: "PAYMENT_CONFIRMATION", reason: exceptionReason, actorId: input.actorId, occurredAt: input.occurredAt }, close);
   }
 
-  // INADIMPLÊNCIA (AUCTIONED→LOTTED, art. 42): idempotente por round_number (NO_PAYMENT da rodada de reintegração).
+  // INADIMPLÊNCIA (AUCTIONED→ACTIVE_CUSTODY, art. 42): idempotente por round_number (NO_PAYMENT da rodada de reintegração).
   // Re-verifica a existência de um arremate SOLD (belt-and-suspenders) + REGISTRA NO_PAYMENT (a linha SOLD original
   // permanece imutável — I2/append-only) + STATUS_CHANGE default_reintegrated. Descongela o legado congelado (frozen_at
-  // vira período LEGACY_FREEZE; a diária volta a contar no resgate).
+  // vira período LEGACY_FREEZE; a diária volta a contar no retorno à custódia).
+  async findReturnReplay(tenantId: string, processId: string, requestKey: string, outcome: "NO_PAYMENT" | "DESERTED"): Promise<AuctionAttempt | undefined> {
+    for (const event of await this.impound.listEvents?.(tenantId, processId) ?? []) {
+      const payload = event.payload;
+      if (!payload || typeof payload !== "object" || !("returnRequestKey" in payload) || payload.returnRequestKey !== requestKey || !("returnRound" in payload)) continue;
+      return this.attemptsFor(tenantId, processId).find((attempt) => attempt.roundNumber === payload.returnRound && attempt.outcome === outcome);
+    }
+    return undefined;
+  }
+
   async defaultAuctionAtomic(input: DefaultAuctionInput): Promise<DefaultAuctionResult> {
     const process = await this.impound.findProcessById(input.tenantId, input.processId);
     if (!process) {
       throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    if (process.custodySeqHead !== input.expectedCustodySeq) {
+      throw new AuctionError(409, "AUCTION_CONFLICT", "auction_reading_stale", "A leitura do leilão mudou. Atualize a tela e tente novamente.");
     }
     const existing = this.attemptForRound(input.tenantId, input.processId, input.roundNumber);
     if (existing) {
       if (existing.outcome === "NO_PAYMENT") {
         return { attempt: existing, created: false, status: process.status };
       }
-      throw new AuctionError(409, "AUCTION_CONFLICT", "auction_round_conflict", "This round already has a recorded outcome; the default cannot overwrite it.");
+      throw new AuctionError(409, "AUCTION_CONFLICT", input.readingFromRound ? "auction_reading_stale" : "auction_round_conflict", "A rodada do leilão mudou. Atualize a tela e tente novamente.");
     }
     if (process.status !== input.expectedFrom) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
-    const memoryDefaultRoundNotNew = isRoundNotNew(this.attemptsFor(input.tenantId, input.processId), input.roundNumber);
-    if (memoryDefaultRoundNotNew) throw new AuctionError(409, "AUCTION_CONFLICT", "default_round_not_new", "A default must be recorded in a round newer than every recorded outcome.");
+    const memoryDefaultRoundNotNew = input.roundNumber !== Math.max(0, ...this.attemptsFor(input.tenantId, input.processId).map((attempt) => attempt.roundNumber)) + 1;
+    if (memoryDefaultRoundNotNew) throw new AuctionError(409, "AUCTION_CONFLICT", input.readingFromRound ? "auction_reading_stale" : "default_round_not_new", "A rodada do leilão mudou. Atualize a tela e tente novamente.");
     // MÉDIO-3: a SOLD EFETIVA superada (a que ainda não foi inadimplida). NO_PAYMENT amarra-se a ela via defaultedSaleRound.
     const defaultedSaleRound = findActiveSoldRound(this.attemptsFor(input.tenantId, input.processId));
     if (defaultedSaleRound === undefined) {
@@ -2072,17 +2085,20 @@ export class InMemoryAuctionRepository implements AuctionRepository, AuctionResu
       updatedAt: now,
     };
     this.attempts.push(attempt);
-    await this.impound.clearLegacyFreeze(input.tenantId, input.processId);
     await this.impound.applyTransition({
       tenantId: input.tenantId,
       processId: input.processId,
       expectedFrom: input.expectedFrom,
-      to: "LOTTED",
+      to: "ACTIVE_CUSTODY",
       setEnteredAt: false,
       setFrozenAt: false,
-      event: { type: "STATUS_CHANGE", payload: { from: input.expectedFrom, to: "LOTTED", reason: "default_reintegrated" }, occurredAt: input.occurredAt, actorId: input.actorId },
+      event: { type: "STATUS_CHANGE", payload: { from: input.expectedFrom, to: "ACTIVE_CUSTODY", reason: "default_reintegrated", returnRequestKey: input.requestKey ?? null, returnRound: input.roundNumber }, occurredAt: input.occurredAt, actorId: input.actorId },
     });
-    return { attempt, created: true, status: "LOTTED" };
+    this.closeLottedEdicts(input.tenantId, input.processId);
+    await this.impound.clearLegacyFreeze(input.tenantId, input.processId, process.status);
+    await this.impound.closeDailySuspension(input.tenantId, input.processId, input.occurredAt, { cancelFutureLegacyFreeze: true });
+    this.closeDesertedLot(input, this.edictFor(input.tenantId, input.processId, defaultedSaleRound)?.eventId, true);
+    return { attempt, created: true, status: "ACTIVE_CUSTODY" };
   }
 
   // RECLAMADO antes da venda (LOTTED→ACTIVE_CUSTODY, art. 26 §1º): o reason (fundamento) é validado no serviço (guarda
@@ -2140,7 +2156,7 @@ export class InMemoryAuctionRepository implements AuctionRepository, AuctionResu
     if (!memoryDesertSeqMatches) throw new AuctionError(409, "AUCTION_CONFLICT", "auction_reading_stale", "The auction reading is stale; reload and retry.");
     const memoryDesertLottedRound = this.edictsFor(input.tenantId, input.processId).find((edict) => edict.status === "LOTTED")?.roundNumber;
     const memoryDesertRoundIsLotted = memoryDesertLottedRound === input.roundNumber;
-    if (!memoryDesertRoundIsLotted) throw new AuctionError(409, "AUCTION_CONFLICT", "deserted_round_not_lotted", "Only the currently lotted round can be recorded as deserted.");
+    if (!memoryDesertRoundIsLotted) throw new AuctionError(409, "AUCTION_CONFLICT", input.readingFromRound ? "auction_reading_stale" : "deserted_round_not_lotted", "A rodada do leilão mudou. Atualize a tela e tente novamente.");
     const memoryDesertRoundHasResult = this.attemptsFor(input.tenantId, input.processId).some((attempt) => attempt.roundNumber === input.roundNumber);
     if (memoryDesertRoundHasResult) throw new AuctionError(409, "AUCTION_CONFLICT", "deserted_round_has_result", "The lotted round already has a recorded outcome.");
     const now = new Date();
@@ -2166,16 +2182,16 @@ export class InMemoryAuctionRepository implements AuctionRepository, AuctionResu
       to: "ACTIVE_CUSTODY",
       setEnteredAt: false,
       setFrozenAt: false,
-      event: { type: "STATUS_CHANGE", payload: { from: input.expectedFrom, to: "ACTIVE_CUSTODY", reason: "deserted_after_lot" }, occurredAt: input.occurredAt, actorId: input.actorId },
+      event: { type: "STATUS_CHANGE", payload: { from: input.expectedFrom, to: "ACTIVE_CUSTODY", reason: "deserted_after_lot", returnRequestKey: input.requestKey ?? null, returnRound: input.roundNumber }, occurredAt: input.occurredAt, actorId: input.actorId },
     });
     this.closeDesertedLot(input, lottedEdict?.eventId);
     return { status: "ACTIVE_CUSTODY", attempts: this.attemptsFor(input.tenantId, input.processId), edicts: this.edictsFor(input.tenantId, input.processId) };
   }
 
-  private closeDesertedLot(input: RecordAttemptInput | DesertAfterLotInput, eventId: string | undefined): void {
-    this.eventRepository?.closeDesertedLot(input, eventId);
+  private closeDesertedLot(input: RecordAttemptInput | DesertAfterLotInput | DefaultAuctionInput, eventId: string | undefined, allEvents = false): void {
+    this.eventRepository?.closeDesertedLot(input, eventId, allEvents);
     for (const lot of this.lotsById.values()) {
-      if (lotMatchesDesertedResult(lot, input, eventId)) markLotDeserted(lot, input);
+      if (lotMatchesDesertedResult(lot, input, eventId, allEvents)) markLotDeserted(lot, input);
     }
   }
 
@@ -2295,7 +2311,7 @@ export class InMemoryAuctionRepository implements AuctionRepository, AuctionResu
     if (!ref.lotId && !ref.processId) return undefined;
     const fromEvents = await this.eventRepository?.listLots(tenantId, eventId, 0, Number.MAX_SAFE_INTEGER);
     return [...this.lotsById.values(), ...(fromEvents?.items ?? []).map((item) => item.lot)].find((lot) =>
-      lot.tenantId === tenantId && lot.eventId === eventId && lot.status === "PLANNED" && !lot.withdrawnAt
+      lot.tenantId === tenantId && lot.eventId === eventId && (lot.status === "PLANNED" || ref.includeClosed && lot.status === "CANCELLED" && lot.closeReason === "DESERTED") && !lot.withdrawnAt
       && (ref.lotId === undefined || lot.id === ref.lotId) && (ref.processId === undefined || lot.processId === ref.processId));
   }
 

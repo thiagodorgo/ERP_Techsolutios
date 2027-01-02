@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
@@ -105,6 +106,7 @@ if (!connectionString) {
     t.after(async () => {
       try {
         await db.$transaction([
+    db.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL),
           db.financialYardStampItem.deleteMany({ where: { tenant_id: tenantId } }),
           db.financialYardStampBatch.deleteMany({ where: { tenant_id: tenantId } }),
           db.cheque.deleteMany({ where: { tenant_id: tenantId } }),

@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 // B-GRV-ESTORNO-QUITACAO contra o PostgreSQL REAL, pela HTTP REAL (JWT e permissões do banco): o lançamento que nasceu
 // da quitação de um veículo no pátio não se estorna nem se exclui pelo Financeiro. A quitação é feita pela função real
 // do balcão. O app roda sob papel efêmero NOSUPERUSER NOBYPASSRLS; semente e limpeza usam a conexão administrativa.
@@ -258,6 +259,7 @@ async function bootstrap(url: string) {
     try {
       for (const tenantId of tenantIds) {
         await admin.$transaction(async (tx) => {
+          await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
           await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
           await tx.$executeRawUnsafe("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id = $1::uuid)", tenantId);
           for (const table of [

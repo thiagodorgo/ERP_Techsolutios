@@ -214,6 +214,7 @@ test("LD11 · contrato visual do leilão sem lance usa serviço próprio e mensa
       resultado: auctionActionErrorMessage("deserted_round_has_result"),
       preparo: auctionActionErrorMessage("prep_round_has_result"),
       atraso: auctionActionErrorMessage("attempt_round_not_new"),
+      conflito: auctionActionErrorMessage("auction_round_conflict"),
     },
     {
       servico: "function",
@@ -224,6 +225,7 @@ test("LD11 · contrato visual do leilão sem lance usa serviço próprio e mensa
       resultado: "Esta rodada já tem resultado registrado. Se o arrematante não pagou, registre o novo lote.",
       preparo: "Esta rodada já foi a leilão. Registre o edital de uma rodada nova.",
       atraso: "Já existe resultado numa rodada de número igual ou maior. Registre na rodada nova.",
+      conflito: "Já existe resultado numa rodada de número igual ou maior. Registre na rodada nova.",
     },
   );
 });

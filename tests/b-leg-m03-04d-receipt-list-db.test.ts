@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 // B-LEG-M03-04d — T-42 (CA-41, CA-42): a lista de recibos de quitação pela ROTA REAL no PostgreSQL, sob papel efêmero
 // NOSUPERUSER NOBYPASSRLS. Nada depende de semente: a suíte cria tudo o que usa e roda em banco só migrado.
 //
@@ -258,6 +259,7 @@ async function purgeTenants(admin: any, tenantIds: readonly string[]): Promise<v
   )) as Array<{ table_name: string }>;
   await admin.$transaction(
     async (tx: any) => {
+      await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
       await tx.$executeRawUnsafe(`SET LOCAL session_replication_role = 'replica'`);
       for (const { table_name } of tables) {
         await tx.$executeRawUnsafe(`DELETE FROM "${table_name}" WHERE tenant_id = ANY($1::uuid[])`, tenantIds);

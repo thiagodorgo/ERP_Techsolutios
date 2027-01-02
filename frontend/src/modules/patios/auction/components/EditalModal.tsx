@@ -61,10 +61,7 @@ export function EditalModal({
   readonly onClose: () => void;
   readonly onSubmit: (input: EdictInput) => void;
 }) {
-  const [round, setRound] = useState(() => {
-    const suggested = defaultRound > 0 ? defaultRound : 1;
-    return String(usedRounds.includes(suggested) ? Math.max(...usedRounds) + 1 : suggested);
-  });
+  const round = String(defaultRound);
   const [classification, setClassification] = useState("");
   const [edictReference, setEdictReference] = useState("");
   const [edictPlatform, setEdictPlatform] = useState("");
@@ -82,9 +79,9 @@ export function EditalModal({
     const found: FieldErrors = {};
     const roundNumber = Number(round);
     if (!Number.isInteger(roundNumber) || roundNumber < 1) {
-      found.round = "Informe uma rodada válida (número inteiro a partir de 1).";
+      found.round = "Atualize a tela para conferir a próxima rodada.";
     } else if (usedRounds.includes(roundNumber)) {
-      found.round = `A ${roundNumber}ª rodada já tem edital registrado. Informe outra rodada.`;
+      found.round = `A ${roundNumber}ª rodada já tem edital registrado. Atualize a tela.`;
     }
     if (!classification) found.classification = "Informe a classificação do veículo.";
     if (!edictReference.trim()) found.reference = "Informe a referência do edital.";
@@ -131,7 +128,7 @@ export function EditalModal({
 
         <div className="ondas-editalmodal-2" >
           <Field error={fieldError("round")}>
-            <Input label="Rodada *" value={round} onChange={(event) => setRound(event.target.value)} inputMode="numeric" required autoFocus aria-invalid={Boolean(fieldError("round"))} />
+            <Input label="Rodada *" value={round} readOnly required aria-invalid={Boolean(fieldError("round"))} />
           </Field>
           <Field error={fieldError("classification")}>
             <Select label="Classificação *" value={classification} onChange={(event) => setClassification(event.target.value)} required aria-invalid={Boolean(fieldError("classification"))}>

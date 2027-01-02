@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 // B-PAGINA-DO-CAIXA · fatia F1 · base do T-07 (CA-07)
 //
 // "so quem quita ve os movimentos e o historico do caixa"
@@ -321,6 +322,7 @@ if (!connectionString) {
       );
       for (const tenantId of h.tenantIds) {
         await h.admin.$transaction(async (tx) => {
+          await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
           await tx.$executeRawUnsafe(`SET LOCAL session_replication_role = 'replica'`);
           for (const { table_name } of tables) {
             await tx.$executeRawUnsafe(`DELETE FROM "${table_name}" WHERE tenant_id = $1::uuid`, tenantId);

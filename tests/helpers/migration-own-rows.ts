@@ -1,4 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
+import { RBAC_MIGRATION_LOCK_SQL } from "./rbac-table-locks.js";
 
 // -----------------------------------------------------------------------------------------------
 // P-DRILL-CONTAGEM-GLOBAL — idempotência de migração de grant medida SÓ no que a migração escreve.
@@ -10,7 +11,7 @@ import type { PrismaClient } from "@prisma/client";
 // Aqui o que se compara é o CONJUNTO DE LINHAS da chave da migração (a permissão e as concessões dela, com o id de
 // cada linha), dentro de uma transação REPEATABLE READ: o instantâneo é um só, então escrita de outro teste, feita
 // depois do início, não existe nem para o "antes" nem para o "depois". A transação termina sempre em ROLLBACK, de
-// modo que o teste não deixa nada para trás. Sem espera, sem repetição, sem tolerância numérica.
+// modo que o teste não deixa nada para trás. Sem tolerância numérica, sleep, retry ou skip.
 //
 // A única adição aceita é a que o contrato da migração manda fazer: dar a um papel que JÁ existia no instantâneo, no
 // alcance da migração e na lista DAQUELA permissão, a concessão que ele ainda não tinha (papel criado por outro teste
@@ -84,10 +85,9 @@ export async function reapplyOwnRows(
             }>
           ).map((row) => ({ kind: row.kind, id: row.id, roleId: row.role_id, permissionKey: row.permission_key }));
 
-        // A fotografia nasce depois da trava. Outra suíte pode atualizar a permissão ou criar a mesma concessão
-        // sem escrever em roles; nesse caso só travar roles não impede o 40001 do ON CONFLICT do replay.
-        // A ordem é a do provisionamento do catálogo. O modo já permite as escritas deste próprio ensaio.
-        await tx.$executeRaw`LOCK TABLE permissions, roles, role_permissions IN SHARE ROW EXCLUSIVE MODE`;
+        // Mesma ordem dos escritores e das limpezas: permissions → roles → role_permissions.
+        // LOCK não cria o instantâneo; leitura, arranjo e corpo só começam após a aquisição.
+        await tx.$executeRawUnsafe(RBAC_MIGRATION_LOCK_SQL);
         for (const statement of input.arrange ?? []) await tx.$executeRawUnsafe(statement);
 
         const before = await read();

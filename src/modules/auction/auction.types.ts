@@ -120,6 +120,7 @@ export const AUCTION_EVENT_WINDOWS = ["next_30"] as const;
 export type AuctionEventWindow = (typeof AUCTION_EVENT_WINDOWS)[number];
 
 export type AuctionLotProcessSnapshot = {
+  readonly custodySeq?: number;
   readonly conduct?: string | null;
   readonly yardId: string | null;
   readonly profileId: string;
@@ -168,7 +169,7 @@ export type AuctionEventSummary = {
 // Ω5P PR-12 — enums em INGLÊS validados na APP (SEM CHECK de enum no banco). Labels PT-BR ficam no DTO.
 // DESERTED   = rodada de leilão SEM arremate (deserta) — o único outcome que PR-12 GRAVA (regra dos 2-strikes I8).
 // SOLD       = arrematado (rodada com venda) — DECLARADO p/ o PR-13 USÁ-LO; PR-12 NÃO produz.
-// NO_PAYMENT = arrematante inadimplente (reintegra o lote, art. 42) — DECLARADO p/ o PR-13; PR-12 NÃO produz.
+// NO_PAYMENT = arrematante inadimplente (volta à custódia, art. 42) — DECLARADO p/ o PR-13; PR-12 NÃO produz.
 export const AUCTION_OUTCOMES = ["DESERTED", "SOLD", "NO_PAYMENT"] as const;
 export type AuctionOutcome = (typeof AUCTION_OUTCOMES)[number];
 
@@ -255,6 +256,7 @@ export type AuctionView = {
   readonly maxAttempts: number;
   readonly status: ImpoundStatus;
   readonly resalePending: boolean;
+  readonly nextRoundNumber?: number;
   // B-GRV-LEILAO-SEGREGACAO — por que QUEM ESTÁ LENDO não pode confirmar o pagamento (só o GET calcula). Não diz quem registrou.
   readonly closeBlockedReason?: "self_confirmation_forbidden" | null;
   readonly samePersonExceptionAvailable?: boolean;
@@ -468,13 +470,17 @@ export type CloseAuctionInput = {
   readonly samePerson?: SamePersonRequest;
 };
 
-// defaultAuctionAtomic: AUCTIONED→LOTTED (inadimplência art. 42). Descongela o legado congelado (frozen_at vira período — a
-// diária permanece congelada; a penalidade recai sobre o arrematante). REGISTRA NO_PAYMENT (linha append-only nova
+// defaultAuctionAtomic: AUCTIONED→ACTIVE_CUSTODY (inadimplência art. 42). Descongela o legado congelado (frozen_at vira período — a
+// diária volta a contar a partir da volta; a pausa anterior é preservada). REGISTRA NO_PAYMENT (linha append-only nova
 // p/ a rodada de reintegração; a linha SOLD original permanece imutável I2) + STATUS_CHANGE default_reintegrated.
 export type DefaultAuctionInput = {
+  readonly requestKey?: string;
+  // Sem sequência enviada, a rodada é a única referência à leitura do cliente.
+  readonly readingFromRound?: boolean;
   readonly tenantId: string;
   readonly processId: string;
   readonly expectedFrom: ImpoundStatus; // AUCTIONED
+  readonly expectedCustodySeq: number;
   readonly roundNumber: number; // rodada da reintegração (append-only; distinta da rodada SOLD)
   readonly actorId?: string;
   readonly occurredAt: Date;
@@ -500,6 +506,9 @@ export type ReclaimAuctionInput = {
 };
 
 export type DesertAfterLotInput = {
+  readonly requestKey?: string;
+  // Sem sequência enviada, a rodada é a única referência à leitura do cliente.
+  readonly readingFromRound?: boolean;
   readonly tenantId: string;
   readonly processId: string;
   readonly expectedFrom: ImpoundStatus;

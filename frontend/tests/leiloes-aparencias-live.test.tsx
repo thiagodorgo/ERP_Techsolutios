@@ -527,12 +527,12 @@ test("T-LOTE-DESERTO-UI · mostra o lote sem lance no histórico e oculta açõe
   }) as typeof fetch;
   try {
     await press(row(container, "evt-draft"));
-    assert.match(text(container), /2 no lote · 1 sem lance · 1 retirado/);
+    assert.match(text(container), /2 no lote · 1 de volta ao pátio · 1 retirado/);
     await press(row(container, "lot-1"));
     assert.ok(buttonText(container, "Arrematado"), "o usuário pode registrar resultado no lote ativo");
     const deserted = row(container, "lot-deserto");
     assert.ok(deserted);
-    assert.match(text(deserted), /Sem lance/);
+    assert.match(text(deserted), /De volta ao pátio/);
     await press(deserted);
     assert.match(text(container), /Resultado em.*24\/02\/2026/);
     assert.equal(buttonText(container, "Arrematado"), undefined);

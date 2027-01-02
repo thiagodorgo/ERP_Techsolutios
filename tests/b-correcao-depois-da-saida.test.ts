@@ -227,12 +227,12 @@ test("comprovante da saida vigente mostra a data corrigida e conserva os valores
 // e cada uma exige, sob a trava, uma origem aberta. Escrita nova aqui: se ela parte de passagem encerrada, esvazie
 // billing_entry_locked_at e billing_entered_at na MESMA transação, acerte as diárias a partir da data presa e prove no banco.
 const REOPENING_WRITES: Readonly<Record<string, number>> = {
-  "src/modules/auction/auction-prisma.repository.ts → ACTIVE_CUSTODY": 2, // LOTTED (retomado e deserto)
+  "src/modules/auction/auction-prisma.repository.ts → ACTIVE_CUSTODY": 3, // LOTTED (retomado/deserto) e AUCTIONED sem pagamento (P01-T1/T4)
   "src/modules/auction/auction-prisma.repository.ts → AUCTIONED": 1, // LOTTED
   "src/modules/auction/auction-prisma.repository.ts → AUCTION_ELIGIBLE": 1, // ACTIVE_CUSTODY
   "src/modules/auction/auction-prisma.repository.ts → AUCTION_PREP": 1, // AUCTION_ELIGIBLE
   "src/modules/auction/auction-prisma.repository.ts → DIRECT_RECYCLING": 2, // AUCTION_ELIGIBLE; ACTIVE_CUSTODY
-  "src/modules/auction/auction-prisma.repository.ts → LOTTED": 3, // lote e inadimplência; entrega L5 sob trava a partir de custódia aberta
+  "src/modules/auction/auction-prisma.repository.ts → LOTTED": 2, // lote; entrega L5 sob trava a partir de custódia aberta
   "src/modules/auction/auction-prisma.repository.ts → decision.to": 1, // AUCTION_CLOSED → TRANSFERRED_OUT (retirada)
   "src/modules/auction/auction-result-difference-prisma.repository.ts → AUCTIONED": 1, // LOTTED ou ACTIVE_CUSTODY, conferidas sob a trava
   "src/modules/auction/auction-result-difference-prisma.repository.ts → LOTTED": 1, // AUCTIONED ou AUCTION_CLOSED (venda corrigida para sem lance): solta a data presa e acerta as diárias (leilao-correcao-resultado)

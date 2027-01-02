@@ -20,11 +20,14 @@ export type AccessScopeMeResolver = (
   userId: string,
 ) => Promise<{ readonly organizationWide: boolean }>;
 
+type OnlyYardMeResolver = (tenantId: string, userId: string) => Promise<{ readonly id: string; readonly name: string } | null>;
+
 export function createMeRouter(
   service: ICoreSaasService,
   resolveTowDriver?: TowDriverMeResolver,
   resolveAccessScope?: AccessScopeMeResolver,
   resolvePersonalData: (tenantId: string, userId: string) => Promise<import("../../account/personal-data.store.js").PersonalDataStatus | null> = readPersonalDataStatus,
+  resolveOnlyYard?: OnlyYardMeResolver,
 ): Router {
   const router = Router();
 
@@ -64,6 +67,7 @@ export function createMeRouter(
         const towDriver = await resolveTowDriverActor(resolveTowDriver, actor.tenantId, actor.userId);
         const scope = await resolveAccessScopeActor(resolveAccessScope, actor.tenantId, actor.userId);
         const personalData = await resolvePersonalData(actor.tenantId, actor.userId);
+        const onlyYard = await resolveOnlyYardActor(resolveOnlyYard, actor.tenantId, actor.userId);
 
         response.json({
           data: {
@@ -83,6 +87,7 @@ export function createMeRouter(
             personalData,
             towDriver: towDriver ?? null,
             ...meAccessScopeField(scope),
+            ...meOnlyYardField(onlyYard),
           },
         });
       } catch (err) {
@@ -199,6 +204,26 @@ export function meAccessScopeField(
   scope: { readonly organizationWide: boolean } | undefined,
 ): { readonly accessScope: { readonly organizationWide: boolean } | null } {
   return { accessScope: scope ?? null };
+}
+
+// B-SIDEBAR-NOME-PATIO — `onlyYard` é o nome do pátio de quem só alcança um (`null` = nenhum ou vários). Falhou a
+// leitura: o campo não sai, e a tela não afirma nome nenhum.
+export async function resolveOnlyYardActor(
+  resolver: OnlyYardMeResolver | undefined,
+  tenantId: string,
+  userId: string,
+): Promise<{ readonly id: string; readonly name: string } | null | undefined> {
+  try {
+    return await resolver?.(tenantId, userId);
+  } catch {
+    return undefined;
+  }
+}
+
+export function meOnlyYardField(
+  onlyYard: { readonly id: string; readonly name: string } | null | undefined,
+): { readonly onlyYard?: { readonly id: string; readonly name: string } | null } {
+  return onlyYard === undefined ? {} : { onlyYard };
 }
 
 async function readPersonalDataStatus(tenantId: string, userId: string) {

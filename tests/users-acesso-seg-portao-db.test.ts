@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 import assert from "node:assert/strict";
 import type { Server } from "node:http";
 import test, { after } from "node:test";
@@ -126,6 +127,7 @@ if (!connectionString) {
         `;
 
         await h.admin.$transaction(async (tx) => {
+          await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
           await tx.$executeRaw`SET LOCAL session_replication_role = 'replica'`;
 
           for (const { table_name } of tables) {

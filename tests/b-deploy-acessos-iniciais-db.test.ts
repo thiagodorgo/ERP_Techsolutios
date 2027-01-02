@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import test from "node:test";
@@ -26,6 +27,7 @@ test("T-15a administrador sem linha é empresa inteira e não pode ser declarado
   try {
     await assert.rejects(
       client.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
         const suffix = randomUUID();
         const slug = `acessos-iniciais-${suffix}`;
         const tenant = await tx.tenant.create({ data: { name: "Organização de teste", slug } });

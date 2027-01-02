@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 // B-FROTA-INTERLIGADA F0a — combustível do tanque próprio baixado duas vezes (testes -db).
 // Modelo: tests/b-grv-cobranca-manual-reenvio-db.test.ts (HTTP-level, app real, papel efêmero NOSUPERUSER NOBYPASSRLS).
 //   T-02  [FI-02] mesma chave, em sequência e em corrida: um abastecimento, um movimento, saldo abatido uma vez (CA-2).
@@ -50,6 +51,7 @@ if (!databaseUrl) {
     for (const tenantId of tenants) {
       await admin.$transaction(
         async (tx: any) => {
+          await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
           await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
           await sweepTenant(tx, tenantId, []);
         },

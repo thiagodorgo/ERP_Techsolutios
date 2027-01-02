@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -140,6 +141,7 @@ test("T-04: promoção exige pátio no pedido e na execução, e herda sua filia
     try {
       if (server) await closeServer(server);
       if (tenantId) await admin.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
         await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
         await sweepTenant(tx as never, tenantId!, []);
       }, { timeout: 60_000 });

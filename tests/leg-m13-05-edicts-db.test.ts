@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -489,6 +490,7 @@ if (!connectionString) {
     const rollback = new Error("Reverter o drill do edital");
     assert.equal(before.permissions.length, 1);
     await assert.rejects(db.$transaction(async (tx: Prisma.TransactionClient) => {
+      await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
       await tx.permission.update({ where: { key: permission }, data: { key: 'impound:notice_edict_drill_saved' } });
       assert.deepEqual(await snapshot(tx), { roles: [], permissions: [] });
       await tx.$executeRawUnsafe(statements[0]!);

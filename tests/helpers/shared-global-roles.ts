@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./rbac-table-locks.js";
 import type { PrismaClient } from "@prisma/client";
 
 import { DEFAULT_ROLES } from "../../src/modules/core-saas/permissions/catalog.js";
@@ -69,6 +70,7 @@ export async function ensureSharedGlobalRole(
   input: { readonly key: string; readonly name?: string; readonly scope?: string },
 ): Promise<SharedGlobalRole> {
   return admin.$transaction(async (tx) => {
+    await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(${RBAC_PROVISION_ADVISORY_LOCK}::bigint)`;
 
     const existing = await tx.role.findFirst({
@@ -101,6 +103,7 @@ export async function dropDisposableGlobalRoles(admin: AdminClient, roleIds: rea
   }
 
   return admin.$transaction(async (tx) => {
+    await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(${RBAC_PROVISION_ADVISORY_LOCK}::bigint)`;
 
     const deleted = await tx.$queryRaw<Array<{ id: string }>>`

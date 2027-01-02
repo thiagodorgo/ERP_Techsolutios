@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import "dotenv/config";
 
@@ -119,6 +120,7 @@ if (!connectionString) {
     for (const tenantId of tenants) {
       await admin.$transaction(
         async (tx) => {
+          await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
           // A trilha de custódia é append-only (gatilho): a limpeza do teste roda em modo réplica, só nesta tx.
           await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
           await sweepTenant(tx as never, tenantId, []);

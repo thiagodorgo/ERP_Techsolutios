@@ -217,7 +217,7 @@ if (!connectionString) {
         await tx.auctionAttempt.create({ data: { tenant_id: tenant.id, process_id: seeded.processId, round_number: 4, outcome: "SOLD", winner_ref: "REF-NEUTRA", sold_amount: "8000.00", sale_note_reference: "NOTA-4" } });
       });
       await assert.rejects(
-        () => repo.defaultAuctionAtomic({ tenantId: tenant.id, processId: seeded.processId, expectedFrom: "AUCTIONED", roundNumber: 2, occurredAt: new Date() }),
+        async () => repo.defaultAuctionAtomic({ expectedCustodySeq: (await repo.getState(tenant.id, seeded.processId))?.custodySeqHead ?? -1, tenantId: tenant.id, processId: seeded.processId, expectedFrom: "AUCTIONED", roundNumber: 2, occurredAt: new Date() }),
         (error: unknown) => (error as { reason?: string }).reason === "default_round_not_new",
       );
 

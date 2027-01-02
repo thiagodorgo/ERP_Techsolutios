@@ -107,7 +107,11 @@ async function seedResale(): Promise<Resale> {
   await auction.prepareAuctionAtomic({ ...base, expectedFrom: "AUCTION_ELIGIBLE", roundNumber: 1, occurredAt: new Date() });
   await auction.lotAuctionAtomic({ ...base, expectedFrom: "AUCTION_PREP", roundNumber: 1, occurredAt: new Date() });
   await auction.recordSaleAtomic({ ...base, expectedFrom: "LOTTED", roundNumber: 1, winnerRef: "Arrematante", soldAmount: "8000.00", auctionOn: localDateStr(new Date(), "America/Sao_Paulo"), saleNoteReference: "NOTA-1", occurredAt: new Date() });
-  await auction.defaultAuctionAtomic({ ...base, expectedFrom: "AUCTIONED", roundNumber: 2, occurredAt: new Date() });
+  await auction.defaultAuctionAtomic({ expectedCustodySeq: (await auction.getState(base.tenantId, base.processId))?.custodySeqHead ?? -1, ...base, expectedFrom: "AUCTIONED", roundNumber: 2, occurredAt: new Date() });
+  assert.equal((await auction.getState(tenantId, opened.id))?.status, "ACTIVE_CUSTODY");
+  // Arranjo de relote legado; a volta nova é verificada por P01-T2.
+  Object.assign((await auction.getState(tenantId, opened.id))?.edicts.find(edict => edict.roundNumber === 1)!, { status: "LOTTED" });
+  await impound.applyTransition({ ...base, expectedFrom: "ACTIVE_CUSTODY", to: "LOTTED", setEnteredAt: false, setFrozenAt: false, event: { type: "STATUS_CHANGE", payload: { reason: "legacy_fixture" }, occurredAt: new Date() } });
   await auction.registerEdictAtomic({ ...base, roundNumber: 3, classification: "CONSERVED", edictReference: "EDITAL-3", publishedAt: new Date(), businessDays: 15, occurredAt: new Date() });
   await auction.setAppraisalAtomic({ ...base, roundNumber: 3, appraisalAmount: "9000.00", minBidAmount: "4500.00" });
   const state = await auction.getState(tenantId, opened.id);

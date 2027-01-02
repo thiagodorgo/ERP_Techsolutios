@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 // B-PAGOU-PARA-DIARIA (F1) — quitou tudo, a diária para no dia do pagamento: no PostgreSQL real, pela ROTA, com sessão de
 // verdade e sob papel NOSUPERUSER NOBYPASSRLS. Reboque 200 e diária 50, voltas de 24 horas; toda entrada fica meia volta
 // depois do dia cheio (há 10,5 dias = 10 diárias). Corrida é barreira observada em pg_stat_activity, nunca relógio.
@@ -92,6 +93,7 @@ if (!connectionString) {
        WHERE c.table_schema = 'public' AND c.column_name = 'tenant_id' AND c.data_type = 'uuid' AND c.table_name <> 'tenants'`,
     );
     await admin.$transaction(async (tx: any) => {
+      await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
       await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
       await tx.$executeRawUnsafe(`DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id = $1::uuid)`, tenantId);
       for (const { name } of tables) await tx.$executeRawUnsafe(`DELETE FROM "${name}" WHERE tenant_id = $1::uuid`, tenantId);

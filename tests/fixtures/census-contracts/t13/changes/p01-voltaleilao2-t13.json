@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "p01-voltaleilao2-t13",
+  "decisionRef": "Autorização do orquestrador T13 de 01/01/2027, mandato p01-voltaleilao2 item 1",
+  "reason": "Leitura expressamente autorizada para recusar a volta sem pagamento quando a venda efetiva já teve recebimento. O executor da transação de defaultAuction mantém a trava do processo e filtra tenant_id, process_id, sale_id e received_cents > 0. O gerador --all produziu somente este acesso, INJETADO, sem chave suspeita nova.",
+  "operations": [],
+  "verifiedAccesses": [
+    {
+      "file": "src/modules/auction/auction-prisma.repository.ts",
+      "method": "PrismaAuctionRepository.hasReceivedAuctionMoneyTx",
+      "receiver": "this.client",
+      "operation": "RAW-SQL($queryRaw)",
+      "table": "auction_accounting_receipts",
+      "classification": "INJETADO"
+    }
+  ]
+}

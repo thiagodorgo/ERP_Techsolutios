@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 // B-SEG-FISCAL-ESCOPO-ANTES-DO-422 (F2) — prova no Postgres, por HTTP, sob papel efêmero NOSUPERUSER
 // NOBYPASSRLS: o GET e o POST da NFS-e conferem o escopo do ator antes do 422 `yard_required`. O restrito, o
 // gestor do grupo sem ORGANIZATION e quem é de outra organização recebem, no processo sem pátio e no processo
@@ -235,6 +236,7 @@ async function provisionFiscalRole(db: ReturnType<typeof createPrismaClient>, te
 
 async function cleanup(db: ReturnType<typeof createPrismaClient>, tenant: string): Promise<void> {
   await db.$transaction(async (tx) => {
+    await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
     await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
     for (const table of ["audit_logs", "economic_group_managers", "auth_identity_links", "fiscal_document_events", "fiscal_document_actions", "fiscal_documents", "process_charges", "impound_processes", "user_access_scopes", "user_role_assignments", "economic_group_members", "yards", "branches", "jurisdiction_profiles", "users"]) {
       await tx.$executeRawUnsafe(`DELETE FROM "${table}" WHERE tenant_id = $1::uuid`, tenant);
