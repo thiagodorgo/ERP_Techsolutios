@@ -178,3 +178,17 @@ function renderContent(permissions: string[], item: ClassificationItem = center,
     /></MemoryRouter>,
   );
 }
+
+test("classificações: na primeira carga a contagem diz que está carregando, e o gráfico vazio fala a língua do negócio", () => {
+  const noop = () => undefined;
+  const view = (loading: boolean) => renderToString(
+    <MemoryRouter><FinancialClassificationsContent type="costCenter" permissions={["cost_centers:read"]} items={[]} usageItems={[]}
+      pagination={{ limit: 20, offset: 0, total: 0 }} loading={loading} refreshing={false} error={null} stale={false} search="" status="all" filter="all" expandedId={null}
+      onTypeChange={noop} onSearchChange={noop} onStatusChange={noop} onFilterChange={noop} onOffsetChange={noop} onToggleRow={noop}
+      onRetry={noop} onCreate={noop} onEdit={noop} onToggleActive={noop} /></MemoryRouter>,
+  );
+  assert.match(view(true), /Carregando…/);
+  assert.doesNotMatch(view(true), /0 registro/);
+  assert.match(view(false), /0 registros/);
+  assert.doesNotMatch(view(false), /servidor/);
+});

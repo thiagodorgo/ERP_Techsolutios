@@ -87,7 +87,7 @@ export function OrganizationViewControl({ user, context, isSelf, stale = false, 
         {stale ? (
           <p className="ondas-organizationviewcontrol-3" >
             <AlertTriangle size={13} aria-hidden="true" className="ondas-visao-org-icone" />
-            <span>A situação mostrada vem da última carga; ao salvar, vale a resposta do servidor.</span>
+            <span>A situação mostrada vem da última carga; ao salvar, vale a situação atual.</span>
           </p>
         ) : null}
       </div>

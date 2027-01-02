@@ -57,6 +57,7 @@ function adaptOne(raw: unknown): { view: AuditEventView; sortMs: number } | null
     action,
     actor,
     ...(nonEmptyString(row.actorName) ? { actorName: nonEmptyString(row.actorName)! } : {}),
+    ...(nonEmptyString(row.processId) ? { processId: nonEmptyString(row.processId)! } : {}),
     when: date ? formatWhen(date) : "—",
     whenIso: date ? date.toISOString() : "",
   };

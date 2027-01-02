@@ -27,6 +27,8 @@ export function useAuditEvents() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const [data, setData] = useState<AuditEventsData>(() => emptyAuditEvents(isMockMode() ? "mock" : "api"));
+  // Organização de onde vieram os eventos em `data`: na troca, os antigos ficam na tela até a resposta nova.
+  const [dataTenantId, setDataTenantId] = useState<string>();
   const [loading, setLoading] = useState(!isMockMode());
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [filters, setFilters] = useState<AuditFilters>(EMPTY_FILTERS);
@@ -67,6 +69,7 @@ export function useAuditEvents() {
       const result = await getAuditEvents(context, query);
       if (request !== generation.current) return;
       setData(result);
+      setDataTenantId(context.tenantId);
       setLoading(false);
       setIsRefreshing(false);
     },
@@ -103,5 +106,5 @@ export function useAuditEvents() {
   const hasActiveFilters = Boolean(filters.action || filters.actorId || filters.from || filters.to);
   const hasMore = data.nextOffset !== undefined;
 
-  return { data, loading, isRefreshing, refresh, filters, setFilter, clearFilters, loadMore, hasMore, hasActiveFilters, context, organizationName: activeContext?.tenantName ?? "" };
+  return { data, dataTenantId, loading, isRefreshing, refresh, filters, setFilter, clearFilters, loadMore, hasMore, hasActiveFilters, context, organizationName: activeContext?.tenantName ?? "" };
 }

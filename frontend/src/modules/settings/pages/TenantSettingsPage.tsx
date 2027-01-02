@@ -64,7 +64,7 @@ export function TenantSettingsPage() {
         <StatePanel
           tone="empty"
           title="Nenhum parâmetro configurado"
-          detail="Os parâmetros da organização aparecem aqui assim que forem provisionados. A tela atualiza automaticamente."
+          detail="Os parâmetros da organização aparecem aqui assim que estiverem prontos. A tela atualiza automaticamente."
         />
       ) : null}
 

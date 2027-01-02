@@ -37,6 +37,7 @@ export function CommandPaletteView({
   panelRef,
   repeated,
   searchStatus,
+  emptyText = "Nenhum resultado",
   onQueryChange,
   onKeyDown,
   onSelect,
@@ -50,6 +51,8 @@ export function CommandPaletteView({
   /** Nomes que se repetem entre os destinos da pessoa: só eles mostram o módulo embaixo. */
   repeated?: ReadonlySet<string>;
   searchStatus?: "loading" | "failed" | undefined;
+  /** O que dizer sem nada na lista: "Nenhum resultado" só vale quando os registros da tela foram mesmo procurados. */
+  emptyText?: string;
   onQueryChange: (value: string) => void;
   onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void;
   onSelect: (destination: CommandDestination) => void;
@@ -100,7 +103,7 @@ export function CommandPaletteView({
               ))}
             </ul>
           ) : searchState === "idle" ? (
-            <p className="command-palette__empty">Nenhum resultado</p>
+            <p className="command-palette__empty">{emptyText}</p>
           ) : null}
           {searchState === "loading" && results.length === 0 ? (
             <p className="command-palette__empty" role="status">Buscando…</p>
@@ -154,7 +157,11 @@ export function CommandPalette({
   // A lista visível acompanha a inscrição atual de cada fonte, sem esperar outra consulta.
   const current = found?.query === query && found.context === activeContext ? found.bySource : null;
   const { items, failed } = useMemo(() => collectPaletteItems(current, registered), [current, registered]);
-  const loading = eligiblePaletteSources(query, registered).some((source) => !current?.has(source));
+  const eligible = eligiblePaletteSources(query, registered);
+  const loading = eligible.some((source) => !current?.has(source));
+  const emptyText = eligible.length > 0 ? undefined
+    : registered.size > 0 ? "Continue digitando para buscar nesta tela."
+    : "Nenhuma tela com esse nome. Para achar um registro, abra a lista dele.";
   const searchState = failed ? "failed" : loading ? "loading" : "idle";
   useEffect(() => {
     if (!open || eligiblePaletteSources(query, registered).length === 0) return;
@@ -246,6 +253,7 @@ export function CommandPalette({
     <CommandPaletteView
       query={query}
       searchState={searchState}
+      emptyText={emptyText}
       results={results}
       activeIndex={activeIndex}
       inputRef={inputRef}

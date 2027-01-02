@@ -100,6 +100,9 @@ test("mostra skeleton vazio erro retry e refresh sem apagar linhas", async () =>
   );
   const base = { page: PAGE, loading: false, isRefreshing: false, error: null, openId: null, filter: "all" as const, onFilter: () => undefined, onToggle: () => undefined, onEdit: () => undefined, onRetry: () => undefined, onLoadMore: () => undefined };
   assert.match(renderToString(<ExternalLookupLimitsView {...base} loading page={null} />), /ui-skeleton/);
+  const today = renderToString(<ExternalLookupLimitsView {...base} page={PAGE} />);
+  assert.match(today, /20\/12\/2026/);
+  assert.doesNotMatch(today, /2026-12-20|servidor/);
   assert.match(renderToString(<ExternalLookupLimitsView {...base} page={{ ...PAGE, items: [], nextCursor: null }} />), /Nenhum teto configurado/);
   assert.match(renderToString(<ExternalLookupLimitsView {...base} error="Falha segura" />), /Tentar novamente/);
   const refreshing = renderToString(<ExternalLookupLimitsView {...base} isRefreshing />);

@@ -222,7 +222,7 @@ function PermitsColumn({
       ) : null}
       {access.unknownRoles.length ? (
         <span className="pat-ab-detail-note" data-acesso="incompleto">
-          {`${hasKnown ? "Resumo incompleto" : "Acesso indisponível"}: a definição de ${access.unknownRoles.map(userRoleLabel).join(", ")} não veio do servidor.`}
+          {`${hasKnown ? "Resumo incompleto" : "Acesso indisponível"}: a definição de ${access.unknownRoles.map(userRoleLabel).join(", ")} não foi carregada.`}
         </span>
       ) : null}
       {!hasKnown && !access.unknownRoles.length && !access.platformRoles.length ? <span className="pat-ab-detail-note">Sem perfil de acesso.</span> : null}
@@ -303,6 +303,8 @@ function UsersContent({ appearance }: { readonly appearance: Appearance }) {
   // B-APP-ORG-2S (S3) — "Dar acesso a este login neste pátio", aberto pela recusa `email_in_group` da criação.
   const [grantDraft, setGrantDraft] = useState<{ readonly opening: number; readonly email: string; readonly name: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // O aviso da liberação também aparece na linha da pessoa: no topo ele fica fora da vista de quem está no meio da lista.
+  const [lateEntryNotice, setLateEntryNotice] = useState<{ readonly id: string; readonly tenantId: string; readonly text: string } | null>(null);
   const [viewTargetId, setViewTargetId] = useState<string | null>(null);
   // F5 — "Reenviar convite" direto do detalhe; vale só na organização em que foi aberto.
   const [resendTarget, setResendTarget] = useState<{ readonly tenantId?: string; readonly user: User } | null>(null);
@@ -748,6 +750,12 @@ function UsersContent({ appearance }: { readonly appearance: Appearance }) {
           ) : null}
           {!canManage && !canGrantView && !canSeeAudit && !canGrantLateEntry && !canUseAsTowDriver && !towDriverUnavailable ? <span className="pat-ab-detail-note">Seu perfil só consulta os usuários.</span> : null}
         </div>
+        {lateEntryNotice && lateEntryNotice.text === notice && lateEntryNotice.id === user.id && lateEntryNotice.tenantId === activeContext?.tenantId ? (
+          <div className="pat-banner pat-banner--info">
+            <CheckCircle2 size={14} aria-hidden="true" />
+            <span>{notice}</span>
+          </div>
+        ) : null}
       </div>
     );
   }
@@ -1079,7 +1087,12 @@ function UsersContent({ appearance }: { readonly appearance: Appearance }) {
       {lateEntryTarget && activeContext && canGrantLateEntry ? (
         <LateEntryGrantDialog key={`${activeContext.tenantId}:${lateEntryTarget.id}`} user={lateEntryTarget} context={context}
           onClose={() => setLateEntryTargetId(null)}
-          onGranted={() => { setLateEntryTargetId(null); setNotice(`Lançamento liberado para ${lateEntryTarget.name}. Vale somente hoje.`); }} />
+          onGranted={() => {
+            const text = `Lançamento liberado para ${lateEntryTarget.name}. Vale somente hoje.`;
+            setLateEntryTargetId(null);
+            setNotice(text);
+            setLateEntryNotice({ id: lateEntryTarget.id, tenantId: activeContext.tenantId, text });
+          }} />
       ) : null}
 
       {towTarget && activeContext && canUseAsTowDriver ? (
