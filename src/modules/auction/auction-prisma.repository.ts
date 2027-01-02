@@ -1290,7 +1290,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     if (!ref.lotId && !ref.processId) return undefined;
     const lotRef = { ...(ref.lotId ? { id: ref.lotId } : {}), ...(ref.processId ? { process_id: ref.processId } : {}) };
     const row = await this.client.auctionLot.findFirst({
-      where: { tenant_id: tenantId, event_id: eventId, withdrawn_at: null, status: ref.includeClosed ? { in: ["PLANNED", "CANCELLED"] } : "PLANNED", ...lotRef },
+      where: { tenant_id: tenantId, event_id: eventId, withdrawn_at: null, status: ref.includeClosed ? { in: ["PLANNED", "CANCELLED"] } : "PLANNED", ...(ref.includeClosed ? { OR: [{ status: "PLANNED" as const }, { close_reason: "DESERTED" as const }] } : {}), ...lotRef },
     });
     return row ? lotFromDb(row) : undefined;
   }

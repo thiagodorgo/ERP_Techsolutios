@@ -1868,6 +1868,28 @@ ${thaw.out}`;
     assert.deepEqual(await dailySeqs(ctx), Array.from({ length: 180 }, (_, i) => i + 1));
   });
 
+  test("P01-C6-db · histórico para replay inclui retorno e exclui cancelamento manual", async () => {
+    const ctx = await seed("P01-C6", { status: "AUCTION_ELIGIBLE" });
+    const { eventId, lotId } = await withTenantRls(client, ctx.tenantId, async (tx) => {
+      const [event] = await tx.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO auction_events (tenant_id, name, auction_on, status, version, client_action_id, created_by, updated_by)
+        VALUES (${ctx.tenantId}::uuid, 'Leilão de teste', ${localDateStr(new Date(), "America/Sao_Paulo")}::date, 'DRAFT', 1, gen_random_uuid(), ${ctx.userId}::uuid, ${ctx.userId}::uuid) RETURNING id`;
+      const [lot] = await tx.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO auction_lots (tenant_id, event_id, process_id, status, created_by, updated_by)
+        VALUES (${ctx.tenantId}::uuid, ${event!.id}::uuid, ${ctx.processId}::uuid, 'CANCELLED', ${ctx.userId}::uuid, ${ctx.userId}::uuid) RETURNING id`;
+      return { eventId: event!.id, lotId: lot!.id };
+    });
+    const ref = { processId: ctx.processId, includeClosed: true };
+    assert.equal(await auctionRepo.findActiveLotInEvent(ctx.tenantId, eventId, ref), undefined);
+    await withTenantRls(client, ctx.tenantId, (tx) => tx.$executeRaw`
+      UPDATE auction_lots SET close_reason = 'DESERTED', closed_at = now() WHERE id = ${lotId}::uuid AND tenant_id = ${ctx.tenantId}::uuid`);
+    assert.equal((await auctionRepo.findActiveLotInEvent(ctx.tenantId, eventId, ref))?.id, lotId);
+    assert.equal(await auctionRepo.findActiveLotInEvent(ctx.tenantId, eventId, { processId: ctx.processId }), undefined);
+    await withTenantRls(client, ctx.tenantId, (tx) => tx.$executeRaw`
+      UPDATE auction_lots SET status = 'PLANNED', close_reason = NULL, closed_at = NULL WHERE id = ${lotId}::uuid AND tenant_id = ${ctx.tenantId}::uuid`);
+    assert.equal((await auctionRepo.findActiveLotInEvent(ctx.tenantId, eventId, { processId: ctx.processId }))?.id, lotId);
+  });
+
   test("P01-C5-db · motivo da rodada preserva leitura explícita e recusa rodada isolada sem efeitos", async () => {
     const { enteredAt, auctionOn } = auctionSaleFixture(95);
     const ctx = await seed("P01-C5", { status: "AUCTION_ELIGIBLE", enteredAt });

@@ -2311,7 +2311,7 @@ export class InMemoryAuctionRepository implements AuctionRepository, AuctionResu
     if (!ref.lotId && !ref.processId) return undefined;
     const fromEvents = await this.eventRepository?.listLots(tenantId, eventId, 0, Number.MAX_SAFE_INTEGER);
     return [...this.lotsById.values(), ...(fromEvents?.items ?? []).map((item) => item.lot)].find((lot) =>
-      lot.tenantId === tenantId && lot.eventId === eventId && (lot.status === "PLANNED" || ref.includeClosed && lot.status === "CANCELLED") && !lot.withdrawnAt
+      lot.tenantId === tenantId && lot.eventId === eventId && (lot.status === "PLANNED" || ref.includeClosed && lot.status === "CANCELLED" && lot.closeReason === "DESERTED") && !lot.withdrawnAt
       && (ref.lotId === undefined || lot.id === ref.lotId) && (ref.processId === undefined || lot.processId === ref.processId));
   }
 

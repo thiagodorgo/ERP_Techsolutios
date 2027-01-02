@@ -40,6 +40,7 @@ import {
   resetYardRuntimeForTests,
 } from "../src/modules/yard/yard.service.js";
 import type { AuctionActorContext, AuctionLotRecord } from "../src/modules/auction/auction.types.js";
+import { InMemoryAuctionRepository } from "../src/modules/auction/auction.repository.js";
 import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 
 const MS_PER_DAY = 86_400_000;
@@ -584,6 +585,26 @@ test("T-R4: saldo_devedor_residual = max(0, debt_snapshot - sold) derivado no DT
 });
 
 // Conserto único #1366: cada volta fica vinculada à leitura que o operador confirmou.
+test("P01-C6 · histórico para replay inclui retorno e exclui cancelamento manual", async () => {
+  const tenantId = await reset();
+  const repository = new InMemoryAuctionRepository(getMemoryImpoundRepositoryForTests(), async () => false);
+  const userId = randomUUID(), eventId = randomUUID(), processId = randomUUID();
+  const lot: AuctionLotRecord = {
+    id: randomUUID(), tenantId, eventId, processId, status: "CANCELLED",
+    classification: null, legacyClassificationLabel: null,
+    balanceSnapshot: null, balanceAsOf: null, balanceAsOfSource: null,
+    createdBy: userId, updatedBy: userId, createdAt: new Date(), updatedAt: new Date(),
+  };
+  repository.addLotForTests(lot);
+  assert.equal(await repository.findActiveLotInEvent(tenantId, eventId, { processId, includeClosed: true }), undefined);
+  lot.closeReason = "DESERTED";
+  assert.equal((await repository.findActiveLotInEvent(tenantId, eventId, { processId, includeClosed: true }))?.id, lot.id);
+  assert.equal(await repository.findActiveLotInEvent(tenantId, eventId, { processId }), undefined);
+  lot.status = "PLANNED";
+  lot.closeReason = undefined;
+  assert.equal((await repository.findActiveLotInEvent(tenantId, eventId, { processId }))?.id, lot.id);
+});
+
 test("P01-C5 · motivo da rodada distingue leitura explícita atual, antiga e apenas rodada", async () => {
   const tenantId = await reset();
   const ctx = await makeEligibleProcess(tenantId);
