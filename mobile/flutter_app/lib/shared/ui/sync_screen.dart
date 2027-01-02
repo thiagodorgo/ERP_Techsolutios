@@ -23,6 +23,7 @@ import '../../features/work_orders/data/work_order_repository.dart';
 import '../../features/work_orders/data/work_order_vehicle.dart';
 import '../../features/work_orders/data/work_order_yard_options.dart';
 import '../../features/work_orders/ui/work_order_detail_screen.dart';
+import '../../features/yard_operation/yard_plates.dart';
 import '../theme/ps_cores.dart';
 import '../theme/ps_letra.dart';
 import 'erp_components.dart';
@@ -231,7 +232,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
       builder: (dialogContext) => AlertDialog(
         title: const Text('Descartar este item?'),
         content: Text(
-          '«${_actionLabel(action.type)}» de ${_domainLabel(action.type)} '
+          '«${_actionLabel(action)}» de ${_domainLabel(action.type)} '
           'deixa de ser enviado e fica marcado como Descartado neste aparelho. '
           'O que você registrou continua guardado no aparelho. Se o item '
           'chegou ao servidor antes da falha, o registro continua lá.',
@@ -479,7 +480,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                               rightKeyName: 'use-server',
                               title: 'Conflito · ${_domainLabel(c.type)}',
                               body:
-                                  '${_actionLabel(c.type)} — ${c.type.startsWith('work_order.') && c.lastSafeError == 'Conflito remoto exige decisão manual.' ? 'Escolha Minha versão para reenviar ou Da central para atualizar a OS.' : c.lastSafeError ?? 'Alterado na central.'} Sua versão está no aparelho.',
+                                  '${_actionLabel(c)} — ${c.type.startsWith('work_order.') && c.lastSafeError == 'Conflito remoto exige decisão manual.' ? 'Escolha Minha versão para reenviar ou Da central para atualizar a OS.' : c.lastSafeError ?? 'Alterado na central.'} Sua versão está no aparelho.',
                               leftLabel: 'Minha versão',
                               rightLabel: 'Da central',
                               onLeft: () =>
@@ -502,8 +503,8 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                                 'Envio não concluído · ${_domainLabel(s.type)}',
                             // B-SAN3-16 (P5): o não enviável diz a causa, não "N tentativas".
                             body: s.lastErrorCode == syncUnroutableErrorCode
-                                ? '${_actionLabel(s.type)}: ${s.lastSafeError ?? syncUnroutableVersionMessage}'
-                                : '${_actionLabel(s.type)}: não enviado; guardado no aparelho.'
+                                ? '${_actionLabel(s)}: ${s.lastSafeError ?? syncUnroutableVersionMessage}'
+                                : '${_actionLabel(s)}: não enviado; guardado no aparelho.'
                                       '${canDiscardSyncAction(s.type) ? '' : _nonDiscardableMessage(s.type)}',
                             leftLabel: 'Descartar',
                             rightLabel: 'Tentar de novo',
@@ -624,7 +625,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                                 keyPrefix: 'legacy',
                                 leftKeyName: 'discard',
                                 rightKeyName: 'assume',
-                                title: _actionLabel(l.type),
+                                title: _actionLabel(l),
                                 body: blockedOtherEmployeeExpense
                                     ? 'De outro usuário: só ele pode assumir.'
                                     : canDiscard
@@ -1339,14 +1340,20 @@ class _StatusPill extends StatelessWidget {
   }
 }
 
-class _ActionRow extends StatelessWidget {
+class _ActionRow extends ConsumerWidget {
   const _ActionRow({required this.action, required this.presentation});
 
   final SyncAction action;
   final SyncPresentation presentation;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final processId = action.type == yardRunCreateActionType
+        ? action.payload['process_id']
+        : null;
+    final plate = processId is String
+        ? (ref.watch(yardPlatesProvider).value ?? const {})[processId]
+        : null;
     final hasError =
         presentation == SyncPresentation.failed ||
         presentation == SyncPresentation.stalled ||
@@ -1368,7 +1375,9 @@ class _ActionRow extends StatelessWidget {
         visualDensity: VisualDensity.compact,
         leading: Icon(_statusIcon(presentation), size: 18),
         title: Text(
-          _actionLabel(action.type),
+          plate == null
+              ? _actionLabel(action)
+              : '${_actionLabel(action)} · $plate',
           style: const TextStyle(fontSize: PsLetra.tituloCartao),
         ),
         subtitle: Column(
@@ -1479,7 +1488,8 @@ IconData _domainIcon(String domain) => switch (domain) {
   _ => Icons.sync_outlined,
 };
 
-String _actionLabel(String type) => syncActionLabel(type);
+String _actionLabel(SyncAction action) =>
+    syncActionLabel(action.type, action.payload);
 
 String _toneForSync(SyncPresentation p) => switch (p) {
   SyncPresentation.awaitingBackend => 'info',
