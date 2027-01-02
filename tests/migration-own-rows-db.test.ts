@@ -33,6 +33,7 @@ for (const [kind, sql] of [
   ["antiga", "LOCK TABLE roles, permissions, role_permissions IN ROW EXCLUSIVE MODE"],
   ["escritor", RBAC_WRITE_LOCK_SQL],
   ["migração", RBAC_MIGRATION_LOCK_SQL],
+  ["interferência", "LOCK TABLE roles, permissions, role_permissions IN ROW EXCLUSIVE MODE"],
 ] as const) {
   test("own rows: ordem " + kind + ", duas conexões e uma tentativa, 20 rodadas", { timeout: 120_000 }, async (t) => {
     assert.ok(process.env.DATABASE_URL, "exige banco descartável migrado");
@@ -67,14 +68,23 @@ for (const [kind, sql] of [
             });
           });
           const steps = acquisitions(sql);
+          const firstTable = /^LOCK TABLE (\w+) IN /.exec(steps[0]!)?.[1];
+          assert.ok(firstTable);
           await other.query("BEGIN");
           await other.query("SET LOCAL deadlock_timeout = '10s'");
           await other.query("SET LOCAL statement_timeout = '5s'");
           let result: Promise<{ report?: Awaited<ReturnType<typeof reapplyOwnRows>>; error?: unknown }> | undefined;
           let waiting: string[] = [];
           let held: string[] = [];
+          let unrelatedLock = kind === "interferência";
           try {
             await other.query(steps[0]!);
+            // Regressão da sonda: uma trava transitória não é a aresta controlada.
+            // O savepoint só solta a interferência; não trata 40P01 nem repete o helper.
+            if (unrelatedLock) {
+              await other.query("SAVEPOINT unrelated_catalog_lock");
+              await other.query("LOCK TABLE permissions IN ROW EXCLUSIVE MODE");
+            }
             result = reapplyOwnRows(subject, input).then(
               (report) => ({ report }), (error: unknown) => ({ error }),
             );
@@ -86,8 +96,12 @@ for (const [kind, sql] of [
               );
               waiting = state.rows.filter((row) => !row.granted).map((row) => row.rel);
               held = state.rows.filter((row) => row.granted).map((row) => row.rel);
-            } while (waiting.length === 0 && performance.now() < deadline);
-            assert.equal(waiting.length, 1, "barreira depende da trava observada, não de sleep");
+              if (unrelatedLock && waiting.includes("permissions")) {
+                await other.query("ROLLBACK TO SAVEPOINT unrelated_catalog_lock");
+                unrelatedLock = false;
+              }
+            } while (!waiting.includes(firstTable) && performance.now() < deadline);
+            assert.deepEqual(waiting, [firstTable], "a barreira exige a aresta controlada, não a primeira espera de outra relação");
             for (const step of steps.slice(1)) await other.query(step);
             // Escritas reais do arranjo roles → permissions → role_permissions.
             // O portão anterior mantém a ordem exigida pelas FKs.
@@ -100,7 +114,7 @@ for (const [kind, sql] of [
           }
           const outcome = await result!;
           assert.equal(attempts, 1, "nenhuma aquisição ou transação é repetida");
-          if (kind === "antiga") {
+          if ((kind === "antiga" || kind === "interferência")) {
             assert.deepEqual(waiting, ["roles"]);
             assert.ok(held.includes("permissions"));
             assert.ok(databaseErrorCodes(outcome.error).includes("40P01"));
@@ -112,7 +126,7 @@ for (const [kind, sql] of [
             assert.deepEqual(outcome.report, { before: [], after: [], lost: [], unexpected: [] });
             assert.equal(snapshots, 3);
           }
-          t.diagnostic(kind + " " + round + ": " + (kind === "antiga" ? "40P01 confirmado" : "sem ciclo") + "; tentativas=" + attempts + "; fotografias=" + snapshots);
+          t.diagnostic(kind + " " + round + ": " + ((kind === "antiga" || kind === "interferência") ? "40P01 confirmado" : "sem ciclo") + "; tentativas=" + attempts + "; fotografias=" + snapshots);
         });
       }
     } finally {

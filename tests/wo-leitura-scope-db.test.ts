@@ -492,11 +492,12 @@ if (!connectionString) {
       } catch {
         // sem uso de nuvem pendente
       }
+      // Encerra e drena o cliente do app antes da limpeza administrativa.
+      await efemera.drop();
       for (const tenantId of tenants) {
         await clearFleetTrackingFixture(admin, tenantId);
         await teardown(admin, tenantId);
       }
-      await efemera.drop();
       await admin.$disconnect();
       fs.rmSync(dirAnexos, { recursive: true, force: true });
     }
