@@ -29,6 +29,28 @@ test("POST /service-quotes congela o preço da Tarifa publicada e retorna 201 (D
   });
 });
 
+test("o operador faz o orçamento de ponta a ponta sem abrir o cadastro nem as tarifas", async () => {
+  await withQuoteApi(async ({ baseUrl, seed, seedTariff, seedServiceCatalog }) => {
+    const headers = authHeaders(seed.tenantA, seed.operatorA, "operator");
+    const call = (path: string, method = "GET", body?: unknown) => requestJson(baseUrl, `/api/v1${path}`, { method, headers, body });
+    const serviceId = await seedServiceCatalog(seed.tenantA.id, true);
+    await seedTariff(seed.tenantA.id, { serviceCatalogId: serviceId, unitPrice: 175.5 });
+    assert.equal((await call("/service-catalog")).status, 403);
+
+    const options = await call("/work-orders/options/services");
+    assert.deepEqual([options.status, options.body.items.map((item: { id: string }) => item.id)], [200, [serviceId]]);
+    for (const path of ["/customers", "/work-orders", "/work-orders/options/yards", "/service-quotes"]) assert.equal((await call(path)).status, 200, path);
+
+    const created = await call("/service-quotes", "POST", { ...completeQuoteFields(), service_catalog_id: options.body.items[0].id });
+    assert.deepEqual([created.status, created.body.data.frozenUnitPrice], [201, 175.5]);
+    const { id, version } = created.body.data;
+    const updated = await call(`/service-quotes/${id}`, "PATCH", { vehicle_color: "Preta", expected_version: version });
+    assert.equal(updated.status, 200);
+    const approved = await call(`/service-quotes/${id}/approve`, "POST", { expected_version: updated.body.data.version });
+    assert.ok(approved.status < 300 && approved.body.data.workOrderId, JSON.stringify(approved));
+  });
+});
+
 test("GET /service-quotes lista com DTO completo (moeda + links) e pagina", async () => {
   await withQuoteApi(async ({ baseUrl, seed, seedTariff, seedServiceCatalog }) => {
     const serviceCatalogId = await seedServiceCatalog(seed.tenantA.id, true);

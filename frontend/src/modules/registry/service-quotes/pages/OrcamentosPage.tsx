@@ -532,6 +532,8 @@ export function OrcamentosPage() {
         <ServiceQuoteFormModal
           context={context}
           services={references.services}
+          servicesStatus={references.servicesStatus}
+          onReloadServices={references.reloadServices}
           customers={references.customers}
           workOrders={references.workOrders}
           onClose={() => setModalOpen(false)}
@@ -548,6 +550,8 @@ export function OrcamentosPage() {
           context={context}
           quote={completing}
           services={references.services}
+          servicesStatus={references.servicesStatus}
+          onReloadServices={references.reloadServices}
           customers={references.customers}
           workOrders={references.workOrders}
           onClose={() => setCompleting(null)}
