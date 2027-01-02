@@ -1,3 +1,6 @@
+import type { DailyTariffBook } from "./daily-tariff-book.js";
+import { createDailyTariffBook, loadDailyTariffBook } from "./daily-tariff-book.js";
+import { withTenantRls } from "../../database/rls.js";
 import type { Tariff } from "./tariff.types.js";
 import type { TariffRepository } from "./tariff.repository.js";
 import { getMemoryTariffRepositoryForTests } from "./tariff.service.js";
@@ -74,7 +77,9 @@ export async function resolveTariff(
 
 // Composições (pegam os singletons/repos — o resolveTariff puro fica testável por DI). Espelham o
 // createApplicableTariffResolver do service-quotes; prontas para o charging PR-07 consumir.
-export type TariffResolver = (input: ResolveTariffInput) => Promise<Tariff | undefined>;
+export type TariffResolver = ((input: ResolveTariffInput) => Promise<Tariff | undefined>) & {
+  readonly dailyBook?: (tenantId: string, serviceIds: readonly string[], timezone: string) => Promise<DailyTariffBook>;
+};
 
 export function resolveDailyTariff(
   resolve: TariffResolver,
@@ -89,16 +94,29 @@ export function createMemoryResolveTariff(): TariffResolver {
   const tariffRepo = getMemoryTariffRepositoryForTests();
   const priceRepo = getMemoryPriceTableRepositoryForTests();
   const scopedResolver: ScopedPriceTableResolver = (i) => resolvePublishedPriceTableIdsScoped(priceRepo, i);
-  return (input) => resolveTariff(tariffRepo, scopedResolver, input);
+  return Object.assign((input: ResolveTariffInput) => resolveTariff(tariffRepo, scopedResolver, input), {
+    dailyBook: // LEIDIA:livro
+      async (tenantId: string, serviceIds: readonly string[], timezone: string) => {
+        const tables = await priceRepo.list({ tenantId, isActive: true, status: "published", limit: Number.MAX_SAFE_INTEGER, offset: 0 });
+        const tariffs = await tariffRepo.list({ tenantId, isActive: true, limit: Number.MAX_SAFE_INTEGER, offset: 0 });
+        return createDailyTariffBook(tenantId, tables.items, tariffs.items.filter((tariff) => tariff.billingMode === "DAILY"
+          && tariff.customerId === undefined && tariff.serviceCatalogId !== undefined && serviceIds.includes(tariff.serviceCatalogId)), timezone);
+      },
+  });
 }
 
 export async function createPrismaResolveTariff(): Promise<TariffResolver> {
+  const { prisma } = await import("../../database/prisma.js");
   const { createPrismaTariffRepository } = await import("./tariff-prisma.repository.js");
   const { createPrismaPriceTableRepository } = await import("../price-tables/price-table-prisma.repository.js");
   const tariffRepo = await createPrismaTariffRepository();
   const priceRepo = await createPrismaPriceTableRepository();
   const scopedResolver: ScopedPriceTableResolver = (i) => resolvePublishedPriceTableIdsScoped(priceRepo, i);
-  return (input) => resolveTariff(tariffRepo, scopedResolver, input);
+  return Object.assign((input: ResolveTariffInput) => resolveTariff(tariffRepo, scopedResolver, input), {
+    dailyBook: // LEIDIA:livro
+      async (tenantId: string, serviceIds: readonly string[], timezone: string) =>
+        withTenantRls(prisma, tenantId, (tx) => loadDailyTariffBook(tx, tenantId, serviceIds, timezone)),
+  });
 }
 
 export async function createResolveTariff(): Promise<TariffResolver> {
