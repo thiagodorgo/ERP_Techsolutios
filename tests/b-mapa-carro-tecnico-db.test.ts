@@ -198,7 +198,7 @@ test("B-MAPA F2 — alocação e carro do chamado por HTTP/JWT", { skip: !proces
     });
     await t.test("T-13 trocar o carro no chamado guarda o aceite e o registro", async () => {
       const { dispatch } = await create(a, { towVehicleId: carA.id });
-      const accepted = await request("PATCH", `/operations/dispatches/${dispatch.id}/status`, { status: "accepted" });
+      const accepted = await request("PATCH", `/operations/dispatches/${dispatch.id}/status`, { status: "accepted" }, a, "field_technician");
       assert.equal(accepted.status, 200);
       const changed = await request("PATCH", `/operations/dispatches/${dispatch.id}/vehicle`, { towVehicleId: carB.id });
       assert.equal(changed.status, 200); assert.equal(changed.json.data.status, "accepted");

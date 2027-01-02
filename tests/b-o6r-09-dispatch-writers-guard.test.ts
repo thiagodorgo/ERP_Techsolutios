@@ -29,6 +29,8 @@ const DISPATCH_REPOSITORY = "src/modules/field-dispatch/field-dispatch-prisma.re
 // gateway/cobrança/job para o grafo do acervo (guard `legacy-import-no-external-effect`). Por isso é o único outro
 // escritor permitido, e o guard exige o PAR atômico (despacho + evento no mesmo arquivo).
 const LEGACY_IMPORT_DISPATCH_WRITER = "src/modules/legacy-import/legacy-import-prisma.repository.ts";
+// P01: a evolução da OS grava o despacho e a timeline no mesmo tx da OS.
+const WORK_ORDER_DISPATCH_WRITER = "src/modules/work-orders/work-order-prisma.repository.ts";
 
 // Medido por `grep -rn "new PrismaWorkOrderRepository(" src` em origin/main 07898adf (fatia 0 do bloco), mais o escopo de
 // escrita da fatia 6 (`work-order-scope.ts`: a OS criada dentro da transação da aprovação do orçamento).
@@ -60,15 +62,53 @@ test("[R2-10 · i] new PrismaFieldDispatchRepository( só no repositório Prisma
   assert.deepEqual(filesMatching(/new\s+PrismaFieldDispatchRepository\s*\(/), [DISPATCH_REPOSITORY]);
 });
 
-test("[R2-10 · ii] escrita pelos delegates fieldDispatch/fieldDispatchEvent só no repositório Prisma do despacho e no importador de remoção (par atômico)", () => {
+test("[R2-10 · ii] escrita pelos delegates fieldDispatch/fieldDispatchEvent só nos três escritores do par atômico", () => {
   const writer = /\bfieldDispatch(Event)?\s*\.\s*(create|createMany|createManyAndReturn|update|updateMany|updateManyAndReturn|upsert|delete|deleteMany)\b/;
-  assert.deepEqual(filesMatching(writer), [DISPATCH_REPOSITORY, LEGACY_IMPORT_DISPATCH_WRITER]);
+  assert.deepEqual(filesMatching(writer), [DISPATCH_REPOSITORY, LEGACY_IMPORT_DISPATCH_WRITER, WORK_ORDER_DISPATCH_WRITER]);
   // O importador só é permitido enquanto gravar o par (despacho + `field_dispatch_created`) — despacho sem evento volta
   // a reprovar, que é a propriedade que o guard (ii) protege.
   const importText = readFileSync(path.join(ROOT, LEGACY_IMPORT_DISPATCH_WRITER), "utf8");
   assert.match(importText, /\btx\.fieldDispatch\.create\(/);
   assert.match(importText, /\btx\.fieldDispatchEvent\.create\(/);
   assert.match(importText, /event_type:\s*"field_dispatch_created"/);
+  const workOrderText = readFileSync(path.join(ROOT, WORK_ORDER_DISPATCH_WRITER), "utf8");
+  const bridge = workOrderText.slice(workOrderText.indexOf("async function syncDispatchStageInTx("), workOrderText.indexOf("export async function deriveTowKmOnCompletion("));
+  assert.match(bridge, /await tx\.fieldDispatch\.updateMany\(/);
+  assert.match(bridge, /await tx\.fieldDispatchEvent\.create\(/);
+  assert.match(bridge, /event_type:\s*"field_dispatch_status_changed"/);
+  assert.doesNotMatch(bridge, /\$transaction|new PrismaClient/);
+});
+
+test("P01-C1-N1 · toda escrita do despacho no writer da OS tem evento no mesmo bloco", async () => {
+  const ts = await import("typescript");
+  const text = readFileSync(path.join(ROOT, WORK_ORDER_DISPATCH_WRITER), "utf8");
+  const source = ts.createSourceFile(WORK_ORDER_DISPATCH_WRITER, text, ts.ScriptTarget.Latest, true);
+  const writes = new Set(["create", "createMany", "createManyAndReturn", "update", "updateMany", "updateManyAndReturn", "upsert", "delete", "deleteMany"]);
+  const blocks = new Map<import("typescript").Node, { dispatch: number; event: number }>();
+  const name = (node: import("typescript").Node): string | undefined => {
+    if (ts.isPropertyAccessExpression(node)) return node.name.text;
+    if (ts.isElementAccessExpression(node) && node.argumentExpression && ts.isStringLiteralLike(node.argumentExpression)) return node.argumentExpression.text;
+    return undefined;
+  };
+  const visit = (node: import("typescript").Node): void => {
+    if (ts.isCallExpression(node) && (ts.isPropertyAccessExpression(node.expression) || ts.isElementAccessExpression(node.expression))) {
+      const delegate = name(node.expression.expression);
+      if (writes.has(name(node.expression) ?? "") && (delegate === "fieldDispatch" || delegate === "fieldDispatchEvent")) {
+        let block: import("typescript").Node = node;
+        while (block.parent && !ts.isBlock(block)) block = block.parent;
+        const group = blocks.get(block) ?? { dispatch: 0, event: 0 };
+        if (delegate === "fieldDispatch") group.dispatch++; else group.event++;
+        blocks.set(block, group);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  assert.ok(blocks.size > 0, "o writer deve conter o par despacho/evento");
+  for (const [block, group] of blocks) {
+    const line = source.getLineAndCharacterOfPosition(block.getStart(source)).line + 1;
+    assert.equal(group.dispatch, group.event, `${WORK_ORDER_DISPATCH_WRITER}:${line}: escrita avulsa sem par despacho/evento`);
+  }
 });
 
 test("[R2-10 · iii] nenhum SQL cru de src/** escreve em field_dispatches/field_dispatch_events", () => {
