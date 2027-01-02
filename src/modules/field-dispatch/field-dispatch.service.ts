@@ -33,6 +33,7 @@ import {
   type NotificationService,
 } from "../notifications/notification.service.js";
 import {
+  hasCurrentOperatorAcceptance,
   InMemoryFieldDispatchRepository,
   summarizeFieldDispatches,
   type FieldDispatchRepository,
@@ -80,6 +81,8 @@ import {
   parseOptionalUuid,
   parseRequiredUuid,
 } from "./field-dispatch.validators.js";
+
+const ACCEPTED_OR_LATER: readonly FieldDispatchStatus[] = ["accepted", "on_route", "arrived", "in_service"];
 
 type RawRecord = Record<string, unknown>;
 
@@ -885,7 +888,8 @@ export class FieldDispatchService {
     if (nextStatus === "accepted") {
       const result = await this.acceptAsTechnician(actor, current, { message, reason, observation });
       outcome.changed = result.kind === "ok";
-      return result.kind === "noop" ? (await this.repository.findById(actor.tenantId, current.id))! : this.transitionOutcome(result);
+      if (result.kind !== "noop") return this.transitionOutcome(result);
+      return (await this.readRecordedAcceptance(actor, current.id)) ?? this.transitionOutcome({ kind: "conflict" });
     }
     if (nextStatus === current.status) {
       if (["arrived", "in_service", "completed"].includes(nextStatus)) {
@@ -1217,7 +1221,9 @@ export class FieldDispatchService {
       const result = await this.acceptAsTechnician(actor, current, { message: input.message, metadata: input.eventMetadata, expectedStatus: input.expectedStatus });
       if (result.kind === "not_found") return { kind: "not_found" };
       if (result.kind === "conflict") return { kind: "changed" };
-      return { kind: "applied", changed: result.kind === "ok", dispatch: result.kind === "ok" ? result.dispatch : (await this.repository.findById(actor.tenantId, current.id))! };
+      if (result.kind === "ok") return { kind: "applied", changed: true, dispatch: result.dispatch };
+      const recorded = await this.readRecordedAcceptance(actor, current.id);
+      return recorded ? { kind: "applied", changed: false, dispatch: recorded } : { kind: "changed" };
     }
     if (current.status !== input.expectedStatus) return { kind: "changed" };
     if (!(await this.workOrderStillAssigned(actor, current.workOrderId))) return { kind: "changed" };
@@ -1261,6 +1267,13 @@ export class FieldDispatchService {
     return { kind: "applied", dispatch: updated };
   }
 
+  /** A noop is a repeated acceptance only if the re-read dispatch still holds it for this technician. */
+  private async readRecordedAcceptance(actor: FieldDispatchActorContext, dispatchId: string): Promise<FieldDispatch | undefined> {
+    const dispatch = await this.repository.findById(actor.tenantId, dispatchId);
+    if (!dispatch || dispatch.operatorUserId !== actor.userId) return undefined;
+    return ACCEPTED_OR_LATER.includes(dispatch.status) && hasCurrentOperatorAcceptance(dispatch) ? dispatch : undefined;
+  }
+
   /** The technician's acceptance records its own timestamp even if the OS already advanced the dispatch. */
   private async acceptAsTechnician(
     actor: FieldDispatchActorContext,
@@ -1271,7 +1284,7 @@ export class FieldDispatchService {
     if (current.operatorUserId !== actor.userId) {
       throw new FieldDispatchError(403, "FIELD_DISPATCH_FORBIDDEN", "not_assigned_to_actor", "Only the assigned technician may accept the dispatch.");
     }
-    const advanced = ["accepted", "on_route", "arrived", "in_service"].includes(current.status);
+    const advanced = ACCEPTED_OR_LATER.includes(current.status);
     if (expectedStatus && current.status !== expectedStatus && !advanced) return { kind: "conflict" };
     if (!advanced) assertStatusTransition(current.status, "accepted");
     const result = await this.repository.transitionWithEvent({

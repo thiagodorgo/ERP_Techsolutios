@@ -98,6 +98,34 @@ test("decisão do técnico trata resultado noop como estado alterado", async () 
   assert.deepEqual(outcome, { kind: "changed" });
 });
 
+test("noop do aceite só vale quando o despacho relido guarda o aceite do próprio técnico", async () => {
+  const { FieldDispatchService } = await import("../src/modules/field-dispatch/field-dispatch.service.js");
+  const before = { id: "despacho", workOrderId: "os", operatorUserId: "ator", status: "assigned" };
+  const recorded = { ...before, status: "accepted", operatorAssignedAt: new Date(1000), acceptedAt: new Date(2000) };
+  const run = async (reread: object) => {
+    let reads = 0;
+    const repository = { findById: async () => (reads++ === 0 ? before : reread), transitionWithEvent: async () => ({ kind: "noop" }) };
+    const service = new FieldDispatchService(repository as never, { getForRead: async () => ({}) } as never, {} as never, undefined, undefined, undefined, {} as never, async () => false, {} as never);
+    const sync = await service.decideAsTechnician({ tenantId: "org", userId: "ator" } as never, { dispatchId: "despacho", expectedStatus: "assigned", nextStatus: "accepted", message: "aceito", eventMetadata: {} });
+    reads = 0;
+    // A porta REST passa pelo mesmo noop; o escopo de leitura fica fora deste ensaio.
+    (service as unknown as { get: () => Promise<object> }).get = async () => before;
+    (service as unknown as { getForRead: () => Promise<object> }).getForRead = async () => before;
+    (service as unknown as { assertDispatchMutationScope: () => void }).assertDispatchMutationScope = () => {};
+    reads = 1;
+    const rest = await service.changeStatusOrNoop({ tenantId: "org", userId: "ator", roles: [], permissions: [] } as never, "despacho", { status: "accepted" })
+      .then((value) => value, (error: { reason?: string }) => error.reason);
+    return { sync, rest };
+  };
+  for (const status of ["accepted", "on_route", "arrived", "in_service"]) {
+    const dispatch = { ...recorded, status };
+    assert.deepEqual(await run(dispatch), { sync: { kind: "applied", changed: false, dispatch }, rest: { dispatch, changed: false } }, status);
+  }
+  for (const other of [before, { ...recorded, status: "cancelled" }, { ...recorded, operatorUserId: "outro" }, { ...recorded, acceptedAt: new Date(500) }]) {
+    assert.deepEqual(await run(other), { sync: { kind: "changed" }, rest: "dispatch_changed_concurrently" });
+  }
+});
+
 // Exercise the transaction owner: a successful CAS/event is provisional until the
 // work-order lock validates the linked call. An empty CAS result never reaches it.
 async function assertCancelledCallRollsBack(from: string, to: string): Promise<void> {
