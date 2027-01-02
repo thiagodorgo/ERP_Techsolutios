@@ -222,7 +222,7 @@ test("T-24 BaixaForm declara carregando, erro, proibido e vazio; com lista exige
   assert.match(render({ ...HISTORY, loading: true }), /Carregando históricos…/);
   assert.match(render({ ...HISTORY, forbidden: true }), /não pode consultar os históricos/);
   assert.match(render({ ...HISTORY, error: "falhou" }), /falhou/);
-  assert.match(render({ ...HISTORY, items: [] }), /Nenhum histórico ativo disponível/);
+  assert.match(render({ ...HISTORY, items: [] }), /Nenhum histórico cadastrado\./);
   const html = render(HISTORY);
   assert.match(html, /<option value="cat-historico-1">Venda à vista<\/option>/);
   assert.match(html, /Escolha o histórico/);

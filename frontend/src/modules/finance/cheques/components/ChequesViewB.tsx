@@ -152,7 +152,7 @@ export function ChequesViewB(model: ChequesViewModel) {
       ) : (
         <>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: 16, marginBottom: 16 }}>
-            <Card title="Pendentes por direção" hint="resumo do servidor">
+            <Card title="Pendentes por direção" hint="todos os pendentes">
               <div style={{ display: "grid", gap: 8 }}>
                 <RowButton
                   pressed={isPressed({ status: "pending", direction: "received" })}

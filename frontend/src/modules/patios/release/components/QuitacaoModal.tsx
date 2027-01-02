@@ -26,10 +26,10 @@ import { ReciboQuitacao } from "./ReciboQuitacao";
 const METHODS: readonly { readonly value: SettlementPaymentMethod; readonly label: string; readonly inButton: string; readonly Icon: LucideIcon }[] = [
   { value: "pix", label: "Pix recebido", inButton: "por Pix", Icon: CreditCard },
   { value: "card", label: "Maquininha de cartão", inButton: "na maquininha", Icon: CreditCard },
-  { value: "counter_received", label: "Recebido no balcão", inButton: "no balcão", Icon: CreditCard },
+  { value: "counter_received", label: "Outra forma, no balcão", inButton: "em outra forma", Icon: CreditCard },
   { value: "transfer", label: "Transferência", inButton: "por transferência", Icon: ArrowLeftRight },
   { value: "boleto", label: "Boleto", inButton: "em boleto", Icon: FileText },
-  { value: "cash", label: "Dinheiro", inButton: "em dinheiro", Icon: Banknote },
+  { value: "cash", label: "Dinheiro (entra no caixa)", inButton: "em dinheiro", Icon: Banknote },
 ];
 const methodOf = (value: unknown) => METHODS.find((method) => method.value === value);
 const LIVE_ONLINE_CHARGE: readonly string[] = ["pending", "cancel_requested", "funds_held"];

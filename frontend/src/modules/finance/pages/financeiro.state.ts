@@ -3,7 +3,7 @@ import { useRef } from "react";
 import { SETTLED_PAYMENT_METHOD_OTHER } from "../dashboard/financial-summary.types";
 
 import { paymentMethodLabel } from "../entries/useFinanceActions";
-import type { FinancialEntriesFilters } from "../entries/financial-entries.types";
+import type { EntriesAggregate, FinancialEntriesFilters } from "../entries/financial-entries.types";
 import type { FinancialTitle } from "../titles/financial-titles.types";
 
 // B-SAN3-12b (§6.3 do plano) — o ESTADO NAVEGÁVEL do Financeiro na querystring: `?aba=rec|pag|ext|conc&conta=<id>&filtro=<alvo>`.
@@ -100,6 +100,12 @@ export function focusedStatementEntryId(state: FinanceState, search: string): st
   if (state.tab !== "ext" || !state.accountId || !state.target?.startsWith("dia:")) return null;
   const entryId = new URLSearchParams(search).get("lancamento");
   return entryId && UUID.test(entryId) ? entryId.toLowerCase() : null;
+}
+
+/** Contagem somada no servidor: resposta recebida e vazia é zero; `null` (falha ou ainda sem resposta) é "não se sabe". */
+export function aggregateCount(aggregate: EntriesAggregate | null | undefined): number | null {
+  if (!aggregate || aggregate.items.length > 1) return null;
+  return aggregate.items[0]?.count ?? 0;
 }
 
 export function financeStateSearch(state: FinanceState): string {

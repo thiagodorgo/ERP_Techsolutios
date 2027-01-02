@@ -75,7 +75,7 @@ export class SupplierService {
     return this.repository.withAccessUnit(actor, async (unit) => {
       const access = await unit.resolveAccess();
       const where: Prisma.SupplierWhereInput = {
-        AND: [buildSupplierVisibilityWhere(actor, access), buildListFilters(input)],
+        AND: [buildSupplierVisibilityWhere(actor, access), buildListFilters(input, actor.permissions.includes("suppliers:read"))],
       };
       const total = await unit.count(where);
       const items = await unit.findMany(where, { take: input.limit, skip: input.offset });
@@ -346,15 +346,20 @@ function assertWorkshopConsistency(isWorkshop: boolean, specialties: readonly st
   }
 }
 
-function buildListFilters(input: ListSupplierInput): Prisma.SupplierWhereInput {
+// Quem só escolhe o fornecedor recebe id, nome e situação: a busca dele olha só o nome, senão o total revelaria o CPF/CNPJ.
+function buildListFilters(input: ListSupplierInput, readsRecord: boolean): Prisma.SupplierWhereInput {
   return {
     ...(input.isActive !== undefined ? { is_active: input.isActive } : {}),
     ...(input.search
       ? {
           OR: [
             { name: { contains: input.search, mode: "insensitive" } },
-            { document: { contains: input.search, mode: "insensitive" } },
-            { category: { contains: input.search, mode: "insensitive" } },
+            ...(readsRecord
+              ? [
+                  { document: { contains: input.search, mode: "insensitive" as const } },
+                  { category: { contains: input.search, mode: "insensitive" as const } },
+                ]
+              : []),
           ],
         }
       : {}),

@@ -1,4 +1,4 @@
-import type { YardCashDetail, YardCashLine, YardCashProblem } from "./yard-cash-session.types";
+import type { YardCashDetail, YardCashLine, YardCashOutName, YardCashProblem } from "./yard-cash-session.types";
 
 /** Resposta fora do contrato: nunca vira caixa fechado nem zero na tela. */
 export class YardCashContractError extends Error {
@@ -34,6 +34,26 @@ function instant(value: unknown): string {
 /** Nulo é resposta válida; ausente, não. */
 function nullable<T>(value: unknown, read: (value: unknown) => T): T | null {
   return value === null ? null : read(value);
+}
+
+function cashOutName(kind: unknown, destination: unknown, description: unknown): YardCashOutName {
+  if (kind !== "expense" && kind !== "withdrawal") throw new YardCashContractError();
+  return { kind, destination: text(destination), description: description == null ? null : text(description) };
+}
+
+/** O estorno de uma despesa ou retirada diz de qual saída é; ausente em qualquer outra linha. */
+export function adaptCashOutReversalOf(value: unknown): { readonly cashOutReversalOf?: YardCashOutName } {
+  if (value == null) return {};
+  const of = record(value);
+  return { cashOutReversalOf: cashOutName(of.kind, of.destination, of.description) };
+}
+
+export const CASH_OUT_LABELS: Readonly<Record<YardCashOutName["kind"], string>> = { expense: "Despesa", withdrawal: "Retirada" };
+
+/** "Despesa: material de limpeza", "Retirada: depósito no banco" e o estorno delas; `null` nas outras linhas. */
+export function cashOutLabel({ cashOut, cashOutReversalOf: of }: { readonly cashOut?: YardCashOutName; readonly cashOutReversalOf?: YardCashOutName }): string | null {
+  if (cashOut) return `${CASH_OUT_LABELS[cashOut.kind]}: ${cashOut.description ?? cashOut.destination}`;
+  return of ? `Estorno de ${CASH_OUT_LABELS[of.kind].toLowerCase()}: ${of.description ?? of.destination}` : null;
 }
 
 export function adaptYardCashBoard(payload: unknown): YardCashLine[] {
@@ -102,6 +122,8 @@ export function adaptYardCashDetail(payload: unknown): YardCashDetail {
         receivedBy: nullable(receipt.receivedBy, text),
         origin: receipt.origin,
         postClosure: receipt.postClosure === true,
+        ...(receipt.cashOutRequestId == null ? {} : { cashOut: cashOutName(receipt.cashOutKind, receipt.destination, receipt.cashOutDescription) }),
+        ...adaptCashOutReversalOf(receipt.cashOutReversalOf),
       };
     }),
     receiptTotal,

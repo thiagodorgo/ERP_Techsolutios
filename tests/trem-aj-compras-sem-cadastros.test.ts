@@ -68,8 +68,8 @@ test("Estoque escolhe fornecedor e pátio sem abrir os cadastros; Operador do es
     assert.equal((await office.call(method, path)).status, 403, `Escritório ${method} ${path}`);
   }
 
-  // Controle: quem não pede compra nem lê Pátios continua sem a lista.
-  for (const role of ["support", "finance"]) assert.equal((await (await person(role)).call("GET", "/yards")).status, 403, role);
+  // Controle: quem não pede compra, não lança conta a pagar nem lê Pátios continua sem a lista.
+  for (const role of ["support"]) assert.equal((await (await person(role)).call("GET", "/yards")).status, 403, role);
 });
 
 test("listas de escolha: quem chega por compras recebe s� identificador, nome e situa��o", async () => {

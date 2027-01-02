@@ -5,7 +5,7 @@ import type { FinancialTitleSourceType } from "../financial-titles/financial-tit
 // Ω4-8 — Agregado financeiro do tenant computado NO BACKEND (o front NUNCA soma; resolve P-Ω4-2B-KPI-AGREGADO:
 // os KPIs somavam só a página carregada). Read-only: varre TÍTULOS, LANÇAMENTOS, CONTAS e CHEQUES do tenant e
 // devolve totais/contagens já somados. Money rules herdadas do Ω4-6: "aberto" = status ∉ {paid,cancelled};
-// "vencido" = aberto E due_date < now; "saldo de caixa" = Σ(abertura + Σin − Σout) das contas ATIVAS.
+// "vencido" = a regra da lista (`isTitleOverdue`: dia civil do vencimento já passado em São Paulo); "saldo de caixa" = Σ(abertura + Σin − Σout) das contas ATIVAS.
 
 export type FinancialSummaryActorContext = {
   readonly tenantId: string;
@@ -25,7 +25,7 @@ export type FinancialSummaryInput = {
 };
 
 // Um lado (receber/pagar): aberto = Σ(amount − paidAmount) de status ∉ {paid,cancelled}; vencido = subconjunto
-// aberto com due_date < now.
+// aberto com o dia do vencimento já passado em São Paulo (`isTitleOverdue`).
 export type DirectionSummary = {
   readonly openAmount: number;
   readonly openCount: number;

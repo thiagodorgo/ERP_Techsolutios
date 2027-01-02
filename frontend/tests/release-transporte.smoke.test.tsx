@@ -322,6 +322,7 @@ test("T-14 autorização que vence no meio: a recusa diz o motivo, a lista é re
   };
   const reads = server.calls.filter((call) => call === `GET ${BASE}`).length;
   await click(button(view.container, "Concluir liberação"), "Concluir liberação");
+  await click(button(view.container, "Confirmar saída"), "Confirmar saída");
   assert.match(text(section(view.container, "pre-condicoes")), /Não foi possível concluir a liberação.*Autorização do transportador vencida/);
   assert.doesNotMatch(text(view.container), /O estado do processo mudou/);
   assert.match(text(gateRow(view.container, "carrier_not_authorized")), /Pendente/, "a linha não segue dizendo autorizado");
@@ -398,6 +399,7 @@ test("T-15 operação não liberada na tela: o motivo aparece em português e na
   blocked(/POST /);
   const view = await mount(OPERATOR);
   await click(button(view.container, "Concluir liberação"), "Concluir liberação");
+  await click(button(view.container, "Confirmar saída"), "Confirmar saída");
   assert.match(text(section(view.container, "pre-condicoes")), DENIED);
   assert.doesNotMatch(text(section(view.container, "pre-condicoes")), /Todas as pré-condições estão satisfeitas/);
   await type(byId(view.container, "release-contact-recipientNumber"), "9");
@@ -662,6 +664,7 @@ test("T-15 resposta perdida ao concluir: relê a situação e não oferece concl
       throw new TypeError("network");
     };
     await click(button(view.container, "Concluir liberação"), "Concluir liberação");
+    await click(button(view.container, "Confirmar saída"), "Confirmar saída");
     assert.match(text(view.container), /A resposta do servidor não chegou.*Não dá para saber se o ato foi registrado/);
     assert.equal(disabled(button(view.container, "Concluir liberação")), true, "sem saber o que houve, não oferece de novo");
     server.releaseStatus = recorded ? 404 : 200;

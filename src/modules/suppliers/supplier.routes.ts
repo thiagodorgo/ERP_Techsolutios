@@ -28,10 +28,10 @@ export function createSupplierRouter(
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());
 
-  // Quem cria pedido de compra ou cotação escolhe o fornecedor aqui, sem receber a tela Fornecedores (`suppliers:read`).
+  // Quem cria pedido de compra, cotação ou conta a pagar escolhe o fornecedor aqui, sem receber a tela Fornecedores (`suppliers:read`).
   router.get(
     "/suppliers",
-    requireAnyPermission([SUPPLIER_PERMISSIONS.read, "purchase_orders:create", "purchase_quotes:create"]),
+    requireAnyPermission([SUPPLIER_PERMISSIONS.read, "purchase_orders:create", "purchase_quotes:create", "financial_titles:create"]),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.list(request));
     }),

@@ -11,6 +11,7 @@ import {
 import { deriveBusinessDate } from "../../config/business-time.js";
 import type {
   CashInDisplay,
+  CashOutReversalOf,
   CashSessionFlows,
   CounterBoardRow,
   FinancialCashSession,
@@ -25,6 +26,9 @@ import {
   reviewDto,
   parseHistoryQuery,
   parseMovementsQuery,
+  displayCashOut,
+  mountMyCashOuts,
+  peopleOf,
   type YardCashHistoryResponse,
   type YardCashMovementsResponse,
 } from "./yard-cash-movements.js";
@@ -61,6 +65,11 @@ export type CounterReceiptDto = {
   readonly destination?: string;
   readonly registeredBy?: string;
   readonly cashOutReceiptId?: string;
+  readonly cashOutDescription?: string;
+  readonly cashOutResponsible?: string;
+  readonly cashOutApprovedBy?: string;
+  readonly cashOutReversed?: boolean;
+  readonly cashOutReversalOf?: CashOutReversalOf;
 };
 
 export type CounterDetailDto = {
@@ -190,7 +199,7 @@ export class YardCashSessionService {
       const names = await ctx.findUserNames(actor.tenantId, [
         session.openedBy,
         session.closedBy ?? "",
-        ...receipts.flatMap((movement) => [movement.createdBy, ...(movement.requestedBy ? [movement.requestedBy] : [])]),
+        ...receipts.flatMap(peopleOf),
       ]);
       return {
         opening: money(session.openingAmountCents),
@@ -208,11 +217,7 @@ export class YardCashSessionService {
           amount: money(movement.amountCents),
           occurredAt: movement.occurredAt.toISOString(),
           receivedBy: movement.origin === "other_out" && movement.cashOutRequestId === undefined ? null : names.get(movement.createdBy) ?? REMOVED_USER_LABEL, // WHO_RECEIVED
-          ...(movement.cashOutRequestId === undefined ? {} : {
-            cashOutRequestId: movement.cashOutRequestId, cashOutKind: movement.cashOutKind, destination: movement.destination,
-            registeredBy: names.get(movement.requestedBy ?? movement.createdBy) ?? REMOVED_USER_LABEL,
-            cashOutReceiptId: movement.cashOutReceiptId,
-          }),
+          ...displayCashOut(movement, (id) => names.get(id) ?? REMOVED_USER_LABEL),
           ...(movement.cashIn === undefined ? {} : {
             cashIn: displayCashIn(movement.cashIn, actor, names.get(movement.createdBy) ?? REMOVED_USER_LABEL),
           }),
@@ -288,7 +293,8 @@ export class YardCashSessionService {
     const query = parseMovementsQuery(rawQuery);
     return this.uow.run(actor.tenantId, async (ctx) => {
       const scope = await ctx.resolveScopeYards(actor.tenantId, actor.userId);
-      return mountMovements(ctx, actor, scope, query);
+      const day = await mountMovements(ctx, actor, scope, query);
+      return { ...day, ...(await mountMyCashOuts(ctx, actor, scope, query)) };
     });
   }
 

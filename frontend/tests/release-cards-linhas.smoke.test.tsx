@@ -248,7 +248,7 @@ test("T-31 cards da liberação mostram o estado do checklist e levam à seção
 });
 
 test("T-32 linha do checklist abre o detalhe e o filtro não libera a conclusão", async () => {
-  const server = serve({}, [vehicle("BOA0A00", "2027-01-31")]);
+  const server = serve({ transportMode: "CONVENIADO" }, [vehicle("BOA0A00", "2027-01-31")]);
   const view = await mount(WITH_AMOUNTS);
   const authority = () => gateRow(view.container, "authority_missing");
   assert.equal(details(view.container).length, 0);
@@ -271,6 +271,7 @@ test("T-32 linha do checklist abre o detalhe e o filtro não libera a conclusão
   assert.match(text(view.container), /Nenhuma pendência/);
   assert.equal(disabled(button(view.container, "Concluir liberação")), false);
   await click(button(view.container, "Concluir liberação"), "Concluir liberação");
+  await click(button(view.container, "Confirmar saída"), "Confirmar saída");
   assert.ok(server.calls.includes(`POST ${BASE}/consume`));
   await view.unmount();
 });

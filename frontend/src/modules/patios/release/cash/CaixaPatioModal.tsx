@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type Keyboard
 import { Alert, Button, Modal, Skeleton } from "../../../../components/ui";
 import { formatMoney } from "../../charges/charges.adapter";
 import type { ReleaseApiContext } from "../release.types";
-import { cashDay, cashMoment, cashTime, isOtherDay, parseDrawerAmount } from "./yard-cash-session.adapter";
+import { cashDay, cashMoment, cashOutLabel, cashTime, isOtherDay, parseDrawerAmount } from "./yard-cash-session.adapter";
 import { useYardCashSession, type CashNotice } from "./useYardCashSession";
 import type { YardCashDetail, YardCashLine } from "./yard-cash-session.types";
 
@@ -31,7 +31,8 @@ function Fact({ label, children, strong = false }: { readonly label: string; rea
 
 /** O que a linha é, quando não é uma quitação. */
 function receiptTag(receipt: YardCashDetail["receipts"][number]): string {
-  const kind = receipt.origin === "other_out" ? "outra saída" : receipt.amount.startsWith("-") ? "estorno" : receipt.origin === "other" ? "outra entrada" : "";
+  const named = cashOutLabel(receipt);
+  const kind = named ? named.charAt(0).toLowerCase() + named.slice(1) : receipt.origin === "other_out" ? "outra saída" : receipt.amount.startsWith("-") ? "estorno" : receipt.origin === "other" ? "outra entrada" : "";
   return [kind, receipt.postClosure ? "depois do fechamento" : ""].filter(Boolean).join(", ");
 }
 
@@ -64,7 +65,7 @@ function Receipts({ detail, now, more, onMore, busy }: { readonly detail: YardCa
         <ul className="caixa-patio__recebimentos" tabIndex={0} aria-label="Entradas e estornos em dinheiro">
           {receipts.map((receipt, index) => {
             const tag = receiptTag(receipt);
-            // Outra saída não diz de quem nem do que é (item 6 do dono): só a hora e o valor.
+            // Outra saída sem pedido não diz de quem nem do que é (item 6 do dono): só a hora e o valor.
             const who = receipt.receivedBy === null ? tag : tag ? `${receipt.receivedBy} (${tag})` : receipt.receivedBy;
             return (
               <li key={`${receipt.occurredAt}-${index}`}>
@@ -97,16 +98,19 @@ export function CaixaPatioModal({
   line,
   onChanged,
   onClose,
+  onOpened,
   returnLabel,
 }: {
   readonly context: ReleaseApiContext;
   readonly line: YardCashLine;
   readonly onChanged: () => void;
   readonly onClose: () => void;
+  /** O caixa acabou de abrir por esta janela: quem a abriu fecha a janela e mostra o aviso. */
+  readonly onOpened?: (notice: CashNotice) => void;
   /** Quem abriu a janela no meio de outra tarefa: com o caixa aberto, voltar a ela é a ação principal, e não fechar o caixa. */
   readonly returnLabel?: string;
 }) {
-  const { phase, detail, notice, sending, needsReason, open, close: closeCash, check, showMore, canShowMore } = useYardCashSession({ context, line, onChanged });
+  const { phase, detail, notice, sending, needsReason, open, close: closeCash, check, showMore, canShowMore } = useYardCashSession({ context, line, onChanged, onOpened });
   const [amount, setAmount] = useState("");
   const [reason, setReason] = useState("");
   const [missing, setMissing] = useState<"amount" | "reason" | null>(null);

@@ -1,4 +1,4 @@
-import { Printer, Undo2 } from "lucide-react";
+import { Image as ImageIcon, Printer, Undo2 } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import { DenseTable, type DenseColumn } from "../../../../components/dense-list";
@@ -33,6 +33,8 @@ export type MovimentoDoDiaProps = {
   readonly onExpand: (id: string) => void;
   readonly onRetry: () => void;
   readonly onReceipt: (movement: CashMovement) => void;
+  /** Abrir a foto do comprovante da saída; ausente = a pessoa não pode ver a foto. */
+  readonly onCashOutReceipt?: (receiptId: string) => void;
   /** Estornar a despesa, a retirada ou a entrada avulsa desta linha; null = o caixa dela já fechou. Ausente = a pessoa não movimenta saídas. */
   readonly reverseOf?: (movement: CashMovement) => (() => void) | null | "not-yours";
 };
@@ -129,6 +131,7 @@ const whoOf = (row: CashMovement): string | null => row.receivedBy ?? row.cashOu
 function rowName(row: CashMovement): string {
   if (row.vehicle) return [row.vehicle.plate, row.vehicle.model].filter(Boolean).join(" ");
   if (row.cashOut) return `${CASH_OUT_LABELS[row.cashOut.kind]}: ${row.cashOut.destination}`;
+  if (row.cashOutReversalOf) return `Estorno de ${CASH_OUT_LABELS[row.cashOutReversalOf.kind].toLowerCase()}: ${row.cashOutReversalOf.destination}`;
   if (row.cashIn) return `${row.cashIn.reversal ? "Estorno de entrada" : "Entrada avulsa"}: ${row.cashIn.reason}`;
   if (row.kind === "other_out") return "Outra saída";
   if (row.kind === "other_in") return "Outra entrada";
@@ -163,20 +166,57 @@ function drawerText(row: CashMovement): string {
   return row.amount.startsWith("-") ? "Sai da conta da gaveta" : "Entra na conta da gaveta";
 }
 
-function Detalhe({ row, yardNames, canSeeReceipt, canOpenProcess, onReceipt, reverseOf }: MovimentoDoDiaProps & { readonly row: CashMovement }) {
+function Detalhe({ row, yardNames, canSeeReceipt, canOpenProcess, onReceipt, onCashOutReceipt, reverseOf }: MovimentoDoDiaProps & { readonly row: CashMovement }) {
   const registered = `${cashDay(row.at)} às ${cashTime(row.at)}`;
   if (row.cashOut) {
-    const reverse = reverseOf?.(row);
+    const { description, responsible, approvedBy, receiptId, reversed } = row.cashOut;
+    const reverse = reversed ? undefined : reverseOf?.(row);
+    const photo = receiptId !== undefined && onCashOutReceipt ? () => onCashOutReceipt(receiptId) : undefined;
     return (
       <div className="pat-ab-detail-content">
         <div className="pat-ab-detail-grid">
           <div className="pat-ab-detail-col">
             <DetailProp label="Tipo">{CASH_OUT_LABELS[row.cashOut.kind]}</DetailProp>
             <DetailProp label={row.cashOut.kind === "expense" ? "Para quem" : "Para onde"}>{row.cashOut.destination}</DetailProp>
+            {description ? <DetailProp label="O que é">{description}</DetailProp> : null}
+            {responsible ? <DetailProp label="Quem levou">{responsible}</DetailProp> : null}
           </div>
           <div className="pat-ab-detail-col">
             <DetailProp label="Registrado">{registered}</DetailProp>
             <DetailProp label="Quem registrou">{row.cashOut.registeredBy ?? "—"}</DetailProp>
+            {approvedBy ? <DetailProp label="Quem autorizou">{approvedBy}</DetailProp> : null}
+            <DetailProp label="Pátio">{yardNames.get(row.yardId) ?? "—"}</DetailProp>
+          </div>
+          <div className="pat-ab-detail-col">
+            <DetailProp label="Valor">{formatMoney(row.amount)}</DetailProp>
+            <DetailProp label="Gaveta">{drawerText(row)}</DetailProp>
+            {receiptId ? <DetailProp label="Comprovante">Com foto</DetailProp> : null}
+          </div>
+        </div>
+        {reversed ? <p className="cx-falha">Esta saída já foi estornada.</p> : null}
+        {reverse === "not-yours" ? <p className="cx-falha">Só quem registrou esta saída, ou o gestor, pode estornar.</p> : reverse === null ? <p className="cx-falha">O caixa desta saída já fechou. Estorno pelo Financeiro.</p> : null}
+        {typeof reverse === "function" || photo ? (
+          <div className="pat-ab-detail-actions">
+            {photo ? <button type="button" className="pat-btn" onClick={photo}><ImageIcon size={14} aria-hidden="true" /> Ver comprovante</button> : null}
+            {typeof reverse === "function" ? <button type="button" className="pat-btn" onClick={reverse}><Undo2 size={14} aria-hidden="true" /> Estornar</button> : null}
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+  if (row.cashOutReversalOf) {
+    const { kind, destination, description } = row.cashOutReversalOf;
+    return (
+      <div className="pat-ab-detail-content">
+        <div className="pat-ab-detail-grid">
+          <div className="pat-ab-detail-col">
+            <DetailProp label="Tipo">{`Estorno de ${CASH_OUT_LABELS[kind].toLowerCase()}`}</DetailProp>
+            <DetailProp label={kind === "expense" ? "Para quem" : "Para onde"}>{destination}</DetailProp>
+            {description ? <DetailProp label="O que é">{description}</DetailProp> : null}
+          </div>
+          <div className="pat-ab-detail-col">
+            <DetailProp label="Registrado">{registered}</DetailProp>
+            <DetailProp label="Quem estornou">{row.receivedBy ?? "—"}</DetailProp>
             <DetailProp label="Pátio">{yardNames.get(row.yardId) ?? "—"}</DetailProp>
           </div>
           <div className="pat-ab-detail-col">
@@ -184,9 +224,6 @@ function Detalhe({ row, yardNames, canSeeReceipt, canOpenProcess, onReceipt, rev
             <DetailProp label="Gaveta">{drawerText(row)}</DetailProp>
           </div>
         </div>
-        {reverse === "not-yours" ? <p className="cx-falha">Só quem registrou esta saída, ou o gestor, pode estornar.</p> : reverse ? (
-          <div className="pat-ab-detail-actions"><button type="button" className="pat-btn" onClick={reverse}><Undo2 size={14} aria-hidden="true" /> Estornar</button></div>
-        ) : reverse === null ? <p className="cx-falha">O caixa desta saída já fechou. Estorno pelo Financeiro.</p> : null}
       </div>
     );
   }
