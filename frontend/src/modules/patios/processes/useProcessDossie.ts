@@ -41,7 +41,8 @@ export type ProcessDossie = {
   readonly unreadParts: readonly string[];
   readonly yardName: string | null;
   readonly currentSpot: CurrentSpot | null;
-  // O servidor não informou a vaga: `currentSpot: null` com isto verdadeiro é "não se sabe", nunca "sem vaga".
+  // O servidor não informou a vaga, ou a última atualização falhou: com isto verdadeiro, `currentSpot: null` é "não se sabe",
+  // nunca "sem vaga".
   readonly spotUnread: boolean;
   readonly loading: boolean;
   readonly error: string | null;
@@ -218,7 +219,7 @@ export function useProcessDossie(processId: string | undefined, enabled = true):
     eventsUnread, verify: current ? verify : null,
     inspection: reading.view, inspectionUnread: reading.state === "failed", inspectionReading,
     read, unreadParts, yardName: shown?.yardName ?? null,
-    currentSpot: shown?.currentSpot ?? null, spotUnread: Boolean(shown?.yardId) && shown?.currentSpot === undefined, loading, error, notFound, denied, stale, lastUpdatedAt, reload, context,
+    currentSpot: shown?.currentSpot ?? null, spotUnread: Boolean(shown?.yardId) && (stale || shown?.currentSpot === undefined), loading, error, notFound, denied, stale, lastUpdatedAt, reload, context,
   };
 }
 

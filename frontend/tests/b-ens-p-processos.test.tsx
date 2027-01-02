@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
+import { fixtureMenuMetadata } from "./helpers/fixture-menu";
 import { elements, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
 
 // A lista de processos com perfil de pátio: nomes que vêm na própria lista, sem consulta recusada.
@@ -41,6 +42,7 @@ const manual = {
   enteredAt: null, declaredEnteredAt: "2027-01-02T12:30:00.000Z", releasedAt: null, originAuthority: "Departamento de Trânsito", custodySeqHead: 1, createdAt: "2027-01-02T12:30:00.000Z", delivery: null,
 };
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const LIST = "/patios/processos";
 const READS = ["impound:read"];
 
 async function onList(permissions: readonly string[], run: (view: { root: MiniDomNode; calls: string[] }) => Promise<void>) {
@@ -48,6 +50,10 @@ async function onList(permissions: readonly string[], run: (view: { root: MiniDo
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const path = new URL(String(input), "http://x").pathname.replace("/api/v1", "");
     calls.push(path);
+    if (path === "/navigation/menu") {
+      const item = { id: "patios.processes", label: "Processos", path: LIST, icon: "FileStack", group: "patios", order: 1, status: "implemented", requiredPermissions: ["impound:read"], requiredModules: ["patios"] };
+      return json(200, { data: [item], metadata: { ...fixtureMenuMetadata(), governedPaths: [] } });
+    }
     if (path === "/me/preferences") return json(200, { data: { listColumns: {} } });
     if (path === "/impound-processes") return json(200, { items: [manual], pagination: { limit: 25, offset: 0, total: 1 } });
     if (path === "/impound-processes/entry-options" && permissions.includes("impound:create")) {
@@ -56,13 +62,12 @@ async function onList(permissions: readonly string[], run: (view: { root: MiniDo
     return json(403, { error: { code: "FORBIDDEN", reason: "forbidden", message: "recusado" } });
   }) as typeof fetch;
   dom.storage.clear();
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, permissions: [...permissions] } });
-  dom.storage.set("erp-techsolutions.active-context", JSON.stringify({
-    tenantId: "org-1", tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Operação", permissions, enabledModules: ["patios"], scope: "tenant",
-  }));
+  const context = { tenantId: "org-1", tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "manager", permissions, enabledModules: ["dashboard", "patios"], scope: "tenant" };
+  setStoredAuthSession({ ...mockSession, tenant: { id: context.tenantId, name: context.tenantName }, user: { ...mockSession.user, roles: ["manager"], permissions: [...permissions] }, contexts: [context] } as never);
+  dom.storage.set("erp-techsolutions.active-context", JSON.stringify(context));
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(container as unknown as Element);
-  await act(async () => root.render(h(MemoryRouter, { initialEntries: ["/patios/processos"] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(ProcessosPage)))))));
+  await act(async () => root.render(h(MemoryRouter, { initialEntries: [LIST] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(ProcessosPage)))))));
   await settle();
   try {
     await run({ root: container, calls });
@@ -96,7 +101,7 @@ test("P1: sem ler os cadastros, a linha e os filtros mostram o nome do pátio e 
 
 test("P1: quem abre processo usa as opções da abertura", async () => {
   await onList([...READS, "impound:create"], async ({ root, calls }) => {
-    assert.ok(calls.includes("/impound-processes/entry-options"));
+assert.ok(calls.includes("/impound-processes/entry-options"));
     assert.ok(!calls.includes("/yards") && !calls.includes("/vehicle-types"));
     assert.deepEqual(choices(root, "Pátio"), ["Todos os pátios", "Pátio Norte"]);
   });

@@ -322,7 +322,7 @@ export function ProcessosPage() {
       });
     }
     // Sem a leitura do cadastro, quem abre processo usa as opções da abertura. Sem as duas, ficam os nomes que a lista traz.
-    if (canCreate && (!readsYards || !readsVehicleTypes)) {
+    if (canPreentry && (!readsYards || !readsVehicleTypes)) {
       void getEntryOptions(context).then((options) => {
         if (!active) return;
         if (!readsYards) setYards(options.yards);
@@ -338,7 +338,7 @@ export function ProcessosPage() {
     return () => {
       active = false;
     };
-  }, [activeContext, context, canCreate, readsYards, readsVehicleTypes]);
+  }, [activeContext, context, canPreentry, readsYards, readsVehicleTypes]);
 
   // As UOPs são as do pátio escolhido; a resposta de um pátio que já mudou é descartada.
   const [uops, setUops] = useState<{ readonly yardId: string; readonly items: readonly ProcessBranchOption[]; readonly failed: boolean }>({ yardId: "", items: [], failed: false });
