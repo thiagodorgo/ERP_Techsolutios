@@ -35,6 +35,8 @@ export type ListOperatorProfileInput = {
   readonly isActive?: boolean;
   readonly hasConsent?: boolean;
   readonly search?: string;
+  // Quem não lê o cadastro busca só pelo nome: procurar na CNH entregaria o número por tentativa.
+  readonly searchNameOnly?: boolean;
   // B-SEG-USUARIO-ALVO B1 — subconjunto de userId alcançável pelo ator. O `total` (count) usa o MESMO where,
   // então não conta quem sumiu; ausente = sem filtro (chamadores internos).
   readonly userIds?: readonly string[];

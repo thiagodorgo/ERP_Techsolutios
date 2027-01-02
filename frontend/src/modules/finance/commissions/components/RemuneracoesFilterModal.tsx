@@ -9,10 +9,13 @@ import type { ConferenceProfessional } from "../commissions.types";
 // carregar a conferência — fidelidade COMPORTAMENTAL ao AutEM (ANALISE:234), não visual. §3 PT-BR
 // "Profissional/Período"; §2.8: o select lista Profissionais só por NOME (nunca CNH).
 
+export type ProfilesReading = "loading" | "ready" | "failed" | "refused";
 
 export function RemuneracoesFilterModal({
   open,
   operatorProfiles,
+  profilesReading,
+  onRetryProfiles,
   initialFrom,
   initialTo,
   initialProfileId,
@@ -21,6 +24,8 @@ export function RemuneracoesFilterModal({
 }: {
   readonly open: boolean;
   readonly operatorProfiles: readonly OperatorProfileItem[];
+  readonly profilesReading: ProfilesReading;
+  readonly onRetryProfiles: () => void;
   readonly initialFrom: string;
   readonly initialTo: string;
   readonly initialProfileId: string;
@@ -84,8 +89,17 @@ export function RemuneracoesFilterModal({
               </option>
             ))}
           </Select>
-          {operatorProfiles.length === 0 ? (
-            <span className="remuneracoes__texto-secundario">Nenhum profissional cadastrado nesta organização.</span>
+          {profilesReading === "failed" ? (
+            <div role="alert">
+              <span className="remuneracoes__texto-secundario">Não foi possível carregar os profissionais.</span>{" "}
+              <Button type="button" size="sm" variant="ghost" onClick={onRetryProfiles}>
+                Tentar de novo
+              </Button>
+            </div>
+          ) : profilesReading === "refused" ? (
+            <span className="remuneracoes__texto-secundario">Seu perfil não permite escolher o profissional.</span>
+          ) : profilesReading === "ready" && operatorProfiles.length === 0 ? (
+            <span className="remuneracoes__texto-secundario">Nenhum profissional ativo nesta organização.</span>
           ) : null}
         </div>
       </div>

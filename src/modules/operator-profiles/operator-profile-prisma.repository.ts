@@ -189,7 +189,7 @@ function buildWhere(input: ListOperatorProfileInput): Prisma.OperatorProfileWher
       ? {
           OR: [
             { full_name: { contains: input.search, mode: "insensitive" } },
-            { cnh_number: { contains: input.search, mode: "insensitive" } },
+            ...(input.searchNameOnly ? [] : [{ cnh_number: { contains: input.search, mode: "insensitive" as const } }]),
           ],
         }
       : {}),
