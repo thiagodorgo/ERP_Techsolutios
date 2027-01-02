@@ -667,7 +667,7 @@ export function AccessProfilesView({ model }: { readonly model: AccessProfilesVi
         <StatePanel
           tone="error"
           title="Não foi possível carregar os perfis"
-          detail="A conexão com o servidor falhou. Tente de novo."
+          detail="Verifique a conexão e tente de novo."
           actions={<StatePanelAction label="Tentar de novo" onClick={model.onRetry} />}
         />
       </>
@@ -695,7 +695,7 @@ export function AccessProfilesView({ model }: { readonly model: AccessProfilesVi
       {state.stale ? <StaleDataBanner lastUpdatedAt={state.lastUpdatedAt} onRetry={model.onRetry} /> : null}
 
       {roles.length === 0 ? (
-        <StatePanel tone="empty" title="Nenhum perfil para mostrar" detail="O servidor não devolveu perfis para esta organização." />
+        <StatePanel tone="empty" title="Nenhum perfil para mostrar" detail="Esta organização ainda não tem perfis de acesso." />
       ) : (
         <>
           <div className="pat-kpi-row pat-kpi-row--4" aria-live="polite">

@@ -162,6 +162,10 @@ test("a janela exige o motivo e envia só a pessoa e o motivo", async () => {
     assert.equal(page.dialog(), undefined, "a janela fecha");
     assert.match(page.content(), /Lançamento liberado para Ana Ativa\. Vale somente hoje\./);
     assert.equal(dom.doc.activeElement, trigger, "o foco volta para a ação");
+    const avisos = () => page.content().split("Lançamento liberado para Ana Ativa. Vale somente hoje.").length - 1;
+    assert.equal(avisos(), 2, "no topo e na linha aberta da pessoa");
+    await page.openRow("Fábio Fora");
+    assert.equal(avisos(), 1, "a linha de outra pessoa não repete o aviso");
   } finally { await page.unmount(); }
 });
 
