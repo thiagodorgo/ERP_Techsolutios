@@ -912,7 +912,7 @@ PRAGMA user_version = 22;
                 displayName: 'Test',
               ),
               enabledModules: [],
-              permissions: PermissionSet({}),
+              permissions: PermissionSet({'field_location:send'}),
             ),
           ),
           telemetryRetryGateProvider.overrideWithValue(gate),

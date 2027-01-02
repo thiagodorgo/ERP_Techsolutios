@@ -87,15 +87,17 @@ void main() {
     expect(world.telemetry.starts, starts);
   });
 
-  testWidgets('ir ao fundo após inactive ainda registra desconexão', (
-    tester,
-  ) async {
-    final world = GateWorld(accepted: true)..signIn();
-    await pumpGateApp(tester, world);
-    gateLifecycle(tester, AppLifecycleState.inactive);
-    gateLifecycle(tester, AppLifecycleState.paused);
-    expect(world.telemetry.disconnects, 1);
-  });
+  testWidgets(
+    'ir ao fundo após inactive não registra desconexão: a captura segue',
+    (tester) async {
+      final world = GateWorld(accepted: true)..signIn();
+      await pumpGateApp(tester, world);
+      gateLifecycle(tester, AppLifecycleState.inactive);
+      gateLifecycle(tester, AppLifecycleState.paused);
+      expect(world.telemetry.isCapturing, isTrue);
+      expect(world.telemetry.disconnects, 0);
+    },
+  );
   testWidgets('primeiro login começa a capturar ao confirmar o aviso', (
     tester,
   ) async {

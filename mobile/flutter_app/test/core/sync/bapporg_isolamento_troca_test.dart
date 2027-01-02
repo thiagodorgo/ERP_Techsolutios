@@ -111,7 +111,11 @@ Map<String, Object?> _trocou(String org, {bool senhaProvisoria = false}) => {
     'user': {'id': _userOf(org), 'name': 'João Prado', 'email': _email},
     'must_change_password': senhaProvisoria,
     'roles': const ['field_technician'],
-    'permissions': const ['work_orders:read', 'expense_sync:write'],
+    'permissions': const [
+      'work_orders:read',
+      'expense_sync:write',
+      'field_location:send',
+    ],
   },
 };
 
@@ -121,7 +125,11 @@ Map<String, Object?> _bootstrapDe(String org) => {
     'tenant': {'id': org, 'name': 'Guincho $org'},
     'user': {'id': _userOf(org), 'email': _email},
     'roles': const ['field_technician'],
-    'permissions': const ['work_orders:read', 'expense_report:create'],
+    'permissions': const [
+      'work_orders:read',
+      'expense_report:create',
+      'field_location:send',
+    ],
     'available_tenants': [
       {'tenantId': _orgA, 'displayName': 'Guincho org-a'},
       {'tenantId': _orgB, 'displayName': 'Guincho org-b'},

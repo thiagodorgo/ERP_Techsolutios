@@ -9,6 +9,7 @@ import '../location/location_consent_store.dart';
 import '../location/location_consent_providers.dart';
 import '../sync/auto_sync_coordinator.dart';
 import '../sync/sync_providers.dart';
+import 'open_access_mark.dart';
 import 'telemetry_api.dart';
 import 'telemetry_capture_service.dart';
 import 'telemetry_local_store.dart';
@@ -48,6 +49,11 @@ final telemetryApiProvider = Provider<TelemetryApi>((ref) {
   return DioTelemetryApi(sessionHttpClient(ref, config));
 });
 
+/// Uma por execução do app, mesmo que o serviço de captura seja refeito.
+final openAccessMarkProvider = Provider<OpenAccessMark>(
+  (_) => OpenAccessMark(),
+);
+
 /// Serviço de captura — long-lived (mantém o timer de foreground). O gate de
 /// permissão `field_location:send` é lido do bootstrap no momento da captura.
 final telemetryCaptureServiceProvider = Provider<TelemetryCaptureService>((
@@ -69,6 +75,7 @@ final telemetryCaptureServiceProvider = Provider<TelemetryCaptureService>((
         false,
     claimBuffer: (tenantId) =>
         ref.read(locationConsentSyncProvider).claimBuffer(tenantId),
+    openAccessMark: ref.watch(openAccessMarkProvider),
     onHeartbeatQueued: () => unawaited(
       ref.read(autoSyncCoordinatorProvider.notifier).sendPositions(),
     ),

@@ -139,7 +139,7 @@ BootstrapSession _session() => const BootstrapSession(
     displayName: 'B-O6R-11 ordem do resgate',
   ),
   enabledModules: [],
-  permissions: PermissionSet({'dashboard:read'}),
+  permissions: PermissionSet({'dashboard:read', 'field_location:send'}),
 );
 
 ProviderContainer _container(

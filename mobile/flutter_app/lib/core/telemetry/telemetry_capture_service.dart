@@ -7,6 +7,7 @@ import '../config/app_config.dart';
 import '../location/device_location_provider.dart';
 import '../location/location_consent_store.dart';
 import '../sync/sync_models.dart';
+import 'open_access_mark.dart';
 import 'telemetry_event.dart';
 import 'telemetry_local_store.dart';
 import 'telemetry_signal_source.dart';
@@ -66,6 +67,7 @@ class TelemetryCaptureService {
     this.distanceFilterMeters = 25,
     this.onHeartbeatQueued,
     this.claimBuffer,
+    this.openAccessMark,
   }) : _store = store,
        _deviceLocationProvider = deviceLocationProvider,
        _consentStore = consentStore,
@@ -92,6 +94,9 @@ class TelemetryCaptureService {
 
   /// Confere a sessão e identifica a fila manual antes de capturar.
   final Future<bool> Function(String tenantId)? claimBuffer;
+
+  /// A marca do acesso aberto, para a saída não se perder com o app fechado.
+  final OpenAccessMark? openAccessMark;
 
   Timer? _timer;
   bool _active = false;
@@ -154,6 +159,12 @@ class TelemetryCaptureService {
       );
     } catch (_) {
       // Captura nunca derruba o app; falhas ficam no buffer/no-op honesto.
+    }
+    if (!_active || cycle != _foregroundCycle) return;
+    try {
+      await _markAccess();
+    } catch (_) {
+      // A marca do acesso também não derruba o app.
     }
   }
 
@@ -271,14 +282,44 @@ class TelemetryCaptureService {
     final owner = (tenantId: tenantId, userId: userId);
     if (_connectedOwner == owner) return null;
     _connectedOwner = owner;
-    return _enqueueNonGpsEvent(
+    final event = await _enqueueNonGpsEvent(
       tenantId: tenantId,
       userId: userId,
       eventType: TelemetryEventType.appConnect,
     );
+    await _markAccess();
+    return event;
   }
 
-  /// APP_DISCONNECT (logout / background). De-dup por estado.
+  /// Guarda o acesso aberto com a hora de agora (ou apaga a marca, sem acesso
+  /// aberto) e registra a saída que a execução anterior não conseguiu gravar.
+  Future<void> _markAccess() async {
+    final mark = openAccessMark;
+    if (mark == null) return;
+    final left = await mark.takeLeftover();
+    if (left != null) {
+      await _enqueueNonGpsEvent(
+        tenantId: left.tenantId,
+        userId: left.userId,
+        eventType: TelemetryEventType.appDisconnect,
+        capturedAt: left.lastSeenAt,
+      );
+    }
+    await mark.write(_openAccess);
+  }
+
+  OpenAccess? _openAccess() {
+    final owner = _connectedOwner;
+    if (owner == null) return null;
+    return (
+      tenantId: owner.tenantId,
+      userId: owner.userId,
+      lastSeenAt: _clock().toUtc(),
+    );
+  }
+
+  /// APP_DISCONNECT (saída, app fechado, localização interrompida). De-dup por
+  /// estado.
   Future<TelemetryEvent?> recordAppDisconnect({
     required String tenantId,
   }) async {
@@ -286,11 +327,13 @@ class TelemetryCaptureService {
     if (owner == null || owner.tenantId != tenantId) return null;
     _connectedOwner = null;
     // A troca de organização registra a saída depois de trocar a sessão.
-    return _enqueueNonGpsEvent(
+    final event = await _enqueueNonGpsEvent(
       tenantId: tenantId,
       userId: owner.userId,
       eventType: TelemetryEventType.appDisconnect,
     );
+    await _markAccess();
+    return event;
   }
 
   /// SERVICE_REFUSAL — emitido no ponto de recusa do fluxo de OS
@@ -322,6 +365,7 @@ class TelemetryCaptureService {
     required TelemetryEventType eventType,
     String? workOrderId,
     String? refusalReason,
+    DateTime? capturedAt,
   }) async {
     final now = _clock().toUtc();
     final id = _idFactory();
@@ -331,7 +375,7 @@ class TelemetryCaptureService {
       userId: userId,
       clientActionId: id,
       eventType: eventType,
-      capturedAt: now,
+      capturedAt: capturedAt ?? now,
       signalType: await _signalSource.currentSignal(),
       appVersion: appVersion,
       workOrderId: workOrderId,

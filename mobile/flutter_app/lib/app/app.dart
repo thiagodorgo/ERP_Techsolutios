@@ -72,7 +72,9 @@ class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
       case AppLifecycleState.resumed:
         _onResumed();
       case AppLifecycleState.paused:
-        _onBackgrounded(emitDisconnect: true);
+        // Tela apagada ou app minimizado: com a localização seguindo, a pessoa
+        // continua conectada.
+        _onBackgrounded(emitDisconnect: !_sendsPositions);
       case AppLifecycleState.detached:
         _onBackgrounded(emitDisconnect: true);
         _stopCapture();
@@ -144,10 +146,16 @@ class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
         !auth.isAuthenticated ||
         session == null ||
         bootstrap == null ||
-        !gate.isOpen ||
         ref.read(appWebOnlyProvider) ||
         bootstrap.user.userId != session.user.sub ||
         bootstrap.activeTenant.tenantId != session.user.tenantId) {
+      _stopCapture();
+      return;
+    }
+    if (!gate.isOpen) {
+      // Sem a permissão ou com a localização desligada, o rastreamento acabou:
+      // é saída. Enquanto o portão só confere, ainda não se sabe.
+      if (!gate.isNeutral) _recordDisconnect(sendNow: true);
       _stopCapture();
       return;
     }
@@ -201,14 +209,26 @@ class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
   void _onBackgrounded({required bool emitDisconnect}) {
     _foreground = false;
     _lifecycleGeneration++;
+    if (emitDisconnect) _recordDisconnect();
+  }
+
+  /// APP_DISCONNECT (de-dup por estado no serviço). [sendNow]: a captura vai
+  /// parar, e com ela a passada de um minuto que levaria a saída.
+  void _recordDisconnect({bool sendNow = false}) {
     final tenantId = _captureTenant;
-    if (emitDisconnect && tenantId != null) {
-      unawaited(
-        _activeCapture
-            ?.recordAppDisconnect(tenantId: tenantId)
-            .catchError((_) => null),
-      );
-    }
+    final capture = _activeCapture;
+    if (tenantId == null || capture == null) return;
+    unawaited(
+      capture
+          .recordAppDisconnect(tenantId: tenantId)
+          .then((event) async {
+            if (!sendNow || event == null || !mounted) return;
+            await ref
+                .read(autoSyncCoordinatorProvider.notifier)
+                .sendPositions();
+          })
+          .catchError((_) {}),
+    );
   }
 
   String? _activeTenantId() {

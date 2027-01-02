@@ -171,8 +171,14 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
     _positionRetryAt = null;
   }
 
-  Future<void> _flushPositions(String tenantId) async {
-    if (_waitingToRetry) return;
+  /// Sem a permissão de enviar localização o servidor recusa o lote inteiro
+  /// (403): os eventos ficam guardados e nada é pedido.
+  static bool _maySendTelemetry(BootstrapSession session) =>
+      session.permissions.contains('field_location:send');
+
+  Future<void> _flushPositions(BootstrapSession session) async {
+    if (_waitingToRetry || !_maySendTelemetry(session)) return;
+    final tenantId = session.activeTenant.tenantId;
     final epoch = _currentEpoch();
     if (_positionRetryEpoch != epoch) _resetRetryWait();
     final summary = await ref
@@ -210,7 +216,7 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
       // dart format off
       if (!settled || !ref.mounted || _held || !_passStillValid(epoch) || !_passSessionStillLive(session)) return;
       // dart format on
-      await _flushPositions(tenantId);
+      await _flushPositions(session);
     } catch (_) {
       // Fica guardado; a próxima captura ou a passada de um minuto tenta.
     } finally {
@@ -325,7 +331,7 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
             .hasPendingUpload(tenantId);
       } catch (_) {}
     }
-    if (!pending && positions && ref.mounted) {
+    if (!pending && positions && ref.mounted && _maySendTelemetry(session)) {
       final userId = ref.read(currentSyncUserIdProvider);
       if (userId == null) return;
       try {
@@ -510,7 +516,7 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
         final consentSync = ref.read(locationConsentSyncProvider);
         if (await consentSync.settleDecision(tenantId)) {
           if (superseded()) return;
-          await _flushPositions(tenantId);
+          await _flushPositions(session);
         }
       } catch (_) {
         // Telemetria falha isolada nao deve bloquear os demais dominios.
