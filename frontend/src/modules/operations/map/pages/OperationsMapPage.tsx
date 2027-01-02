@@ -342,7 +342,10 @@ export function OperationsMapPage() {
     destination: selectedCallCoordinate,
     route: selectedCall ? routesByWorkOrder.get(selectedCall.id) : undefined,
   });
-  const currentDispatch = followUp.detail && followUp.detail.id === selectedDispatch?.id ? followUp.detail : selectedDispatch;
+  // O detalhe do despacho não traz a situação da OS (a lista traz); sem ela a trava de "No local" se perderia.
+  const currentDispatch = followUp.detail && followUp.detail.id === selectedDispatch?.id
+    ? { ...followUp.detail, workOrderStatus: followUp.detail.workOrderStatus ?? selectedDispatch.workOrderStatus }
+    : selectedDispatch;
   const dispatchPermissions = actions.permissions(currentDispatch);
 
   /** O chamado escolhido aceita este técnico? Rascunho só o próprio; o servidor é a autoridade final. */

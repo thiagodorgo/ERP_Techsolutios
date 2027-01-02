@@ -23,7 +23,7 @@ import { RemovalCallsPanel } from "../components/RemovalCallsPanel";
 import { buildInitialDispatchesFilters, getDispatchPriorityLabel } from "../dispatches.adapter";
 import { createDispatch, getDispatchFromApi, listDispatchesFromApi, reassignDispatch, updateDispatchStatus } from "../dispatches.service";
 import type { DispatchDetail, DispatchesFilters as DispatchesFilterState } from "../dispatches.types";
-import { describeDispatchWriteError, groupLabel, type DispatchGroup } from "../dispatches-view.logic";
+import { describeDispatchRefusal, groupLabel, type DispatchGroup } from "../dispatches-view.logic";
 import { useAcceptedRemovals } from "../useAcceptedRemovals";
 import { useDispatchIntentKey } from "../useDispatchIntentKey";
 import { useOperationsDispatches } from "../useOperationsDispatches";
@@ -208,7 +208,7 @@ function DispatchesScreen() {
       try {
         await action();
       } catch (error) {
-        setWriteError({ target, text: describeDispatchWriteError(error) });
+        setWriteError({ target, text: describeDispatchRefusal(error) });
         void refresh(true); // a resposta pode ter se perdido depois de gravar
         throw error;
       }

@@ -302,6 +302,7 @@ export type WorkOrderReferenceResolvers = {
   // metade do predicado "atendimento iniciado" que só o despacho sabe. AUSENTE = a trava RECUSA toda troca de técnico
   // (fail-closed por composição incompleta, como `assertMutationObjectScope`). Sem `catch`: erro de leitura propaga.
   readonly hasActiveDispatchAtSite?: ActiveDispatchAtSiteResolver;
+  readonly vehicleArrivalHistory?: (tenantId: string, workOrder: Pick<WorkOrder, "id" | "vehicleId">) => Promise<{ started: boolean; vehicleId: string | null }>;
   // B-SAN3-14 (R-A4; Pergunta 1 = (a), `D-DONO-TODAS-RECOMENDACOES-1111`) — as vistorias da OS, só fase e situação,
   // para a trava da conclusão. Sem `catch` na raiz: a falha de leitura propaga e a trava RECUSA (fail-closed). AUSENTE
   // (composição parcial de teste) = sem trava, como as demais referências opcionais; a raiz de produção sempre a monta.
@@ -2837,6 +2838,7 @@ export class WorkOrderService {
       if (!canReadUserTarget(reach.actorScope, reach.scopeOf(id), isSamePerson(id, actor.userId))) throw new WorkOrderError(404, "WORK_ORDER_NOT_FOUND", "not_found", "Work order was not found."); // usuario-alvo=os-atribuir
     }
     await this.assertTechnicianChangeAllowed(actor, current, { userId, operatorId });
+    await this.assertAssignmentVehicleKept(actor, current, vehicleId); // VIATURA-TRAVA:atribuir-os-pre
 
     // B-SAN3-26 (C1-A1) — a atribuição também é transição: o cliente não escreve a marca da base.
     const message = withoutReservedOfficeMark(optionalString(body.message)) ?? "Ordem de servico atribuida.";
@@ -2864,7 +2866,7 @@ export class WorkOrderService {
     let result = await this.repository.assign(input);
     if (!result) {
       const reread = await this.rereadAfterStatusMiss(actor, current.id); // B-SAN3-23:releitura-assign
-      await this.revalidateAssign(actor, reread, { userId, operatorId }); // B-SAN3-23:revalida-assign
+      await this.revalidateAssign(actor, reread, { userId, operatorId, vehicleId }); // B-SAN3-23:revalida-assign
       result = await this.repository.assign({ ...input, event: { ...input.event, fromStatus: reread.status } });
       if (!result) throw await this.statusWriteMissError(actor, current.id, "assigned"); // B-SAN3-23:segunda-falha-assign
     }
@@ -2898,9 +2900,10 @@ export class WorkOrderService {
   private async revalidateAssign(
     actor: WorkOrderActorContext,
     reread: WorkOrder,
-    target: { readonly userId?: string; readonly operatorId: string },
+    target: { readonly userId?: string; readonly operatorId: string; readonly vehicleId?: string },
   ): Promise<void> {
     await this.assertTechnicianChangeAllowed(actor, reread, target);
+    await this.assertAssignmentVehicleKept(actor, reread, target.vehicleId); // VIATURA-TRAVA:atribuir-os-revalidar
     assertStatusTransition(reread.status, "assigned");
   }
 
@@ -2952,11 +2955,7 @@ export class WorkOrderService {
     // Preflight dispatch callers know the user; resolve that user's own profile before classifying a change.
     if (target.userId && currentTechnician === await this.resolveDispatchOperatorId(_actor, target.userId)) return;
 
-    const resolver = this.references.hasActiveDispatchAtSite;
-    const started =
-      WORK_ORDER_SERVICE_STARTED.has(current.status) ||
-      !resolver ||
-      (await resolver(current.tenantId, current.id));
+    const started = await this.isServiceStarted(current);
     if (!started) return;
 
     throw new WorkOrderError(
@@ -2965,6 +2964,44 @@ export class WorkOrderService {
       "technician_change_requires_authorization",
       "O atendimento já começou (No local): a troca de técnico precisa de autorização de um superior.",
     );
+  }
+
+  async isServiceStarted(workOrder: WorkOrder, resolver: ActiveDispatchAtSiteResolver | undefined = this.references.hasActiveDispatchAtSite): Promise<boolean> {
+    if (WORK_ORDER_SERVICE_STARTED.has(workOrder.status)) return true; // VIATURA-TRAVA:os
+    if (!resolver) return true; // VIATURA-TRAVA:sem-resolvedor
+    return resolver(workOrder.tenantId, workOrder.id); // VIATURA-TRAVA:despacho
+  }
+
+  async assertVehicleChangeAllowed(
+    _actor: WorkOrderActorContext,
+    workOrder: WorkOrder,
+    change: { readonly currentVehicleId: string | null; readonly nextVehicleId: string | null; readonly reason: "vehicle_change_after_arrival" | "previous_vehicle_required" },
+    resolver?: ActiveDispatchAtSiteResolver,
+  ): Promise<void> {
+    if (!change.currentVehicleId) return; // VIATURA-TRAVA:primeira
+    if (change.nextVehicleId === change.currentVehicleId) return; // VIATURA-TRAVA:mesma
+    if (!(await this.isVehicleServiceStarted(workOrder, resolver))) return;
+    throw new WorkOrderError(409, "WORK_ORDER_VEHICLE_CHANGE_NOT_ALLOWED", change.reason,
+      change.reason === "previous_vehicle_required"
+        ? "Atendimento iniciado. Use a viatura da tentativa anterior."
+        : "Atendimento iniciado. Não é possível trocar a viatura.");
+  }
+
+  async isVehicleServiceStarted(workOrder: WorkOrder, resolver?: ActiveDispatchAtSiteResolver): Promise<boolean> {
+    const vehicleResolver: ActiveDispatchAtSiteResolver | undefined = resolver ?? (this.references.vehicleArrivalHistory
+      ? async (tenantId) => (await this.references.vehicleArrivalHistory!(tenantId, workOrder)).started
+      : undefined);
+    if (WORK_ORDER_SERVICE_STARTED.has(workOrder.status)) return true;
+    if (!vehicleResolver) return true;
+    return vehicleResolver(workOrder.tenantId, workOrder.id);
+  }
+
+  private async assertAssignmentVehicleKept(actor: WorkOrderActorContext, workOrder: WorkOrder, vehicleId: string | undefined): Promise<void> {
+    if (vehicleId === undefined) return;
+    const history = await this.references.vehicleArrivalHistory?.(actor.tenantId, workOrder);
+    await this.assertVehicleChangeAllowed(actor, workOrder,
+      { currentVehicleId: history ? history.vehicleId : workOrder.vehicleId ?? null, nextVehicleId: vehicleId, reason: "previous_vehicle_required" },
+      history ? async () => history.started : undefined);
   }
 
   /**
@@ -3265,6 +3302,7 @@ export function createMemoryWorkOrderService(reachUsers = resolveUsersReach): Wo
  */
 function createDefaultReferenceResolvers(): WorkOrderReferenceResolvers {
   return {
+    vehicleArrivalHistory: async (tenantId, workOrder) => (await import("../field-dispatch/field-dispatch.service.js")).vehicleArrivalHistory(tenantId, workOrder),
     vehicleOfWorkOrders: async (tenantId, ids) => (await import("../field-dispatch/field-dispatch.service.js")).vehicleOfWorkOrders(tenantId, ids),
     resolveCustomer: async (actor, id) => {
       try {

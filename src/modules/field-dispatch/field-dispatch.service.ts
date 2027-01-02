@@ -361,7 +361,8 @@ export class FieldDispatchService {
       });
     }
 
-    const requestedTowVehicleId = explicitTowVehicleId === undefined ? workOrder.vehicleId : explicitTowVehicleId;
+    const requestedTowVehicleId = explicitTowVehicleId === undefined ? (await this.workOrderService.isVehicleServiceStarted(workOrder, (tenantId, workOrderId) => hasVehicleDispatchAtSiteIn(this.repository, tenantId, workOrderId)) ? await previousAttemptVehicleIn(this.repository, actor.tenantId, workOrder) : workOrder.vehicleId) : explicitTowVehicleId; // VIATURA-TRAVA:omitida
+    await this.assertPreviousVehicleKept(actor, workOrder, requestedTowVehicleId ?? null); // VIATURA-TRAVA:criar-pre
     const towVehicle = await this.resolveDispatchVehicle(actor, operatorUserId, requestedTowVehicleId);
     const towVehicleId = towVehicle.id;
 
@@ -416,6 +417,7 @@ export class FieldDispatchService {
         },
         {
           beforeCommit: async (created, scope) => {
+            await this.assertPreviousVehicleKept(actor, workOrder, created.towVehicleId, { scope, dispatchId: created.id }); // VIATURA-TRAVA:criar-tx
             if (status !== "draft") {
               await this.assignWorkOrderForDispatch(
                 actor,
@@ -917,6 +919,7 @@ export class FieldDispatchService {
       await this.assertOperatorBelongsToTenant(actor, current.operatorUserId);
       const workOrder = await this.assertWorkOrderBelongsToTenant(actor, current.workOrderId);
       await this.assertAllocationScope(actor, workOrder); // B-MAPA-OPERADOR-ALOCA:ativar
+      await this.assertPreviousVehicleKept(actor, workOrder, current.towVehicleId); // VIATURA-TRAVA:ativar-pre
       this.assertWorkOrderNotTerminal(workOrder);
       // P-TRAVA (ciclo 2) — a mesma trava, antes de o rascunho sair de `draft`.
       await this.workOrderService.assertTechnicianChangeAllowed(actor, workOrder, {
@@ -931,6 +934,7 @@ export class FieldDispatchService {
     // para outro). Ativar o rascunho atribui a OS dentro dela (`beforeCommit`): se a OS recusa, o rascunho fica como
     // estava, sem compensação (o antigo `restoreState` saiu).
     const activatesDraft = current.status === "draft" && nextStatus === "assigned";
+    const activationWorkOrder = activatesDraft ? await this.assertWorkOrderBelongsToTenant(actor, current.workOrderId) : undefined;
     // Emenda 4 (P6) — o perfil de campo do técnico, lido ANTES da mãe.
     const activationOperatorId = activatesDraft
       ? await this.workOrderService.resolveDispatchOperatorId(actor, current.operatorUserId)
@@ -956,8 +960,9 @@ export class FieldDispatchService {
       },
       {
         beforeCommit: activatesDraft
-          ? (activated, scope) =>
-              this.assignWorkOrderForDispatch(
+          ? async (activated, scope) => {
+              await this.assertPreviousVehicleKept(actor, activationWorkOrder!, activated.towVehicleId, { scope, dispatchId: activated.id }); // VIATURA-TRAVA:ativar-tx
+              await this.assignWorkOrderForDispatch(
                 actor,
                 {
                   workOrderId: activated.workOrderId,
@@ -968,7 +973,8 @@ export class FieldDispatchService {
                   operatorId: activationOperatorId,
                 },
                 scope,
-              )
+              );
+            }
           : undefined,
       },
     );
@@ -1048,9 +1054,10 @@ export class FieldDispatchService {
     const current = await this.getForRead(actor, dispatchId);
     assertNonTerminalStatus(current.status); // VEHICLE_CHANGE
     const workOrder = await this.assertWorkOrderBelongsToTenant(actor, current.workOrderId);
-    await this.assertAllocationScope(actor, workOrder);
+    await this.assertAllocationScope(actor, workOrder); // VIATURA-TRAVA:alcance
     if (body.towVehicleId === undefined) throw new FieldDispatchError(400, "FIELD_DISPATCH_INVALID", "tow_vehicle_required", "Escolha uma viatura ou nenhum veículo.");
     const requested = body.towVehicleId === null ? null : parseRequiredUuid(body.towVehicleId, "towVehicleId");
+    await this.assertVehicleKept(actor, workOrder, { currentVehicleId: current.towVehicleId, nextVehicleId: requested, reason: "vehicle_change_after_arrival" }); // VIATURA-TRAVA:trocar-pre
     const vehicle = await this.resolveDispatchVehicle(actor, current.operatorUserId, requested);
     if ((vehicle.id ?? null) === current.towVehicleId) return { dispatch: current, changed: false };
     const result = await this.repository.transitionWithEvent({ tenantId: actor.tenantId, dispatchId: current.id,
@@ -1058,6 +1065,10 @@ export class FieldDispatchService {
       patch: { kind: "vehicle", towVehicleId: vehicle.id ?? null, actorUserId: actor.userId, metadata: { ...current.metadata, vehicleSource: vehicle.source, fixedVehicleSkipped: false } },
       event: { eventType: "field_dispatch_vehicle_changed", fromStatus: current.status, toStatus: current.status, actorUserId: actor.userId,
         message: "Viatura do chamado alterada.", metadata: { previousTowVehicleId: current.towVehicleId, towVehicleId: vehicle.id ?? null, operatorUserId: current.operatorUserId, vehicleSource: vehicle.source } },
+    }, {
+      beforeCommit: async (_changed, scope) => {
+        await this.assertVehicleKept(actor, workOrder, { currentVehicleId: current.towVehicleId, nextVehicleId: vehicle.id ?? null, reason: "vehicle_change_after_arrival" }, { scope, previousStatus: current.status }); // VIATURA-TRAVA:trocar-tx
+      },
     });
     const updated = this.transitionOutcome(result);
     await publishDomainEvent("field_dispatch.vehicle_changed", { entity_type: "field_dispatch", entity_id: updated.id,
@@ -1095,6 +1106,7 @@ export class FieldDispatchService {
     const reassignedVehicleId = requested === undefined ? fixedOfNew?.id : requested ?? undefined;
     const chosen = requested === undefined ? fixedOfNew : await this.resolveDispatchVehicle(actor, operatorUserId, requested);
     const towVehicleId = reassignedVehicleId ?? null;
+    await this.assertVehicleKept(actor, workOrder, { currentVehicleId: current.towVehicleId, nextVehicleId: towVehicleId, reason: "vehicle_change_after_arrival" }); // VIATURA-TRAVA:reatribuir-pre
 
     // B-O6R-09 (P1/P2/P4 do plano v2) — a reatribuição e o evento numa transação só, condicionada ao status e ao técnico
     // validados; a OS é atribuída ao técnico novo dentro dela (`beforeCommit`). Se a OS recusa, o despacho fica
@@ -1135,8 +1147,9 @@ export class FieldDispatchService {
         },
       },
       {
-        beforeCommit: (reassigned, scope) =>
-          this.assignWorkOrderForDispatch(
+        beforeCommit: async (reassigned, scope) => {
+          await this.assertVehicleKept(actor, workOrder, { currentVehicleId: current.towVehicleId, nextVehicleId: towVehicleId, reason: "vehicle_change_after_arrival" }, { scope, previousStatus: current.status }); // VIATURA-TRAVA:reatribuir-tx
+          await this.assignWorkOrderForDispatch(
             actor,
             {
               workOrderId: reassigned.workOrderId,
@@ -1148,7 +1161,8 @@ export class FieldDispatchService {
               operatorId: reassignOperatorId,
             },
             scope,
-          ),
+          );
+        },
       },
     );
     const updated = this.transitionOutcome(result);
@@ -1572,6 +1586,45 @@ export class FieldDispatchService {
     }
   }
 
+  // A guarda relê pela conexão da mãe antes de qualquer efeito da atribuição.
+  private async assertVehicleKept(
+    actor: FieldDispatchActorContext,
+    workOrder: WorkOrder,
+    change: Parameters<WorkOrderService["assertVehicleChangeAllowed"]>[2],
+    tx?: { scope: FieldDispatchTxScope; previousStatus?: FieldDispatchStatus },
+  ): Promise<void> {
+    try {
+      const reread = tx
+        ? (tx.scope.workOrders ? await tx.scope.workOrders.findById(actor.tenantId, workOrder.id) : await this.workOrderService.get(actor, workOrder.id))
+        : workOrder;
+      if (!reread) throw dispatchWorkOrderNotFoundError();
+      await this.workOrderService.assertVehicleChangeAllowed(actor, reread, change,
+        async (tenantId, workOrderId) => (tx?.previousStatus !== undefined && DISPATCH_SERVICE_STARTED.has(tx.previousStatus)) || await hasVehicleDispatchAtSiteIn(tx?.scope.dispatches ?? this.repository, tenantId, workOrderId));
+    } catch (error) {
+      if (error instanceof WorkOrderError) throw new FieldDispatchError(error.statusCode, error.code, error.reason, error.message);
+      throw error;
+    }
+  }
+
+  private async assertPreviousVehicleKept(
+    actor: FieldDispatchActorContext,
+    workOrder: WorkOrder,
+    nextVehicleId: string | null,
+    tx?: { scope: FieldDispatchTxScope; dispatchId: string },
+  ): Promise<void> {
+    try {
+      const reread = tx
+        ? (tx.scope.workOrders ? await tx.scope.workOrders.findById(actor.tenantId, workOrder.id) : await this.workOrderService.get(actor, workOrder.id))
+        : workOrder;
+      if (!reread) throw dispatchWorkOrderNotFoundError();
+      const currentVehicleId = await previousAttemptVehicleIn(tx?.scope.dispatches ?? this.repository, actor.tenantId, reread, tx?.dispatchId);
+      await this.assertVehicleKept(actor, reread, { currentVehicleId, nextVehicleId, reason: "previous_vehicle_required" }, tx);
+    } catch (error) {
+      if (error instanceof WorkOrderError) throw new FieldDispatchError(error.statusCode, error.code, error.reason, error.message);
+      throw error;
+    }
+  }
+
   // `D1-07c` = (c) — despachar é atribuir. A recusa da OS (404, 409) atravessa como `FieldDispatchError` com o
   // mesmo status/código/motivo. Com o escopo da mãe (Emenda 4), a atribuição é gravada na transação do despacho e a
   // recusa faz a mãe voltar inteira: não há compensação. Sem escopo, é a chamada de depois do commit
@@ -1745,6 +1798,53 @@ export async function hasActiveDispatchAtSite(tenantId: string, workOrderId: str
       ? await (await import("./field-dispatch-prisma.repository.js")).createPrismaFieldDispatchRepository()
       : memoryRepository;
   return hasActiveDispatchAtSiteIn(repository, tenantId, workOrderId);
+}
+
+// A tentativa anterior inclui despachos encerrados e pode estar em qualquer página do histórico.
+export async function previousAttemptVehicleIn(
+  repository: Pick<FieldDispatchRepository, "list">,
+  tenantId: string,
+  workOrder: Pick<WorkOrder, "id" | "vehicleId">,
+  excludeDispatchId?: string,
+): Promise<string | null> {
+  const attempts: FieldDispatch[] = [];
+  for (let offset = 0;; offset += 100) {
+    const page = await repository.list({ tenantId, workOrderId: workOrder.id, offset, limit: 100 });
+    attempts.push(...page.items.filter(candidate => candidate.status !== "draft" && candidate.id !== excludeDispatchId)); // VIATURA-TRAVA:anterior
+    if (offset + page.items.length >= page.total || page.items.length === 0) break;
+  }
+  attempts.sort((a, b) => Number(hasVehicleArrival(b)) - Number(hasVehicleArrival(a))
+    || (b.arrivedAt?.getTime() ?? -Infinity) - (a.arrivedAt?.getTime() ?? -Infinity)
+    || (b.operatorAssignedAt ?? b.createdAt).getTime() - (a.operatorAssignedAt ?? a.createdAt).getTime()
+    || b.id.localeCompare(a.id));
+  return attempts[0] ? attempts[0].towVehicleId : workOrder.vehicleId ?? null;
+}
+
+function hasVehicleArrival(dispatch: FieldDispatch): boolean {
+  return dispatch.arrivedAt != null || DISPATCH_SERVICE_STARTED.has(dispatch.status);
+}
+
+// Só a viatura consulta a chegada histórica: encerrar ou reatribuir não desfaz a chegada.
+export async function hasVehicleDispatchAtSiteIn(
+  repository: Pick<FieldDispatchRepository, "list">,
+  tenantId: string,
+  workOrderId: string,
+): Promise<boolean> {
+  for (let offset = 0;; offset += 100) {
+    const page = await repository.list({ tenantId, workOrderId, offset, limit: 100 });
+    if (page.items.some(dispatch => dispatch.status !== "draft" && hasVehicleArrival(dispatch))) return true; // VIATURA-TRAVA:historico
+    if (offset + page.items.length >= page.total || page.items.length === 0) return false; // VIATURA-TRAVA:paginas
+  }
+}
+
+export async function vehicleArrivalHistory(tenantId: string, workOrder: Pick<WorkOrder, "id" | "vehicleId">): Promise<{ started: boolean; vehicleId: string | null }> {
+  const repository: FieldDispatchRepository = env.CORE_SAAS_PERSISTENCE === "prisma"
+    ? await (await import("./field-dispatch-prisma.repository.js")).createPrismaFieldDispatchRepository()
+    : memoryRepository;
+  return {
+    started: await hasVehicleDispatchAtSiteIn(repository, tenantId, workOrder.id),
+    vehicleId: await previousAttemptVehicleIn(repository, tenantId, workOrder),
+  };
 }
 
 // B-O6R-09 · Emenda 4 — o predicado "No local" num ponto só, sobre um repositório dado: o padrão (acima) ou o da
