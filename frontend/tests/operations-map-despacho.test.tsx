@@ -184,9 +184,9 @@ test("CA-20: cada ação só aparece com a permissão da sua rota", async () => 
 });
 
 // T-17 e T-18: um caso por situação (antes, no local, em atendimento), para técnico e viatura.
-for (const [status, locked] of [["assigned", false], ["reassigned", false], ["on_route", false], ["arrived", true], ["in_service", true]] as const) {
-  test(`CA-17/CA-18: em ${status}, Trocar técnico e Trocar viatura ${locked ? "ficam travados" : "ficam liberados"}`, async () => {
-    const { props, actions } = boxProps({ dispatch: dispatch(status) });
+for (const [status, locked] of [["assigned", false], ["reassigned", false], ["on_route", false], ["arrived", true], ["in_service", true], ["reassigned", true]] as const) {
+  test(`CA-17/CA-18: em ${status}${status === "reassigned" && locked ? " com chegada registrada" : ""}, Trocar técnico e Trocar viatura ${locked ? "ficam travados" : "ficam liberados"}`, async () => {
+    const { props, actions } = boxProps({ dispatch: dispatch(status, status === "reassigned" && locked ? { arrivedAt: "2027-01-01T13:00:00.000Z" } : {}) });
     const view = await mount(h(OperationsDispatchBox, props));
     for (const label of ["Trocar técnico", "Trocar viatura"]) {
       const target = button(view.container, label);

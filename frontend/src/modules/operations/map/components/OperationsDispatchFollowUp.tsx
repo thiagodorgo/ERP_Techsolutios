@@ -1,5 +1,5 @@
 import { Button } from "../../../../components/ui";
-import { DISPATCH_STAGES, stagesReached } from "../../dispatches/dispatches-view.logic";
+import { DISPATCH_STAGES, dispatchAssignmentLocked, stagesReached } from "../../dispatches/dispatches-view.logic";
 import type { DispatchDetail, DispatchEvent, DispatchListItem, DispatchStatus } from "../../dispatches/dispatches.types";
 import { DispatchProperty, formatDistance, type DispatchBoxCall } from "./OperationsDispatchForm";
 
@@ -69,6 +69,8 @@ export function OperationsDispatchFollowUp({
   const detail = dispatch;
   const events = "timeline" in dispatch ? dispatch.timeline : [];
   const closed = CLOSED.includes(dispatch.status);
+  // A mesma trava da tela Despachos: técnico e viatura param no "No local" (ou com a chegada registrada).
+  const locked = dispatchAssignmentLocked(dispatch);
   const reached = stagesReached(dispatch.status);
   const stages = DISPATCH_STAGES.map((stage, index) => {
     const time = stage.timeOf(detail);
@@ -140,10 +142,10 @@ export function OperationsDispatchFollowUp({
         {onOpenOrder ? <Button type="button" size="sm" variant="ghost" onClick={onOpenOrder}>Abrir a ordem</Button> : null}
         <span className="opmap-dsp-spacer" />
         {!closed && permissions.create ? (
-          <Button type="button" size="sm" variant="secondary" disabled={busy || ARRIVED.includes(dispatch.status)} title={ARRIVED.includes(dispatch.status) ? "Atendimento iniciado" : undefined} onClick={() => onAction("vehicle")}>Trocar viatura</Button>
+          <Button type="button" size="sm" variant="secondary" disabled={busy || locked} title={locked ? "Atendimento iniciado" : undefined} onClick={() => onAction("vehicle")}>Trocar viatura</Button>
         ) : null}
         {!closed && permissions.reassign && dispatch.status !== "draft" ? (
-          <Button type="button" size="sm" variant="secondary" disabled={busy || ARRIVED.includes(dispatch.status)} title={ARRIVED.includes(dispatch.status) ? "Atendimento iniciado" : undefined} onClick={() => onAction("technician")}>Trocar técnico</Button>
+          <Button type="button" size="sm" variant="secondary" disabled={busy || locked} title={locked ? "Atendimento iniciado" : undefined} onClick={() => onAction("technician")}>Trocar técnico</Button>
         ) : null}
         {!closed && permissions.changeStatus ? <Button type="button" size="sm" disabled={busy} onClick={() => onAction("status")}>Mudar situação</Button> : null}
         {(dispatch.status === "cancelled" || dispatch.status === "failed") && permissions.create ? <Button type="button" size="sm" disabled={busy} onClick={onRedispatch}>Despachar de novo</Button> : null}
