@@ -81,7 +81,7 @@ const KIND_LABELS: Record<ChargeKind, string> = {
 // §4.2/§9 — modelo de diária por perfil normativo. ROLLING_24H = §21 §1º (janela rolante de 24h a partir da
 // entrada). CALENDAR = diária por dia-calendário (perfil contratual/legado). A UI só ROTULA o que o backend resolveu.
 const DAILY_MODEL_LABELS: Record<DailyModel, string> = {
-  ROLLING_24H: "Diária de 24h (janela rolante)",
+  ROLLING_24H: "Diária de 24h",
   CALENDAR: "Diária por calendário",
   DATE_BASED: "Diária por data",
 };

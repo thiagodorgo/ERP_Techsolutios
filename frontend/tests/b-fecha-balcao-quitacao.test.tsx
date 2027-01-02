@@ -808,7 +808,7 @@ test("tela: envio que o servidor nao recebeu pode ser trocado ou deixado de lado
     await submitTimes(view.container);
     assert.deepEqual(sent()[2], sent()[0], "pergunta com o pedido antigo, igual");
     assert.match(said(view.container), /O envio anterior chegou ao servidor e foi registrado/);
-    assert.match(said(view.container), /Recebido no balcão/);
+    assert.match(said(view.container), /Outra forma, no balcão/);
     assert.match(said(view.container), /Nada entrou em dobro/);
     assert.doesNotMatch(said(view.container), /Cartão/);
     assert.equal(tabStorage.size, 0);
