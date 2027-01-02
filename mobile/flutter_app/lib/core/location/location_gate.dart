@@ -137,9 +137,28 @@ class LocationGateNotifier extends Notifier<LocationGateState> {
   bool _disposeRegistered = false;
   int _generation = 0;
 
+  /// O último "aberto" conferido e a sessão dele. Renovar a sessão mantém a
+  /// chave: a tela não sai do lugar enquanto o portão confere de novo.
+  LocationGateState? _open;
+  String? _openKey;
+
+  LocationGateState _whileChecking() {
+    final open = _open;
+    return open != null && ref.read(sessionKeyProvider) == _openKey
+        ? open
+        : const LocationGateState.conferindo();
+  }
+
+  void _forgetOpen() {
+    _open = null;
+    _openKey = null;
+  }
+
   @override
   LocationGateState build() {
     _registerDispose();
+    // Uma conferência começada antes desta leitura não vale mais.
+    _generation++;
     final auth = ref.watch(authStateProvider);
 
     // Forma neutra: antes de conhecer a sessão, não toca em armazenamento,
@@ -150,6 +169,7 @@ class LocationGateNotifier extends Notifier<LocationGateState> {
 
     final authState = auth.requireValue;
     if (!authState.isAuthenticated) {
+      _forgetOpen();
       return const LocationGateState(
         status: LocationGateStatus.aberto,
         applies: false,
@@ -158,15 +178,16 @@ class LocationGateNotifier extends Notifier<LocationGateState> {
 
     final bootstrap = ref.watch(bootstrapSessionProvider);
     if (bootstrap.isLoading || !bootstrap.hasValue) {
-      return LocationGateState(
-        status: bootstrap.hasError
-            ? LocationGateStatus.erro
-            : LocationGateStatus.conferindo,
-        applies: true,
-      );
+      return bootstrap.hasError
+          ? const LocationGateState(
+              status: LocationGateStatus.erro,
+              applies: true,
+            )
+          : _whileChecking();
     }
 
     if (!bootstrap.requireValue.permissions.contains('field_location:send')) {
+      _forgetOpen();
       return const LocationGateState(
         status: LocationGateStatus.aberto,
         applies: false,
@@ -178,7 +199,7 @@ class LocationGateNotifier extends Notifier<LocationGateState> {
       ref.watch(geolocatorLocationPortProvider),
     );
     Future<void>.microtask(recheck);
-    return const LocationGateState.conferindo();
+    return _whileChecking();
   }
 
   void _registerDispose() {
@@ -218,6 +239,7 @@ class LocationGateNotifier extends Notifier<LocationGateState> {
   void _onConsentChanged() => unawaited(recheck());
 
   void _setError() {
+    _forgetOpen();
     state = const LocationGateState(
       status: LocationGateStatus.erro,
       applies: true,
@@ -226,6 +248,7 @@ class LocationGateNotifier extends Notifier<LocationGateState> {
 
   Future<void> recheck() async {
     final generation = ++_generation;
+    final key = ref.read(sessionKeyProvider);
     final auth = ref.read(authStateProvider);
     if (auth.isLoading || auth.hasError || !auth.hasValue) {
       state = const LocationGateState.conferindo();
@@ -233,6 +256,7 @@ class LocationGateNotifier extends Notifier<LocationGateState> {
     }
 
     if (!auth.requireValue.isAuthenticated) {
+      _forgetOpen();
       state = const LocationGateState(
         status: LocationGateStatus.aberto,
         applies: false,
@@ -242,15 +266,16 @@ class LocationGateNotifier extends Notifier<LocationGateState> {
 
     final bootstrap = ref.read(bootstrapSessionProvider);
     if (bootstrap.isLoading || !bootstrap.hasValue) {
-      state = LocationGateState(
-        status: bootstrap.hasError
-            ? LocationGateStatus.erro
-            : LocationGateStatus.conferindo,
-        applies: true,
-      );
+      state = bootstrap.hasError
+          ? const LocationGateState(
+              status: LocationGateStatus.erro,
+              applies: true,
+            )
+          : _whileChecking();
       return;
     }
     if (!bootstrap.requireValue.permissions.contains('field_location:send')) {
+      _forgetOpen();
       state = const LocationGateState(
         status: LocationGateStatus.aberto,
         applies: false,
@@ -284,6 +309,7 @@ class LocationGateNotifier extends Notifier<LocationGateState> {
       );
       void publish(LocationGateStatus status) => _publish(
         generation,
+        key,
         LocationGateState(
           status: status,
           applies: true,
@@ -329,17 +355,29 @@ class LocationGateNotifier extends Notifier<LocationGateState> {
             : status,
       );
     } catch (_) {
-      _publishError(generation, null);
+      _publishError(generation, key, null);
     }
   }
 
-  void _publish(int generation, LocationGateState next) {
-    if (generation == _generation) state = next;
+  void _publish(int generation, String? key, LocationGateState next) {
+    if (generation != _generation) return;
+    if (next.isOpen && key != null) {
+      _open = next;
+      _openKey = key;
+    } else {
+      _forgetOpen();
+    }
+    state = next;
   }
 
-  void _publishError(int generation, LocationConsentStatus? consent) {
+  void _publishError(
+    int generation,
+    String? key,
+    LocationConsentStatus? consent,
+  ) {
     _publish(
       generation,
+      key,
       LocationGateState(
         status: LocationGateStatus.erro,
         applies: true,
