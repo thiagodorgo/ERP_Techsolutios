@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import React from "react";
@@ -62,4 +63,23 @@ test("painel: recusa do servidor some com o quadro; falha continua à vista", ()
   const failed = render(undefined, { dispatches: { status: "error", items: [] } });
   assert.match(failed, /Despachos ativos/);
   assert.match(failed, /Não foi possível carregar os despachos/);
+});
+
+test("painel: falha das localizações ou do volume mantém o quadro e avisa", () => {
+  const field = render(undefined, { locations: { status: "error", items: [] } });
+  assert.match(field, /Campo agora/);
+  assert.match(field, /Status de campo/);
+  assert.match(field, /Não foi possível carregar as localizações/);
+  const volume = render(undefined, { series: { status: "error", items: [], source: "fallback" } });
+  assert.match(volume, /Volume de ordens de serviço/);
+  assert.match(volume, /Não foi possível carregar o gráfico/);
+});
+
+test("painel: sem acesso à localização, a carteira é o último quadro e ocupa a faixa toda", () => {
+  const html = render(["dashboard:read", "work_orders:read", "field_dispatch:read"]);
+  assert.match(html, /Volume de ordens de serviço/);
+  assert.doesNotMatch(html, /Campo agora/);
+  const css = readFileSync(new URL("../src/styles/app.css", import.meta.url), "utf8");
+  const wide = css.slice(css.indexOf("@media (max-width: 1340px) {\n  .apardash-b-ana"));
+  assert.match(wide.slice(0, wide.indexOf("\n}")), /\.apardash-b-vol \+ \.pat-card:last-child \{ grid-column: 1 \/ -1; \}/);
 });

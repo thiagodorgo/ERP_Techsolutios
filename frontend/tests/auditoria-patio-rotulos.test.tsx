@@ -3,9 +3,10 @@ import { readdirSync, readFileSync } from "node:fs";
 import test, { after } from "node:test";
 
 import { text } from "./helpers/mini-dom";
-import { all, assertSemErroNoConsole, calls, montar, servidor } from "./helpers/pagina-viva";
+import { act, all, assertSemErroNoConsole, calls, h, montar, servidor, settle, type Reply } from "./helpers/pagina-viva";
 
 const { AuditTenantPage } = await import("../src/modules/audit/pages/AuditTenantPage");
+const { useTenantContext } = await import("../src/providers/TenantProvider");
 const { auditActionMeta, computeAuditKpis } = await import("../src/modules/audit/audit-events.presenter");
 const { adaptAuditEvents } = await import("../src/modules/audit/audit-events.adapter");
 after(assertSemErroNoConsole);
@@ -74,12 +75,48 @@ test("auditoria: o filtro de usuário é uma lista de nomes e envia o código da
     assert.equal(field().localName, "select");
     const options = () => all(field(), (el) => el.localName === "option").map((el) => text(el));
     assert.deepEqual(options(), ["Todos os usuários", "Caio Nunes", "Lia Costa"]);
-    assert.match(view.text(), /Pessoas dos eventos já carregados/);
+    const values = all(field(), (el) => el.localName === "option").map((el) => el.getAttribute("value") ?? "");
+    assert.deepEqual(values, ["", CAIO, LIA], "cada nome envia o código da própria pessoa");
+    assert.match(view.text(), /Usuário: pessoas dos eventos já carregados/);
+    const inField = all(view.main(), (el) => el.getAttribute("class") === "pat-filter-field" && all(el, (child) => child.localName === "small").length > 0);
+    assert.equal(inField.length, 0, "a nota fica fora dos campos, que seguem alinhados");
     await view.change(field(), { value: CAIO });
     assert.ok(calls.some((call) => call.query.get("actorId") === CAIO));
     assert.deepEqual(options(), ["Todos os usuários", "Caio Nunes", "Lia Costa"], "a lista não encolhe ao filtrar");
     assert.doesNotMatch(view.text(), new RegExp(CAIO));
   } finally {
+    await view.unmount();
+  }
+});
+
+test("auditoria: ao trocar de organização, os nomes da anterior não entram no filtro", async () => {
+  let context!: ReturnType<typeof useTenantContext>;
+  let switched = false;
+  let release!: () => void;
+  const waiting = new Promise<void>((resolve) => { release = resolve; });
+  const other = { ...EVENTS[0]!, id: "e9", actor_user_id: "44444444-4444-4444-8444-444444444444", actorName: "Nina Prado" };
+  servidor((call): Reply => {
+    if (call.path !== "/audit-events") return null;
+    return switched ? waiting.then(() => ({ body: { data: [other] } })) : { body: { data: EVENTS } };
+  });
+  function Page() {
+    context = useTenantContext();
+    return h(AuditTenantPage);
+  }
+  const view = await montar({ page: Page, route: "/audit", permissions: ["audit.read"] });
+  try {
+    await view.press(view.button("Filtrar"));
+    const options = () => all(all(view.main(), (el) => el.getAttribute("id") === "audit-filtro-usuario")[0]!, (el) => el.localName === "option").map((el) => text(el));
+    assert.deepEqual(options(), ["Todos os usuários", "Caio Nunes", "Lia Costa"]);
+    switched = true;
+    await act(async () => context.setActiveContext({ ...context.activeContext!, tenantId: "org-outra", tenantName: "Outra organização" }));
+    await settle();
+    assert.deepEqual(options(), ["Todos os usuários"], "enquanto a resposta não chega");
+    release();
+    await settle();
+    assert.deepEqual(options(), ["Todos os usuários", "Nina Prado"], "só as pessoas da organização atual");
+  } finally {
+    release();
     await view.unmount();
   }
 });

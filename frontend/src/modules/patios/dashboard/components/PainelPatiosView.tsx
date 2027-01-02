@@ -217,9 +217,9 @@ export function PainelPatiosView({
               {summary.occupancy.length === 0 ? (
                 <StatePanel tone="empty" embedded title="Nenhum pátio cadastrado" detail="Cadastre pátios e vagas para acompanhar a ocupação aqui." />
               ) : (
-                <div className="ui-proportion-bars" role="group" aria-label="Ocupação por pátio">
+                <div className="ui-proportion-bars painel-patios__ocupacao" role="group" aria-label="Ocupação por pátio">
                   {summary.occupancy.map((yard) => {
-                    const displayValue = `${yard.occupiedSpots}/${yard.totalSpots} ocupadas${yard.blockedSpots > 0 ? ` · ${yard.blockedSpots} bloqueada(s)` : ""}`;
+                    const displayValue = `${yard.occupiedSpots}/${yard.totalSpots} ocupadas${yard.blockedSpots > 0 ? ` · ${yard.blockedSpots}\u00a0bloqueada(s)` : ""}`;
                     return (
                       <button key={yard.yardId} type="button" className="ui-proportion-bars__row" data-alvo={yard.yardId} title={`${yard.yardName}: ${displayValue}`}
                         aria-label={`${yard.yardName}: ${displayValue}. Abrir o pátio.`} onClick={() => navigate(`/patios/patios/${yard.yardId}`)}>

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import React from "react";
@@ -229,7 +230,7 @@ test("tabelas: ocupação por pátio, processos por fase, arrecadação por bene
   assert.match(html, /Ocupação por pátio/);
   assert.match(html, /Pátio Central/);
   assert.match(html, /62.*?\/.*?100.*?ocupadas/);
-  assert.match(html, /4 bloqueada\(s\)/);
+  assert.match(html, /4\sbloqueada\(s\)/);
 
   assert.match(html, /Processos por fase/);
   assert.match(html, /Custódia/);
@@ -248,6 +249,11 @@ test("ocupação: a barra mede as vagas do próprio pátio, não o maior pátio"
   const html = renderPainel({ summary: { ...SUMMARY, occupancy: [yard("a", 4, 1), yard("b", 10, 10), yard("c", 0, 0)] } });
   const widths = [...html.matchAll(/data-alvo="[abc]"[\s\S]*?ui-proportion-bars__fill" style="width:([^;"]+)/g)].map((match) => match[1]);
   assert.deepEqual(widths, ["25%", "100%", "0%"]);
+  assert.match(html, /class="ui-proportion-bars painel-patios__ocupacao"/);
+  const css = readFileSync(new URL("../src/styles/app.css", import.meta.url), "utf8");
+  const columns = /\.painel-patios__ocupacao \.ui-proportion-bars__row \{[^}]*grid-template-columns: ([^;]+);/.exec(css)?.[1];
+  assert.ok(columns, "a linha da ocupação tem colunas próprias");
+  assert.doesNotMatch(columns, /auto|content/, "a largura do trilho não depende do texto da linha");
 });
 
 test("D-007: tabelas mostram empty honesto quando as listas do resumo vêm vazias (não inventa linha)", () => {

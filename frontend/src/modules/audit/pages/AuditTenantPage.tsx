@@ -374,7 +374,6 @@ export function AuditTenantPage() {
                   <option value={filters.actorId}>Usuário escolhido</option>
                 ) : null}
               </select>
-              <small id="audit-filtro-usuario-nota" className="pat-cell-sub">Pessoas dos eventos já carregados.</small>
             </div>
             )}
             <div className="pat-filter-field">
@@ -389,6 +388,8 @@ export function AuditTenantPage() {
               Limpar
             </button>
           </div>
+          {/* Fora da grade: dentro do campo, a nota empurrava "Usuário" para cima dos outros filtros. */}
+          {financialView ? null : <small id="audit-filtro-usuario-nota" className="pat-cell-sub" style={{ marginTop: 8 }}>Usuário: pessoas dos eventos já carregados.</small>}
         </div>
       ) : null}
 
