@@ -29,7 +29,13 @@ export function OperationsMapCanvas({
   panTarget,
   renderWorkOrderPopup,
   closePopupSignal,
+  canDropWorkOrder,
+  onDropWorkOrder,
+  onSelectVehicle,
 }: {
+  canDropWorkOrder?: boolean;
+  onDropWorkOrder?: (workOrderId: string, location: FieldLocationItem) => void;
+  onSelectVehicle?: (vehicleId: string) => void;
   vehiclePositions?: readonly OperationalVehiclePosition[];
   locations: readonly FieldLocationItem[];
   selectedId?: string;
@@ -61,9 +67,12 @@ export function OperationsMapCanvas({
   // falha de init (WebGL/tiles) ainda cai no esquemático (a tela nunca quebra).
   const [libreFailed, setLibreFailed] = useState(false);
 
+  const drop = { canDropWorkOrder, onDropWorkOrder, onSelectVehicle };
+
   if (!hasAwsMapKey()) {
     return (
       <OperationsMapSchematicCanvas
+        {...drop}
         vehiclePositions={vehiclePositions}
         workOrderPins={workOrderPins}
         locations={locations}
@@ -79,6 +88,7 @@ export function OperationsMapCanvas({
   if (!libreFailed) {
     return (
       <OperationsMapLibreCanvas
+        {...drop}
         vehiclePositions={vehiclePositions}
         locations={locations}
         selectedId={selectedId}
@@ -103,6 +113,7 @@ export function OperationsMapCanvas({
 
   return (
     <OperationsMapSchematicCanvas
+      {...drop}
       vehiclePositions={vehiclePositions}
       workOrderPins={workOrderPins}
       locations={locations}

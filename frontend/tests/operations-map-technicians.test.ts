@@ -138,17 +138,17 @@ test("trow: dot na cor do grupo, nome, selo 'antiga' e 'há X' sem OS selecionad
   assert.match(html, />antiga</);
   assert.match(html, new RegExp(`background:${TECH_STALE_HEX}`)); // dot âmbar para antiga
   assert.match(html, /há 20 min/); // visto real (formatLastSeen)
-  assert.match(html, /opmap-trow off|opmap-trow" |class="opmap-trow/); // linha off esmaecida presente
-  assert.match(html, /class="opmap-trow off"/);
+  assert.match(html, /class="opmap-trow opmap-row off"/); // linha off esmaecida
 });
 
-// 7 — fchips verbatim (Todos/Ativos/Fora de serviço) + select com as 4 ordenações do protótipo.
-test("filtros do painel: fchips Todos/Ativos/Fora de serviço + select Distância/Tempo/Nome/Status", () => {
+// 7 — filtros com contagem (Todos/Livres/Ocupados/Fora) + as 4 ordenações.
+test("filtros do painel: Todos/Livres/Ocupados/Fora com contagem + ordenações", () => {
   const html = renderList();
-  assert.match(html, />Todos</);
-  assert.match(html, />Ativos</);
-  assert.match(html, />Fora de serviço</);
-  for (const option of ["Distância", "Tempo", "Nome", "Status"]) {
+  assert.match(html, />Todos(<!-- -->| )+1</);
+  assert.match(html, />Livres(<!-- -->| )+1</);
+  assert.match(html, />Ocupados(<!-- -->| )+0</);
+  assert.match(html, />Fora(<!-- -->| )+0</);
+  for (const option of ["Distância", "Tempo", "Nome", "Situação"]) {
     assert.ok(html.includes(`>${option}<`), `opção ausente: ${option}`);
   }
   // Sem permissão de alocar, a 5ª opção (índice) NÃO aparece.
@@ -208,9 +208,9 @@ test("formatCompactKm/Minutes honestos + etaToneForMinutes (good ≤15, mid ≤4
 });
 
 // 12 — empty verbatim + LGPD: linha nunca expõe coordenada crua.
-test("empty 'Nenhum técnico neste filtro' + nenhuma coordenada crua no HTML do painel", () => {
+test("empty 'Nenhum técnico' + nenhuma coordenada crua no HTML do painel", () => {
   const empty = renderList({ locations: [] });
-  assert.match(empty, /Nenhum técnico neste filtro/);
+  assert.match(empty, />Nenhum técnico</);
   const html = renderList({
     canAllocate: true,
     selectedCallId: "wo-1",
@@ -239,7 +239,7 @@ test("Alocar: técnico sem status (unknown) fica HABILITADO; pausado/offline/blo
   const semStatus = renderOne("unknown");
   assert.match(semStatus, />Alocar</);
   assert.doesNotMatch(semStatus, /disabled=""/, "técnico sem status não pode ter Alocar desabilitado");
-  assert.doesNotMatch(semStatus, /opmap-trow off/, "técnico sem status não aparece apagado");
+  assert.doesNotMatch(semStatus, /opmap-row off/, "técnico sem status não aparece apagado");
   for (const status of ["paused", "offline", "blocked"] as const) {
     const html = renderOne(status);
     assert.match(html, /disabled=""/, `status ${status} deve desabilitar Alocar`);

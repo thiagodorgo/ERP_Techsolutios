@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { Button, Modal } from "../../../../components/ui";
 
 export function DispatchActionDialog({
-  title, close, issue, children, submit, submitLabel, busyLabel, blocked,
+  title, close, issue, children, submit, submitLabel, busyLabel, blocked, landscape = false,
 }: {
   readonly title: string;
   readonly close: () => void;
@@ -13,10 +13,12 @@ export function DispatchActionDialog({
   readonly submitLabel: string;
   readonly busyLabel: string;
   readonly blocked: boolean;
+  readonly landscape?: boolean;
 }) {
   const [saving, setSaving] = useState(false);
   const sending = useRef(false);
   const form = useRef<HTMLFormElement>(null);
+  const formId = useId();
   const closeRef = useRef(close);
   closeRef.current = close;
 
@@ -31,10 +33,10 @@ export function DispatchActionDialog({
     (focusable().find((element) => element !== closeButton) ?? closeButton)?.focus();
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !sending.current) {
+      if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
-        closeRef.current();
+        if (!sending.current) closeRef.current();
       }
       if (event.key !== "Tab") return;
       const controls = focusable();
@@ -71,16 +73,16 @@ export function DispatchActionDialog({
   }
 
   return (
-    <Modal open size="lg" title={title} onClose={requestClose}>
-      <form ref={form} className="dispatch-action-dialog" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+    <Modal open size={landscape ? "landscape" : "lg"} title={title} onClose={requestClose}
+      footer={<div className="dispatch-action-dialog__footer">
+        <Button type="button" variant="secondary" onClick={requestClose} disabled={saving}>Voltar</Button>
+        <Button type="submit" form={formId} onClick={(event) => { event.preventDefault(); void save(); }} disabled={blocked || saving}>{saving ? busyLabel : submitLabel}</Button>
+      </div>}>
+      <form ref={form} id={formId} className="dispatch-action-dialog" onSubmit={(event) => { event.preventDefault(); void save(); }}>
         {issue}
         <fieldset className="dispatch-action-fields" disabled={saving}>
           {children}
         </fieldset>
-        <div className="dispatch-action-dialog__footer">
-          <Button type="button" variant="secondary" onClick={requestClose} disabled={saving}>Voltar</Button>
-          <Button type="submit" disabled={blocked || saving}>{saving ? busyLabel : submitLabel}</Button>
-        </div>
       </form>
     </Modal>
   );

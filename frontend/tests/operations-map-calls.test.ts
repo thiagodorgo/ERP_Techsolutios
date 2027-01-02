@@ -45,6 +45,7 @@ function makeCall(overrides: Partial<OperationsIncomingCall> = {}): OperationsIn
     createdAt: iso(11),
     slaDueAt: null,
     hasLocation: true,
+    canDispatch: true,
     ...overrides,
   };
 }
@@ -143,33 +144,30 @@ test("sortIncomingCalls: prioridade → SLA-proxy → abertura → id (determin�
   ]);
 });
 
-// 5 — CARD VERBATIM: r1 código + badge uppercase por prioridade; r2 cliente + relógio ⏱; r2 pino 📍.
-test("card verbatim: código + badge de prioridade + cliente + relógio ⏱ + endereço 📍", () => {
+// 5 — linha de uma altura: prioridade na barra e no nome acessível, fim do código, cliente e tempo aberto.
+test("linha do chamado: barra de prioridade, código, cliente e tempo; sem endereço nem emoji", () => {
   const html = renderList([
     makeCall({ id: "a", code: "OS-77", priority: "urgent", customerName: "Indústria Alfa Ltda", createdAt: iso(10) }),
   ]);
-  assert.match(html, /opmap-os p-urgente/);
-  assert.match(html, /OS-77/);
-  assert.match(html, /opmap-os__badge b-urgente/);
-  assert.match(html, /Urgente/);
-  assert.match(html, /Indústria Alfa Ltda/);
-  assert.match(html, /⏱/);
-  assert.match(html, /há 2 h/); // relógio do protótipo (abertura real)
-  assert.match(html, /📍/);
-  assert.match(html, /Centro, Curitiba - PR/);
+  assert.match(html, /opmap-os opmap-row p-urgente/);
+  assert.match(html, /aria-label="Chamado OS-77, Indústria Alfa Ltda, prioridade Urgente/);
+  assert.match(html, /opmap-row__bar/);
+  assert.match(html, />Indústria Alfa Ltda</);
+  assert.match(html, /há 2 h/);
+  assert.doesNotMatch(html, /⏱|📍|Centro, Curitiba/);
 });
 
 // 6 — seleção: card selecionado ganha .sel + aria-current; clique alterna via onSelect.
 test("card selecionado marca .sel/aria-current; empty sem emoji, só com lista vazia", () => {
   const html = renderList([makeCall({ id: "sel-1" })], { selectedId: "sel-1" });
-  assert.match(html, /opmap-os p-media sel/);
+  assert.match(html, /opmap-os opmap-row p-media sel/);
   assert.match(html, /aria-current="true"/);
   const empty = renderList([]);
-  assert.match(empty, /Nenhum chamado aguardando alocação</);
+  assert.match(empty, />Nenhum chamado</);
   assert.doesNotMatch(empty, /OS-\d/);
   assert.doesNotMatch(empty, /🎉/);
   // Com itens na lista, o empty não aparece.
-  assert.doesNotMatch(html, /Nenhum chamado aguardando/);
+  assert.doesNotMatch(html, />Nenhum chamado</);
 });
 
 // 7 — GUARD anti-fabricação (M-7 intacto): TODOS slaDueAt null → NUNCA countdown; tom neutro.
@@ -189,9 +187,11 @@ test("guard anti-fabricação: slaDueAt null → sem 'vence em'/'vencido'; reló
 test("M-7 preservado: com slaDueAt real o relógio mostra countdown + data-tone certo", () => {
   const future = renderList([makeCall({ id: "f", slaDueAt: iso(12, 20) })]);
   assert.match(future, /vence em 20 min/);
+  assert.match(future, />20 min</);
   assert.match(future, /data-tone="warning"/);
   const past = renderList([makeCall({ id: "p", slaDueAt: iso(11) })]);
   assert.match(past, /vencido há 1 h/);
+  assert.match(past, />vencido</);
   assert.match(past, /data-tone="danger"/);
 });
 
@@ -204,21 +204,13 @@ test("formatIncomingCallSlaProxy/incomingCallSlaTone intactos (countdown real ×
   assert.equal(SLA_DUE_SOON_THRESHOLD_MS, 30 * 60 * 1000);
 });
 
-// 10 — chamado SEM GPS: rótulo honesto + CTA "Localizar no mapa" SÓ com onGeocode (gating
-//      work_orders:update) — o painel Ω1b-2 migrou para o card.
-test("sem GPS: 'Sem GPS no mapa' + CTA 'Localizar no mapa' gated por onGeocode", () => {
-  const semPermissao = renderList([makeCall({ id: "s", hasLocation: false })]);
-  assert.match(semPermissao, /Sem GPS no mapa/);
-  assert.doesNotMatch(semPermissao, /Localizar no mapa/);
-  const comPermissao = renderList([makeCall({ id: "s", hasLocation: false })], {
-    onGeocode: async () => ({ geocoded: true }),
-  });
-  assert.match(comPermissao, /Localizar no mapa/);
-  // Com GPS não há rótulo de ausência nem CTA.
-  const comGps = renderList([makeCall({ id: "c", hasLocation: true })], {
-    onGeocode: async () => ({ geocoded: true }),
-  });
-  assert.doesNotMatch(comGps, /Sem GPS no mapa|Localizar no mapa/);
+// 10 — chamado sem posição: marca na linha; o "Localizar no mapa" fica no despacho do chamado.
+test("sem posição: marca 'Sem posição no mapa' na linha e no nome acessível", () => {
+  const without = renderList([makeCall({ id: "s", hasLocation: false })]);
+  assert.match(without, /title="Sem posição no mapa"/);
+  assert.match(without, /, sem posição no mapa"/);
+  assert.doesNotMatch(renderList([makeCall({ id: "c", hasLocation: true })]), /sem posição no mapa/i);
+  assert.match(PAGE, /canLocate: Boolean\(call\.workOrderId && !call\.hasLocation && call\.serviceAddress && canGeocodeWorkOrders\)/);
 });
 
 // 11 — DRAG gated: draggable só aparece com draggableEnabled (field_dispatch:create).
@@ -235,15 +227,13 @@ test("LGPD: nenhuma coordenada no HTML da lista", () => {
   assert.doesNotMatch(html, /-23\.5|-46\.6|latitude|longitude/i);
 });
 
-// 13 — página: split ligado (rec → lista/stack; atd → painel próprio; contadores reais) e o clique
-//      liga a seleção (os-selected) via handleSelectCall.
-test("página liga o split: buildIncomingCalls + buildInServiceCalls + contadores + seleção", () => {
-  assert.match(PAGE, /buildIncomingCalls\(visibleWorkOrderPins, visibleWorkOrdersWithoutLocation\)/);
-  assert.match(PAGE, /buildInServiceCalls\(visibleWorkOrderPins, visibleWorkOrdersWithoutLocation, workOrderContextLocations\)/);
-  assert.match(PAGE, /recCount=\{incomingCalls\.length\}/);
-  assert.match(PAGE, /atdCount=\{inServiceCalls\.length\}/);
+// 13 — página: as duas caixas vêm dos grupos reais (com contadores) e o clique abre o despacho.
+test("página liga o split: callGroups recebidos e em atendimento, contadores e seleção", () => {
+  assert.match(PAGE, /callGroups,/);
+  assert.match(PAGE, /id="recebidas"[\s\S]{0,120}count=\{callGroups\.received\.length\}/);
+  assert.match(PAGE, /id="atendimento"[\s\S]{0,120}count=\{callGroups\.inService\.length\}/);
   assert.match(PAGE, /onSelect=\{handleSelectCall\}/);
-  assert.match(PAGE, /setSelectedWorkOrderId\(\(current\) => \(current === call\.id \? undefined : call\.id\)\)/);
+  assert.match(PAGE, /boxes\.open\("despacho"\)/);
 });
 
 // 14 — realce M-5 no card: id em newIds ganha selo "Novo" + is-new; sem newIds nada aparece.

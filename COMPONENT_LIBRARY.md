@@ -174,3 +174,5 @@ This library is the baseline. Detailed per-module page/component mapping should 
 - `onPlace` recebe fonte e posição. Item disponível passa pela MESMA função do clique, com posição opcional, preservando regras, seleção e alteração a salvar; existente passa pela reordenação do domínio.
 - Teclado: clique, Enter/Espaço nativos e botões ↑/↓ continuam funcionando. Shift+Espaço escolhe o item; ↑/↓, Home/End posicionam entre seções; Enter/Espaço soltam; Escape cancela. A fonte deve ser focável ou conter um botão de rótulo. Ao combinar props de fonte e alvo, preservar o `onKeyDown` da fonte.
 - Soltar fora cancela pelo `onDragEnd`. Trava ou perda de permissão desliga e cancela o gesto. Não persistir nada até o usuário salvar pelo fluxo já existente.
+
+- `FloatingBox` / `FloatingBoxBar` / `useFloatingBoxes` (`frontend/src/components/floating-boxes/`): caixas móveis sobre um palco (arrastar pelo cabeçalho ou pelo teclado, minimizar, fechar, restaurar pela barra), posição guardada por pessoa e organização. Primeiro uso: Mapa Operacional.

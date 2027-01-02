@@ -2202,16 +2202,6 @@ button.fleet-cost-bars__row:focus-visible { background: var(--surface-panel-mute
   to { transform: rotate(360deg); }
 }
 
-/* A pilha ocupa o lado direito e a legenda ocupa o rodapé. O canto livre é acima da legenda, à esquerda. */
-.opmap-stage__map .maplibregl-ctrl-bottom-right {
-  inset: auto auto var(--space-32) 0;
-}
-
-.opmap-stage__map .maplibregl-ctrl-bottom-right .maplibregl-ctrl {
-  float: left;
-  margin: 0 0 var(--space-8) var(--space-8);
-}
-
 .opmap-stage__map .maplibregl-ctrl-attrib {
   background: var(--surface-panel);
   color: var(--text-secondary);
@@ -2221,11 +2211,6 @@ button.fleet-cost-bars__row:focus-visible { background: var(--surface-panel-mute
   color: var(--text-primary);
 }
 
-@media (max-width: 768px) {
-  .opmap-stage__map .maplibregl-ctrl-bottom-right {
-    bottom: 0;
-  }
-}
 
 .operations-map-marker {
   position: absolute;
@@ -6411,7 +6396,7 @@ a.pat-cell-main:focus-visible { outline: 2px solid var(--tela-info); outline-off
   .opmap-stage__map .operations-map-canvas {
     height: 100%;
     overflow: auto;
-    padding-right: 372px;
+    padding-inline: 344px;
   }
 }
 
@@ -6493,8 +6478,6 @@ a.pat-cell-main:focus-visible { outline: 2px solid var(--tela-info); outline-off
 .opmap-trow__go:focus-visible,
 .opmap-fchip:focus-visible,
 .opmap-sort:focus-visible,
-.opmap-col:focus-visible,
-.opmap-pill:focus-visible,
 .opmap-lg:focus-visible,
 .opmap-detail__x:focus-visible,
 .opmap-os__geocode-btn:focus-visible,
@@ -6546,11 +6529,184 @@ a.pat-cell-main:focus-visible { outline: 2px solid var(--tela-info); outline-off
   cursor: pointer;
 }
 
-/* ── Savenote da memória da visão (verbatim: top 48, right 376, verde, fade) ── */
+/* ── Caixas móveis do Mapa Operacional ── */
+.opmap-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  min-height: 52px;
+  padding: 0 var(--space-12);
+  background: var(--surface-panel);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.opmap-page { gap: 0; }
+
+.opmap-head h1 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--text-strong);
+  white-space: nowrap;
+}
+
+.opmap-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.opmap-bar__btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  background: var(--surface-panel);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.opmap-bar__btn:hover { border-color: var(--tela-info); color: var(--tela-info); }
+.opmap-bar__btn[data-state="aberta"] { background: var(--tela-info-fundo); border-color: var(--tela-info-borda); color: var(--tela-info-forte); }
+.opmap-bar__btn[data-state="minimizada"] { border-style: dashed; border-color: var(--tela-info); color: var(--tela-info-forte); }
+.opmap-bar__btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.opmap-box {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface-panel);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-overlay);
+}
+
+.opmap-box.is-moving { user-select: none; }
+
+.opmap-box__head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 40px;
+  padding: 0 6px 0 4px;
+  background: var(--surface-panel-muted);
+  border-bottom: 1px solid var(--border-subtle);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.opmap-box.is-moving .opmap-box__head { cursor: grabbing; }
+.opmap-box[data-min="true"] .opmap-box__head { border-bottom: 0; }
+.opmap-box__head h2 { margin: 0; font-size: 13px; font-weight: 800; color: var(--text-strong); white-space: nowrap; }
+.opmap-box__end { margin-left: auto; display: flex; }
+
+.opmap-box__handle,
+.opmap-box__ic {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.opmap-box__handle { width: 28px; cursor: grab; }
+.opmap-box__handle:hover, .opmap-box__ic:hover { background: var(--surface-panel-muted); color: var(--text-primary); }
+
+.opmap-box__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: var(--space-8);
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.opmap-box__body[hidden] { display: none; }
+
+.opmap-bar__btn:focus-visible,
+.opmap-box__handle:focus-visible,
+.opmap-box__ic:focus-visible,
+.opmap-zoom button:focus-visible {
+  outline: 2px solid var(--tela-info);
+  outline-offset: 2px;
+}
+
+.opmap-zoom {
+  position: absolute;
+  z-index: 650;
+  right: 12px;
+  bottom: 40px;
+  display: flex;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: var(--surface-panel);
+  box-shadow: var(--shadow-overlay);
+}
+
+.opmap-zoom button {
+  width: 40px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.opmap-zoom button + button { border-left: 1px solid var(--border-subtle); }
+.opmap-zoom button:hover { background: var(--surface-panel-muted); }
+
+.opmap-page .opmap-legend { position: static; flex: none; }
+
+@media (max-width: 1180px) {
+  .opmap-bar__label { display: none; }
+}
+
+@media (max-width: 768px) {
+  .opmap-stage { overflow: visible; }
+  .opmap-box {
+    position: static !important;
+    flex: none;
+    width: auto !important;
+    max-width: none !important;
+    margin: var(--space-8) var(--space-8) 0;
+  }
+  .opmap-box__head { cursor: default; touch-action: auto; }
+  .opmap-box__handle { display: none; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .opmap-box:not(.is-moving) { transition: box-shadow 0.15s; }
+}
+
+/* ── Savenote da memória da visão (verde, fade): embaixo, ao lado do zoom, longe dos avisos do alto ── */
 .opmap-savenote {
   position: absolute;
-  top: 48px;
-  right: 376px;
+  bottom: 28px;
+  right: 160px;
   z-index: 700;
   background: color-mix(in srgb, var(--color-status-success) 16%, transparent);
   border: 1px solid color-mix(in srgb, var(--color-status-success) 40%, transparent);
@@ -6566,63 +6722,6 @@ a.pat-cell-main:focus-visible { outline: 2px solid var(--tela-info); outline-off
 
 .opmap-savenote[data-visible="true"] {
   opacity: 1;
-}
-
-/* ── Stack de painéis à direita (348px, top 12, right 12, bottom 30, gap 8) ── */
-.opmap-stack {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  bottom: 30px;
-  z-index: 800;
-  width: 348px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  pointer-events: none;
-}
-
-.opmap-panel {
-  pointer-events: auto;
-  background: color-mix(in srgb, var(--surface-panel) 96%, transparent);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
-  border: 1px solid var(--border-subtle);
-  border-radius: 12px;
-  color: var(--text-primary);
-  box-shadow: var(--shadow-overlay);
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  overflow: hidden;
-}
-
-/* Fallback sem backdrop-filter: superfície sólida preserva a legibilidade sobre o mapa claro. */
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .opmap-panel,
-  .opmap-chip,
-  .opmap-pill,
-  .opmap-detail,
-  .opmap-legend {
-    background: var(--surface-panel);
-  }
-}
-
-.opmap-panel.grow {
-  flex: 1 1 auto;
-}
-
-.opmap-phead {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 9px 12px;
-  border-bottom: 1px solid var(--border-subtle);
-  flex: none;
-}
-
-.opmap-phead b {
-  font-size: 12.5px;
 }
 
 .opmap-cnt {
@@ -6646,81 +6745,11 @@ a.pat-cell-main:focus-visible { outline: 2px solid var(--tela-info); outline-off
   50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-status-success) 20%, transparent); }
 }
 
-.opmap-col {
-  margin-left: auto;
-  width: 22px;
-  height: 22px;
-  border: 0;
-  border-radius: 6px;
-  display: grid;
-  place-items: center;
-  background: none;
-  color: var(--text-secondary);
-  cursor: pointer;
-  font: inherit;
-}
-
-.opmap-col:hover {
-  background: var(--surface-panel-muted);
-  color: var(--text-primary);
-}
-
-.opmap-pbody {
-  overflow-y: auto;
-  padding: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-height: 0;
-}
-
-.opmap-pbody::-webkit-scrollbar {
-  width: 6px;
-}
-
-.opmap-pbody::-webkit-scrollbar-thumb {
-  background: var(--border-strong);
-  border-radius: 3px;
-}
-
 .opmap-empty {
   color: var(--text-secondary);
   font-size: 11.5px;
   text-align: center;
   padding: 14px 8px;
-}
-
-/* Pills dos painéis colapsados (labels verbatim, contador real). */
-.opmap-pills {
-  pointer-events: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  align-items: flex-end;
-  flex: none;
-}
-
-.opmap-pill {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  background: color-mix(in srgb, var(--surface-panel) 96%, transparent);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
-  border: 1px solid var(--border-subtle);
-  border-radius: 99px;
-  color: var(--text-primary);
-  padding: 6px 12px;
-  font-size: 11.5px;
-  font-weight: 600;
-  box-shadow: var(--shadow-overlay);
-  cursor: pointer;
-  font-family: inherit;
-}
-
-.opmap-pill .opmap-cnt {
-  padding: 0 7px;
-  font-size: 10.5px;
 }
 
 /* ── Cards de OS (.os do protótipo: borda-esquerda 3px por prioridade, radius 9, drag) ── */
@@ -7070,6 +7099,92 @@ button.opmap-os--atd {
   cursor: not-allowed;
 }
 
+/* ── Linhas das caixas do mapa: uma linha de 40px, sem botão de ação além de "Alocar". ── */
+.opmap-box .opmap-rows { list-style: none; margin: 0; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
+.opmap-box .opmap-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: none;
+  box-shadow: none;
+}
+.opmap-box .opmap-row:hover { background: var(--surface-panel-muted); }
+.opmap-box .opmap-row.sel { background: var(--tela-info-fundo); border-color: var(--tela-info); }
+.opmap-box .opmap-row.droptarget {
+  background: color-mix(in srgb, var(--color-status-success) 16%, transparent);
+  border-color: var(--color-status-success);
+}
+.opmap-box .opmap-row__hit {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 7px;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.opmap-row__hit:focus-visible { outline: 2px solid var(--tela-info); outline-offset: -2px; }
+.opmap-row__bar { flex: none; width: 4px; height: 24px; border-radius: 3px; background: var(--text-muted); }
+.opmap-row.p-urgente .opmap-row__bar { background: var(--color-status-danger); }
+.opmap-row.p-alta .opmap-row__bar { background: var(--color-status-warning); }
+.opmap-row.p-media .opmap-row__bar { background: var(--color-status-info); }
+.opmap-row__code { flex: none; font-size: 12.5px; font-weight: 800; color: var(--text-strong); font-variant-numeric: tabular-nums; }
+.opmap-row__mark { flex: none; display: inline-flex; color: var(--text-secondary); }
+.opmap-row__mark[data-tone="info"] { color: var(--color-status-info); }
+.opmap-row__mark[data-tone="warning"] { color: var(--color-status-warning); }
+.opmap-row__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--text-primary); }
+.opmap-row__time { flex: none; font-size: 11.5px; font-weight: 700; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.opmap-row__time.late { color: var(--color-status-danger); }
+.opmap-row__time.free { color: var(--color-status-success); }
+.opmap-box .opmap-trow__go { margin-right: 6px; }
+.opmap-box .opmap-filters { padding: 2px 8px 0; min-height: 36px; gap: 3px; flex-wrap: wrap; row-gap: 4px; }
+.opmap-box .opmap-fchip { padding: 3px 6px; font-size: 10.5px; }
+.opmap-box .opmap-sort { max-width: 100%; }
+/* O aviso de chamado novo fica no alto, entre as colunas de caixas: não cobre botão de caixa nem o zoom. */
+.opmap-page .operations-map-toasts { position: absolute; top: 12px; bottom: auto; right: auto; left: 50%; transform: translateX(-50%); width: min(340px, max(240px, calc(100% - 688px))); }
+.opmap-filter-active { display: flex; flex: none; padding: 4px 8px 0; }
+.opmap-box__warn { margin: 6px 10px 0; font-size: 11.5px; font-weight: 700; color: var(--color-status-warning); }
+
+/* ── Soltar o chamado no técnico, no próprio mapa, e viaturas no esquema. ── */
+.operations-map-libre .opmap-droptarget {
+  position: absolute;
+  z-index: 5;
+  width: 52px;
+  height: 52px;
+  margin: -26px 0 0 -26px;
+  border: 3px solid var(--color-status-success);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--color-status-success) 18%, transparent);
+  pointer-events: none;
+}
+.operations-map-marker.is-droptarget { outline: 3px solid var(--color-status-success); outline-offset: 3px; }
+.opmap-car-chip {
+  border: 1px solid var(--border-subtle);
+  border-radius: 99px;
+  background: var(--surface-panel);
+  color: var(--text-primary);
+  padding: 2px 8px;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.opmap-car-chip:focus-visible { outline: 2px solid var(--tela-info); outline-offset: 2px; }
+
+.opmap-box__stale .pat-banner { margin: 6px 8px; flex-wrap: wrap; font-size: 12px; }
+
 /* ── Legenda-FILTRO no rodapé (8 itens, tooltip com contagem, hint verbatim) ── */
 .opmap-legend {
   position: absolute;
@@ -7191,7 +7306,7 @@ button.opmap-os--atd {
 /* ── Detail popover do técnico (270px, right 372, top 64 — verbatim) ── */
 .opmap-detail {
   position: absolute;
-  right: 372px;
+  right: 344px;
   top: 64px;
   z-index: 900;
   width: 270px;
@@ -7449,9 +7564,9 @@ button.opmap-os--atd {
   /* Área livre do mapa: desconta o painel da direita (348 + 2 × 12) e a legenda. Sem moldura: o cartão já é o estado. */
   position: absolute;
   top: 12px;
-  left: 12px;
-  right: 372px;
-  bottom: 38px;
+  left: 332px;
+  right: 332px;
+  bottom: 12px;
   z-index: 600;
   display: flex;
   align-items: center;
@@ -7466,13 +7581,9 @@ button.opmap-os--atd {
   overflow: auto;
 }
 
-/* ── Responsividade: o stack encolhe; no mobile os painéis empilham abaixo do mapa ── */
+/* ── Responsividade: no celular as caixas empilham abaixo do mapa ── */
 @media (max-width: 1100px) {
-  .opmap-stack { width: 300px; }
-  .opmap-empty-overlay { right: 324px; }
   .opmap-chips { right: 330px; }
-  .opmap-savenote { right: 328px; }
-  .opmap-detail { right: 324px; }
 }
 
 @media (max-width: 768px) {
@@ -7487,19 +7598,13 @@ button.opmap-os--atd {
     min-height: 52vh;
   }
 
-  .opmap-stack {
-    position: static;
-    width: 100%;
-    pointer-events: auto;
-    padding: 8px;
-  }
-
   .opmap-chips { right: 12px; }
   .opmap-savenote { right: 12px; }
   .opmap-detail { right: 12px; }
-  .opmap-legend { position: static; }
   /* Painéis abaixo do mapa: o estado vazio fica só sobre o mapa (a altura dele é 52vh). */
-  .opmap-empty-overlay { right: 12px; bottom: auto; height: calc(52vh - 24px); }
+  .opmap-empty-overlay { left: 12px; right: 12px; bottom: auto; height: calc(52vh - 24px); }
+  .opmap-error-banner,
+  .opmap-context-banner { max-width: calc(100% - 24px); margin: 0; }
 }
 
 
@@ -7515,7 +7620,8 @@ button.opmap-os--atd {
   display: flex;
   align-items: center;
   gap: 8px;
-  max-width: min(520px, calc(100% - 384px));
+  max-width: min(520px, calc(100% - 688px));
+  margin: 48px 0 0 332px;
   padding: 6px 12px;
   border-radius: 99px;
   font-size: 11.5px;
@@ -14261,3 +14367,74 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+/* início opmap-dsp: caixa Despacho e janelas do Mapa Operacional (B-MAPA-DESPACHO) */
+.opmap-dsp-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; margin: 0; font-size: 12.5px; }
+.opmap-dsp-body { flex: 1; min-height: 0; overflow-y: auto; display: grid; gap: var(--space-8); align-content: start; margin: 0; padding: var(--space-8) var(--space-12) 0; border: 0; min-width: 0; }
+.opmap-dsp-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+.opmap-dsp-props { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 12px; margin: 0; align-content: start; }
+.opmap-dsp-props--three { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 18px; }
+.opmap-dsp-props--four { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 18px; }
+.opmap-dsp-props > div { min-width: 0; }
+.opmap-dsp-props dt, .opmap-dsp-sec { font-size: 10.5px; font-weight: 700; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.03em; }
+.opmap-dsp-props dd { margin: 1px 0 0; font-weight: 600; color: var(--text-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.opmap-dsp-props > .opmap-dsp-wide, .opmap-dsp-fields > .opmap-dsp-wide { grid-column: 1 / -1; }
+.opmap-dsp-sec { margin: 0 0 var(--space-4); font-weight: 800; }
+.opmap-dsp-techs, .opmap-dsp-history { border: 1px solid var(--border-subtle); border-radius: 9px; overflow-y: auto; max-height: 152px; }
+.opmap-dsp-techs label { display: flex; align-items: center; gap: var(--space-8); height: 38px; padding: 0 var(--space-10); cursor: pointer; }
+.opmap-dsp-techs label + label, .opmap-dsp-history li + li { border-top: 1px solid var(--border-subtle); }
+.opmap-dsp-techs label:hover { background: var(--surface-panel-muted); }
+.opmap-dsp-techs label:has(input:checked) { background: var(--tela-info-fundo); }
+.opmap-dsp-techs label:has(:focus-visible) { outline: 2px solid var(--tela-info); outline-offset: -2px; }
+.opmap-dsp-techs input { width: 15px; height: 15px; margin: 0; accent-color: var(--tela-acao); }
+.opmap-dsp-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--text-secondary); }
+.opmap-dsp-dot[data-status="available"] { background: var(--ps-ok); }
+.opmap-dsp-dot[data-status="route"] { background: var(--color-status-info); }
+.opmap-dsp-dot[data-status="service"] { background: var(--color-status-pending); }
+.opmap-dsp-techname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; color: var(--text-primary); }
+.opmap-dsp-travel { flex: none; font-size: 11.5px; font-weight: 700; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.opmap-dsp-travel[data-tone="good"] { color: var(--color-status-success); }
+.opmap-dsp-travel[data-tone="mid"] { color: var(--color-status-warning); }
+.opmap-dsp-fields { display: grid; grid-template-columns: 1.5fr 1fr 1.5fr; gap: var(--space-12); align-items: start; }
+.opmap-dsp-fields--two { grid-template-columns: 1fr 1fr; }
+.opmap-dsp-fields--one { grid-template-columns: 1fr; }
+.opmap-dsp-fields .ui-field { gap: var(--space-4); min-width: 0; }
+.opmap-dsp-fields .ui-field > span:first-child { font-size: 11.5px; }
+.opmap-dsp-fields select, .opmap-dsp-fields input { width: 100%; min-height: 38px; font-size: 12.5px; text-overflow: ellipsis; }
+.opmap-dsp-vehicle { display: grid; gap: var(--space-4); min-width: 0; }
+.opmap-dsp-holder { justify-self: start; background: color-mix(in srgb, var(--color-status-warning) 18%, var(--surface-panel)); color: var(--text-strong); }
+.opmap-dsp-foot { flex: none; display: flex; align-items: center; gap: var(--space-6); margin-top: var(--space-8); padding: 7px var(--space-12); border-top: 1px solid var(--border-subtle); background: var(--surface-panel); }
+.opmap-dsp-foot .ui-button { min-height: 36px; font-size: 12.5px; }
+.opmap-dsp-spacer { flex: 1; }
+.opmap-dsp-foot .opmap-dsp-danger { color: var(--color-status-danger); }
+.opmap-dsp-stages { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(6, 1fr); }
+.opmap-dsp-stages li { position: relative; padding-top: 20px; text-align: center; font-size: 11px; font-weight: 700; color: var(--text-secondary); }
+.opmap-dsp-stages li::before { content: ""; position: absolute; z-index: 1; top: 4px; left: 50%; width: 12px; height: 12px; margin-left: -6px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--border-strong); background: var(--surface-panel); }
+.opmap-dsp-stages li + li::after { content: ""; position: absolute; top: 9px; right: 50%; width: 100%; height: 2px; background: var(--border-strong); }
+.opmap-dsp-stages li.done { color: var(--text-strong); }
+.opmap-dsp-stages li.done::before { border-color: var(--color-status-success); background: var(--color-status-success); }
+.opmap-dsp-stages li.done::after { background: var(--color-status-success); }
+.opmap-dsp-stages li.current::before { box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-status-success) 25%, transparent); }
+.opmap-dsp-stages small { display: block; min-height: 14px; font-size: 11px; font-weight: 600; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.opmap-dsp-history { list-style: none; margin: 0; padding: 0; max-height: 132px; }
+.opmap-dsp-history li { display: flex; align-items: center; gap: var(--space-8); min-height: 32px; padding: 0 var(--space-10); font-size: 12px; }
+.opmap-dsp-history time { flex: none; font-weight: 700; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.opmap-dsp-history span:not(.pat-pill) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.opmap-dsp-history button { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-8); min-height: 32px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.opmap-dsp-heading { display: inline-flex; align-items: center; gap: var(--space-6); min-width: 0; font-variant-numeric: tabular-nums; }
+.opmap-dsp-pill { background: var(--tela-info-fundo); color: var(--tela-info-forte); }
+.opmap-dsp-pill[data-tone="danger"] { background: color-mix(in srgb, var(--color-status-danger) 14%, var(--surface-panel)); color: var(--color-status-danger); }
+.opmap-dsp-pill[data-tone="warning"] { background: color-mix(in srgb, var(--color-status-warning) 16%, var(--surface-panel)); color: var(--text-strong); }
+.opmap-dsp-pill[data-tone="success"] { background: color-mix(in srgb, var(--color-status-success) 16%, var(--surface-panel)); color: var(--text-strong); }
+.opmap-dsp-pill[data-tone="pending"] { background: color-mix(in srgb, var(--color-status-pending) 14%, var(--surface-panel)); color: var(--text-strong); }
+.opmap-dsp-empty { margin: 0; padding: var(--space-8) var(--space-10); text-align: center; color: var(--text-secondary); font-size: 12.5px; }
+.opmap-dsp-blank { padding: 22px var(--space-10); }
+.opmap-dsp-note { display: flex; align-items: center; justify-content: space-between; gap: var(--space-8); margin: 0; padding: var(--space-6) var(--space-12); font-weight: 700; color: var(--text-strong); background: color-mix(in srgb, var(--color-status-warning) 14%, var(--surface-panel)); }
+.opmap-dsp-error { margin: 0; font-size: 12px; font-weight: 700; color: var(--color-status-danger); }
+.opmap-dsp-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.opmap-dsp-window { display: grid; gap: var(--space-16); min-width: 0; }
+.dispatch-action-fields > .opmap-dsp-window { grid-column: 1 / -1; padding-bottom: var(--space-12); }
+.ui-modal.ui-modal--landscape:has(.opmap-dsp-window) { width: min(760px, 90vw); }
+.ui-modal.ui-modal--landscape:has(.opmap-dsp-ficha) { width: min(880px, 90vw); }
+.ui-modal:has(.opmap-dsp-window--cancel) .dispatch-action-dialog__footer .ui-button:last-child { border-color: var(--color-status-danger); background: var(--color-status-danger); }
+/* fim opmap-dsp */

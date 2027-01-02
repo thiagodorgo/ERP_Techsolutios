@@ -2,6 +2,13 @@
   "regra": "Exceção individual de par exige motivo comprovado (decisão do dono ou desenho registrado no produto, com arquivo:linha). Exceção não usada falha o teste; motivo em branco falha o teste.",
   "excecoes": [
     {
+      "screenId": "operations.map",
+      "method": "GET",
+      "routeTemplate": "/api/v1/operations/dispatches/:dispatchId",
+      "sourceFile": "frontend/src/modules/operations/dispatches/dispatches.service.ts",
+      "reason": "B-MAPA-DESPACHO, errata E-01: dispatches.service.ts:99 consulta o detalhe para acompanhamento e releitura antes de gravar no mapa. O servidor conserva field_dispatch:read e o portão de tela; a recusa é apresentada sem fabricar despacho nem horário."
+    },
+    {
       "screenId": "patios.processDetail",
       "method": "GET",
       "routeTemplate": "/api/v1/suppliers",
