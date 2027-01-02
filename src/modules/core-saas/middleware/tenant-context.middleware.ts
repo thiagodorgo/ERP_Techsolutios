@@ -38,7 +38,7 @@ export function tenantContextMiddleware(
     actor?.authType === "legacy_headers" &&
     readHeader(request, "x-permissions") !== undefined;
 
-  request.tenantContext = createTenantContextFromRequestActor(actor, explicitPermissions);
+  request.tenantContext = createTenantContextFromRequestActor(actor, explicitPermissions, request);
 
   next();
 }
@@ -46,12 +46,14 @@ export function tenantContextMiddleware(
 export function createTenantContextFromRequestActor(
   actor: RequestActor | null,
   explicitPermissions = false,
+  request?: Request,
 ): CoreAuthenticatedActor {
   const roles = parseRoles(actor?.roles ?? []);
   const permissions = resolveEffectivePermissions(
     roles,
     parsePermissions(actor?.authType === "legacy_headers" ? actor.permissions : []),
     actor?.authType === "legacy_headers" && explicitPermissions,
+    request,
   );
 
   return {
@@ -67,8 +69,9 @@ function resolveEffectivePermissions(
   roles: readonly Role[],
   requestedPermissions: readonly Permission[],
   explicitPermissions: boolean,
+  request: Request | undefined,
 ): Permission[] {
-  const rolePermissions = permissionsOfRoles(roles);
+  const rolePermissions = permissionsOfRoles(roles, request);
 
   if (!explicitPermissions) {
     return rolePermissions;
@@ -81,22 +84,24 @@ function resolveEffectivePermissions(
   );
 }
 
-// Conta pura sobre o catálogo em código, refeita dezenas de vezes por pedido. Cada chamada recebe a sua cópia. O teto só
-// existe para lista de papéis repetida ou embaralhada não crescer sem fim.
-const permissionsByRoles = new Map<string, readonly Permission[]>();
-const PERMISSIONS_BY_ROLES_MAX = 500;
+// A mesma conta se repetia dezenas de vezes por pedido, uma em cada roteador. Ela vale só para os mesmos papéis DESTE pedido:
+// nada fica guardado entre pedidos, e permissão dada ou retirada vale já no seguinte. Cada chamada recebe a sua cópia.
+const permissionsByRequest = new WeakMap<Request, { readonly roles: string; readonly permissions: readonly Permission[] }>();
 
-function permissionsOfRoles(roles: readonly Role[]): Permission[] {
-  const key = roles.join(",");
-  let permissions = permissionsByRoles.get(key);
-
-  if (!permissions) {
-    permissions = resolvePermissionsForRoles(roles);
-    if (permissionsByRoles.size >= PERMISSIONS_BY_ROLES_MAX) permissionsByRoles.clear();
-    permissionsByRoles.set(key, permissions);
+function permissionsOfRoles(roles: readonly Role[], request: Request | undefined): Permission[] {
+  if (!request) {
+    return resolvePermissionsForRoles(roles);
   }
 
-  return [...permissions];
+  const key = roles.join(",");
+  let cached = permissionsByRequest.get(request);
+
+  if (cached?.roles !== key) {
+    cached = { roles: key, permissions: resolvePermissionsForRoles(roles) };
+    permissionsByRequest.set(request, cached);
+  }
+
+  return [...cached.permissions];
 }
 
 function parseRoles(values: readonly string[]): Role[] {

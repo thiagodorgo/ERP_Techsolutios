@@ -169,13 +169,18 @@ if (!connectionString) {
     assert.deepEqual(pairs, [1, 2, 3, 4].map(() => [201, 403, 0]));
   });
 
-  test("permissão retirada vale já no pedido seguinte, com o mesmo token", { timeout: TIMEOUT }, async () => {
+  test("permissão retirada ou dada vale já no pedido seguinte, com o mesmo token", { timeout: TIMEOUT }, async () => {
     assert.equal((await call(permitted, "POST", entry())).status, 201);
     const permission = await admin.permission.findUniqueOrThrow({ where: { key: "impound:create" } });
     await admin.rolePermission.deleteMany({ where: { role_id: permitted.roleId, permission_id: permission.id } });
     const refused = entry();
     assert.equal((await call(permitted, "POST", refused)).status, 403);
     assert.equal(await openedFor(refused.vehicle_plate), 0);
+
+    await admin.rolePermission.create({ data: { role_id: permitted.roleId, permission_id: permission.id } });
+    const granted = entry();
+    assert.equal((await call(permitted, "POST", granted)).status, 201);
+    assert.equal(await openedFor(granted.vehicle_plate), 1);
   });
 
   test("sessão encerrada vale já no pedido seguinte, com o mesmo token", { timeout: TIMEOUT }, async () => {
