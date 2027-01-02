@@ -2101,6 +2101,21 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     }
     congelado.sort();
     assert.deepEqual(T13_APROVADO, congelado, "a conversão mais os eventos posteriores é o contrato inteiro, sem sobra nem falta");
+    // B-LEIDIA-M03-01 B1, emenda 02/01 07:25: extração 1:1, sem alterar o total.
+    const leiturasDiaria = new Map([
+      [k("L1", "src/modules/charging/charge-prisma.repository.ts", "-.loadAuctionTariffResolver", "tx.priceTable", "priceTable.findMany", "price_tables", "PARAMETRO(tx)", "×1"), {
+        key: k("L1", "src/modules/tariffs/daily-tariff-book.ts", "-.loadDailyRows", "client.priceTable", "priceTable.findMany", "price_tables", "PARAMETRO(client)", "×1"),
+        reason: "priceTable: mesma leitura de tabelas publicadas e ativas, com tenant_id, movida para loadDailyRows; client recebe a mesma transação do chamador.",
+      }],
+      [k("L1", "src/modules/charging/charge-prisma.repository.ts", "-.loadAuctionTariffResolver", "tx.tariff", "tariff.findMany", "tariffs", "PARAMETRO(tx)", "×1"), {
+        key: k("L1", "src/modules/tariffs/daily-tariff-book.ts", "-.loadDailyRows", "client.tariff", "tariff.findMany", "tariffs", "PARAMETRO(client)", "×1"),
+        reason: "tariff: mesma leitura DAILY ativa, sem cliente e com tenant_id, movida para loadDailyRows; client recebe a mesma transação do chamador.",
+      }],
+    ]);
+    for (const [index, key] of congelado.entries()) {
+      const leitura = leiturasDiaria.get(key);
+      if (leitura?.reason) congelado[index] = leitura.key;
+    }
     congelado.push(...NOVAS_B_FROTA_TRACCAR_KM.keys());
     // A marca vigente passou para o helper readMarks no vagão fiscal.
     const leituraAnterior = k("L1", "src/modules/group-panel/group-panel.prisma.ts", "PrismaGroupManagerMarksReader.listMarksForActor", "tx.economicGroupManager", "economicGroupManager.findMany", "economic_group_managers", "$TRANSACTION-SEM-SETTER-PROVADO", "×1");
