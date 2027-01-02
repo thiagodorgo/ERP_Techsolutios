@@ -734,10 +734,10 @@ test("operations map realtime SSE usa Bearer, parseia evento e tolera queda", as
   assert.equal(endedCalls[0].url, "/api/v1/operations/field-events/stream");
 });
 
-test("operations map reduz polling quando realtime esta conectado e reativa fallback", async () => {
+test("operations map mantém polling com realtime conectado para fontes sem evento", async () => {
   const { shouldUseOperationsMapPollingFallback } = await import("../src/modules/operations/map");
 
-  assert.equal(shouldUseOperationsMapPollingFallback(true, "connected"), false);
+  assert.equal(shouldUseOperationsMapPollingFallback(true, "connected"), true);
   assert.equal(shouldUseOperationsMapPollingFallback(true, "degraded"), true);
   assert.equal(shouldUseOperationsMapPollingFallback(true, "fallback"), true);
   assert.equal(shouldUseOperationsMapPollingFallback(true, "unavailable"), true);

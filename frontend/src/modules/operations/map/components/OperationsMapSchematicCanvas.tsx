@@ -1,5 +1,5 @@
-import { AlertTriangle, Map, MapPin } from "lucide-react";
-import type { CSSProperties } from "react";
+import { AlertTriangle, LocateFixed, Map, MapPin, Minus, Plus } from "lucide-react";
+import { useState, type CSSProperties, type DragEvent } from "react";
 import { Link } from "react-router-dom";
 
 import { Chip } from "../../../../components/ui";
@@ -9,10 +9,26 @@ import {
   getMarkerPosition,
   getVehicleFleetBadges,
 } from "../operations-map.adapter";
+import { readDraggedWorkOrderId, resolveMapDropTarget } from "../map/dnd";
 import { getDispatchStatusLabel } from "../../dispatches/dispatches.adapter";
 import { getWorkOrderStatusLabel } from "../../../work-orders/work-orders.adapter";
 import type { FieldLocationItem, OperationsMapWorkOrderPin } from "../operations-map.types";
 import type { OperationalVehiclePosition } from "../vehicle-assignments.service";
+
+/** Afastar, centralizar e aproximar, juntos no canto inferior direito do mapa (normal e esquemático). */
+export function OperationsMapZoomControls({ onZoomOut, onCenter, onZoomIn }: {
+  readonly onZoomOut: () => void;
+  readonly onCenter: () => void;
+  readonly onZoomIn: () => void;
+}) {
+  return (
+    <div className="opmap-zoom" role="group" aria-label="Aproximação do mapa">
+      <button type="button" aria-label="Afastar" title="Afastar" onClick={onZoomOut}><Minus size={16} aria-hidden="true" /></button>
+      <button type="button" aria-label="Centralizar" title="Centralizar" onClick={onCenter}><LocateFixed size={16} aria-hidden="true" /></button>
+      <button type="button" aria-label="Aproximar" title="Aproximar" onClick={onZoomIn}><Plus size={16} aria-hidden="true" /></button>
+    </div>
+  );
+}
 
 /**
  * Ω1 — Visão esquemática (fallback estático) do Mapa Operacional.
@@ -30,7 +46,13 @@ export function OperationsMapSchematicCanvas({
   showDispatches = false,
   maintenanceVehicleIds,
   insuredVehicleIds,
+  canDropWorkOrder = false,
+  onDropWorkOrder,
+  onSelectVehicle,
 }: {
+  canDropWorkOrder?: boolean;
+  onDropWorkOrder?: (workOrderId: string, location: FieldLocationItem) => void;
+  onSelectVehicle?: (vehicleId: string) => void;
   vehiclePositions?: readonly OperationalVehiclePosition[];
   workOrderPins?: readonly OperationsMapWorkOrderPin[];
   locations: readonly FieldLocationItem[];
@@ -40,6 +62,21 @@ export function OperationsMapSchematicCanvas({
   maintenanceVehicleIds?: readonly string[];
   insuredVehicleIds?: readonly string[];
 }) {
+  const [zoom, setZoom] = useState(1);
+  const [dropTargetId, setDropTargetId] = useState<string>();
+  const accepts = (location: FieldLocationItem) => Boolean(resolveMapDropTarget(location, canDropWorkOrder && Boolean(onDropWorkOrder)));
+  const over = (event: DragEvent<HTMLElement>, location: FieldLocationItem) => {
+    if (!accepts(location)) return;
+    event.preventDefault();
+    setDropTargetId(location.id);
+  };
+  const drop = (event: DragEvent<HTMLElement>, location: FieldLocationItem) => {
+    setDropTargetId(undefined);
+    if (!accepts(location)) return;
+    event.preventDefault();
+    const workOrderId = readDraggedWorkOrderId(event.dataTransfer);
+    if (workOrderId) onDropWorkOrder?.(workOrderId, location);
+  };
   return (
     <section className="operations-map-canvas" aria-label="Visualização operacional">
       <header>
@@ -50,7 +87,7 @@ export function OperationsMapSchematicCanvas({
         <Chip tone="warning">Mapa de ruas indisponível</Chip>
       </header>
       <p>O esquema abaixo mostra as últimas posições recebidas da equipe.</p>
-      <div className="operations-map-canvas__surface">
+      <div className="operations-map-canvas__surface" style={zoom === 1 ? undefined : { transform: `scale(${zoom})` }}>
         <span className="operations-map-canvas__road operations-map-canvas__road--primary" />
         <span className="operations-map-canvas__road operations-map-canvas__road--secondary" />
         {locations.map((location) => {
@@ -65,8 +102,11 @@ export function OperationsMapSchematicCanvas({
             >
               <button
                 type="button"
-                className={`operations-map-marker ${selectedId === location.id ? "is-selected" : ""} ${location.isStale ? "is-stale" : ""}`}
+                className={`operations-map-marker ${selectedId === location.id ? "is-selected" : ""} ${location.isStale ? "is-stale" : ""}${dropTargetId === location.id ? " is-droptarget" : ""}`}
                 onClick={() => onSelect(location)}
+                onDragOver={(event) => over(event, location)}
+                onDragLeave={() => setDropTargetId((current) => (current === location.id ? undefined : current))}
+                onDrop={(event) => drop(event, location)}
                 aria-label={`Selecionar ${location.displayName}`}
               >
                 {location.isStale ? <AlertTriangle size={15} /> : <MapPin size={15} />}
@@ -110,7 +150,9 @@ export function OperationsMapSchematicCanvas({
       </div>
       <footer>
         {(workOrderPins?.length ?? 0) > 0 ? <span>◆ {workOrderPins!.length} OS com localização · consulte a lista de chamados</span> : null}
-        {(vehiclePositions?.length ?? 0) > 0 ? <span>🚙 {vehiclePositions!.length} veículos com posição · consulte o painel Veículos</span> : null}
+        {(vehiclePositions ?? []).map((vehicle) => (
+          <button key={vehicle.vehicleId} type="button" className="opmap-car-chip" onClick={() => onSelectVehicle?.(vehicle.vehicleId)}>🚙 {vehicle.plate}</button>
+        ))}
         <span>
           <MapPin size={14} /> Atual
         </span>
@@ -118,6 +160,11 @@ export function OperationsMapSchematicCanvas({
           <AlertTriangle size={14} /> Localização antiga
         </span>
       </footer>
+      <OperationsMapZoomControls
+        onZoomOut={() => setZoom((value) => Math.max(0.5, value - 0.25))}
+        onCenter={() => setZoom(1)}
+        onZoomIn={() => setZoom((value) => Math.min(2.5, value + 0.25))}
+      />
     </section>
   );
 }

@@ -20,31 +20,44 @@ import {
   TECH_STALE_HEX,
 } from "../map/mapMarkers";
 import type { FieldLocationItem, OperationsRouteResult } from "../operations-map.types";
+import { BoxFilters } from "./OperationsIncomingCallsList";
 
 /**
- * J-MAPAS-10 (PLANO-MAPA-PIXEL, D5) — painel "Técnicos de campo" no formato trow VERBATIM do
- * protótipo: dot de status (cor do grupo; âmbar quando antiga), nome, selo "antiga", célula de
- * ETA (visto → "~km · ~min" quando há OS selecionada; good ≤15 min / mid ≤40 min sobre a NOSSA
- * estimativa honesta de 28 km/h) e botão "Alocar" visível SÓ com OS selecionada (os-selected).
- * Substitui a tabela + cartões do M-3.
- *
- * Filtros do painel: fchips Todos/Ativos/Fora de serviço + select Distância/Tempo/Nome/Status
- * (+ "Índice de conclusão", adição registrada — feature J-MAPAS-7 preservada, visível só para
- * quem pode alocar). Selecionar uma OS salta a ordenação para "Distância" (regra do protótipo).
- *
- * DnD nativo: a linha é droptarget do card de OS arrastado (payload "text/os"); linha "off" não
- * aceita. Gating: sem field_dispatch:create não há botão Alocar nem drop. Clique na linha abre o
- * detail popover do técnico. LGPD §12: nenhuma coordenada crua — só ~km/~min derivados.
+ * Técnicos de campo: uma linha por pessoa (ponto da situação, nome, "~km · ~min" do chamado escolhido
+ * ou "há X min"), filtros com contagem, ordenação e "Alocar". A linha também recebe o chamado
+ * arrastado. Nenhuma coordenada crua (LGPD §12).
  */
 
-export type OperatorPanelFilter = "todos" | "ativo" | "off";
+export type TechnicianState = "available" | "route" | "service" | "off";
+export const TECHNICIAN_STATE_LABEL: Record<TechnicianState, string> = { available: "Livre", route: "Em trânsito", service: "No atendimento", off: "Fora" };
+
+/** A situação do despacho vence a da posição; só pausado, fora do ar e bloqueado ficam "Fora". */
+export function technicianState(location: FieldLocationItem): TechnicianState {
+  if (!isAllocatableFieldLocationStatus(location.status)) return "off";
+  const dispatch = location.currentDispatch?.status;
+  if (dispatch === "arrived" || dispatch === "in_service") return "service";
+  if (dispatch === "on_route") return "route";
+  const group = getFieldLocationGroup(location.status);
+  return group === "atend" ? "service" : group === "rota" ? "route" : "available";
+}
+
+export type OperatorPanelFilter = "todos" | "livre" | "ocupado" | "off";
 export type OperatorPanelSort = "dist" | "tempo" | "nome" | "status" | "indice";
+
+const FILTERS: readonly { readonly key: OperatorPanelFilter; readonly label: string; readonly test: (state: TechnicianState) => boolean }[] = [
+  { key: "todos", label: "Todos", test: () => true },
+  { key: "livre", label: "Livres", test: (state) => state === "available" },
+  { key: "ocupado", label: "Ocupados", test: (state) => state === "route" || state === "service" },
+  { key: "off", label: "Fora", test: (state) => state === "off" },
+];
 
 type RowMetrics = { readonly km: number; readonly min: number } | null;
 
 export function OperationsOperatorList({
   locations,
   selectedCallId,
+  selectedCallCode,
+  canAllocateLocation,
   selectedCallCoordinate,
   routesByUser,
   canAllocate = false,
@@ -57,6 +70,10 @@ export function OperationsOperatorList({
 }: {
   readonly locations: readonly FieldLocationItem[];
   readonly selectedCallId?: string;
+  /** Código do chamado escolhido, no nome do botão "Alocar". */
+  readonly selectedCallCode?: string;
+  /** Regra do chamado escolhido (rascunho só aceita o próprio técnico). */
+  readonly canAllocateLocation?: (location: FieldLocationItem) => boolean;
   readonly selectedCallCoordinate?: Coordinate | null;
   readonly routesByUser?: ReadonlyMap<string, OperationsRouteResult>;
   readonly canAllocate?: boolean;
@@ -85,15 +102,11 @@ export function OperationsOperatorList({
       const km = selectedCallCoordinate ? computeDistanceKm(location, selectedCallCoordinate) : null;
       const route = location.userId ? routesByUser?.get(location.userId) : undefined;
       const metrics: RowMetrics = km === null ? null : { km, min: Math.max(1, Math.round(estimateTravelMinutes(km))) };
-      return { location, metrics, route, group: getFieldLocationGroup(location.status) };
+      return { location, metrics, route, group: technicianState(location) };
     });
 
-    const filtered =
-      filtro === "ativo"
-        ? withMetrics.filter((row) => row.group !== "off")
-        : filtro === "off"
-          ? withMetrics.filter((row) => row.group === "off")
-          : withMetrics;
+    const test = FILTERS.find((item) => item.key === filtro)!.test;
+    const filtered = withMetrics.filter((row) => test(technicianState(row.location)));
 
     return [...filtered].sort((a, b) => {
       if (ordem === "nome") return a.location.displayName.localeCompare(b.location.displayName, "pt-BR");
@@ -131,24 +144,11 @@ export function OperationsOperatorList({
 
   return (
     <>
-      <div className="opmap-filters">
-        {(
-          [
-            ["todos", "Todos"],
-            ["ativo", "Ativos"],
-            ["off", "Fora de serviço"],
-          ] as const
-        ).map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            className={`opmap-fchip${filtro === key ? " on" : ""}`}
-            aria-pressed={filtro === key}
-            onClick={() => setFiltro(key)}
-          >
-            {label}
-          </button>
-        ))}
+      <BoxFilters
+        options={FILTERS.map(({ key, label, test }) => ({ key, label, count: locations.filter((location) => test(technicianState(location))).length }))}
+        value={filtro}
+        onChange={setFiltro}
+      >
         <select
           className="opmap-sort"
           aria-label="Ordenar técnicos"
@@ -158,14 +158,14 @@ export function OperationsOperatorList({
           <option value="dist">Distância</option>
           <option value="tempo">Tempo</option>
           <option value="nome">Nome</option>
-          <option value="status">Status</option>
+          <option value="status">Situação</option>
           {canAllocate ? <option value="indice">Índice de conclusão</option> : null}
         </select>
-      </div>
+      </BoxFilters>
       {rows.length === 0 ? (
-        <div className="opmap-empty">Nenhum técnico neste filtro</div>
+        <div className="opmap-empty">Nenhum técnico</div>
       ) : (
-        <ul className="opmap-trows" aria-label="Técnicos de campo">
+        <ul className="opmap-trows opmap-rows" aria-label="Técnicos de campo">
           {rows.map(({ location, metrics, route }) => {
             // Só o indisponível EXPLÍCITO (pausado/offline/bloqueado) apaga a linha e trava "Alocar";
             // sem status (`unknown`) aloca e o backend decide (recusa com 422 quem não é Técnico de Campo).
@@ -176,7 +176,7 @@ export function OperationsOperatorList({
             return (
               <li key={location.id}>
                 <div
-                  className={`opmap-trow${isOff ? " off" : ""}${dropTargetId === location.id ? " droptarget" : ""}`}
+                  className={`opmap-trow opmap-row${isOff ? " off" : ""}${dropTargetId === location.id ? " droptarget" : ""}`}
                   data-tec={location.id}
                   onDragOver={(event) => handleDragOver(event, location)}
                   onDragLeave={() => setDropTargetId((current) => (current === location.id ? null : current))}
@@ -188,7 +188,8 @@ export function OperationsOperatorList({
                 >
                   <button
                     type="button"
-                    className={`opmap-trow__hit${route && metrics && ordem !== "indice" ? " opmap-trow__hit--rota" : ""}`}
+                    className="opmap-trow__hit opmap-row__hit"
+                    title={`${location.displayName} · ${TECHNICIAN_STATE_LABEL[technicianState(location)]}`}
                     aria-label={`Abrir detalhes de ${location.displayName}`}
                     onClick={() => onOpenDetail(location)}
                   >
@@ -207,12 +208,12 @@ export function OperationsOperatorList({
                       <span className="opmap-trow__eta">{formatLastSeen(location.capturedAt, reference)}</span>
                     )}
                   </button>
-                  {canAllocate && selectedCallId ? (
+                  {canAllocate && selectedCallId && (canAllocateLocation?.(location) ?? true) ? (
                     <button
                       type="button"
                       className="opmap-trow__go"
                       disabled={isOff}
-                      aria-label={`Alocar chamado selecionado para ${location.displayName}`}
+                      aria-label={`Alocar ${selectedCallCode ?? "chamado"} para ${location.displayName}`}
                       onClick={(event) => {
                         event.stopPropagation();
                         onAllocate?.(location);

@@ -23,6 +23,8 @@ import type {
 } from "./operations-map.types";
 import type { WorkOrderListItem } from "../../work-orders/work-orders.types";
 import type { DispatchListItem } from "../dispatches/dispatches.types";
+import { listUserOptions } from "../../users/users.service";
+import { resolveMapTechnicianName, selectDispatchesByWorkOrder } from "./map-calls.logic";
 
 type OperationsMapEventHandlers = {
   readonly onEvent: (event: OperationsMapRealtimeEvent) => void;
@@ -106,8 +108,10 @@ async function enrichOperationsMapData(
   let enrichedData = data;
 
   if (hasWorkOrdersRead(context)) {
-    const { items, total } = await listReadableWorkOrdersForMap(context);
-    if (items.length > 0) {
+    const result = await listReadableWorkOrdersForMap(context);
+    enrichedData = { ...enrichedData, workOrdersKnown: result.known };
+    const { items, total } = result;
+    if (result.known) {
       // A MESMA lista completa alimenta os pins de operador E os pins de chamado (R9).
       const { withLocation, withoutLocation } = selectMappableWorkOrders(items);
       enrichedData = {
@@ -123,6 +127,24 @@ async function enrichOperationsMapData(
 
   enrichedData = await enrichOperationsMapWithDispatches(context, enrichedData);
 
+  if (context.permissions?.includes("field_dispatch:create")) {
+    const options = await listUserOptions(context, undefined, "dispatch");
+    const names = new Map(options.items.filter((item) => item.name.trim()).map((item) => [item.id, item.name.trim()]));
+    enrichedData = {
+      ...enrichedData,
+      technicianOptions: names,
+      technicianOptionsKnown: options.source === "api",
+      locations: enrichedData.locations.map((location) => ({
+        ...location,
+        displayName: resolveMapTechnicianName(location.userId ?? location.operatorId, [location], names),
+      })),
+    };
+  } else {
+    enrichedData = { ...enrichedData, locations: enrichedData.locations.map((location) => ({
+      ...location, displayName: resolveMapTechnicianName(location.userId ?? location.operatorId, [location]),
+    })) };
+  }
+
   return enrichOperationsMapWithFleetBadges(context, enrichedData);
 }
 
@@ -132,13 +154,13 @@ async function enrichOperationsMapData(
 const WORK_ORDERS_MAP_FETCH_LIMIT = 100;
 async function listReadableWorkOrdersForMap(
   context: OperationsMapApiContext,
-): Promise<{ items: WorkOrderListItem[]; total: number }> {
+): Promise<{ items: WorkOrderListItem[]; total: number; known: boolean }> {
   try {
     const response = await readAllApiPages<unknown>(`/work-orders?limit=${WORK_ORDERS_MAP_FETCH_LIMIT}`, context);
     const adapted = adaptWorkOrdersResponse(response, "api");
-    return { items: adapted.items, total: adapted.pagination.total };
+    return { items: adapted.items, total: adapted.pagination.total, known: true };
   } catch {
-    return { items: [], total: 0 };
+    return { items: [], total: 0, known: false };
   }
 }
 
@@ -150,23 +172,25 @@ async function enrichOperationsMapWithDispatches(
   context: OperationsMapApiContext,
   data: OperationsMapData,
 ): Promise<OperationsMapData> {
-  if (!hasDispatchRead(context)) return data;
+  if (!hasDispatchRead(context)) return { ...data, dispatchesKnown: false };
 
   const dispatches = await listReadableDispatchesForMap(context);
-  if (dispatches.length === 0) return data;
+  if (!dispatches) return { ...data, dispatchesKnown: false };
 
   return {
     ...data,
+    dispatchesKnown: true,
+    dispatchesByWorkOrder: selectDispatchesByWorkOrder(dispatches),
     locations: attachDispatchesToFieldLocations(data.locations, dispatches),
   };
 }
 
-async function listReadableDispatchesForMap(context: OperationsMapApiContext): Promise<DispatchListItem[]> {
+async function listReadableDispatchesForMap(context: OperationsMapApiContext): Promise<DispatchListItem[] | undefined> {
   try {
     const response = await readAllApiPages<unknown>("/operations/dispatches", context);
     return adaptDispatchesResponse(response, "api").items;
   } catch {
-    return [];
+    return undefined;
   }
 }
 

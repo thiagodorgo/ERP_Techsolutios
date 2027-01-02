@@ -16,6 +16,7 @@ const EXCECOES: Readonly<Record<string, string>> = {
   "modules/finance/fiscal-documents/components/CteTransportDialog.tsx": "município de origem e destino do transporte no CT-e (cidade, UF e código IBGE), sem logradouro nem CEP",
   "modules/finance/fiscal-configuration/components/MunicipalEvidenceModal.tsx": "\"Endereço da fonte oficial\" é a página da prefeitura na internet, não é endereço postal",
   "modules/patios/auction/components/EditalModal.tsx": "\"Endereço no PNCP\" é a página do edital na internet, não é endereço postal",
+  "modules/operations/map/components/OperationsDispatchForm.tsx": "o bairro e o local do chamado só aparecem para leitura no despacho; o endereço é cadastrado na ordem de serviço",
   "modules/registry/cities/components/CityFormModal.tsx": "catálogo de municípios (nome e UF da cidade), não é endereço",
 };
 

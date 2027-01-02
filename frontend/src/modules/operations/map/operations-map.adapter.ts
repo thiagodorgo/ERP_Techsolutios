@@ -110,8 +110,8 @@ export function attachWorkOrdersToFieldLocations(
 /**
  * Ω1b — separa as OS abertas em (a) pins com coordenada válida e (b) sem localização (têm endereço
  * mas ainda não geocodificadas). Usa o predicado ÚNICO `isValidMapCoordinate` (R2) para que uma OS
- * com coord inválida-porém-presente caia em `withoutLocation` em vez de sumir. OS terminal e OS sem
- * coord E sem endereço são descartadas (nada a mostrar). Recebe a lista COMPLETA de OS lidas (R9).
+ * com coord inválida-porém-presente caia em `withoutLocation` em vez de sumir. OS terminal sai;
+ * OS sem endereço também fica na lista. Recebe a lista COMPLETA de OS lidas (R9).
  */
 export function selectMappableWorkOrders(workOrders: readonly WorkOrderListItem[]): {
   readonly withLocation: OperationsMapWorkOrderPin[];
@@ -132,6 +132,7 @@ export function selectMappableWorkOrders(workOrders: readonly WorkOrderListItem[
         status: workOrder.status,
         customerName: workOrder.customerName ?? null,
         serviceAddress: workOrder.serviceAddress ?? null,
+        neighborhood: "neighborhood" in workOrder && typeof workOrder.neighborhood === "string" ? workOrder.neighborhood : null,
         latitude: workOrder.serviceLatitude as number,
         longitude: workOrder.serviceLongitude as number,
         // M-4 — datas do SLA-PROXY (nunca deadline fabricado). M-7 — prazo de SLA real (quando o backend derivou).
@@ -141,12 +142,13 @@ export function selectMappableWorkOrders(workOrders: readonly WorkOrderListItem[
         // J-MAPAS-10 — ids do técnico atribuído (rota tracejada + "→ {técnico}" no painel).
         assignedOperatorId: workOrder.assignedOperatorId ?? null,
         assignedUserId: workOrder.assignedUserId ?? null,
+        vehicleId: workOrder.vehicleId ?? null,
       });
       continue;
     }
 
-    // Sem coordenada válida: só entra no painel se houver endereço para geocodificar depois.
-    if ((workOrder.serviceAddress ?? "").trim()) {
+    // Mesmo sem endereço a ordem continua na fila; geocodificar depende de endereço na tela.
+    {
       withoutLocation.push({
         id: workOrder.id,
         code: workOrder.code,
@@ -155,11 +157,13 @@ export function selectMappableWorkOrders(workOrders: readonly WorkOrderListItem[
         status: workOrder.status,
         customerName: workOrder.customerName ?? null,
         serviceAddress: workOrder.serviceAddress ?? null,
+        neighborhood: "neighborhood" in workOrder && typeof workOrder.neighborhood === "string" ? workOrder.neighborhood : null,
         scheduledFor: workOrder.scheduledFor ?? null,
         createdAt: workOrder.createdAt ?? null,
         slaDueAt: workOrder.slaDueAt ?? null,
         assignedOperatorId: workOrder.assignedOperatorId ?? null,
         assignedUserId: workOrder.assignedUserId ?? null,
+        vehicleId: workOrder.vehicleId ?? null,
       });
     }
   }
@@ -325,6 +329,7 @@ function toIncomingCall(
     priority: source.priority,
     customerName: source.customerName ?? null,
     serviceAddress: source.serviceAddress ?? null,
+    neighborhood: source.neighborhood,
     scheduledFor: source.scheduledFor ?? null,
     createdAt: source.createdAt ?? null,
     slaDueAt: source.slaDueAt ?? null,
@@ -537,7 +542,7 @@ function adaptFieldLocationItem(input: unknown, index: number, now: Date): Field
     id: readString(input, ["id"]) ?? `${operatorId}-${capturedAt}`,
     operatorId,
     userId: readString(input, ["userId", "user_id"]) ?? readString(operator, ["userId", "id"]),
-    displayName: operatorName ?? `Operador ${operatorId.slice(0, 8)}`,
+    displayName: operatorName ?? "",
     operatorName,
     teamName: readString(input, ["teamName", "team_name", "team"]) ?? readString(operator, ["teamName", "team"]) ?? null,
     status,
@@ -590,6 +595,7 @@ function toOperationsMapDispatch(dispatch: DispatchListItem | undefined): Operat
   if (!dispatch) return null;
 
   return {
+    towVehicleId: dispatch.towVehicleId,
     ...(dispatch.towVehicle !== undefined ? { towVehicle: dispatch.towVehicle } : {}),
     id: dispatch.id,
     workOrderId: dispatch.workOrderId,

@@ -17,7 +17,7 @@ g.window.dispatchEvent ??= () => true;
 //   - depois do sucesso, a chave muda (o próximo despacho é outra intenção);
 //   - mudar a OS, o técnico ou o status muda a chave (assim o 422 de reuso, que a tela traduziria como "alvo não é
 //     técnico", nunca é provocado por ela).
-// Os dois chamadores reais (`useAllocateDispatch` do mapa e a página de despachos) passam pela mesma fonte de chave.
+// Os dois chamadores reais (`useMapDispatchActions` do mapa e a página de despachos) passam pela mesma fonte de chave.
 
 const DISPATCHES_DIR = new URL("../src/modules/operations/", import.meta.url);
 const readSrc = (rel: string) => readFileSync(fileURLToPath(new URL(rel, DISPATCHES_DIR)), "utf8");
@@ -87,14 +87,14 @@ test("nova tentativa depois de erro reusa a MESMA; depois de sucesso muda; mudar
 });
 
 test("os dois chamadores reais criam o despacho com a chave por intenção e só a trocam depois do sucesso", () => {
-  for (const rel of ["map/hooks/useAllocateDispatch.ts", "dispatches/pages/OperationsDispatchesPage.tsx"]) {
+  for (const rel of ["map/hooks/useMapDispatchActions.ts", "dispatches/pages/OperationsDispatchesPage.tsx"]) {
     const src = readSrc(rel);
-    assert.match(src, /useDispatchIntentKey\(\)/, `${rel} não usa a fonte de chave por intenção`);
+    assert.match(src, /useDispatchIntentKey\(\)|createDispatchIntentKeySource\(/, `${rel} não usa a fonte de chave por intenção`);
     const call = src.indexOf("createDispatch(context,");
     assert.ok(call >= 0, `${rel} não chama createDispatch(context, …)`);
     // A chave entra no payload que vai a createDispatch: montada logo antes (o hook do mapa rebatiza o payload, porque a
     // guarda de `operations-map-allocation.test.ts` exige `createDispatch(context, payload)`) ou dentro da chamada.
-    const keyed = /idempotencyKey: \w+\.keyFor\(\w+\)/.exec(src.slice(Math.max(0, call - 400), call + 200));
+    const keyed = /idempotencyKey: \w+\.keyFor\(\w+\)/.exec(src.slice(Math.max(0, call - 2500), call + 200));
     assert.ok(keyed, `${rel} não envia a chave da intenção a createDispatch`);
     const succeeded = src.indexOf(".succeeded();", call);
     assert.ok(succeeded > call, `${rel} não troca a chave depois do sucesso`);

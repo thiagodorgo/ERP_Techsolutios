@@ -10,6 +10,8 @@ import {
   OS_DRAG_MIME,
   beginWorkOrderDrag,
   canDropOnTechnician,
+  nearestOnScreen,
+  resolveMapDropTarget,
   readDraggedWorkOrderId,
 } from "../src/modules/operations/map/map/dnd";
 import { OperationsIncomingCallsList } from "../src/modules/operations/map/components/OperationsIncomingCallsList";
@@ -37,6 +39,7 @@ function makeCall(overrides: Partial<OperationsIncomingCall> = {}): OperationsIn
     createdAt: "2026-07-19T11:00:00.000Z",
     slaDueAt: null,
     hasLocation: true,
+    canDispatch: true,
     ...overrides,
   };
 }
@@ -115,12 +118,22 @@ test("trow: dragOver/drop via canDropOnTechnician/readDraggedWorkOrderId → onD
   assert.match(CSS, /\.opmap-trow\.droptarget\s*\{[^}]*border-color:\s*var\(--color-status-success\)/);
 });
 
-// 6 — página: o drop converge no MESMO performAllocation dos demais gestos (endpoint real #241);
-//     caminho de teclado preservado (seleção + botão Alocar da linha).
-test("página: handleDropAllocate → performAllocation (mesma verdade), a11y via seleção+Alocar", () => {
+// 6 — página: soltar abre a mesma confirmação do "Alocar"; quem grava é o "sim" da janela.
+test("página: handleDropAllocate → confirmação, sem gravar; a11y via seleção+Alocar", () => {
   assert.match(PAGE_SRC, /const handleDropAllocate = useCallback\(/);
-  assert.match(PAGE_SRC, /void performAllocation\(\{ id: call\.id, code: call\.code \}, location\)/);
+  assert.match(PAGE_SRC, /openDispatchConfirmation\(workOrderId, operatorUserIdOf\(location\)\);/);
   assert.match(PAGE_SRC, /onDropAllocate=\{handleDropAllocate\}/);
-  // Caminho de teclado: o botão Alocar por linha existe no painel (gated), sem depender do mouse.
-  assert.match(LIST_SRC, /aria-label=\{`Alocar chamado selecionado para \$\{location\.displayName\}`\}/);
+  assert.match(PAGE_SRC, /onDropWorkOrder=\{handleDropAllocate\}/);
+  assert.match(LIST_SRC, /aria-label=\{`Alocar \$\{selectedCallCode \?\? "chamado"\} para \$\{location\.displayName\}`\}/);
+});
+
+// T-23 — soltar no próprio mapa: acha o técnico mais próximo do ponteiro e recusa o indisponível.
+test("soltar no mapa: acha o técnico e recusa indisponível", () => {
+  const points = [{ item: "longe", x: 100, y: 100 }, { item: "perto", x: 12, y: 10 }];
+  assert.equal(nearestOnScreen({ x: 10, y: 10 }, points), "perto");
+  assert.equal(nearestOnScreen({ x: 300, y: 300 }, points), null);
+  const location = (status: "available" | "paused" | "offline" | "blocked") => ({ status }) as never;
+  assert.ok(resolveMapDropTarget(location("available"), true));
+  for (const status of ["paused", "offline", "blocked"] as const) assert.equal(resolveMapDropTarget(location(status), true), null);
+  assert.equal(resolveMapDropTarget(location("available"), false), null);
 });
