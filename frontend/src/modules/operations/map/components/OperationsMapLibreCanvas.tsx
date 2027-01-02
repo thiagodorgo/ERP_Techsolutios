@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import type { Map as MlMap, GeoJSONSource, MapGeoJSONFeature, Popup as MlPopup, PopupOptions } from "maplibre-gl";
 
 import { loadOperationalMapStyle } from "../map/mapStyle";
+import { OperationsMapZoomControls } from "./OperationsMapSchematicCanvas";
 import {
   OPERATIONS_MAP_SOURCE_ID,
   OPERATIONS_MAP_ANIMATION_MS,
@@ -103,6 +104,8 @@ export function OperationsMapLibreCanvas({
   closePopupSignal,
 }: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  // "Centralizar" devolve a visão com que o mapa abriu.
+  const openingViewRef = useRef(initialView);
   const mapRef = useRef<MlMap | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   useEffect(() => {
@@ -204,7 +207,6 @@ export function OperationsMapLibreCanvas({
         });
         mapRef.current = map;
         // Zoom e crédito compartilham o canto livre definido no CSS do Mapa Operacional.
-        map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
         map.touchZoomRotate.disableRotation();
 
         // D4 — memória da visão: todo moveend reporta a CÂMERA (e só ela) para a página salvar.
@@ -729,6 +731,16 @@ export function OperationsMapLibreCanvas({
   return (
     <section className="operations-map-libre" aria-label="Mapa operacional">
       <div ref={containerRef} className="operations-map-libre__canvas" role="application" aria-label="Mapa dos Técnicos de Campo" />
+      {status === "ready" ? (
+        <OperationsMapZoomControls
+          onZoomOut={() => mapRef.current?.zoomOut()}
+          onCenter={() => {
+            const view = openingViewRef.current;
+            if (view) mapRef.current?.easeTo({ center: [view.lng, view.lat], zoom: view.z, duration: 400 });
+          }}
+          onZoomIn={() => mapRef.current?.zoomIn()}
+        />
+      ) : null}
       {status === "loading" ? (
         <div className="operations-map-libre__overlay" role="status">
           <span className="operations-map-libre__spinner" aria-hidden="true" />

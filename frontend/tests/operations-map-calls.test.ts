@@ -240,8 +240,8 @@ test("LGPD: nenhuma coordenada no HTML da lista", () => {
 test("página liga o split: buildIncomingCalls + buildInServiceCalls + contadores + seleção", () => {
   assert.match(PAGE, /buildIncomingCalls\(visibleWorkOrderPins, visibleWorkOrdersWithoutLocation\)/);
   assert.match(PAGE, /buildInServiceCalls\(visibleWorkOrderPins, visibleWorkOrdersWithoutLocation, workOrderContextLocations\)/);
-  assert.match(PAGE, /recCount=\{incomingCalls\.length\}/);
-  assert.match(PAGE, /atdCount=\{inServiceCalls\.length\}/);
+  assert.match(PAGE, /id="recebidas"[\s\S]{0,120}count=\{incomingCalls\.length\}/);
+  assert.match(PAGE, /id="atendimento"[\s\S]{0,120}count=\{inServiceCalls\.length\}/);
   assert.match(PAGE, /onSelect=\{handleSelectCall\}/);
   assert.match(PAGE, /setSelectedWorkOrderId\(\(current\) => \(current === call\.id \? undefined : call\.id\)\)/);
 });

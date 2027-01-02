@@ -115,11 +115,11 @@ test("status real no rótulo (Pausado) com o tom de texto secundário do grupo i
 });
 
 // 7 — CSS verbatim: 270px, right 372, top 64, blur 14, grade 2 colunas gap 1px, células navy.
-test("CSS do popover: width 270 / right 372 / top 64 / blur(14px) / grade 1fr 1fr gap 1px", () => {
+test("CSS do popover: width 270 / right 344 / top 64 / blur(14px) / grade 1fr 1fr gap 1px", () => {
   const detail = CSS.match(/(?:^|\n)\.opmap-detail\s*\{([^}]*)\}/);
   assert.ok(detail);
   assert.match(detail![1], /width:\s*270px/);
-  assert.match(detail![1], /right:\s*372px/);
+  assert.match(detail![1], /right:\s*344px/);
   assert.match(detail![1], /top:\s*64px/);
   assert.match(detail![1], /backdrop-filter:\s*blur\(14px\)/);
   const grid = CSS.match(/(?:^|\n)\.opmap-detail__dg\s*\{([^}]*)\}/);

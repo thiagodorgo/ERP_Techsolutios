@@ -13,7 +13,7 @@ import {
 } from "../src/modules/operations/map/hooks/useNewWorkOrderAlert";
 import { buildWorkOrderPinsFeatureCollection } from "../src/modules/operations/map/map/mapMarkers";
 import { OperationsIncomingCallsList } from "../src/modules/operations/map/components/OperationsIncomingCallsList";
-import { OperationsMapPanelsStack } from "../src/modules/operations/map/components/OperationsMapPanelsStack";
+import { FloatingBox, type FloatingBoxesApi } from "../src/components/floating-boxes";
 import type {
   OperationsIncomingCall,
   OperationsMapWorkOrderPin,
@@ -28,7 +28,6 @@ const SRC = new URL("../src/modules/operations/map/", import.meta.url);
 const PAGE = readFileSync(fileURLToPath(new URL("pages/OperationsMapPage.tsx", SRC)), "utf8");
 const LIBRE = readFileSync(fileURLToPath(new URL("components/OperationsMapLibreCanvas.tsx", SRC)), "utf8");
 const CANVAS = readFileSync(fileURLToPath(new URL("components/OperationsMapCanvas.tsx", SRC)), "utf8");
-const STACK = readFileSync(fileURLToPath(new URL("components/OperationsMapPanelsStack.tsx", SRC)), "utf8");
 const CSS = readFileSync(fileURLToPath(new URL("../src/styles/app.css", import.meta.url)), "utf8");
 
 const NOW = new Date("2026-07-19T12:00:00.000Z");
@@ -179,23 +178,21 @@ test("card novo: selo 'Novo' + is-new + aria 'Novo chamado'; sem coordenada no H
   assert.doesNotMatch(plain, /is-new/);
 });
 
-// 11 — realce no CONTADOR (pills/phead): newCallsCount>0 → opmap-cnt--new + aria com a contagem.
-test("stack: contador de Recebidas ganha opmap-cnt--new e aria de novos com newCallsCount>0", () => {
-  const html = renderToString(
-    createElement(OperationsMapPanelsStack, {
-      calls: createElement("div", null, "CALLS"),
-      inService: createElement("div", null, "ATD"),
-      technicians: createElement("div", null, "TECHS"),
-      recCount: 5,
-      atdCount: 1,
-      tecCount: 2,
-      newCallsCount: 2,
-    }),
-  );
+// 11 — realce no CONTADOR da caixa Recebidas: há chamado novo → opmap-cnt--new + aria com a contagem.
+test("caixa: contador de Recebidas ganha opmap-cnt--new e aria de novos", () => {
+  const api = {
+    boxes: { recebidas: { ax: "l", ay: "t", x: 12, y: 12, width: 320, height: 300, aberta: true, min: false, z: 1, movida: false } },
+    stage: { width: 1200, height: 640 },
+    measure: () => undefined,
+  } as unknown as FloatingBoxesApi;
+  const html = renderToString(createElement(FloatingBox, {
+    id: "recebidas", title: "Recebidas", api, count: 2, countClassName: "opmap-cnt--new",
+    countLabel: "2 chamados, 1 novo", children: null,
+  }));
   assert.match(html, /opmap-cnt opmap-cnt--new/);
-  assert.match(html, /aria-label="5 chamados, 2 novos"/);
+  assert.match(html, /aria-label="2 chamados, 1 novo"/);
   assert.match(CSS, /\.opmap-cnt--new/);
-  assert.match(STACK, /hasNewCalls/);
+  assert.match(PAGE, /countClassName=\{newCallIds\.size > 0 \? "opmap-cnt--new" : undefined\}/);
 });
 
 // 12 — página: região viva do toast preservada (role=status/aria-live=polite; código+prioridade;
@@ -212,13 +209,13 @@ test("página: toast M-5 intacto (região viva polite, código+prioridade via to
   assert.doesNotMatch(toastBlock, /latitude|longitude|\.lat\b|\.lng\b|coordinates/i);
 });
 
-// 13 — wiring da página: newIds → lista; pulseIds → canvas; newCallsCount → stack.
-test("página liga newIds na lista, pulsingWorkOrderIds no canvas e newCallsCount no stack", () => {
+// 13 — wiring da página: newIds → lista; pulseIds → canvas; há chamado novo → contador.
+test("página liga newIds na lista, pulsingWorkOrderIds no canvas e contador da caixa Recebidas", () => {
   assert.match(PAGE, /newIds:\s*newCallIds/);
   assert.match(PAGE, /pulseIds:\s*pulsingWorkOrderIds/);
   assert.match(PAGE, /newIds=\{newCallIds\}/);
   assert.match(PAGE, /pulsingWorkOrderIds=\{pulsingWorkOrderIds\}/);
-  assert.match(PAGE, /newCallsCount=\{newCallIds\.size\}/);
+  assert.match(PAGE, /countClassName=\{newCallIds\.size > 0 \? "opmap-cnt--new" : undefined\}/);
 });
 
 // 14 — terminologia §3: empty-states com "técnico"; nada de "operadores" na página.

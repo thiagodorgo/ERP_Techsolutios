@@ -1,5 +1,5 @@
-import { AlertTriangle, Map, MapPin } from "lucide-react";
-import type { CSSProperties } from "react";
+import { AlertTriangle, LocateFixed, Map, MapPin, Minus, Plus } from "lucide-react";
+import { useState, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
 
 import { Chip } from "../../../../components/ui";
@@ -13,6 +13,21 @@ import { getDispatchStatusLabel } from "../../dispatches/dispatches.adapter";
 import { getWorkOrderStatusLabel } from "../../../work-orders/work-orders.adapter";
 import type { FieldLocationItem, OperationsMapWorkOrderPin } from "../operations-map.types";
 import type { OperationalVehiclePosition } from "../vehicle-assignments.service";
+
+/** Afastar, centralizar e aproximar, juntos no canto inferior direito do mapa (normal e esquemático). */
+export function OperationsMapZoomControls({ onZoomOut, onCenter, onZoomIn }: {
+  readonly onZoomOut: () => void;
+  readonly onCenter: () => void;
+  readonly onZoomIn: () => void;
+}) {
+  return (
+    <div className="opmap-zoom" role="group" aria-label="Aproximação do mapa">
+      <button type="button" aria-label="Afastar" title="Afastar" onClick={onZoomOut}><Minus size={16} aria-hidden="true" /></button>
+      <button type="button" aria-label="Centralizar" title="Centralizar" onClick={onCenter}><LocateFixed size={16} aria-hidden="true" /></button>
+      <button type="button" aria-label="Aproximar" title="Aproximar" onClick={onZoomIn}><Plus size={16} aria-hidden="true" /></button>
+    </div>
+  );
+}
 
 /**
  * Ω1 — Visão esquemática (fallback estático) do Mapa Operacional.
@@ -40,6 +55,7 @@ export function OperationsMapSchematicCanvas({
   maintenanceVehicleIds?: readonly string[];
   insuredVehicleIds?: readonly string[];
 }) {
+  const [zoom, setZoom] = useState(1);
   return (
     <section className="operations-map-canvas" aria-label="Visualização operacional">
       <header>
@@ -50,7 +66,7 @@ export function OperationsMapSchematicCanvas({
         <Chip tone="warning">Mapa de ruas indisponível</Chip>
       </header>
       <p>O esquema abaixo mostra as últimas posições recebidas da equipe.</p>
-      <div className="operations-map-canvas__surface">
+      <div className="operations-map-canvas__surface" style={zoom === 1 ? undefined : { transform: `scale(${zoom})` }}>
         <span className="operations-map-canvas__road operations-map-canvas__road--primary" />
         <span className="operations-map-canvas__road operations-map-canvas__road--secondary" />
         {locations.map((location) => {
@@ -118,6 +134,11 @@ export function OperationsMapSchematicCanvas({
           <AlertTriangle size={14} /> Localização antiga
         </span>
       </footer>
+      <OperationsMapZoomControls
+        onZoomOut={() => setZoom((value) => Math.max(0.5, value - 0.25))}
+        onCenter={() => setZoom(1)}
+        onZoomIn={() => setZoom((value) => Math.min(2.5, value + 0.25))}
+      />
     </section>
   );
 }

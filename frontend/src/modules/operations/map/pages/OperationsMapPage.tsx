@@ -1,7 +1,8 @@
-import { BellRing, X } from "lucide-react";
+import { BellRing, Inbox, Truck, Users, Wrench, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 
+import { boxesStorageKey, FloatingBox, FloatingBoxBar, useFloatingBoxes, useStageSize, type FloatingBoxBarItem, type BoxDefault, type Size } from "../../../../components/floating-boxes";
 import { StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
 import { Skeleton } from "../../../../components/ui";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -36,7 +37,6 @@ import {
 import { useAllocateDispatch } from "../hooks/useAllocateDispatch";
 import { getWorkOrderPriorityLabel } from "../../../work-orders/work-orders.adapter";
 import { OperationsMapCanvas } from "../components/OperationsMapCanvas";
-import { OperationsMapPanelsStack } from "../components/OperationsMapPanelsStack";
 import { OperationsVehiclesPanel } from "../components/OperationsVehiclesPanel";
 import { OperationsIncomingCallsList } from "../components/OperationsIncomingCallsList";
 import { OperationsInServiceList } from "../components/OperationsInServiceList";
@@ -65,8 +65,28 @@ import { DispatchVehicleChangeForm } from "../../dispatches/components/DispatchV
  */
 
 const ALLOCATION_TOAST_TTL_MS = 3600;
-// Padding de câmera: o stack de 348px + margens vive à direita; a legenda ocupa a base.
-const MAP_PADDING = { top: 24, right: 384, bottom: 48, left: 24 } as const;
+
+// Canto inferior direito do mapa: controles de aproximação e atribuição. Nenhuma caixa cobre.
+export const MAP_CONTROLS_RESERVE = { width: 300, height: 84 } as const;
+
+// As caixas do mapa: quem nasce onde.
+export const MAP_BOX_IDS = ["recebidas", "atendimento", "tecnicos", "veiculos", "despacho"] as const;
+/** O despacho só abre com um chamado escolhido: nasce sempre fechado. */
+const MAP_TRANSIENT_BOXES = ["despacho"] as const;
+/** Abrir o despacho recolhe o que ele cobriria. */
+const MAP_BOX_FOLDS = { despacho: ["veiculos", "tecnicos"] } as const;
+
+export function mapBoxDefaults(stage: Size): Record<(typeof MAP_BOX_IDS)[number], BoxDefault> {
+  const calls = Math.floor((stage.height - 24 - 8) * 0.54);
+  const base = { x: 12, y: 12, width: 320, aberta: true, min: false } as const;
+  return {
+    recebidas: { ...base, ax: "l", ay: "t", height: calls, z: 4 },
+    atendimento: { ...base, ax: "l", ay: "b", height: stage.height - 24 - 8 - calls, z: 3 },
+    tecnicos: { ...base, ax: "r", ay: "t", height: 208, z: 2 },
+    veiculos: { ...base, ax: "r", ay: "t", y: 12 + 208 + 8, height: Math.min(250, stage.height - 228 - MAP_CONTROLS_RESERVE.height), z: 1 },
+    despacho: { ...base, ax: "r", ay: "b", y: MAP_CONTROLS_RESERVE.height, width: 652, height: 352, aberta: false, z: 5 },
+  };
+}
 const DRIVER_FOCUS_MINIMUM_ZOOM = 14;
 
 export function OperationsMapPage() {
@@ -101,6 +121,18 @@ export function OperationsMapPage() {
   const [chosen, setChosen] = useState<{ tenantId?: string; pair: OperationsRoutePair }>();
   const pendingPairRef = useRef<typeof chosen>(undefined);
   const pendingSuccessToastRef = useRef<string | null>(null);
+
+  // Caixas móveis: posição e estado são preferência da pessoa naquela organização.
+  const [stageRef, stageSize] = useStageSize();
+  const boxes = useFloatingBoxes({
+    storageKey: boxesStorageKey(activeContext?.tenantId, session?.user?.id),
+    ids: MAP_BOX_IDS,
+    defaults: mapBoxDefaults,
+    stage: stageSize,
+    transient: MAP_TRANSIENT_BOXES,
+    foldTargets: MAP_BOX_FOLDS,
+    reserved: MAP_CONTROLS_RESERVE,
+  });
 
   const workOrderContextId = searchParams.get("workOrderId")?.trim() || undefined;
   const canReadWorkOrders = can("work_orders:read");
@@ -451,10 +483,22 @@ export function OperationsMapPage() {
   const stale = failed && hasMapContent;
   const denied = failed && !hasMapContent && !can("field_location:read");
 
+  const canListVehicles = ["work_orders:create", "work_orders:assign", "field_dispatch:create"].some((key) => can(key));
+  const barItems: FloatingBoxBarItem[] = [
+    ...(canReadWorkOrders ? [
+      { id: "recebidas", label: "Recebidas", icon: <Inbox size={16} aria-hidden="true" />, count: incomingCalls.length },
+      { id: "atendimento", label: "Atendimento", icon: <Wrench size={16} aria-hidden="true" />, count: inServiceCalls.length },
+    ] : []),
+    { id: "tecnicos", label: "Técnicos", icon: <Users size={16} aria-hidden="true" />, count: workOrderContextLocations.length },
+    ...(canListVehicles ? [{ id: "veiculos", label: "Veículos", icon: <Truck size={16} aria-hidden="true" />, count: vehiclePositions.items.length }] : []),
+  ];
+
   return (
     <div className="operations-map-page opmap-page">
-      {/* Título da tela para leitores de tela (o heading visual do shell vive na topbar/rota). */}
-      <h1 className="opmap-sr-only">Mapa Operacional</h1>
+      <div className="opmap-head">
+        <h1>Mapa Operacional</h1>
+        <FloatingBoxBar api={boxes} items={barItems} label="Caixas do mapa" />
+      </div>
 
       {/* M-5 — região viva do alerta de OS nova (intacta): role=status → aria-live=polite; nunca
           rouba o foco. LGPD §12: SÓ código + prioridade — NUNCA coordenada. */}
@@ -488,7 +532,7 @@ export function OperationsMapPage() {
         ))}
       </div>
 
-      <main className="opmap-stage" aria-label="Mapa operacional em tempo real">
+      <main ref={stageRef} className="opmap-stage" aria-label="Mapa operacional em tempo real">
         <div className="opmap-stage__map">
           <OperationsMapCanvas
             vehiclePositions={vehiclePositions.enabled ? vehiclePositions.items : []}
@@ -501,7 +545,6 @@ export function OperationsMapPage() {
             selectedWorkOrderId={selectedWorkOrderId}
             onSelectWorkOrder={handleSelectWorkOrderFromMap}
             pulsingWorkOrderIds={pulsingWorkOrderIds}
-            mapPadding={MAP_PADDING}
             routes={routes}
             initialView={viewMemory.initialView}
             onMoveEnd={viewMemory.handleMoveEnd}
@@ -579,65 +622,72 @@ export function OperationsMapPage() {
           </div>
         ) : null}
 
-        {/* Stack 348px à direita (verbatim): Recebidas / Em Atendimento / Técnicos (+ pills). */}
-        <OperationsMapPanelsStack
-          vehicleCount={vehiclePositions.items.length}
-          vehicles={["work_orders:create", "work_orders:assign", "field_dispatch:create"].some(key => can(key)) ? <OperationsVehiclesPanel
-            key={`${activeContext?.tenantId}:${activeContext?.branchId}:${session?.accessToken}`}
-            context={dispatchContext} positions={vehiclePositions}
-            onChanged={() => void refresh()}
-            onPan={(lat, lng) => setPanTarget({ lat, lng, minimumZoom: DRIVER_FOCUS_MINIMUM_ZOOM })}
-          /> : undefined}
-          recCount={incomingCalls.length}
-          atdCount={inServiceCalls.length}
-          tecCount={workOrderContextLocations.length}
-          newCallsCount={newCallIds.size}
-          showWorkOrderPanels={canReadWorkOrders}
-          osSelected={Boolean(selectedCall)}
-          calls={
-            panelSkeleton ? (
-              <Skeleton lines={3} />
-            ) : (
-              <>
-              {canCreateDispatches && selectedCall ? <DispatchVehiclePicker key={selectedCall.id} context={dispatchContext}
-                value={vehicleChoice?.workOrderId === selectedCall.id ? vehicleChoice.value : ""}
-                onConfirmationChange={setVehicleConfirmationPending}
-                onChange={value => setVehicleChoice({ workOrderId: selectedCall.id, value })} /> : null}
-              <OperationsIncomingCallsList
-                calls={incomingCalls}
-                selectedId={selectedWorkOrderId}
-                onSelect={handleSelectCall}
-                newIds={newCallIds}
-                draggableEnabled={canCreateDispatches}
-                onGeocode={handleGeocodeWorkOrder}
-              />
-              </>
-            )
-          }
-          inService={
-            panelSkeleton ? <Skeleton lines={2} /> : <OperationsInServiceList calls={inServiceCalls} onPan={handlePanToInService} />
-          }
-          technicians={
-            panelSkeleton ? (
-              <Skeleton lines={4} />
-            ) : (
-              <OperationsOperatorList
-                locations={workOrderContextLocations}
-                selectedCallId={selectedCall?.id}
-                selectedCallCoordinate={selectedCallCoordinate}
-                routesByUser={candidateRoutesByUser}
-                canAllocate={canCreateDispatches && !vehicleConfirmationPending}
-                completionByOperator={technicianPerformance.byOperator}
-                onAllocate={(location) =>
-                  selectedCall ? void performAllocation({ id: selectedCall.id, code: selectedCall.code }, location) : undefined
-                }
-                onDropAllocate={handleDropAllocate}
-                onOpenDetail={(location) => openTechnicianDetail(location, DRIVER_FOCUS_MINIMUM_ZOOM)}
-                onHoverDetail={hoverTechnicianDetail}
-              />
-            )
-          }
-        />
+        {canReadWorkOrders ? (
+          <>
+            <FloatingBox
+              id="recebidas"
+              title="Recebidas"
+              api={boxes}
+              count={incomingCalls.length}
+              countClassName={newCallIds.size > 0 ? "opmap-cnt--new" : undefined}
+              countLabel={newCallIds.size > 0
+                ? `${incomingCalls.length} chamados, ${newCallIds.size} novo${newCallIds.size === 1 ? "" : "s"}`
+                : undefined}
+            >
+              {panelSkeleton ? (
+                <Skeleton lines={3} />
+              ) : (
+                <>
+                  {canCreateDispatches && selectedCall ? <DispatchVehiclePicker key={selectedCall.id} context={dispatchContext}
+                    value={vehicleChoice?.workOrderId === selectedCall.id ? vehicleChoice.value : ""}
+                    onConfirmationChange={setVehicleConfirmationPending}
+                    onChange={value => setVehicleChoice({ workOrderId: selectedCall.id, value })} /> : null}
+                  <OperationsIncomingCallsList
+                    calls={incomingCalls}
+                    selectedId={selectedWorkOrderId}
+                    onSelect={handleSelectCall}
+                    newIds={newCallIds}
+                    draggableEnabled={canCreateDispatches}
+                    onGeocode={handleGeocodeWorkOrder}
+                  />
+                </>
+              )}
+            </FloatingBox>
+            <FloatingBox id="atendimento" title="Atendimento" api={boxes} count={inServiceCalls.length}>
+              {panelSkeleton ? <Skeleton lines={2} /> : <OperationsInServiceList calls={inServiceCalls} onPan={handlePanToInService} />}
+            </FloatingBox>
+          </>
+        ) : null}
+        <FloatingBox id="tecnicos" title="Técnicos" api={boxes} count={workOrderContextLocations.length}>
+          {panelSkeleton ? (
+            <Skeleton lines={4} />
+          ) : (
+            <OperationsOperatorList
+              locations={workOrderContextLocations}
+              selectedCallId={selectedCall?.id}
+              selectedCallCoordinate={selectedCallCoordinate}
+              routesByUser={candidateRoutesByUser}
+              canAllocate={canCreateDispatches && !vehicleConfirmationPending}
+              completionByOperator={technicianPerformance.byOperator}
+              onAllocate={(location) =>
+                selectedCall ? void performAllocation({ id: selectedCall.id, code: selectedCall.code }, location) : undefined
+              }
+              onDropAllocate={handleDropAllocate}
+              onOpenDetail={(location) => openTechnicianDetail(location, DRIVER_FOCUS_MINIMUM_ZOOM)}
+              onHoverDetail={hoverTechnicianDetail}
+            />
+          )}
+        </FloatingBox>
+        {canListVehicles ? (
+          <FloatingBox id="veiculos" title="Veículos" api={boxes} count={vehiclePositions.items.length}>
+            <OperationsVehiclesPanel
+              key={`${activeContext?.tenantId}:${activeContext?.branchId}:${session?.accessToken}`}
+              context={dispatchContext} positions={vehiclePositions}
+              onChanged={() => void refresh()}
+              onPan={(lat, lng) => setPanTarget({ lat, lng, minimumZoom: DRIVER_FOCUS_MINIMUM_ZOOM })}
+            />
+          </FloatingBox>
+        ) : null}
 
         {/* Detail popover do técnico (270px, right 372 / top 64 — verbatim). */}
         {detailLocation ? (
@@ -647,17 +697,20 @@ export function OperationsMapPage() {
             onClose={closeTechnicianDetail}
           >
             <p>{detailLocation.currentDispatch?.towVehicle ? `Viatura: ${detailLocation.currentDispatch.towVehicle.plate} · ${detailLocation.currentDispatch.towVehicle.model}` : "Viatura do chamado não informada"}</p>
-            {canCreateDispatches && detailLocation.currentDispatch && !["completed", "cancelled", "failed"].includes(detailLocation.currentDispatch.status) ?
+            {/* A partir de "No local" a viatura trava, como o técnico. */}
+            {canCreateDispatches && ["arrived", "in_service"].includes(detailLocation.currentDispatch?.status ?? "") ?
+              <button type="button" className="ui-button ui-button--secondary" disabled title="Atendimento iniciado">Trocar viatura</button> : null}
+            {canCreateDispatches && detailLocation.currentDispatch && !["arrived", "in_service", "completed", "cancelled", "failed"].includes(detailLocation.currentDispatch.status) ?
               <DispatchVehicleChangeForm key={`${activeContext?.tenantId}:${detailLocation.currentDispatch.id}`} context={dispatchContext} dispatchId={detailLocation.currentDispatch.id} onChanged={() => void refresh()} /> : null}
           </OperationsTechnicianDetailPopover>
         ) : null}
 
-        {/* D6 — legenda-FILTRO no rodapé (8 itens verbatim + hint + disclaimer honesto). */}
-        <OperationsMapLegendFooter entries={legend.entries} onToggle={legend.toggle} showsVehicles={vehiclePositions.enabled} />
-
         {/* Toast de alocação bottom-center (copy honesta; erro real do backend em vermelho). */}
         <OperationsAllocationToast toll={chosenRoute?.toll} message={allocToast?.message ?? null} tone={allocToast?.tone ?? "success"} />
       </main>
+
+      {/* D6 — legenda-FILTRO no rodapé, fora do palco: as caixas nunca a cobrem. */}
+      <OperationsMapLegendFooter entries={legend.entries} onToggle={legend.toggle} showsVehicles={vehiclePositions.enabled} />
     </div>
   );
 }
