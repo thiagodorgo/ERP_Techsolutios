@@ -1,6 +1,6 @@
-import { AlertTriangle, Ban, Download, FileText, Filter, KeyRound, UserRoundSearch } from "lucide-react";
+import { AlertTriangle, Ban, Download, ExternalLink, FileText, Filter, KeyRound, UserRoundSearch } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 
 import { DetailProp, FilterChip, InitialsAvatar, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../components/patterns";
 import { DenseTable, type DenseColumn } from "../../../components/dense-list";
@@ -91,7 +91,8 @@ function derivePeriod(filters: AuditFilters, now: Date): PeriodKey {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function AuditTenantPage() {
-  const { data, loading, isRefreshing, refresh, filters, setFilter, clearFilters, loadMore, hasMore, hasActiveFilters, context, organizationName } =
+  const navigate = useNavigate();
+  const { data, dataTenantId, loading, isRefreshing, refresh, filters, setFilter, clearFilters, loadMore, hasMore, hasActiveFilters, context, organizationName } =
     useAuditEvents();
   const { forbidden, source } = data;
   const { rows: events, kept, unavailable } = useKeptList({ items: data.events, total: data.events.length, failed: !forbidden && source === "fallback", scope: JSON.stringify([context.tenantId, context.branchId, context.token, filters]) });
@@ -113,6 +114,12 @@ export function AuditTenantPage() {
       setActors((current) => ({ tenantId, names: new Map([...(current.tenantId === tenantId ? current.names : []), ...seen]) })),
     [tenantId],
   );
+  // As pessoas dos eventos já carregados alimentam o filtro por usuário.
+  useEffect(() => {
+    if (!tenantId || dataTenantId !== tenantId) return;
+    const seen = data.events.flatMap((event) => (event.actorName ? [[event.actor, event.actorName] as const] : []));
+    if (seen.length > 0) rememberActors(seen);
+  }, [data.events, dataTenantId, rememberActors, tenantId]);
   // Junta PR-C (MÉDIA-2) — deeplink real: /audit?actorId=<id> (vindo de "Ver auditoria deste usuário" na tela de
   // Usuários) semeia o filtro por ator no mount e some da URL (replace) — o id fica só no estado.
   const [searchParams, setSearchParams] = useSearchParams();
@@ -260,7 +267,7 @@ export function AuditTenantPage() {
               value={noData ? "—" : kpis.total}
               pressed={kpiTarget === "all"}
               onClick={noData ? undefined : () => setKpiTarget("all")}
-              label="Eventos no período"
+              label={hasMore ? "Eventos carregados" : "Eventos no período"}
               hint={PERIOD_HINT[period]}
               tag={
                 hasMore
@@ -278,9 +285,9 @@ export function AuditTenantPage() {
               label="Entradas no sistema"
               hint={`${kpis.loginActors} usuário(s) distinto(s)`}
               tag={
-                kpis.denied === 0
+                kpis.deniedLogins === 0
                   ? { label: "sem recusas", bg: "var(--tela-ok-fundo-2)", fg: "var(--tela-ok)" }
-                  : { label: `${kpis.denied} recusada(s)`, bg: "var(--tela-aviso-fundo-2)", fg: "var(--tela-aviso)" }
+                  : { label: `${kpis.deniedLogins} recusada(s)`, bg: "var(--tela-aviso-fundo-2)", fg: "var(--tela-aviso)" }
               }
             />
             <KpiStatCard
@@ -302,7 +309,7 @@ export function AuditTenantPage() {
               pressed={kpiTarget === "denied"}
               onClick={noData ? undefined : () => setKpiTarget("denied")}
               label={kpis.denied === 1 ? "Tentativa recusada" : "Tentativas recusadas"}
-              hint="acessos e renovações negados"
+              hint="entradas, renovações e acessos negados"
               tag={
                 kpis.denied > 0
                   ? { label: "atenção", bg: "var(--tela-perigo-fundo-2)", fg: "var(--tela-perigo)" }
@@ -355,24 +362,19 @@ export function AuditTenantPage() {
             {financialView ? null : (
             <div className="pat-filter-field">
               <label htmlFor="audit-filtro-usuario">Usuário</label>
-              {/* Junta PR-C (MÉDIA-1) — id técnico NUNCA ecoa cru na UI: quando o filtro veio do gesto
-                  "ver só os eventos deste usuário" (id opaco), mostra um chip honesto com "limpar". */}
-              {UUID_RE.test(filters.actorId) ? (
-                <span className="pat-actor-filter-chip">
-                  Filtrando por 1 usuário
-                  <button type="button" onClick={() => setFilter("actorId", "")} aria-label="Limpar o filtro de usuário">
-                    limpar
-                  </button>
-                </span>
-              ) : (
-                <input
-                  id="audit-filtro-usuario"
-                  value={filters.actorId}
-                  onChange={(event) => setFilter("actorId", event.target.value)}
-                  placeholder="Todos os usuários"
-                  aria-label="Filtrar pelo identificador do usuário"
-                />
-              )}
+              {/* O código da pessoa nunca aparece na tela: quem veio por outro caminho e não está na lista vira "Usuário escolhido". */}
+              <select id="audit-filtro-usuario" value={filters.actorId} onChange={(event) => setFilter("actorId", event.target.value)} aria-describedby="audit-filtro-usuario-nota">
+                <option value="">Todos os usuários</option>
+                {actorOptions.map(([id, name]) => (
+                  <option key={id} value={id}>
+                    {name}
+                  </option>
+                ))}
+                {filters.actorId && !actorOptions.some(([id]) => id === filters.actorId) ? (
+                  <option value={filters.actorId}>Usuário escolhido</option>
+                ) : null}
+              </select>
+              <small id="audit-filtro-usuario-nota" className="pat-cell-sub">Pessoas dos eventos já carregados.</small>
             </div>
             )}
             <div className="pat-filter-field">
@@ -414,7 +416,9 @@ export function AuditTenantPage() {
             <div className="pat-table__subtitle">Ordenados do mais recente para o mais antigo</div>
           </div>
           <span className="pat-table__count">
-            {events.length === 1 ? "1 evento no período" : `${events.length} eventos no período`}
+            {hasMore
+              ? events.length === 1 ? "1 evento carregado" : `${events.length} eventos carregados`
+              : events.length === 1 ? "1 evento no período" : `${events.length} eventos no período`}
             {hasMore ? " · há mais" : ""}
             {isRefreshing ? " · atualizando…" : ""}
           </span>
@@ -450,7 +454,7 @@ export function AuditTenantPage() {
                       <DetailProp label="Quem">{auditActorPresentation(event.actor, event.actorName).name}</DetailProp>
                       <DetailProp label="O que aconteceu">{auditActionMeta(event.action).label}</DetailProp>
                     </div>
-                    {!auditActorPresentation(event.actor).isSystem ? <div className="pat-ab-detail-actions"><button type="button" className="pat-btn" onClick={() => setFilter("actorId", event.actor)}><UserRoundSearch size={14} aria-hidden="true" /> Ver só os eventos deste usuário</button></div> : null}
+                    {event.processId || !auditActorPresentation(event.actor).isSystem ? <div className="pat-ab-detail-actions">{event.processId ? <button type="button" className="pat-btn" onClick={() => navigate(`/patios/processos/${encodeURIComponent(event.processId!)}`)}><ExternalLink size={14} aria-hidden="true" /> Abrir o processo</button> : null}{!auditActorPresentation(event.actor).isSystem ? <button type="button" className="pat-btn" onClick={() => setFilter("actorId", event.actor)}><UserRoundSearch size={14} aria-hidden="true" /> Ver só os eventos deste usuário</button> : null}</div> : null}
                   </div>
                 )}
               />
