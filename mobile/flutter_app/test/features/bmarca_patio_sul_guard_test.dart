@@ -102,4 +102,20 @@ void main() {
       // frontend/tests/marca-icone-unico.guard.test.ts.
     },
   );
+
+  // O Android recusa "--" dentro de comentário XML, e o CI não gera o instalador.
+  test('nenhum XML do Android tem "--" dentro de comentário', () {
+    final ruins = <String>[];
+    var comentarios = 0;
+    for (final f in Directory('android/app/src').listSync(recursive: true)) {
+      if (f is! File || !f.path.endsWith('.xml')) continue;
+      final texto = f.readAsStringSync();
+      for (final c in RegExp(r'<!--([\s\S]*?)-->').allMatches(texto)) {
+        comentarios++;
+        if (c.group(1)!.contains('--')) ruins.add(f.path);
+      }
+    }
+    expect(comentarios, greaterThan(0));
+    expect(ruins, isEmpty);
+  });
 }
