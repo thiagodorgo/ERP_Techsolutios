@@ -2952,11 +2952,7 @@ export class WorkOrderService {
     // Preflight dispatch callers know the user; resolve that user's own profile before classifying a change.
     if (target.userId && currentTechnician === await this.resolveDispatchOperatorId(_actor, target.userId)) return;
 
-    const resolver = this.references.hasActiveDispatchAtSite;
-    const started =
-      WORK_ORDER_SERVICE_STARTED.has(current.status) ||
-      !resolver ||
-      (await resolver(current.tenantId, current.id));
+    const started = await this.isServiceStarted(current);
     if (!started) return;
 
     throw new WorkOrderError(
@@ -2965,6 +2961,27 @@ export class WorkOrderService {
       "technician_change_requires_authorization",
       "O atendimento já começou (No local): a troca de técnico precisa de autorização de um superior.",
     );
+  }
+
+  async isServiceStarted(workOrder: WorkOrder, resolver: ActiveDispatchAtSiteResolver | undefined = this.references.hasActiveDispatchAtSite): Promise<boolean> {
+    if (WORK_ORDER_SERVICE_STARTED.has(workOrder.status)) return true; // VIATURA-TRAVA:os
+    if (!resolver) return true; // VIATURA-TRAVA:sem-resolvedor
+    return resolver(workOrder.tenantId, workOrder.id); // VIATURA-TRAVA:despacho
+  }
+
+  async assertVehicleChangeAllowed(
+    _actor: WorkOrderActorContext,
+    workOrder: WorkOrder,
+    change: { readonly currentVehicleId: string | null; readonly nextVehicleId: string | null; readonly reason: "vehicle_change_after_arrival" | "previous_vehicle_required" },
+    resolver?: ActiveDispatchAtSiteResolver,
+  ): Promise<void> {
+    if (!change.currentVehicleId) return; // VIATURA-TRAVA:primeira
+    if (change.nextVehicleId === change.currentVehicleId) return; // VIATURA-TRAVA:mesma
+    if (!(await this.isServiceStarted(workOrder, resolver))) return;
+    throw new WorkOrderError(409, "WORK_ORDER_VEHICLE_CHANGE_NOT_ALLOWED", change.reason,
+      change.reason === "previous_vehicle_required"
+        ? "Atendimento iniciado. Use a viatura da tentativa anterior."
+        : "Atendimento iniciado. Não é possível trocar a viatura.");
   }
 
   /**

@@ -4013,3 +4013,22 @@ Os caminhos abaixo ficam sob `/api/v1`. O carro só aparece para quem alcança o
   `vehicle_already_fixed`, `technician_not_found`, `vehicle_not_found`, `tow_vehicle_unavailable`, `tow_vehicle_required`,
   `dispatch_vehicle_unavailable` e `tracking_not_contracted`.
 - Parâmetro novo: `field_operations.work_hours`. Evento novo: `field_dispatch.vehicle_changed`.
+
+## Viatura do despacho a partir de No local (B-VIATURA-TRAVA, Entrega 1)
+
+Publicação bloqueada até a Entrega 2: as duas entregas entram na mesma liberação operacional.
+
+- A troca de viatura por `PATCH /operations/dispatches/:dispatchId/vehicle` e a reatribuição com outra viatura
+  respondem 409, código `WORK_ORDER_VEHICLE_CHANGE_NOT_ALLOWED`, motivo `vehicle_change_after_arrival`, quando
+  a OS está em `on_site`, `in_progress` ou `paused`, ou há despacho em `arrived` ou `in_service`.
+  Mensagem: “Atendimento iniciado. Não é possível trocar a viatura.” Remover a viatura com `null` também é troca;
+  conservar a mesma viatura não grava evento, e a primeira seleção continua permitida.
+- Criar outro despacho, criar rascunho ou ativar rascunho com viatura diferente da tentativa anterior responde
+  o mesmo código e status, motivo `previous_vehicle_required` e mensagem “Atendimento iniciado. Use a viatura da
+  tentativa anterior.” Na criação, viatura omitida herda essa referência após o início do atendimento.
+- A referência exclui rascunhos e o próprio despacho em criação/ativação e inclui falhos e cancelados. Ordena por
+  chegada mais recente (sem chegada por último), depois atribuição do técnico ou criação, e id, em ordem decrescente.
+  Sem tentativa anterior, usa a viatura prevista na OS. O carro fixo atual do técnico não substitui a referência.
+- As recusas preservam despacho, eventos e OS, inclusive quando o atendimento começa durante a operação.
+  Permissão e alcance são conferidos antes da nova recusa. Atribuir viatura pela OS e pela fila do aplicativo
+  continua recusado com `vehicle_managed_by_dispatch` quando a viatura é gerida por despacho.
