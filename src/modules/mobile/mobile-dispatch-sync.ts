@@ -197,6 +197,10 @@ async function processAction(
 
     switch (outcome.kind) {
       case "applied":
+        if (outcome.changed === false) {
+          const raced = await replayFromReceipt(actor, service, clientActionId, type, fingerprint);
+          if (raced) return raced;
+        }
         return { client_action_id: clientActionId, type, status: "applied", dispatch: toSummary(outcome.dispatch) };
       case "not_found":
         return rejected(clientActionId, type, "dispatch_not_found", "Dispatch was not found.");

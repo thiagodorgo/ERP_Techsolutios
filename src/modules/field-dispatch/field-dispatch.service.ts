@@ -98,7 +98,7 @@ export type TechnicianDispatchDecisionInput = {
 };
 
 export type TechnicianDispatchDecisionOutcome =
-  | { readonly kind: "applied"; readonly dispatch: FieldDispatch }
+  | { readonly kind: "applied"; readonly dispatch: FieldDispatch; readonly changed?: boolean }
   | { readonly kind: "not_found" }
   | { readonly kind: "not_assigned"; readonly wasPreviouslyAssigned: boolean }
   | { readonly kind: "changed" };
@@ -1217,7 +1217,7 @@ export class FieldDispatchService {
       const result = await this.acceptAsTechnician(actor, current, { message: input.message, metadata: input.eventMetadata, expectedStatus: input.expectedStatus });
       if (result.kind === "not_found") return { kind: "not_found" };
       if (result.kind === "conflict") return { kind: "changed" };
-      return { kind: "applied", dispatch: result.kind === "ok" ? result.dispatch : (await this.repository.findById(actor.tenantId, current.id))! };
+      return { kind: "applied", changed: result.kind === "ok", dispatch: result.kind === "ok" ? result.dispatch : (await this.repository.findById(actor.tenantId, current.id))! };
     }
     if (current.status !== input.expectedStatus) return { kind: "changed" };
     if (!(await this.workOrderStillAssigned(actor, current.workOrderId))) return { kind: "changed" };
