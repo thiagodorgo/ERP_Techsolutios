@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "p01-aceite7-t13",
+  "reason": "Registra a leitura de identidade do operador na ponte transacional da OS, conforme A3 do conserto do PR #1365.",
+  "decisionRef": "PR #1365 · A3 · 2027-01-01",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/work-orders/work-order-prisma.repository.ts\t-.syncDispatchStageInTx\ttx.operatorProfile\toperatorProfile.findFirst\toperator_profiles\tPARAMETRO(tx)\t×1",
+      "reason": "A3: resolve somente o perfil do operator_user_id do despacho, filtrado pelo tenant_id da OS no mesmo tx recebido pela ponte. matchesAssignedToActor exige o usuário ou seu próprio perfil antes de avançar o despacho; não cria transação nem permissão nova."
+    }
+  ]
+}

@@ -37,6 +37,7 @@ import { FIELD_DISPATCH_GROUP_STATUSES, FIELD_DISPATCH_SYNC_RECEIPT_KEYS, FieldD
 import {
   assertNotTransitionEventType,
   classifyOperatorsAtFixTime,
+  hasCurrentOperatorAcceptance,
   summarizeFieldDispatches,
   type CreateFieldDispatchEventInput,
   type FieldDispatchRepository,
@@ -293,21 +294,9 @@ export class PrismaFieldDispatchRepository implements Omit<FieldDispatchReposito
   // em que a transição foi validada: sob READ COMMITTED, quem chega depois espera a linha e reavalia o `where` sobre a
   // versão que o vencedor gravou — zero linhas, sem evento. Uma linha → o evento → o gancho (a atribuição da OS).
   async transitionWithEvent(input: TransitionFieldDispatchInput, hooks?: FieldDispatchWriteHooks): Promise<FieldDispatchTransitionResult> {
-    if (input.patch.kind === "status" && ["arrived", "in_service", "completed"].includes(input.patch.status)) {
-      const current = await this.client.fieldDispatch.findFirst({
-        where: { tenant_id: input.tenantId, id: input.dispatchId },
-        select: { work_order_id: true },
-      });
-      if (current) {
-        await this.client.$queryRaw`SELECT id FROM work_orders WHERE tenant_id = ${input.tenantId}::uuid AND id = ${current.work_order_id}::uuid FOR UPDATE`;
-        const cancelled = await this.client.authorityRemovalRequest.findFirst({
-          where: { tenant_id: input.tenantId, work_order_id: current.work_order_id, status: "CANCELLED" },
-          select: { id: true },
-        });
-        if (cancelled) throw new FieldDispatchError(409, "FIELD_DISPATCH_CONFLICT", "call_cancelled", "The associated call is cancelled.");
-      }
-    }
     if (input.validateOnly) {
+      const dispatch = await this.findById(input.tenantId, input.dispatchId);
+      if (dispatch) await this.lockWorkOrderForTransition(input.tenantId, dispatch.workOrderId);
       const current = await this.client.fieldDispatch.findFirst({
         where: { tenant_id: input.tenantId, id: input.dispatchId },
         select: { status: true, operator_user_id: true, tow_vehicle_id: true },
@@ -323,16 +312,39 @@ export class PrismaFieldDispatchRepository implements Omit<FieldDispatchReposito
       const current = await this.findById(input.tenantId, input.dispatchId);
       if (current?.towVehicleId) await this.assertTowVehicleAvailable(input.tenantId, current.towVehicleId, input.patch.actorUserId);
     }
-    const updated = await this.client.fieldDispatch.updateManyAndReturn({
+    // A comparação entre colunas preserva os microssegundos do PostgreSQL no CAS.
+    // O Date do JavaScript não serve como igualdade para operator_assigned_at.
+    const acceptance = input.patch.kind === "accept" ? await this.findById(input.tenantId, input.dispatchId) : undefined;
+    const updated = acceptance && hasCurrentOperatorAcceptance(acceptance) ? [] : await this.client.fieldDispatch.updateManyAndReturn({
       where: {
         tenant_id: input.tenantId,
         id: input.dispatchId,
         status: input.expected.status,
+        ...(input.patch.kind === "accept" ? {
+          OR: [
+            { accepted_at: null },
+            { operator_assigned_at: null },
+            { accepted_at: { lt: this.client.fieldDispatch.fields.operator_assigned_at } },
+          ],
+        } : {}),
         operator_user_id: input.expected.operatorUserId,
         ...(input.expected.towVehicleId !== undefined ? { tow_vehicle_id: input.expected.towVehicleId } : {}),
       },
       data: transitionData(input.patch, new Date()),
     });
+    if (!updated[0] && input.patch.kind === "accept") {
+      const observed = await this.findById(input.tenantId, input.dispatchId);
+      if (observed && hasCurrentOperatorAcceptance(observed) && observed.status === input.patch.status && observed.operatorUserId === input.expected.operatorUserId) {
+        // CAS sem linha não segura o despacho. A repetição pode esperar a OS sem
+        // inverter a ordem de travas; releia o despacho depois da espera.
+        await this.lockWorkOrderForTransition(input.tenantId, observed.workOrderId, true);
+        const current = await this.findById(input.tenantId, input.dispatchId);
+        if (current && hasCurrentOperatorAcceptance(current) && current.status === input.patch.status && current.operatorUserId === input.expected.operatorUserId) {
+          if (hooks?.beforeCommit) await hooks.beforeCommit(current, this.txScope());
+          return { kind: "noop" };
+        }
+      }
+    }
     if (!updated[0]) {
       const exists = await this.client.fieldDispatch.findFirst({
         where: { tenant_id: input.tenantId, id: input.dispatchId },
@@ -347,10 +359,36 @@ export class PrismaFieldDispatchRepository implements Omit<FieldDispatchReposito
       dispatchId: dispatch.id,
       workOrderId: dispatch.workOrderId,
     });
+    // A ponte da OS segura OS → despacho. Aqui o CAS segura primeiro o despacho; nunca esperamos
+    // pela OS mantendo essa linha: NOWAIT devolve falha passageira e a mãe desfaz CAS/evento por inteiro.
+    // O gancho só lê/revalida/atribui a OS DEPOIS de obter a trava, na mesma transação.
+    if (hooks?.beforeCommit || (input.patch.kind === "status" && ["accepted", "arrived", "in_service", "completed"].includes(input.patch.status))) {
+      await this.lockWorkOrderForTransition(input.tenantId, dispatch.workOrderId);
+    }
     const result = { kind: "ok", dispatch, event } as const;
     if (hooks?.beforeCommit) await hooks.beforeCommit(result.dispatch, this.txScope());
 
     return result;
+  }
+
+  private async lockWorkOrderForTransition(tenantId: string, workOrderId: string, wait = false): Promise<void> {
+    try {
+      // NO KEY UPDATE é compatível com a FK do evento, inclusive de outro despacho da mesma OS.
+      if (wait) await this.client.$queryRaw`SELECT id FROM work_orders WHERE tenant_id = ${tenantId}::uuid AND id = ${workOrderId}::uuid FOR NO KEY UPDATE`;
+      else await this.client.$queryRaw`SELECT id FROM work_orders WHERE tenant_id = ${tenantId}::uuid AND id = ${workOrderId}::uuid FOR NO KEY UPDATE NOWAIT`;
+    } catch (error) {
+      const record = error as { code?: unknown; meta?: { code?: unknown; driverAdapterError?: { cause?: { code?: unknown; originalCode?: unknown } } }; cause?: { code?: unknown; originalCode?: unknown } } | null;
+      const codes = [record?.code, record?.meta?.code, record?.meta?.driverAdapterError?.cause?.code, record?.meta?.driverAdapterError?.cause?.originalCode, record?.cause?.code, record?.cause?.originalCode];
+      if (codes.includes("55P03")) {
+        throw new FieldDispatchError(503, "SERVICE_UNAVAILABLE", "sync_busy", "O sistema está ocupado. Tente de novo em instantes.");
+      }
+      throw error;
+    }
+    const cancelled = await this.client.authorityRemovalRequest.findFirst({
+      where: { tenant_id: tenantId, work_order_id: workOrderId, status: "CANCELLED" },
+      select: { id: true },
+    });
+    if (cancelled) throw new FieldDispatchError(409, "FIELD_DISPATCH_CONFLICT", "call_cancelled", "The associated call is cancelled.");
   }
 
   private async assertTowVehicleAvailable(tenantId: string, towVehicleId: string, actorUserId?: string): Promise<void> {
@@ -555,33 +593,37 @@ export class RlsPrismaFieldDispatchRepository implements FieldDispatchRepository
         const result = await new PrismaFieldDispatchRepository(tx).transitionWithEvent(input);
         if (result.kind === "not_found") throw new FieldDispatchError(404, "FIELD_DISPATCH_NOT_FOUND", "not_found", "Dispatch was not found.");
         if (result.kind === "conflict") throw new FieldDispatchError(409, "FIELD_DISPATCH_STATUS_CONFLICT", "dispatch_changed_concurrently", "Dispatch changed; reload and try again.");
-        if (result.kind === "ok" && input.patch.kind === "status" && input.patch.status === "completed") {
+        if ((result.kind === "ok" || result.kind === "noop") && input.patch.kind === "status" && input.patch.status === "completed") {
+          const completedWorkOrderId = result.kind === "ok" ? result.dispatch.workOrderId : workOrderId;
           if (input.mileage && (input.mileage.start !== undefined || input.mileage.end !== undefined)) {
             // A OS já está travada por transitionWithEvent. Preserve a validação de faixa do caminho de km,
             // mas não impeça a etapa quando o aplicativo enviou odômetros inconsistentes.
             const current = await tx.workOrder.findFirst({
-              where: { tenant_id: input.tenantId, id: result.dispatch.workOrderId },
+              where: { tenant_id: input.tenantId, id: completedWorkOrderId },
               select: { mileage_start: true, mileage_end: true },
             });
             if (!current) throw new FieldDispatchError(404, "FIELD_DISPATCH_NOT_FOUND", "not_found", "Work order was not found.");
-            const start = input.mileage.start ?? (current.mileage_start === null ? undefined : Number(current.mileage_start));
-            const end = input.mileage.end ?? (current.mileage_end === null ? undefined : Number(current.mileage_end));
+            const mileageStart = result.kind === "noop" && current.mileage_start !== null ? undefined : input.mileage.start;
+            const mileageEnd = result.kind === "noop" && current.mileage_end !== null ? undefined : input.mileage.end;
+            if (mileageStart === undefined && mileageEnd === undefined) return { dispatchId: input.dispatchId, workOrderId: completedWorkOrderId };
+            const start = mileageStart ?? (current.mileage_start === null ? undefined : Number(current.mileage_start));
+            const end = mileageEnd ?? (current.mileage_end === null ? undefined : Number(current.mileage_end));
             if (start !== undefined && end !== undefined && end < start) {
-              return { dispatchId: input.dispatchId, workOrderId: result.dispatch.workOrderId };
+              return { dispatchId: input.dispatchId, workOrderId: completedWorkOrderId };
             }
             const updated = await tx.workOrder.updateManyAndReturn({
-              where: { tenant_id: input.tenantId, id: result.dispatch.workOrderId },
-              data: { mileage_start: input.mileage.start, mileage_end: input.mileage.end, mileage_source: "app", updated_by: receipt.actorUserId },
+              where: { tenant_id: input.tenantId, id: completedWorkOrderId },
+              data: { mileage_start: mileageStart, mileage_end: mileageEnd, mileage_source: "app", updated_by: receipt.actorUserId },
             });
             if (!updated[0]) throw new FieldDispatchError(404, "FIELD_DISPATCH_NOT_FOUND", "not_found", "Work order was not found.");
             await tx.workOrderEvent.create({ data: {
-              tenant_id: input.tenantId, work_order_id: result.dispatch.workOrderId,
+              tenant_id: input.tenantId, work_order_id: completedWorkOrderId,
               event_type: "work_order_mileage_updated", actor_user_id: receipt.actorUserId,
               message: "Quilometragem da ordem de servico atualizada.",
               metadata: { source: "app", mileageStart: updated[0].mileage_start === null ? null : Number(updated[0].mileage_start), mileageEnd: updated[0].mileage_end === null ? null : Number(updated[0].mileage_end) },
             } });
           }
-          await deriveTowKmOnCompletion(tx, input.tenantId, result.dispatch.workOrderId);
+          await deriveTowKmOnCompletion(tx, input.tenantId, completedWorkOrderId);
         }
         return { dispatchId: input.dispatchId, workOrderId: result.kind === "ok" ? result.dispatch.workOrderId : workOrderId };
       });
@@ -674,6 +716,7 @@ function mapFieldDispatchRecord(record: {
   readonly created_by: string | null;
   readonly updated_by: string | null;
   readonly accepted_at: Date | null;
+  readonly operator_assigned_at?: Date | null;
   readonly on_route_at: Date | null;
   readonly arrived_at: Date | null;
   readonly in_service_at: Date | null;
@@ -696,6 +739,7 @@ function mapFieldDispatchRecord(record: {
     createdBy: record.created_by ?? undefined,
     updatedBy: record.updated_by ?? undefined,
     acceptedAt: record.accepted_at ?? undefined,
+    operatorAssignedAt: record.operator_assigned_at ?? null,
     onRouteAt: record.on_route_at ?? undefined,
     arrivedAt: record.arrived_at ?? undefined,
     inServiceAt: record.in_service_at ?? undefined,
@@ -749,6 +793,7 @@ function originalCreateRequest(event: FieldDispatchEvent): FieldDispatchCreateRe
 }
 
 function transitionData(patch: FieldDispatchTransitionPatch, now: Date) {
+  if (patch.kind === "accept") return compactRecord({ status: patch.status, accepted_at: now, updated_by: patch.actorUserId, reason: patch.reason, observation: patch.observation });
   if (patch.kind === "vehicle") return { tow_vehicle_id: patch.towVehicleId, metadata: patch.metadata as Prisma.InputJsonObject, updated_by: patch.actorUserId };
   if (patch.kind === "reassign") {
     return compactRecord({
