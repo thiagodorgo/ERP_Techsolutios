@@ -28,6 +28,15 @@ test("D2: quem lança conta a pagar escolhe o pátio, mesmo sem a tela de Pátio
   } finally { await view.unmount(); }
 });
 
+test("D2: quem lança conta a pagar escolhe o fornecedor pelo nome, sem poder cadastrar nem ver a ficha", async () => {
+  const view = await open("/finance", (call) => call.path === "/suppliers" ? json(200, { items: [{ id: uuid(41), name: "Oficina Fictícia", isActive: true }], pagination: { limit: 100, offset: 0, total: 1 } }) : null);
+  try {
+    await press(all(body(), "button").find((el) => plain(el).includes("Nova conta a pagar")));
+    assert.match(plain(field(body(), "fornecedor")!), /Oficina Fictícia/);
+    assert.equal(all(body(), "button").some((el) => plain(el).includes("Cadastrar fornecedor")), false);
+  } finally { await view.unmount(); }
+});
+
 test("D3: conta do banco que não atende o pátio do título tem frase própria", () => {
   assert.equal(
     financeErrorMessage(new ApiError(422, "recusado", "VALIDATION", "account_not_linked_to_yard")),

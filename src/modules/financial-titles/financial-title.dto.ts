@@ -18,16 +18,25 @@ export function toPartyBridgeDto(party: PartyBridgeResult, personal: boolean) {
   };
 }
 
+/**
+ * O Financeiro geral vê inteiro o nome de quem recebe, só nas contas a pagar. Quem decide é o serviço, pelo ator; sem a
+ * marca, o nome sai em iniciais. Documento, contato e descrição seguem a regra de dado pessoal.
+ */
+export type TitleAsRead = FinancialTitle & { readonly showsPayeeName?: true };
+
+const partyNameOf = (title: TitleAsRead, personal: boolean) =>
+  personal || (title.direction === "payable" && title.showsPayeeName === true) ? title.partyName : maskName(title.partyName);
+
 // §2.8 — a resposta OMITE tenant_id (resolvido pelo ator) e deleted_at (só expõe `active`). amount/
 // paid_amount saem como number. direction/party_type/status/competencia são valores de NEGÓCIO (não
 // segredo/UUID) → OK expor. `overdue` é DERIVADO no backend (a UI não recalcula).
-export function toFinancialTitleDto(title: FinancialTitle, personal = false) {
+export function toFinancialTitleDto(title: TitleAsRead, personal = false) {
   return {
     id: title.id,
     direction: title.direction,
     partyType: title.partyType,
     partyId: title.partyId ?? null,
-    partyName: personal ? title.partyName : maskName(title.partyName),
+    partyName: partyNameOf(title, personal),
     document: title.document ?? null,
     category: title.category ?? null,
     costCenterId: title.costCenterId ?? null,
@@ -83,7 +92,7 @@ export function toFinancialTitleListDto(result: ListFinancialTitleResult, person
       id: title.id,
       direction: title.direction,
       partyType: title.partyType,
-      partyName: personal ? title.partyName : maskName(title.partyName),
+      partyName: partyNameOf(title, personal),
       document: title.document ?? null,
       category: title.category ?? null,
       costCenterId: title.costCenterId ?? null,

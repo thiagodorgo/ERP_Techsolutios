@@ -697,7 +697,7 @@ function FinanceiroTabs() {
           accounts={accounts.items}
           options={classificationOptions}
           history={historyCategories.items}
-          access={{ readSuppliers: can("suppliers:read"), createSuppliers: can("suppliers:read") && can("suppliers:create"), manageWorkshop: can("suppliers:workshop"), readYards: can("yard:read") || can("financial_titles:create") }}
+          access={{ readSuppliers: can("suppliers:read") || can("financial_titles:create"), createSuppliers: can("suppliers:read") && can("suppliers:create"), manageWorkshop: can("suppliers:workshop"), readYards: can("yard:read") || can("financial_titles:create") }}
           onCreated={newPayableCreated}
           onUncertain={() => void Promise.all([refreshPayables(true), refreshSummary(true)])}
           onClose={() => setNewPayableOpen(false)}
