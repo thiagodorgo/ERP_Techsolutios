@@ -20,7 +20,7 @@ import {
   type StoredMfaLoginChallenge,
 } from "../services/account-security.service.js";
 import { lockPasswordFamily, passwordFamilyLockKey, sameCredentialEmail } from "../services/password-family.js";
-import { recordLoginSuccess } from "../services/local-auth-login.service.js";
+import { recordLoginSuccess, type LoginSuccessAudit } from "../services/local-auth-login.service.js";
 import { AuthSessionRepository } from "./auth-session.repository.js";
 import { revokeOpenLoginChallengesForPairs } from "./mfa-login-challenge-revocation.js";
 import { lockOpenLinks, lockUserSecurityFlow, readFamilyPairs, revokeOpenLinks } from "./open-link-revocation.js";
@@ -560,6 +560,88 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
       });
       const updatedAt = user?.local_auth_credentials[0]?.password_updated_at ?? null;
       return !(updatedAt && updatedAt.getTime() > sinceMs);
+    });
+  }
+
+  // B-MFA-CONFIAR-30 — criar e usar a confiança prendem a organização e depois a pessoa, compartilhando: quem suspende,
+  // desativa ou encerra acessos espera; outra entrada não. O estado vale DEPOIS da espera.
+  lockActivePairForTrust(tenantId: string, userId: string): Promise<boolean> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const tenants = await tx.$queryRaw<Array<{ status: string }>>`
+        SELECT status::text AS status FROM tenants WHERE id = ${tenantId}::uuid FOR SHARE`;
+      const users = await tx.$queryRaw<Array<{ status: string }>>`
+        SELECT status::text AS status FROM users WHERE tenant_id = ${tenantId}::uuid AND id = ${userId}::uuid FOR SHARE`;
+      return tenants[0]?.status === "active" && users[0]?.status === "active";
+    });
+  }
+
+  createTrustedBrowser(input: Parameters<NonNullable<AccountSecurityRepository["createTrustedBrowser"]>>[0]): Promise<void> {
+    return withTenantRls(this.client, input.tenantId, async (tx) => {
+      const audit = (action: string, entityId: string, metadata: Prisma.InputJsonObject) => tx.auditLog.create({
+        data: { tenant_id: input.tenantId, actor_user_id: input.userId, action, entity: "trusted_browser", entity_id: entityId, metadata },
+      });
+      if (input.previousTokenHash) {
+        const previous = await tx.trustedBrowser.findFirst({
+          where: { tenant_id: input.tenantId, user_id: input.userId, token_hash: input.previousTokenHash, revoked_at: null },
+          select: { id: true },
+        });
+        if (previous) {
+          const { count } = await tx.trustedBrowser.updateMany({
+            where: { tenant_id: input.tenantId, id: previous.id, revoked_at: null },
+            data: { revoked_at: input.createdAt, revoked_reason: "replaced" },
+          });
+          if (count > 0) await audit("auth.trusted_browser.revoked", previous.id, { reason: "replaced", count });
+        }
+      }
+      const created = await tx.trustedBrowser.create({
+        data: {
+          tenant_id: input.tenantId,
+          user_id: input.userId,
+          token_hash: input.tokenHash,
+          created_at: input.createdAt,
+          expires_at: input.expiresAt,
+        },
+        select: { id: true },
+      });
+      await audit("auth.trusted_browser.created", created.id, { expiresAt: input.expiresAt.toISOString() });
+    });
+  }
+
+  // UMA instrução confere tudo e prende a linha até o fim da transação: quem revoga espera e então alcança a sessão nova.
+  // Nunca muda `expires_at`.
+  useTrustedBrowser(tenantId: string, userId: string, tokenHash: string, now: Date): Promise<boolean> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const used = await tx.$queryRaw<Array<{ id: string }>>`
+        UPDATE trusted_browsers AS t
+        SET last_used_at = ${now}::timestamptz
+        FROM mfa_enrollments AS e
+        WHERE t.tenant_id = ${tenantId}::uuid
+          AND t.user_id = ${userId}::uuid
+          AND t.token_hash = ${tokenHash}
+          AND t.revoked_at IS NULL
+          AND t.expires_at > ${now}::timestamptz
+          AND e.tenant_id = t.tenant_id
+          AND e.user_id = t.user_id
+          AND e.status = 'active'
+          AND (e.locked_until IS NULL OR e.locked_until <= ${now}::timestamptz)
+          AND e.verified_at <= t.created_at
+          AND NOT EXISTS (
+            SELECT 1 FROM local_auth_credentials AS c
+            WHERE c.tenant_id = t.tenant_id AND c.user_id = t.user_id AND c.password_updated_at > t.created_at
+          )
+        RETURNING t.id`;
+      const id = used[0]?.id;
+      if (!id) return false;
+      await tx.auditLog.create({
+        data: { tenant_id: tenantId, actor_user_id: userId, action: "auth.trusted_browser.used", entity: "trusted_browser", entity_id: id, metadata: {} },
+      });
+      return true;
+    });
+  }
+
+  recordTrustedLogin(audit: LoginSuccessAudit): Promise<void> {
+    return withTenantRls(this.client, audit.tenantId, async (tx) => {
+      await recordLoginSuccess(new AuditLogRepository(tx), audit);
     });
   }
 

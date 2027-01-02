@@ -1,5 +1,5 @@
 export type SecondFactorRequirement = "none" | "verify" | "enroll";
-export type SecondFactorMethod = "totp" | "recovery_code" | "enrollment";
+export type SecondFactorMethod = "totp" | "recovery_code" | "enrollment" | "trusted_browser";
 
 const REQUIRED_ROLES = new Set(["platform_admin", "super_admin", "tenant_admin", "manager", "finance"]);
 const REQUIRED_GRANTS = new Set([

@@ -11,7 +11,7 @@ export type CreateAuthSessionData = {
   readonly ip_address?: string;
   readonly expires_at: Date;
   readonly second_factor_at?: Date;
-  readonly second_factor_method?: "totp" | "recovery_code" | "enrollment";
+  readonly second_factor_method?: "totp" | "recovery_code" | "enrollment" | "trusted_browser";
 };
 
 const OWN_SESSION_SELECT = { id: true, user_agent: true, created_at: true, updated_at: true } as const;

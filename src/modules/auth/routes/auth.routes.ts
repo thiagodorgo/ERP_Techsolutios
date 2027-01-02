@@ -59,6 +59,7 @@ import { tenantContextMiddleware } from "../../core-saas/middleware/tenant-conte
 import { readRouteParam, sendRouteError } from "../../core-saas/routes/http.js";
 import { canManageUserTarget, canReadUserTarget } from "../../core-saas/access-scope/user-access-scope.js";
 import { resolveUserTargetReach } from "../../core-saas/access-scope/user-target-reach.js";
+import { readSqlState } from "../repositories/login-candidates.repository.js";
 import { resolveAccessTokenScope } from "../services/access-token-scope.js";
 import {
   AccountSecurityError,
@@ -67,6 +68,12 @@ import {
   type SecurityLoginPair,
 } from "../services/account-security.service.js";
 import type { SecondFactorMethod } from "../services/second-factor-policy.js";
+import {
+  clearTrustedBrowserCookie,
+  isTrustedBrowserOrigin,
+  readTrustedBrowserSecret,
+  setTrustedBrowserCookie,
+} from "../services/trusted-browser-cookie.js";
 import type { AuthorityMobileAuthService } from "../../authority/authority-mobile-auth.js";
 
 // Permissões efetivas dos papéis do usuário — a MESMA resolução que o backend usa
@@ -278,6 +285,41 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
     };
   };
 
+  // B-MFA-CONFIAR-30 — a entrada sem código, por navegador de confiança. Só depois da senha certa (ou da sessão, na troca
+  // de organização) e com a exigência `verify`. `null` = segue para o código, como sempre.
+  const openTrustedBrowserSession = async (
+    request: Request,
+    response: Response,
+    security: AccountSecurityService,
+    input: {
+      readonly tenantId: string;
+      readonly userId: string;
+      readonly passwordCheckedSince?: number;
+      readonly loginAudit?: LoginSuccessAudit;
+    },
+  ): Promise<SecondFactorSession["login"] | null> => {
+    if (!isTrustedBrowserOrigin(request)) return null;
+    const secret = readTrustedBrowserSecret(request, input.tenantId, input.userId);
+    if (secret === null) return null;
+    const outcome = await security.openTrustedBrowserLogin({ ...input, secret }, await secondFactorSessionOpener(request));
+    if (outcome.kind === "opened") return outcome.session.login;
+    if (outcome.kind === "not_trusted") {
+      clearTrustedBrowserCookie(response, input.tenantId, input.userId);
+      return null;
+    }
+    // Só a classe do erro e o código do banco: nunca a mensagem, o cookie nem o segredo.
+    if (outcome.error !== undefined) {
+      request.log?.warn(
+        {
+          errorClass: outcome.error instanceof Error ? outcome.error.name : typeof outcome.error,
+          sqlState: readSqlState(outcome.error),
+        },
+        "Trusted browser check unavailable.",
+      );
+    }
+    return null;
+  };
+
   const sendCompletedSecondFactorLogin = async (input: {
     session: SecondFactorSession | undefined;
     method: SecondFactorMethod;
@@ -350,6 +392,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
   };
 
   router.post("/login", async (request, response) => {
+    const requestStartedAt = Date.now();
     try {
       // O freio por IP vem ANTES de qualquer trabalho — parse de corpo incluso: corpo malformado
       // em volume não pode ser a via barata de contornar o freio. Sem oráculo de conta: o 429 fala
@@ -605,12 +648,21 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
       }
 
       const roleKeys = loginResult.roles.map((role) => role.key);
+      let trustedSession: SecondFactorSession["login"] | null = null;
       if (checkMfa) {
         try {
           const decision = secondFactor ?? await checkSecondFactor(loginResult.user.tenant_id, loginResult.user.id, roleKeys);
           if (!decision.ok) throw decision.error;
           const { security, requirement } = decision;
-          if (requirement !== "none") {
+          if (requirement === "verify") {
+            trustedSession = await openTrustedBrowserSession(request, response, security, {
+              tenantId: loginResult.user.tenant_id,
+              userId: loginResult.user.id,
+              passwordCheckedSince: requestStartedAt,
+              loginAudit: completion.audit,
+            });
+          }
+          if (requirement !== "none" && !trustedSession) {
             const challenge = await security.issueLoginChallenge({
               tenantId: loginResult.user.tenant_id,
               userId: loginResult.user.id,
@@ -642,7 +694,8 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
       let loginSession: Awaited<ReturnType<AuthSessionService["createSession"]>>;
       try {
         const sessions = await resolveSessionService();
-        loginSession = await sessions.createSession({
+        // A entrada por navegador de confiança já abriu a sessão e já gravou o registro de entrada.
+        loginSession = trustedSession ?? await sessions.createSession({
           tenant_id: loginResult.user.tenant_id,
           user_id: loginResult.user.id,
           user_agent: readHeader(request.headers["user-agent"]),
@@ -811,6 +864,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
         return;
       }
 
+      let trustedSession: SecondFactorSession["login"] | null = null;
       if (env.CORE_SAAS_PERSISTENCE === "prisma" || options.getAccountSecurityService) {
         try {
           const security = await resolveAccountSecurityService();
@@ -820,7 +874,14 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
             roleKeys: match.user.roles,
             rolePermissions: resolveLoginPermissions(match.user.roles),
           });
-          if (requirement !== "none") {
+          if (requirement === "verify") {
+            // O par vem do Bearer e do vínculo, nunca do cookie.
+            trustedSession = await openTrustedBrowserSession(request, response, security, {
+              tenantId: match.tenant.id,
+              userId: match.user.id,
+            });
+          }
+          if (requirement !== "none" && !trustedSession) {
             const challenge = await security.issueLoginChallenge({
               tenantId: match.tenant.id,
               userId: match.user.id,
@@ -860,7 +921,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
       // P-SESSAO-RESTRITA — a marca do par de DESTINO; ausente (adaptador que não a leu) = restrita.
       // B-USERS-SEG-DESATIVADO (P-SESSAO-VIVA) — mesma inversão do login: a sessão do par de destino nasce antes
       // do token, que a carrega (`sid`).
-      const tenantSwitchSession = await (
+      const tenantSwitchSession = trustedSession ?? await (
         await resolveSessionService()
       ).createSession({
         tenant_id: match.tenant.id,
@@ -1078,7 +1139,17 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
     }
     try {
       const security = await resolveAccountSecurityService();
-      const result = await security.verifyLoginChallenge(challengeToken, code, await secondFactorSessionOpener(request));
+      // B-MFA-CONFIAR-30 — a caixa "Confiar neste navegador por 30 dias", só de uma tela nossa.
+      const trustBrowser = body.trustBrowser === true && isTrustedBrowserOrigin(request)
+        ? { previousSecret: (tenantId: string, userId: string) => readTrustedBrowserSecret(request, tenantId, userId) }
+        : undefined;
+      const result = await security.verifyLoginChallenge(
+        challengeToken, code, await secondFactorSessionOpener(request), trustBrowser,
+      );
+      if (result.trustedBrowser) {
+        const { tenantId, userId } = result.challenge;
+        setTrustedBrowserCookie(request, response, { tenantId, userId, secret: result.trustedBrowser.secret });
+      }
       await sendCompletedSecondFactorLogin({
         session: result.session,
         method: result.method,

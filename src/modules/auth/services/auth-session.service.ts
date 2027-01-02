@@ -510,7 +510,7 @@ export class AuthSessionService {
   async markSecondFactor(
     tenantId: string,
     sessionId: string,
-    method: SecondFactorMethod,
+    method: Exclude<SecondFactorMethod, "trusted_browser">,
   ): Promise<boolean> {
     return this.runWithTenantContext(tenantId, async (tx) =>
       (await new AuthSessionRepository(tx).markSecondFactor(sessionId, tenantId, method)).count === 1);

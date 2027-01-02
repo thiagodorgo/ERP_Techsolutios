@@ -5,7 +5,7 @@ import { targetNotManageableError } from "../../core-saas/services/tenant-admin-
 import type { AuthenticatedActor } from "../types/auth.types.js";
 import { IdentityLinkService } from "./identity-link.service.js";
 
-import { LoginSuccessAuditError, type LoginSuccessAuditDetails } from "./local-auth-login.service.js";
+import { LoginSuccessAuditError, type LoginSuccessAudit, type LoginSuccessAuditDetails } from "./local-auth-login.service.js";
 import { hashPassword } from "./password.service.js";
 import {
   createOpaqueToken,
@@ -35,6 +35,8 @@ export const PASSWORD_RECOVERY_TTL_MS = 30 * 60 * 1000;
 export const INVITATION_TTL_MS = 24 * 60 * 60 * 1000;
 export const MFA_RECOVERY_CODE_COUNT = 10;
 export const MFA_LOGIN_CHALLENGE_TTL_MS = 5 * 60 * 1000;
+// B-MFA-CONFIAR-30 — 30 dias fixos (decisão do dono): usar não renova.
+export const TRUSTED_BROWSER_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MFA_ISSUER = "Pátio Sul";
 
 export type SecurityUser = {
@@ -148,6 +150,19 @@ export interface AccountSecurityRepository {
   // sem esperar), que a senha do par não mudou desde `sinceMs`. `false` = mudou OU uma redefinição de senha está em
   // andamento (a trava da família está ocupada). Só `true` com a credencial intacta e destravada.
   recheckPasswordUnchanged?(tenantId: string, userId: string, sinceMs: number): Promise<boolean>;
+  // B-MFA-CONFIAR-30 — a confiança do navegador. Os quatro só valem dentro de `runSecondFactorUnit`.
+  // Prende a organização e a pessoa; `false` = uma das duas não está ativa.
+  lockActivePairForTrust?(tenantId: string, userId: string): Promise<boolean>;
+  createTrustedBrowser?(input: {
+    tenantId: string;
+    userId: string;
+    tokenHash: string;
+    previousTokenHash?: string;
+    createdAt: Date;
+    expiresAt: Date;
+  }): Promise<void>;
+  useTrustedBrowser?(tenantId: string, userId: string, tokenHash: string, now: Date): Promise<boolean>;
+  recordTrustedLogin?(audit: LoginSuccessAudit): Promise<void>;
   // B-SEG-2FA-PASSE (F3) — a unidade travada do 2º fator do par: o repositório entregue a `work` roda numa
   // transação só (`work` lançando, nada fica). Sem ela (dublês sem banco), o serviço usa este repositório.
   runSecondFactorUnit?<R>(
@@ -199,6 +214,22 @@ export type SecondFactorSessionOpener<S> = (
   method: SecondFactorMethod,
   tx?: Prisma.TransactionClient,
 ) => Promise<S>;
+
+// B-MFA-CONFIAR-30 — presente só quando a pessoa marcou a caixa numa tela nossa.
+export type TrustedBrowserRequest = {
+  // O segredo que este navegador já tinha para o par: a confiança nova o substitui.
+  readonly previousSecret: (tenantId: string, userId: string) => string | null;
+};
+
+// `secret` só existe para a rota virar cookie: nunca vai ao corpo, ao log nem à auditoria.
+export type GrantedTrustedBrowser = { readonly secret: string };
+
+export type TrustedBrowserLogin<S> =
+  | { readonly kind: "opened"; readonly session: S }
+  // A confiança não vale (mais): o navegador esquece o cookie e o código é pedido.
+  | { readonly kind: "not_trusted" }
+  // Não deu para conferir: nada ficou gravado, o cookie fica e o código é pedido.
+  | { readonly kind: "unavailable"; readonly error?: unknown };
 
 export type AccountSecurityDelivery = {
   isAvailable(): boolean;
@@ -666,16 +697,26 @@ export class AccountSecurityService {
     return challenge;
   }
 
-  async verifyLoginChallenge<S = undefined>(token: string, code: string, openSession?: SecondFactorSessionOpener<S>): Promise<{
+  async verifyLoginChallenge<S = undefined>(
+    token: string,
+    code: string,
+    openSession?: SecondFactorSessionOpener<S>,
+    trustBrowser?: TrustedBrowserRequest,
+  ): Promise<{
     readonly challenge: StoredMfaLoginChallenge;
     readonly method: Exclude<SecondFactorMethod, "enrollment">;
     readonly recoveryCodesRemaining: number;
     readonly session?: S;
+    readonly trustedBrowser?: GrantedTrustedBrowser;
   }> {
     const challenge = await this.inspectLoginChallenge(token, "verify");
     // B-SEG-2FA-PASSE (F3) — o erro de código DEVOLVE (o contador precisa confirmar antes de virar exceção); passe
     // fechado e bloqueio LANÇAM sem ter gravado nada; passe que não se consome desfaz o código gasto.
     const outcome = await this.inSecondFactorUnit(challenge, async (repository, tx) => {
+      // Organização e pessoa vêm antes de qualquer outra linha (a ordem única das travas).
+      if (tx && trustBrowser && !(await repository.lockActivePairForTrust?.(challenge.tenantId, challenge.userId))) {
+        throw new AccountSecurityError("invalid_or_expired_challenge", 401);
+      }
       await assertChallengeStillOpen(repository, challenge, token);
       const enrollment = await repository.findEnrollment(challenge.tenantId, challenge.userId);
       if (enrollment?.lockedUntil && enrollment.lockedUntil > this.clock()) {
@@ -699,11 +740,74 @@ export class AccountSecurityService {
         ? await repository.countRemainingRecoveryCodes(challenge.tenantId, challenge.userId)
         : 0;
       await this.recheckChallengePassword(repository, challenge);
+      // O código de recuperação entra, mas não cria confiança: ele vale uma vez só.
+      const trustedBrowser = tx && trustBrowser && method === "totp"
+        ? await this.grantTrustedBrowser(repository, challenge, trustBrowser)
+        : undefined;
       const session = await this.openCompletedLogin(challenge, repository, method, tx, openSession);
-      return { method, recoveryCodesRemaining, session };
+      return { method, recoveryCodesRemaining, session, trustedBrowser };
     });
     if ("error" in outcome) throw outcome.error;
     return { challenge, ...outcome };
+  }
+
+  private async grantTrustedBrowser(
+    repository: AccountSecurityRepository,
+    challenge: StoredMfaLoginChallenge,
+    request: TrustedBrowserRequest,
+  ): Promise<GrantedTrustedBrowser | undefined> {
+    if (!repository.createTrustedBrowser) return undefined;
+    const { tenantId, userId } = challenge;
+    const secret = createOpaqueToken();
+    const previousSecret = request.previousSecret(tenantId, userId);
+    const createdAt = this.clock();
+    await repository.createTrustedBrowser({
+      tenantId,
+      userId,
+      tokenHash: hashOpaqueValue(secret),
+      ...(previousSecret ? { previousTokenHash: hashOpaqueValue(previousSecret) } : {}),
+      createdAt,
+      expiresAt: new Date(createdAt.getTime() + TRUSTED_BROWSER_TTL_MS),
+    });
+    return { secret };
+  }
+
+  // B-MFA-CONFIAR-30 — a entrada por navegador de confiança. Quem chama JÁ conferiu a senha (ou a sessão, na troca de
+  // organização) e já sabe que a exigência é `verify`. Falha fechada: qualquer erro desfaz tudo e o código é pedido.
+  async openTrustedBrowserLogin<S>(
+    input: {
+      readonly tenantId: string;
+      readonly userId: string;
+      readonly secret: string;
+      // O início do pedido que conferiu a senha: trocada depois disso, a confiança não vale.
+      readonly passwordCheckedSince?: number;
+      // Só na entrada com senha; a troca de organização não é uma entrada nova.
+      readonly loginAudit?: LoginSuccessAudit;
+    },
+    openSession: SecondFactorSessionOpener<S>,
+  ): Promise<TrustedBrowserLogin<S>> {
+    const { tenantId, userId } = input;
+    if (!this.repository.runSecondFactorUnit) return { kind: "unavailable" };
+    try {
+      return await this.repository.runSecondFactorUnit<TrustedBrowserLogin<S>>(tenantId, userId, async (repository, tx) => {
+        if (!repository.lockActivePairForTrust || !repository.recheckPasswordUnchanged
+          || !repository.useTrustedBrowser || !repository.readLoginPair) return { kind: "unavailable" };
+        if (!(await repository.lockActivePairForTrust(tenantId, userId))) return { kind: "not_trusted" };
+        if (input.passwordCheckedSince !== undefined
+          && !(await repository.recheckPasswordUnchanged(tenantId, userId, input.passwordCheckedSince))) {
+          return { kind: "not_trusted" };
+        }
+        if (!(await repository.useTrustedBrowser(tenantId, userId, hashOpaqueValue(input.secret), this.clock()))) {
+          return { kind: "not_trusted" };
+        }
+        const pair = await repository.readLoginPair(tenantId, userId);
+        if (!pair) throw new AccountSecurityError("second_factor_check_unavailable", 503);
+        if (input.loginAudit) await repository.recordTrustedLogin?.(input.loginAudit);
+        return { kind: "opened", session: await openSession(pair, "trusted_browser", tx) };
+      });
+    } catch (error) {
+      return { kind: "unavailable", error };
+    }
   }
 
   private inSecondFactorUnit<R>(
