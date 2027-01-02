@@ -20,9 +20,10 @@ import type { DailyCap, DailyModel, ProfileScope } from "../jurisdiction/jurisdi
 import { PROMOTION_LINK_RELATION, PROMOTION_TARGET_ENTITY_TYPE } from "../legacy-archive/legacy-archive-promotion.types.js";
 import { PrismaPriceTableRepository } from "../price-tables/price-table-prisma.repository.js";
 import { resolvePublishedPriceTableIdsScoped } from "../price-tables/price-table-resolution.js";
-import { mapTariffRecord, PrismaTariffRepository } from "../tariffs/tariff-prisma.repository.js";
+import { PrismaTariffRepository } from "../tariffs/tariff-prisma.repository.js";
 import { pickApplicableTariff } from "../tariffs/tariff.repository.js";
 import { PrismaYardRepository } from "../yard/yard-prisma.repository.js";
+import { loadDailyTariffBook, loadDailyTariffResolver } from "../tariffs/daily-tariff-book.js";
 import { resolveTariff, type TariffResolver } from "../tariffs/tariff-resolution.js";
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
 import { buildAccrualParams, computeDuePeriods, effectiveAsOf, summarizeAccrual, type AccrualSuspension, type DuePeriod } from "./charge.accrual.js";
@@ -1140,7 +1141,7 @@ export class PrismaChargeRepository implements ChargeRepository {
     if (bases.length !== processIds.length) throw chargeProcessNotFoundError();
     const suspensionByProcess = groupChargeRows(suspensions);
     const chargesByProcess = groupChargeRows(chargeRows);
-    const resolve = await loadAuctionTariffResolver(tx, tenantId, bases.flatMap((row) =>
+    const resolve = await loadDailyTariffResolver(tx, tenantId, bases.flatMap((row) =>
       row.daily_service_catalog_id === null ? [] : [row.daily_service_catalog_id]));
     return new Map(await Promise.all(bases.map(async (row) => {
       const lines = (chargesByProcess.get(row.id) ?? []).map(mapCharge);
@@ -1433,31 +1434,6 @@ function groupChargeRows<T extends { process_id: string }>(rows: readonly T[]): 
   return grouped;
 }
 
-async function loadAuctionTariffResolver(
-  tx: Prisma.TransactionClient, tenantId: string, serviceIds: readonly string[],
-): Promise<TariffResolver> {
-  const tables = await tx.priceTable.findMany({
-    where: { tenant_id: tenantId, status: "published", is_active: true },
-    select: { id: true, scope: true, vehicle_category: true, branch_id: true, valid_from: true, valid_to: true },
-  });
-  const tariffs = (await tx.tariff.findMany({
-    where: {
-      tenant_id: tenantId, is_active: true, billing_mode: "DAILY", customer_id: null,
-      price_table_id: { in: tables.map((table) => table.id) },
-      service_catalog_id: { in: [...new Set(serviceIds)] },
-    },
-  })).map(mapTariffRecord);
-  return (input) => resolveTariff({
-    findApplicable: async (_tenantId, serviceId, customerId, tableIds, date = input.date) =>
-      pickApplicableTariff(tariffs.filter((tariff) => tariff.serviceCatalogId === serviceId
-        && tariff.priceTableId !== undefined && tableIds.has(tariff.priceTableId)
-        && (!tariff.validFrom || tariff.validFrom <= date) && (!tariff.validTo || tariff.validTo >= date)), customerId),
-  }, async ({ branchId, scope, vehicleCategory, date }) => new Set(tables.filter((table) =>
-    table.branch_id === branchId && table.scope === scope && table.vehicle_category === vehicleCategory
-    && (!table.valid_from || table.valid_from <= date) && (!table.valid_to || table.valid_to >= date))
-    .map((table) => table.id)), input);
-}
-
 // Wrapper RLS: cada método abre uma tx com app.current_tenant_id. Os appends rodam TODO o fluxo (FOR UPDATE +
 // insert + head + cross-anchor) numa só tx.
 export class RlsPrismaChargeRepository implements ChargeRepository {
@@ -1480,11 +1456,14 @@ export class RlsPrismaChargeRepository implements ChargeRepository {
           assertActorInScope: async () => {
             await assertChargeProcessInScopeInTx(tx, actor, locked, notFound);
           },
-          resolveProjectionTariff: (input) => resolveTariff(
+          resolveProjectionTariff: Object.assign((input: Parameters<TariffResolver>[0]) => resolveTariff(
             new PrismaTariffRepository(tx),
             (bucket) => resolvePublishedPriceTableIdsScoped(new PrismaPriceTableRepository(tx), bucket),
             input,
-          ),
+          ), {
+            dailyBook: // LEIDIA:livro
+              (tenantId: string, services: readonly string[], timezone: string) => loadDailyTariffBook(tx, tenantId, services, timezone),
+          }),
           countStuckNfse: async (now) => {
             if (!locked.yard_id) return 0;
             const { countStuckNfseInTx } = await import("../fiscal/fiscal-document-prisma.repository.js");

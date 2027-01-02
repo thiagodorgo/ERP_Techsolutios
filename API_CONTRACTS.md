@@ -4042,3 +4042,22 @@ continua obrigatório; uma rodada sozinha recebe `422 custody_seq_required`.
 O arquivo recusado porque o veículo já retornou informa, por linha,
 `auction_already_returned`, com orientação em português para atualizar a tela.
 A repetição exata de um resultado aplicado mantém o recibo anterior.
+
+### B-LEIDIA-M03-01 — preço do dia (B1, ainda desligado)
+
+A peça de preço diário é interna; B1 não altera nenhuma porta nem valor cobrado.
+Para a futura cobrança por dia, a vigência da tarifa é cruzada com a da tabela:
+começa no início mais tarde e termina no fim mais cedo. O início efetivo desempata
+as candidatas dentro da hierarquia existente de filial, escopo e categoria.
+Tarifa de cliente não participa da diária.
+
+Um limite gravado exatamente em `00:00:00.000Z` é sempre uma **data civil**:
+o início vale desde 00h e o fim até 23:59:59.999 daquela data no fuso do pátio.
+Assim, `2027-01-03T00:00:00.000Z` começa em 03/01 no pátio, inclusive quando
+a API recebeu o equivalente `2027-01-02T21:00:00-03:00`. Não começa em 02/01.
+Qualquer outro horário preserva o instante informado. Esta é a regra R4.
+
+O preço do dia é o vigente no fim desse dia no fuso do pátio; se não houver,
+é a última tarifa que esteve vigente naquele dia. Um dia inteiro sem tarifa
+retorna ausência, nunca preço zero. O livro é carregado uma vez e os preços
+são memorizados por data civil. Nenhuma linha já lançada é alterada.

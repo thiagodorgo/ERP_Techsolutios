@@ -1,3 +1,5 @@
+import { loadDailyTariffBook } from "../tariffs/daily-tariff-book.js";
+import type { ResolveTariffInput } from "../tariffs/tariff-resolution.js";
 import { summarizeCappedCharges } from "../charging/charge.due.js";
 import { Prisma, type PrismaClient, type ProcessLegalRestriction as DbLegalRestriction, type ProcessOperationalProfile as DbOperationalProfile } from "@prisma/client";
 
@@ -3768,8 +3770,11 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
         await setTenantRlsContext(tx, tenantId);
         const tariffs = new PrismaTariffRepository(tx);
         const priceTables = new PrismaPriceTableRepository(tx);
-        const charges = new ChargeService(new PrismaChargeRepository(tx), (input) =>
-          resolveTariff(tariffs, (scoped) => resolvePublishedPriceTableIdsScoped(priceTables, scoped), input),
+        const charges = new ChargeService(new PrismaChargeRepository(tx), Object.assign((input: ResolveTariffInput) =>
+          resolveTariff(tariffs, (scoped) => resolvePublishedPriceTableIdsScoped(priceTables, scoped), input), {
+            dailyBook: // LEIDIA:livro
+              (tenantId: string, services: readonly string[], timezone: string) => loadDailyTariffBook(tx, tenantId, services, timezone),
+          }),
         );
         return work({
           impound: new PrismaImpoundRepository(tx),

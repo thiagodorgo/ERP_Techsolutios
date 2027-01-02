@@ -1,6 +1,8 @@
 import { runCutoverWork } from "../legacy-import/cutover-work.js";
 import { createLogger } from "../../infra/logging/logger.js";
 
+import { loadDailyTariffBook } from "../tariffs/daily-tariff-book.js";
+import type { ResolveTariffInput } from "../tariffs/tariff-resolution.js";
 import { env } from "../../config/env.js";
 import { createDefaultChargeService, type TenantAccrualSliceResult } from "./charge.service.js";
 import type { Prisma, PrismaClient } from "@prisma/client";
@@ -34,12 +36,15 @@ export async function closeDailiesInReleaseTransaction(
   const tariffs = new PrismaTariffRepository(client);
   const priceTables = new PrismaPriceTableRepository(client);
   const repository = new PrismaChargeRepository(client);
-  const charges = new ChargeService(repository, (tariffInput) =>
+  const charges = new ChargeService(repository, Object.assign((tariffInput: ResolveTariffInput) =>
     resolveTariff(
       tariffs,
       (scoped) => resolvePublishedPriceTableIdsScoped(priceTables, scoped),
       tariffInput,
-    ),
+    ), {
+      dailyBook: // LEIDIA:livro
+        (tenantId: string, services: readonly string[], timezone: string) => loadDailyTariffBook(client, tenantId, services, timezone),
+    }),
   );
   if (input.reopenedEntry) {
     await charges.reconcileDailyAccrual(input.tenantId, input.processId, input.actorId, input.occurredAt, input.reopenedEntry.previousEnteredAt);
@@ -77,12 +82,15 @@ export async function reconcileRemovalToExitInReleaseTransaction(
   ]);
   const tariffs = new PrismaTariffRepository(client);
   const priceTables = new PrismaPriceTableRepository(client);
-  const charges = new ChargeService(new PrismaChargeRepository(client), (tariffInput) =>
+  const charges = new ChargeService(new PrismaChargeRepository(client), Object.assign((tariffInput: ResolveTariffInput) =>
     resolveTariff(
       tariffs,
       (scoped) => resolvePublishedPriceTableIdsScoped(priceTables, scoped),
       tariffInput,
-    ),
+    ), {
+      dailyBook: // LEIDIA:livro
+        (tenantId: string, services: readonly string[], timezone: string) => loadDailyTariffBook(client, tenantId, services, timezone),
+    }),
   );
   return charges.reconcileRemovalToExit({ ...input, readOnly: options.readOnly === true });
 }

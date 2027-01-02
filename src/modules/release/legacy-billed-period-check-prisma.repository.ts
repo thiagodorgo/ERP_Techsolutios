@@ -18,7 +18,8 @@ import { PrismaPriceTableRepository } from "../price-tables/price-table-prisma.r
 import { resolvePublishedPriceTableIdsScoped } from "../price-tables/price-table-resolution.js";
 import { acquirePricingLock } from "../price-tables/pricing-lock.js";
 import { PrismaTariffRepository } from "../tariffs/tariff-prisma.repository.js";
-import { resolveTariff } from "../tariffs/tariff-resolution.js";
+import { loadDailyTariffBook } from "../tariffs/daily-tariff-book.js";
+import { resolveTariff, type ResolveTariffInput } from "../tariffs/tariff-resolution.js";
 import { resolveCheckedItem } from "./legacy-billed-period-check-item.js";
 import { BILLING_ENTRY_SQL } from "../impound/impound-billing-entry.js";
 import { PROMOTION_LINK_RELATION, PROMOTION_TARGET_ENTITY_TYPE } from "../legacy-archive/legacy-archive-promotion.types.js";
@@ -309,7 +310,10 @@ async function settleOtherCharges(
       enteredAt: locked.enteredAt, actorId: input.actor.userId, now: input.now, capBase: capBaseFor(lines, item.serviceCatalogId),
     }, {
       findService: (tenantId, serviceId) => catalog.findById(tenantId, serviceId),
-      resolveTariff: (query) => resolveTariff(tariffs, (bucket) => resolvePublishedPriceTableIdsScoped(priceTables, bucket), query),
+      resolveTariff: Object.assign((query: ResolveTariffInput) => resolveTariff(tariffs, (bucket) => resolvePublishedPriceTableIdsScoped(priceTables, bucket), query), {
+        dailyBook: // LEIDIA:livro
+          (tenantId: string, services: readonly string[], timezone: string) => loadDailyTariffBook(tx, tenantId, services, timezone),
+      }),
       lockTariff: () => acquirePricingLock(tx, input.tenantId, "shared"),
     });
     postedIds.push((await charges.createChargeWithItem({ ...resolved, scopeActor: input.actor })).id);
