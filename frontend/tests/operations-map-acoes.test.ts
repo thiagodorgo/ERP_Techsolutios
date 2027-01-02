@@ -141,6 +141,18 @@ test("T-18 viatura igual nunca grava; troca explícita preserva situação e ace
   assert.deepEqual(calls.at(-1)!.body, { towVehicleId: null });
 });
 
+test("T-17/T-18 decisão nova: técnico e viatura travam no local, em atendimento e com chegada já registrada", async () => {
+  const calls = server(() => json({ data: detail() }));
+  const writer = actions();
+  for (const seen of [detail({ status: "arrived" }), detail({ status: "in_service" }), detail({ status: "reassigned", arrivedAt: now })]) {
+    const p = writer.permissions(seen);
+    assert.equal(p.canReassign, false); assert.equal(p.canChangeVehicle, false);
+    assert.equal((await writer.changeVehicle(seen, "v2")).kind, "refused");
+  }
+  assert.equal(calls.length, 0);
+  assert.equal(writer.permissions(detail({ status: "reassigned" })).canChangeVehicle, true);
+});
+
 test("T-19 despachar de novo: cancelado e falhou; concluído não; atendimento iniciado mantém recusa", async () => {
   const calls = server(call => call.method === "POST" ? error(409, "technician_change_requires_authorization") : json({ data: [] }));
   const writer = actions();

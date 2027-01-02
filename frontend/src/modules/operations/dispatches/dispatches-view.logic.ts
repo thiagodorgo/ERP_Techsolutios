@@ -82,6 +82,11 @@ export function nextDispatchStatuses(status: DispatchStatus, { viewerIsAssigned 
   });
 }
 
+/** D-DONO-0101-VIATURA-TRAVA-COMO-TECNICO: a chegada trava as duas trocas. */
+export function dispatchAssignmentLocked(dispatch: Pick<DispatchListItem, "status" | "arrivedAt">): boolean {
+  return Boolean(dispatch.arrivedAt) || ["arrived", "in_service", "completed"].includes(dispatch.status);
+}
+
 export function describeDispatchRefusal(error: unknown): string {
   if (!(error instanceof ApiError)) return describeDispatchWriteError(error);
   if (error.code === "FIELD_DISPATCH_WORK_ORDER_TERMINAL") return "A ordem de serviço está encerrada e não permite este despacho.";

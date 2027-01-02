@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { nextDispatchStatuses, describeDispatchRefusal } from "../src/modules/operations/dispatches/dispatches-view.logic";
 import { DispatchStatusActions } from "../src/modules/operations/dispatches/components/DispatchStatusActions";
 import { DispatchActionDialog } from "../src/modules/operations/dispatches/components/DispatchActionDialog";
+import { DispatchVehicleChangeForm } from "../src/modules/operations/dispatches/components/DispatchVehicleChangeForm";
 import type { DispatchStatus } from "../src/modules/operations/dispatches/dispatches.types";
 import { ApiError } from "../src/services/api/client";
 
@@ -64,4 +65,12 @@ test("T-26 diálogo usa a variante paisagem existente e rodapé fora do formulá
   assert.match(markup, /ui-modal--landscape/);
   assert.ok(markup.indexOf("</form>") < markup.indexOf("ui-modal__footer"));
   assert.match(markup, /Voltar/); assert.match(markup, /Confirmar/);
+});
+
+test("T-18 formulário da viatura trava quando atendimento iniciou e sem permissão fica oculto", () => {
+  const props = { context: { permissions: ["field_dispatch:create", "field_dispatch:read"] }, dispatchId: "d1", onChanged() {},
+    currentDispatch: { id: "d1", workOrderId: "w1", operatorUserId: "u1", status: "arrived" as const, priority: "medium" as const, createdAt: "2027-01-02T00:00:00.000Z" } };
+  const locked = renderToStaticMarkup(h(DispatchVehicleChangeForm, props));
+  assert.match(locked, /disabled/); assert.match(locked, /Atendimento iniciado/);
+  assert.equal(renderToStaticMarkup(h(DispatchVehicleChangeForm, { ...props, context: { permissions: ["field_dispatch:read"] } })), "");
 });
