@@ -23,6 +23,7 @@ import { ConferenciaPeriodoModal } from "../../legacy-billing/ConferenciaPeriodo
 import { useLegacyBillingContext } from "../../legacy-billing/useLegacyBilling";
 import type { ChargeCommentView, ChargeKind, ChargeLine, ChargeStatementView, ChargeSubtotal, DailyModel } from "../charges.types";
 import { ChargeCommentForm } from "./ChargeCommentsPanel";
+import { DailyPendingAlert } from "./DailyPendingAlert";
 // (5) Guia de débitos — memória de cálculo do processo (RN-DIA-06). B-LEG-M03-03e-a: refeita no padrão do sistema
 // (D-TELAS-SEGUEM-O-PADRAO), a partir das telas-modelo `ProcessoDossiePage.tsx` (dossiê), `WorkOrdersPage.tsx` (lista
 // e linha) e da própria guia anterior; uma aparência só (§4.5 do plano). Padrão de painel com lista
@@ -323,6 +324,7 @@ function GuideBody({
       ) : null}
 
       <GuideKpis statement={statement} totalLabel={totalLabel} filter={filter} onFilter={onFilter} />
+      <DailyPendingAlert pending={statement.dailyPending} />
 
       {statement.exemption ? (
         <Alert tone="info" title="Isento — valor zero">

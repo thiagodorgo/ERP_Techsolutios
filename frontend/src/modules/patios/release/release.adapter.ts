@@ -1182,7 +1182,7 @@ export function settlementReversalRefusalMessage(reason: string | null | undefin
 }
 
 const RECEIPT_METHOD_LABELS: Readonly<Record<string, string>> = {
-  counter_received: "Recebido no balcão",
+  counter_received: "Balcão, sem meio informado",
   pix: "Pix",
   card: "Cartão",
   transfer: "Transferência",

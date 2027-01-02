@@ -219,11 +219,19 @@ export function adaptStatement(response: unknown): ChargeStatementView | null {
     projectedBalance: projectedBalance ?? null,
     projectionBlocked: readString(record, ["projectionBlocked"]) ?? null,
     projectionBlockedBy: readString(record, ["projectionBlockedBy"]) ?? null,
+    dailyPending: adaptDailyPending(record.dailyPending),
     cap: adaptCap(readRecord(record.cap)),
     asOf: readString(record, ["asOf", "as_of"]) ?? new Date().toISOString(),
     reconciliationPending: readBoolean(record, ["reconciliationPending", "reconciliation_pending"]) ?? false,
     overAccruedDailies: readNumber(record, ["overAccruedDailies", "over_accrued_dailies"]) ?? 0,
   };
+}
+
+function adaptDailyPending(input: unknown): ChargeStatementView["dailyPending"] {
+  const item = readRecord(input);
+  const code = readString(item, ["code"]);
+  const message = readString(item, ["message"]);
+  return code && message ? { code, message } : null;
 }
 
 function adaptLine(input: unknown, fallbackCurrency: string): ChargeLine | null {

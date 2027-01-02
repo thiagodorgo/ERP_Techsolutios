@@ -104,6 +104,8 @@ export type ChargeStatementView = {
   readonly projectionBlocked: string | null;
   /** O que falta para lançar a diária, quando o servidor diz: "no_daily_service" ou "legacy_billed_period_unconfirmed". */
   readonly projectionBlockedBy?: string | null;
+  /** Diária devida que a conta deixa de fora por falta de cadastro: a frase é a do servidor. */
+  readonly dailyPending?: { readonly code: string; readonly message: string } | null;
   readonly cap: ChargeCap | null;
   readonly asOf: string; // ISO — instante da projeção (min(now, frozen_at))
   // C3 (PR-07): #DAILY persistidas > nAccrue projetado (congelamento/queda de teto retroativos). O ledger é
