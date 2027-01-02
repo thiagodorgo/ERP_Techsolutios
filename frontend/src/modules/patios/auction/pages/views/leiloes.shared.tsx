@@ -443,7 +443,7 @@ const eventLotColumns: readonly DenseColumn<AuctionLotRow>[] = [
   { key: "classe", header: "Classe", render: (lot) => lot.processRestricted ? "—" : lot.classificationLabel ?? "—" },
   { key: "situacao", header: "Situação", render: (lot) => {
     if (lot.processRestricted) return <span><Lock size={12} aria-hidden="true" /> Veículo de outro pátio</span>;
-    if (lot.closeReason === "DESERTED") return <Chip tone="warning">Sem lance</Chip>;
+    if (lot.closeReason === "DESERTED") return <Chip tone="warning">De volta ao pátio</Chip>;
     const withdrawal = eventLotWithdrawalLabel(lot);
     if (withdrawal) return (
       <>
@@ -495,7 +495,7 @@ function EventLotTable({ eventId, access, detail, lotCount, onMore, onRetry }: E
         {partial ? (
           <span>{lotCount === null ? "" : `${lotCount} no lote · `}{detail.lots.length} de {detail.lotsTotal} na lista</span>
         ) : (
-          <span>{activeCount} no lote{desertedCount > 0 ? ` · ${desertedCount} sem lance` : ""}{withdrawnCount > 0 ? ` · ${withdrawnCount} retirado${withdrawnCount === 1 ? "" : "s"}` : ""}</span>
+          <span>{activeCount} no lote{desertedCount > 0 ? ` · ${desertedCount} de volta ao pátio` : ""}{withdrawnCount > 0 ? ` · ${withdrawnCount} retirado${withdrawnCount === 1 ? "" : "s"}` : ""}</span>
         )}
       </div>
       {done ? <div role="status"><Alert title="Feito">{done}</Alert></div> : null}

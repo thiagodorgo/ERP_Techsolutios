@@ -4013,3 +4013,32 @@ Os caminhos abaixo ficam sob `/api/v1`. O carro só aparece para quem alcança o
   `vehicle_already_fixed`, `technician_not_found`, `vehicle_not_found`, `tow_vehicle_unavailable`, `tow_vehicle_required`,
   `dispatch_vehicle_unavailable` e `tracking_not_contracted`.
 - Parâmetro novo: `field_operations.work_hours`. Evento novo: `field_dispatch.vehicle_changed`.
+
+
+### Volta do leilão ao pátio: leitura e repetição
+
+Na lista do evento (`POST /auction-events/:eventId/results`) e no arquivo, `NO_PAYMENT` e `DESERTED`
+identificam a rodada (`round_number`) ou a leitura confirmada (`custody_seq`). A ausência
+simultânea dos dois recusa a volta com `409 auction_reading_stale` e orienta atualizar a tela.
+Na resposta `207` do evento, a recusa aparece na linha, com esse mesmo código e mensagem.
+A sequência fornecida é preservada; a conferência ocorre também sob a trava da gravação.
+Rodada ou leitura vencida não cria resultado nem altera a custódia. Rodada explícita continua
+sendo aceita pelo arquivo; o servidor nunca escolhe uma nova rodada para um pedido sem leitura.
+A repetição exata de um resultado aplicado devolve o resultado anterior, inclusive depois
+de uma revenda, sem reabrir diárias nem desfazer a venda nova. A chave `client_action_id`
+do item (ou do pedido do evento) integra a identificação da tentativa; a chave sozinha não
+substitui rodada ou sequência. A lista de lotes expõe `process.custody_seq` para a tela enviá-la.
+Na falta de pagamento, o lote antigo é encerrado como na volta sem lance; lote e resultados
+permanecem no histórico. Um novo edital não pode nascer em rodada que já tem resultado.
+
+O `GET /impound-processes/:id/auction` inclui `custodySeq`, `nextRoundNumber`
+e `nextEdictRoundNumber`. `nextRoundNumber` é um acima do maior resultado gravado;
+`nextEdictRoundNumber` também considera os editais existentes. As telas usam esses
+campos como sugestão e enviam a leitura confirmada; a gravação relê o estado sob trava.
+A volta por falta de pagamento transiciona `AUCTIONED` para `ACTIVE_CUSTODY`.
+
+Nas portas do processo (`/auction/default` e `/auction/deserted`), `custody_seq`
+continua obrigatório; uma rodada sozinha recebe `422 custody_seq_required`.
+O arquivo recusado porque o veículo já retornou informa, por linha,
+`auction_already_returned`, com orientação em português para atualizar a tela.
+A repetição exata de um resultado aplicado mantém o recibo anterior.

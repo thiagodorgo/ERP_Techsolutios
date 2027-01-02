@@ -469,7 +469,7 @@ export class AuctionController {
     return { body: toAuctionViewDto(view, canAppraise, false, env.AUCTION_INTERNAL_CONDUCT_ENABLED) };
   }
 
-  // Ω5P PR-13b — INADIMPLÊNCIA (impound:transition, art. 42). AUCTIONED→LOTTED (reintegração; descongela o legado congelado).
+  // Ω5P PR-13b — INADIMPLÊNCIA (impound:transition, art. 42). AUCTIONED→ACTIVE_CUSTODY (reintegração; retoma diárias e descongela o legado).
   async defaultAuction(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const result = await service.defaultAuction(actor, readRouteParam(request.params.processId), request.body ?? {});

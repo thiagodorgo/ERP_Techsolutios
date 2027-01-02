@@ -19,7 +19,7 @@ export function DesertedAttemptForm({
   readonly error: string | null;
   readonly onSubmit: (input: DesertedAttemptInput) => void;
 }) {
-  const [round, setRound] = useState(String(defaultRound > 0 ? defaultRound : 1));
+  const round = String(defaultRound > 0 ? defaultRound : 1);
   const [notes, setNotes] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
 
@@ -46,7 +46,7 @@ export function DesertedAttemptForm({
         Registre a rodada como deserta (sem arremate). É necessário um edital registrado para a rodada.
       </p>
       <div className="ondas-desertedattemptform-1" >
-        <Input label="Rodada *" value={round} onChange={(event) => setRound(event.target.value)} inputMode="numeric" required />
+        <Input label="Rodada" value={round} readOnly />
         <Input label="Observações" value={notes} onChange={(event) => setNotes(event.target.value)} maxLength={1000} />
         <Button type="submit" disabled={busy} aria-label="Registrar rodada deserta">
           {busy ? "Registrando…" : "Registrar rodada deserta"}
