@@ -10,6 +10,7 @@ import '../features/authority/ui/authority_layout.dart';
 import '../shared/brand/patiosul_logo.dart';
 import '../shared/theme/ps_cores.dart';
 import '../shared/ui/mobile_kit.dart';
+import '../shared/ui/password_reveal.dart';
 import '../shared/ui/ps_componentes.dart';
 import 'authority_web_notice.dart';
 import '../shared/theme/ps_letra.dart';
@@ -208,19 +209,23 @@ class _AuthorityWebLoginScreenState
           decoration: const InputDecoration(labelText: 'Usuário'),
         ),
         const SizedBox(height: 14),
-        TextField(
-          key: const Key('entrar-senha'),
-          controller: _password,
+        PasswordReveal(
           enabled: !_checking,
-          obscureText: true,
-          autocorrect: false,
-          enableSuggestions: false,
-          autofillHints: null,
-          textInputAction: TextInputAction.done,
-          onSubmitted: canEnter ? (_) => _enter() : null,
-          decoration: const InputDecoration(
-            labelText: 'Senha',
-            prefixIcon: Icon(Icons.lock_outline, size: 18),
+          builder: (obscured, eye) => TextField(
+            key: const Key('entrar-senha'),
+            controller: _password,
+            enabled: !_checking,
+            obscureText: obscured,
+            autocorrect: false,
+            enableSuggestions: false,
+            autofillHints: null,
+            textInputAction: TextInputAction.done,
+            onSubmitted: canEnter ? (_) => _enter() : null,
+            decoration: InputDecoration(
+              labelText: 'Senha',
+              prefixIcon: const Icon(Icons.lock_outline, size: 18),
+              suffixIcon: eye,
+            ),
           ),
         ),
         const SizedBox(height: 18),

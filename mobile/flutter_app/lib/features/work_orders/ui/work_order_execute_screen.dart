@@ -201,9 +201,16 @@ class WorkOrderExecuteScreen extends StatelessWidget {
   final String workOrderId;
 
   @override
-  Widget build(BuildContext context) => FieldDispatchExecutionGate(
-    workOrderId: workOrderId,
-    child: _WorkOrderExecuteContent(workOrderId: workOrderId),
+  Widget build(BuildContext context) => PopScope(
+    // D-26 — o voltar do aparelho vai para onde vai a seta.
+    canPop: false,
+    onPopInvokedWithResult: (left, _) {
+      if (!left) context.go('/work-orders/$workOrderId');
+    },
+    child: FieldDispatchExecutionGate(
+      workOrderId: workOrderId,
+      child: _WorkOrderExecuteContent(workOrderId: workOrderId),
+    ),
   );
 }
 
@@ -338,15 +345,22 @@ class _WorkOrderExecuteScreenState
     String checklistId,
     String workOrderId,
     MobileChecklistRunKind kind,
-  ) {
-    setState(() => _dataFuture = null);
-    context.push(
+  ) => unawaited(_openRunAndReload(checklistId, workOrderId, kind));
+
+  // D-57 — ao voltar da vistoria, relê o aparelho e pergunta ao servidor.
+  Future<void> _openRunAndReload(
+    String checklistId,
+    String workOrderId,
+    MobileChecklistRunKind kind,
+  ) async {
+    await context.push<void>(
       checklistRunLocation(
         checklistId: checklistId,
         workOrderId: workOrderId,
         kind: kind,
       ),
     );
+    if (mounted) _refreshNow();
   }
 
   // B-APP-PONTA-A-PONTA FP-3 — guarda a chegada no aparelho e só então abre a
@@ -437,6 +451,30 @@ class _WorkOrderExecuteScreenState
     await _doComplete(repo, data);
   }
 
+  // D-34 — concluir não tem volta no app: pergunta antes.
+  Future<bool> _confirmComplete(WorkOrder wo) async {
+    final plate = wo.attendedVehiclePlateForDisplay?.trim() ?? '';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Concluir a ${wo.code}?'),
+        content: plate.isEmpty ? null : Text('Placa $plate'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Voltar'),
+          ),
+          FilledButton(
+            key: const Key('confirmar-conclusao'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Concluir OS'),
+          ),
+        ],
+      ),
+    );
+    return confirmed == true;
+  }
+
   Future<void> _doComplete(WorkOrderRepository repo, _ExecData data) async {
     // B-SAN3-15b (P8) — o prestador conclui pela tela de conclusão: um caminho só, para o
     // diagnóstico e o serviço executado irem na mensagem. Nada é enfileirado aqui.
@@ -445,6 +483,7 @@ class _WorkOrderExecuteScreenState
       context.go('/work-orders/${widget.workOrderId}/conclusion');
       return;
     }
+    if (_isLoading || !await _confirmComplete(data.wo) || !mounted) return;
     setState(() {
       _isLoading = true;
       _safeError = null;

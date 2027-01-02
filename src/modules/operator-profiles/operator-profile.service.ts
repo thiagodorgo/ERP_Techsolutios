@@ -51,10 +51,24 @@ export class OperatorProfileService {
   ) {}
 
   async list(actor: OperatorProfileActorContext, query: RawRecord): Promise<ListOperatorProfileResult> {
+    const hasConsent = readOptionalBoolean(query.has_consent ?? query.hasConsent, "has_consent");
+    return this.listVisible(actor, query, { hasConsent });
+  }
+
+  /** Lista de escolha de quem não lê o cadastro: a busca olha só o nome e o filtro de rastreamento não tem efeito. */
+  listChoices(actor: OperatorProfileActorContext, query: RawRecord): Promise<ListOperatorProfileResult> {
+    return this.listVisible(actor, query, { searchNameOnly: true });
+  }
+
+  private async listVisible(
+    actor: OperatorProfileActorContext,
+    query: RawRecord,
+    filters: Pick<ListOperatorProfileInput, "hasConsent" | "searchNameOnly">,
+  ): Promise<ListOperatorProfileResult> {
     const input: ListOperatorProfileInput = {
+      ...filters,
       tenantId: actor.tenantId,
       isActive: readOptionalBoolean(query.is_active ?? query.isActive, "is_active"),
-      hasConsent: readOptionalBoolean(query.has_consent ?? query.hasConsent, "has_consent"),
       search: parseOptionalSearch(query.search),
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),

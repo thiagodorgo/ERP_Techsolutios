@@ -270,7 +270,6 @@ test("T-05C-05 Ficha: acesso não permitido não deixa dado; a linha em foco tem
 
 // Falha parcial: o detalhe chega e o histórico (ou a vaga) não. Falha nunca vira ausência nem apaga o que foi digitado.
 const bloqueio = { id: "ev-1", processId: ID, seq: 1, type: "STATUS_CHANGED", typeLabel: "Bloqueio registrado", occurredAt: "2026-10-03T12:00:00.000Z", recordedAt: "2026-10-03T12:00:00.000Z", payload: { action: "HOLD", from: "ACTIVE_CUSTODY", to: "JUDICIAL_HOLD" }, hash: "b".repeat(64), prevHash: "a".repeat(64) };
-const vagas = (code: string) => ({ body: { items: [{ id: "vaga-1", areaId: "area-1", yardId: "yard-1", code, status: "OCCUPIED", currentProcessId: ID }], pagination: { limit: 200, offset: 0, total: 1 } } });
 const porId = (tela: Awaited<ReturnType<typeof montar>>, id: string) => all(tela.main(), (el) => el.getAttribute("id") === id)[0];
 const OPERADOR = { ...FICHA, permissions: ["impound:read", "impound:hold", "impound:allocate", "yard:read"] };
 
@@ -305,30 +304,27 @@ test("T-05C-05 Ficha: histórico que nunca foi lido aparece como falha, não com
   await tela.unmount();
 });
 
-test("T-05C-05 Ficha: a leitura da vaga que falha não vira \"sem vaga\" nem oferece alocar outra", async () => {
-  let ocupacao: Reply = recusa(500);
+test("T-05C-05 Ficha: a vaga que não veio não vira \"sem vaga\" nem oferece alocar outra", async () => {
+  let vaga: Record<string, unknown> = {};
   let patio = "yard-1";
-  const base = ficha(() => ({ body: { data: detalhe({ yardId: patio }) } }));
-  servidor((call) => (/^\/yards\/[^/]+\/occupancy$/.test(call.path) ? ocupacao : call.path === "/yards" ? YARDS : base(call)));
+  const base = ficha(() => ({ body: { data: detalhe({ yardId: patio, ...vaga }) } }));
+  servidor((call) => (call.path === "/yards" ? YARDS : base(call)));
   const tela = await montarFicha(OPERADOR);
-  assert.ok(calls.some((call) => call.path === "/yards/yard-1/occupancy"));
+  assert.ok(!calls.some((call) => call.path.endsWith("/occupancy")), "a ficha não lê o mapa do pátio");
   assert.doesNotMatch(tela.text(), /Sem vaga alocada/);
   assert.match(tela.text(), /Não foi possível ler a vaga/);
   assert.equal(tela.button("Alocar vaga"), undefined);
-  ocupacao = vagas("A-01");
+  vaga = { currentSpot: { id: "vaga-1", code: "A-01" } };
   await tela.background();
   assert.match(tela.text(), /Vaga A-01/);
-  ocupacao = recusa(500);
-  await tela.background();
-  assert.match(tela.text(), /Vaga A-01/, "a vaga já lida fica");
-  ocupacao = { body: { items: [], pagination: { limit: 200, offset: 0, total: 0 } } };
+  vaga = { currentSpot: null };
   await tela.background();
   assert.match(tela.text(), /Sem vaga alocada/, "vazio confirmado pelo servidor");
   assert.ok(tela.button("Alocar vaga"));
-  ocupacao = vagas("A-01");
+  vaga = { currentSpot: { id: "vaga-1", code: "A-01" } };
   await tela.background();
   patio = "yard-2";
-  ocupacao = recusa(500);
+  vaga = {};
   await tela.background();
   assert.doesNotMatch(tela.text(), /Vaga A-01/, "a vaga do pátio anterior não vale no novo");
   await tela.unmount();
@@ -381,20 +377,20 @@ test("T-05C-07 Linha do tempo: bloqueio, levantamento, troca de pátio e código
 });
 
 test("T-05C-08 Ficha: vaga que não se leu agora aparece como a última conhecida, com mover e liberar travados até ler de novo", async () => {
-  let ocupacao: Reply = vagas("A-01");
-  const base = ficha(() => ({ body: { data: detalhe({ yardId: "yard-1" }) } }));
-  servidor((call) => (/^\/yards\/[^/]+\/occupancy$/.test(call.path) ? ocupacao : call.path === "/yards" ? YARDS : base(call)));
+  const naVaga = (code: string): Reply => ({ body: { data: detalhe({ yardId: "yard-1", currentSpot: { id: "vaga-1", code } }) } });
+  let leitura = naVaga("A-01");
+  servidor(ficha(() => leitura));
   const tela = await montarFicha(OPERADOR);
   const travado = (label: string) => propsOf(tela.button(label)!).disabled === true;
   assert.deepEqual([travado("Mover vaga"), travado("Liberar vaga")], [false, false]);
   await tela.press(tela.button("Liberar vaga"), "Liberar vaga");
   assert.equal(tela.dialogs().length, 1);
-  ocupacao = recusa(500);
+  leitura = recusa(500);
   await tela.background();
   assert.match(tela.text(), /Vaga A-01 na última leitura; não foi possível conferir agora/);
   assert.deepEqual([travado("Mover vaga"), travado("Liberar vaga")], [true, true]);
   assert.equal(tela.dialogs().length, 0, "a janela aberta também não grava sobre uma vaga não conferida");
-  ocupacao = vagas("A-02");
+  leitura = naVaga("A-02");
   await tela.background();
   assert.deepEqual([travado("Mover vaga"), travado("Liberar vaga")], [false, false]);
   assert.match(tela.text(), /Vaga A-02/);

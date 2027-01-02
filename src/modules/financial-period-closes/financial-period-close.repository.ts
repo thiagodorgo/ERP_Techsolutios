@@ -65,8 +65,8 @@ function toTitleRow(title: { id: string; direction: string; amount: number; paid
   return { id: title.id, direction: title.direction, amount: title.amount, paidAmount: title.paidAmount, abatementAmount: title.abatementAmount ?? 0, status: title.status };
 }
 
-function toEntryRow(entry: { direction: string; amount: number; reconciled: boolean }): PeriodEntryRow {
-  return { direction: entry.direction, amount: entry.amount, reconciled: entry.reconciled };
+function toEntryRow(entry: { id: string; reversalOf?: string; direction: string; amount: number; reconciled: boolean }): PeriodEntryRow {
+  return { id: entry.id, reversalOf: entry.reversalOf, direction: entry.direction, amount: entry.amount, reconciled: entry.reconciled };
 }
 
 export function mapRow(row: FinancialPeriodCloseRow): FinancialPeriodClose {

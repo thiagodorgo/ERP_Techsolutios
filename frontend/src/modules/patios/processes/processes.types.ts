@@ -59,12 +59,15 @@ export type ProcessListItem = {
   readonly vehicleModel: string | null;
   readonly vehicleColor: string | null;
   readonly vehicleTypeId?: string | null;
+  readonly vehicleTypeName?: string | null;
   readonly removalDocumentNumber?: string | null;
   readonly ownerDisplayName?: string | null;
   readonly financialInstitutionId: string | null;
   readonly financialInstitutionName: string | null;
   readonly vehicleUnidentified: boolean;
   readonly yardId: string | null;
+  /** Nome do pátio do próprio processo: quem lê o processo o recebe sem ler o cadastro de Pátios. */
+  readonly yardName?: string | null;
   // B-LEG-M12-12b — setor/filial e UOP da entrada, com os nomes que o servidor resolve (lista e detalhe).
   readonly branchId?: string | null;
   readonly branchName?: string | null;
@@ -78,6 +81,8 @@ export type ProcessListItem = {
   readonly status: ImpoundStatus;
   readonly statusLabel: string;
   readonly enteredAt: string | null;
+  // B-LEG-M12-12C — data de entrada INFORMADA na criação; vira a entrada no pátio quando a recepção confirma.
+  readonly declaredEnteredAt?: string | null;
   // Só a lista (GET /impound-processes) traz estas duas; o detalhe não.
   readonly releasedAt?: string | null;
   readonly entryCount?: number | null;
@@ -275,6 +280,8 @@ export type ProcessDetail = ProcessListItem & {
   readonly exitAct?: ProcessExitAct;
   /** Só existe com uma troca de pátio aberta. */
   readonly yardTransfer?: YardTransferView;
+  /** Vaga que o veículo ocupa: `null` = sem vaga; ausente = o servidor não informou (não se sabe). */
+  readonly currentSpot?: { readonly id: string; readonly code: string } | null;
   /** Leilão a que o veículo está ligado, só no detalhe; `lotId` é o que a retirada usa. */
   readonly activeAuctionEvent?: ProcessAuctionLink | null;
   readonly vehicleChassis: string | null;
@@ -303,8 +310,6 @@ export type ProcessDetail = ProcessListItem & {
   // Opcionais no tipo para não quebrar os fixtures existentes; o adaptador os preenche a partir do DTO do detalhe.
   readonly ownerName?: string | null;
   readonly ownerAddress?: ProcessOwnerAddress | null;
-  // B-LEG-M12-12C — data de entrada INFORMADA na criação; vira a entrada no pátio quando a recepção confirma.
-  readonly declaredEnteredAt?: string | null;
   // B-CORRECAO-DEPOIS-DA-SAIDA — entrada corrigida depois do encerramento: a cobrança segue pela data de billingEnteredAt.
   readonly entryRecordOnly?: boolean;
   readonly billingEnteredAt?: string | null;

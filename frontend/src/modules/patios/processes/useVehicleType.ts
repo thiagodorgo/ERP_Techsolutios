@@ -2,20 +2,30 @@ import { useEffect, useState } from "react";
 
 import { readAllPages } from "../../../services/api/read-all-pages";
 import { listVehicleTypesFromApi } from "../../registry/vehicle-types/vehicle-types.service";
-import type { VehicleTypeItem } from "../../registry/vehicle-types/vehicle-types.types";
-import type { ProcessesApiContext } from "./processes.types";
+import { usePermissions } from "../../../providers/PermissionProvider";
+import type { ProcessDetail, ProcessesApiContext } from "./processes.types";
 
-/** O tipo do veículo da ficha, do cadastro da organização: `undefined` lendo, `null` sem tipo (ou sem acesso ao cadastro). */
-export function useVehicleType(context: ProcessesApiContext, vehicleTypeId: string | null | undefined): VehicleTypeItem | null | undefined {
-  const [found, setFound] = useState<{ readonly id: string; readonly type: VehicleTypeItem | null } | null>(null);
+type VehicleTypeOfProcess = { readonly name: string; readonly category: string };
+
+/**
+ * O tipo do veículo da ficha: do cadastro da organização ou, para quem não lê o cadastro, o nome que vem no próprio
+ * processo. `undefined` lendo, `null` sem tipo.
+ */
+export function useVehicleType(context: ProcessesApiContext, process: Pick<ProcessDetail, "vehicleTypeId" | "vehicleTypeName"> | null): VehicleTypeOfProcess | null | undefined {
+  const { can } = usePermissions();
+  const readsRegister = can("vehicle_types:read");
+  const vehicleTypeId = process?.vehicleTypeId;
+  const named = process?.vehicleTypeName ? { name: process.vehicleTypeName, category: "" } : null;
+  const [found, setFound] = useState<{ readonly id: string; readonly type: VehicleTypeOfProcess | null } | null>(null);
   useEffect(() => {
-    if (!vehicleTypeId) return;
+    if (!vehicleTypeId || !readsRegister) return;
     let active = true;
     void readAllPages((page) => listVehicleTypesFromApi(context, page)).then((data) => {
       if (active) setFound({ id: vehicleTypeId, type: data.items.find((item) => item.id === vehicleTypeId) ?? null });
     });
     return () => { active = false; };
-  }, [context, vehicleTypeId]);
+  }, [context, readsRegister, vehicleTypeId]);
   if (!vehicleTypeId) return null;
-  return found?.id === vehicleTypeId ? found.type : undefined;
+  if (!readsRegister) return named;
+  return found?.id === vehicleTypeId ? found.type ?? named : undefined;
 }

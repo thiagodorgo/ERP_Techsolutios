@@ -64,8 +64,14 @@ class _PlateDialogState extends State<_PlateDialog> {
   // B-SAN3-26 — o esperado é o fim da PLACA do veículo atendido, que o servidor mandou na lista; nunca o código da OS.
   String? get _expected => widget.wo.checkinPlateTail;
 
-  // B-SAN3-26 (N-03) — a dica mostra a placa mascarada, sem o prefixo do código da OS.
-  String _maskedHint() => '•••••';
+  // D-DONO-0201-PLACA-NA-CHEGADA — a placa fica à vista; só os 2 finais, que a pessoa digita, são asteriscos. Sem a
+  // placa do servidor (OS em cache antiga), nada se inventa: só o campo aparece.
+  String get _visiblePlate {
+    final masked = widget.wo.attendedVehiclePlateMasked?.trim() ?? '';
+    return RegExp(r'^[^*]+\*\*$').hasMatch(masked)
+        ? masked.substring(0, masked.length - 2)
+        : '';
+  }
 
   String get _typed => _normalizePlateChars(_ctrl.text);
 
@@ -90,7 +96,7 @@ class _PlateDialogState extends State<_PlateDialog> {
     }
     final cs = Theme.of(context).colorScheme;
     final canConfirmWithoutDigits = widget.wo.checkinMode == CheckinMode.exempt;
-    final hint = _maskedHint();
+    final plate = _visiblePlate;
     final error = _mismatch;
     final canConfirm =
         widget.gpsOk &&
@@ -185,54 +191,68 @@ class _PlateDialogState extends State<_PlateDialog> {
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Text(
-                  hint,
-                  key: const Key('plate-masked-hint'),
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                    fontFamily: 'monospace',
-                    color: cs.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(width: 4),
-                SizedBox(
-                  width: 64,
-                  child: TextField(
-                    key: const Key('plate-input'),
-                    controller: _ctrl,
-                    autofocus: true,
-                    textAlign: TextAlign.center,
-                    keyboardType: TextInputType.text,
-                    maxLength: 2,
-                    textCapitalization: TextCapitalization.characters,
-                    onChanged: (_) => setState(() {}),
-                    decoration: InputDecoration(
-                      counterText: '',
-                      labelText: '2 últimos caracteres',
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
-                        borderSide: BorderSide(
-                          color: error ? context.psCores.erro : cs.outline,
-                          width: 1.5,
-                        ),
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
-                        borderSide: BorderSide(
-                          color: error ? context.psCores.erro : cs.outline,
-                          width: 1.5,
-                        ),
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
-                        borderSide: BorderSide(
-                          color: error ? context.psCores.erro : cs.primary,
-                          width: 2,
-                        ),
+                if (plate.isNotEmpty) ...[
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        plate,
+                        key: const Key('plate-masked-hint'),
+                        style: Theme.of(context).textTheme.headlineSmall
+                            ?.copyWith(
+                              fontFamily: 'monospace',
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 2,
+                            ),
                       ),
                     ),
-                    style: Theme.of(
-                      context,
-                    ).textTheme.titleLarge?.copyWith(fontFamily: 'monospace'),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                SizedBox(
+                  width: 64,
+                  child: Semantics(
+                    label: '2 últimos caracteres da placa',
+                    child: TextField(
+                      key: const Key('plate-input'),
+                      controller: _ctrl,
+                      autofocus: true,
+                      textAlign: TextAlign.center,
+                      keyboardType: TextInputType.text,
+                      maxLength: 2,
+                      textCapitalization: TextCapitalization.characters,
+                      onChanged: (_) => setState(() {}),
+                      decoration: InputDecoration(
+                        counterText: '',
+                        hint: const ExcludeSemantics(
+                          child: Text('**', textAlign: TextAlign.center),
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: BorderSide(
+                            color: error ? context.psCores.erro : cs.outline,
+                            width: 1.5,
+                          ),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: BorderSide(
+                            color: error ? context.psCores.erro : cs.outline,
+                            width: 1.5,
+                          ),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: BorderSide(
+                            color: error ? context.psCores.erro : cs.primary,
+                            width: 2,
+                          ),
+                        ),
+                      ),
+                      style: Theme.of(
+                        context,
+                      ).textTheme.titleLarge?.copyWith(fontFamily: 'monospace'),
+                    ),
                   ),
                 ),
               ],

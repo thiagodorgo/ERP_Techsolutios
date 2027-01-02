@@ -105,7 +105,7 @@ const ALL: Record<Tela, readonly string[]> = {
   perfis: ["jurisdiction:read", "jurisdiction:create", "jurisdiction:update"],
   liberacoes: ["impound:read"],
   painel: ["impound:read", "reports:export"],
-  remuneracoes: ["commissions:read", "commissions:settle", "commissions:manage_policy"],
+  remuneracoes: ["commissions:read", "commissions:settle", "commissions:manage_policy", "users:read"],
 };
 const DEFAULT: Record<Tela, Reply> = {
   perfis: () => ({ data: PROFILES, pagination: { limit: 100, offset: 0, total: PROFILES.length } }),
@@ -439,7 +439,7 @@ test("painel: cabeçalho, linha que abre o detalhe, números do servidor, cartõ
   const tela = await montar({ tela: "painel" });
   await linhaAbreDetalhe(tela, "Painel gerencial", ["v1", "v3"], ["NOV1A11", "03/11/2026", "Automóvel", "ainda no pátio"]);
   ordem(tela);
-  assert.deepEqual(["Ocupação", "Processos ativos", "Fila de liberação", "Prazos vencidos", "Lotes abertos"].map(tela.cardValue), ["62%", "82", "12", "7", "3"]);
+  assert.deepEqual(["Ocupação", "Processos ativos", "Fila de liberação", "Prazos vencidos", "Lotes abertos"].map(tela.cardValue), ["62%", "80", "12", "7", "3"]);
   assert.match(tela.cardValue("Arrecadação do mês"), /18\.500,00/);
   assert.match(tela.card("Arrecadação do mês").textContent, /203\.400,50/);
   await tela.clicar(tela.row("proc-1-OWNER_INITIAL"));
@@ -571,7 +571,7 @@ test("remunerações: a conferência filtra, abre o detalhe e liquida uma vez s�
   assert.deepEqual(envios[0]!.body!.calculationIds, ["c1"]);
   await tela.fechar();
 
-  const leitura = await conferir(["commissions:read"]);
+  const leitura = await conferir(["commissions:read", "operator_profiles:read"]);
   assert.equal(leitura.rotulo("Liquidar remunerações selecionadas"), undefined);
   ok(leitura.botao("Exportar CSV"));
   await leitura.fechar();

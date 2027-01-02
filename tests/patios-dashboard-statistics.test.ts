@@ -557,6 +557,7 @@ test("T-11 · regressão: GET /summary sem período devolve exatamente as 8 chav
     assert.equal(response.status, 200);
     const payload = (await response.json()) as { data: Record<string, unknown> };
     assert.deepEqual(Object.keys(payload.data).sort(), [
+      "activeProcesses",
       "auctionRevenue",
       "deadlineAlerts",
       "occupancy",

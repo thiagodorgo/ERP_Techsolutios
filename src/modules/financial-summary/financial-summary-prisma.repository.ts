@@ -90,6 +90,8 @@ export class PrismaFinancialSummaryRepository implements FinancialSummaryReposit
     const result = computeFinancialSummary({
       titles: titleRows,
       entries: entries.map((entry) => ({
+        id: entry.id,
+        reversalOf: entry.reversal_of,
         direction: entry.direction,
         amount: Number(entry.amount),
         competencia: entry.competencia,

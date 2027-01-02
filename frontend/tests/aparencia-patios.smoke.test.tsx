@@ -117,6 +117,7 @@ test("faixas e totais da B saem do resumo REAL por pátio", async () => {
       { yardId: "b", yardName: "B", totalSpots: 10, occupiedSpots: 6, freeSpots: 4, blockedSpots: 0 },
     ],
     totalProcesses: 0,
+    activeProcesses: 0,
     processesByPhase: { RECEPTION: 0, CUSTODY: 0, RELEASE: 0, AUCTION: 0, CLOSED: 0 },
     overdueNotifications: 0,
     releaseQueueDepth: 0,

@@ -114,6 +114,9 @@ export type PeriodTitleRow = {
 };
 
 export type PeriodEntryRow = {
+  // B-61 — ligam o estorno ao original, só para o retrato exibido não somar o par.
+  readonly id?: string;
+  readonly reversalOf?: string | null;
   readonly direction: string;
   readonly amount: number;
   readonly reconciled: boolean;

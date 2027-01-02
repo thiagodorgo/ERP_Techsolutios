@@ -197,6 +197,59 @@ test("B4 (i) 'Fechar' abre a confirmação com a trava; só o 2º clique envia U
   }
 });
 
+// Relógio fixo sem os MockTimers do Node: o aviso de "experimental" deles derruba a guarda de console deste arquivo.
+function setClock(t: { after(fn: () => void): void }, iso: string) {
+  const RealDate = globalThis.Date;
+  const fixed = RealDate.parse(iso);
+  globalThis.Date = class extends RealDate {
+    constructor(...args: [] | [number | string]) {
+      super(args.length === 0 ? fixed : args[0]);
+    }
+    static now() {
+      return fixed;
+    }
+  } as DateConstructor;
+  t.after(() => {
+    globalThis.Date = RealDate;
+  });
+}
+
+for (const disputes of [0, 1]) {
+  test(`B-64 mês que não acabou (${disputes} em contestação): avisa o que para e só fecha com a confirmação própria`, async (t) => {
+    setClock(t, "2026-08-01T02:30:00Z"); // 31/07, 23h30 em São Paulo
+    const { container, unmount } = await mount({ july: { status: "reopened", disputes } });
+    try {
+      await openJulyClose(container);
+      const said = text(dialog(container)!);
+      assert.match(said, /07\/2026 ainda não acabou: vai até 31\/07\/2026\./);
+      assert.match(said, /inclusive no caixa do pátio/);
+      const go = () => button(container, disputes ? "Fechar mesmo assim…" : "Fechar 07/2026")!;
+      assert.equal(go().hasAttribute("disabled"), true, "sem a confirmação própria não fecha");
+      const check = elements(container, (el) => el.localName === "input" && propsOf(el).type === "checkbox")[0];
+      assert.ok(check);
+      await act(async () => (propsOf(check).onChange as (ev: unknown) => void)({ currentTarget: { checked: true }, target: { checked: true } }));
+      await settle();
+      assert.equal(go().hasAttribute("disabled"), false);
+      await press(go());
+      assert.equal(posts().length, disputes ? 0 : 1, "com contestação ainda falta o motivo");
+    } finally {
+      await unmount();
+    }
+  });
+}
+
+test("B-64 mês encerrado: o texto de sempre, sem confirmação extra", async (t) => {
+  setClock(t, "2026-08-01T03:30:00Z"); // 01/08, 0h30 em São Paulo
+  const { container, unmount } = await mount();
+  try {
+    await openJulyClose(container);
+    assert.doesNotMatch(text(dialog(container)!), /ainda não acabou/);
+    assert.equal(button(container, "Fechar 07/2026")!.hasAttribute("disabled"), false);
+  } finally {
+    await unmount();
+  }
+});
+
 test("B4 (ii)(iii) com contestação: 1º passo com a contagem, 2º 'Fechar mesmo assim' com motivo obrigatório e aparado", async () => {
   const { container, unmount } = await mount({ july: { status: "reopened", disputes: 1 } });
   try {

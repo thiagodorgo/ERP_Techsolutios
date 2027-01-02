@@ -12,6 +12,7 @@ type Props = {
   readonly denied: boolean;
   readonly error: string | null;
   readonly exitRequired: boolean | undefined;
+  readonly entryCompleted?: boolean;
   readonly onReload: () => void;
 };
 
@@ -20,7 +21,7 @@ export function YardExitInspectionPanel(props: Props) {
   return <ProcessYardExitInspection key={JSON.stringify([context.tenantId, context.branchId, processId])} {...props} />;
 }
 
-function ProcessYardExitInspection({ context, processId, runs, read, denied, error, exitRequired, onReload }: Props) {
+function ProcessYardExitInspection({ context, processId, runs, read, denied, error, exitRequired, entryCompleted, onReload }: Props) {
   const action = yardExitInspectionAction(processId, runs, context.permissions ?? []);
   if (action.kind === "hidden") return null;
   const readingFailed = error !== null || (read && action.kind === "invalid");
@@ -28,7 +29,7 @@ function ProcessYardExitInspection({ context, processId, runs, read, denied, err
   if (read && !denied && !readingFailed) {
     return (
       <div className="yard-exit-inspection__comparison">
-        <YardExitComparisonPanel processId={processId} context={context} exitRequired={exitRequired} runs={runs} />
+        <YardExitComparisonPanel processId={processId} context={context} exitRequired={exitRequired} entryCompleted={entryCompleted} runs={runs} />
       </div>
     );
   }

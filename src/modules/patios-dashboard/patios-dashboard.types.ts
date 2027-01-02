@@ -55,6 +55,11 @@ export function emptyProcessesByPhase(): Record<ProcessPhaseBucket, number> {
   }, {} as Record<ProcessPhaseBucket, number>);
 }
 
+/** C-28 — "ativo" tem uma definição só: o que não está na fase encerrada. */
+export function countActiveProcesses(processesByPhase: ProcessesByPhase): number {
+  return PROCESS_PHASE_BUCKETS.reduce((total, bucket) => (bucket === "CLOSED" ? total : total + processesByPhase[bucket]), 0);
+}
+
 export type YardOccupancySummary = {
   readonly yardId: string;
   readonly yardName: string;
@@ -84,6 +89,8 @@ export type DeadlineAlert = {
 export type PatiosDashboardSummary = {
   readonly occupancy: readonly YardOccupancySummary[];
   readonly totalProcesses: number;
+  /** Processos com o veículo ainda em custódia: todos menos a fase CLOSED (C-28). */
+  readonly activeProcesses: number;
   readonly processesByPhase: ProcessesByPhase;
   readonly overdueNotifications: number;
   readonly releaseQueueDepth: number;

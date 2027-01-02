@@ -45,7 +45,7 @@ import type {
   ProcessesApiContext,
   VerifyResult,
 } from "../processes.types";
-import { useCustodyHistory } from "../useCustodyHistory";
+import { custodyVersion, useCustodyHistory } from "../useCustodyHistory";
 import { useVehicleType } from "../useVehicleType";
 import { useYardExitRequired } from "../useYardExitComparison";
 import { useLegacyInspections } from "../useLegacyInspections";
@@ -697,7 +697,7 @@ function VehicleDossieContent({ processId, onClose, onHoldChange, otherRequested
     loaded: historyLoaded,
     read: historyRead,
     reload: reloadHistory,
-  } = useCustodyHistory(processId, canRead);
+  } = useCustodyHistory(processId, canRead, custodyVersion(process));
 
   const reloadAll = () => {
     void reload();
@@ -763,7 +763,7 @@ function VehicleDossieContent({ processId, onClose, onHoldChange, otherRequested
   // só libera depois de ela estar decidida (logo decodificado, ou sem logo/sem filial), senão sairia sem a imagem.
   // B-LEG-IMPRESSOS-F2b (E4.1/E5.3) — o logo vem à parte do cadastro (todo membro da organização vê a imagem); o
   // cadastro não baixa imagem (modo external) e o botão espera as DUAS decisões.
-  const vehicleType = useVehicleType(context, canRead ? process?.vehicleTypeId : null);
+  const vehicleType = useVehicleType(context, canRead ? process : null);
   const issuingLetterhead = useIssuingLetterhead(canRead && process ? context : undefined, process?.id);
   const printLogo = useIssuingLogo(canRead && process ? context : undefined, process?.yardId);
   // B-LEG-IMPRESSOS-CONF (G1) — "terminou" não basta: falha de leitura deixa a seção vazia e o papel afirmaria "nenhum

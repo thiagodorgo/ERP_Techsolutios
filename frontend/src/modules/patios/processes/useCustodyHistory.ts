@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../providers/AuthProvider";
@@ -6,13 +6,18 @@ import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { ApiError } from "../../../services/api/client";
 import { listCustodyHistory } from "./processes.service";
-import type { CustodyHistoryItem } from "./processes.types";
+import type { CustodyHistoryItem, ProcessDetail } from "./processes.types";
 
 // Ω-VID PR-09 — hook da aba "Histórico de Custódias". Carrega GET /impound-processes/:id/custody-history (impound:read,
 // a mesma do dossiê — sem gate extra). Auto-atualiza em segundo plano (uma nova custódia do mesmo veículo pode abrir
 // enquanto o dossiê está aberto). 404 → [] (processo desatualizado). O processo atual sempre volta na lista
 // (`isCurrent`), então o histórico tem no mínimo 1 item quando o processo existe.
-export function useCustodyHistory(processId: string | undefined, enabled = true) {
+export function custodyVersion(process: Pick<ProcessDetail, "status" | "custodySeqHead"> | null): string {
+  return process ? `${process.status}/${process.custodySeqHead}` : "";
+}
+
+// `version` é o ponto em que o processo está na ficha: quando ele anda, a lista relê e acompanha o topo.
+export function useCustodyHistory(processId: string | undefined, enabled = true, version = "") {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
@@ -66,6 +71,13 @@ export function useCustodyHistory(processId: string | undefined, enabled = true)
   useEffect(() => {
     void reload();
   }, [reload]);
+
+  const shownVersion = useRef({ key: readingKey, version });
+  useEffect(() => {
+    const shown = shownVersion.current;
+    shownVersion.current = { key: readingKey, version };
+    if (shown.key === readingKey && shown.version && shown.version !== version) void reload(true);
+  }, [readingKey, reload, version]);
 
   useAutoRefresh(reload, { enabled: active });
 

@@ -307,6 +307,7 @@ export function RecepcaoPanel({
   canRegisterPending = false,
   canReceiveVehicle = false,
   onReceiptChanged,
+  onReceived,
   onOpen,
 }: {
   readonly processId: string;
@@ -321,6 +322,7 @@ export function RecepcaoPanel({
   readonly canRegisterPending?: boolean;
   readonly canReceiveVehicle?: boolean;
   readonly onReceiptChanged?: () => void;
+  readonly onReceived?: () => void;
   readonly onOpen: (target: ReceptionTarget) => void;
 }) {
   const receiving = useRef(false);
@@ -368,6 +370,7 @@ export function RecepcaoPanel({
     try {
       await transitionProcess(context, processId, "ACTIVE_CUSTODY");
       setReceiptDone(true);
+      onReceived?.();
     } catch (error) {
       receiving.current = false;
       setReceiptError(error instanceof TransitionError ? error.message : "Não foi possível receber o veículo. Confira a conexão e tente de novo.");
@@ -465,6 +468,7 @@ type RecepcaoDialogProps = {
   readonly canTransition: boolean;
   readonly initialTarget?: ReceptionTarget;
   readonly onClose: () => void;
+  readonly onReceived?: () => void;
   /** A vistoria ou a custódia mudou no servidor: o dossiê relê. */
   readonly onChanged: () => void;
 };
@@ -483,6 +487,7 @@ function ReceptionWindow({
   canTransition,
   initialTarget = "dados",
   onClose,
+  onReceived,
   onChanged,
 }: RecepcaoDialogProps) {
   const [phase, setPhase] = useState<{ readonly kind: "loading" | "ready" } | { readonly kind: "error"; readonly message: string }>({ kind: "loading" });
@@ -508,6 +513,7 @@ function ReceptionWindow({
   const revisionRef = useRef<string | undefined>(undefined);
   const conflictsRef = useRef<ReceptionConflicts>({});
   const photosRef = useRef(photos);
+  const uploadsRef = useRef(0);
   const busyRef = useRef(false);
   const changedRef = useRef(false);
   const focusedRef = useRef(false);
@@ -702,6 +708,7 @@ function ReceptionWindow({
   };
 
   const sendPhoto = async (code: string, file: File, actionId: string) => {
+    uploadsRef.current += 1;
     setPhoto(code, { file, actionId, sending: true, error: null });
     try {
       const photo = await uploadInspectionPhoto(contextRef.current, processId, "ENTRY", code, file, undefined, actionId);
@@ -710,9 +717,16 @@ function ReceptionWindow({
       if (photo && viewRef.current) {
         setView({ ...viewRef.current, photos: [...viewRef.current.photos.filter((item) => item.id !== photo.id), photo] });
       }
-      // A situação completa é do servidor; se esta releitura falhar, a foto enviada continua à vista.
+      // A resposta do envio já traz a foto. A vistoria só é relida quando a fila acaba e não falta foto obrigatória (a
+      // situação completa é do servidor), ou quando a resposta não trouxe a foto. Conclusão feita por outra pessoa aparece
+      // no próximo salvamento ou ao concluir, que o servidor recusa e a tela relê.
+      const current = viewRef.current;
+      const queued = Object.values(photosRef.current).some((item) => item.sending);
+      if (photo && current && (queued || buildRequiredEntryProgress(current).missingLabels.length > 0)) return;
+      const startedBefore = uploadsRef.current;
       const fresh = await reread();
-      if (!fresh || !viewRef.current) return;
+      // Se outra foto saiu durante a releitura, a resposta pode não trazê-la: vale o que está na tela.
+      if (!fresh || !viewRef.current || startedBefore !== uploadsRef.current) return;
       if (fresh.inspection.completedAt) adoptCompleted(fresh);
       // O rascunho não muda aqui: se outra pessoa salvou, o próximo salvamento é que confere a revisão.
       else setView({ ...fresh, inspection: viewRef.current.inspection });
@@ -771,6 +785,7 @@ function ReceptionWindow({
     setActionError(null);
     try {
       await transitionProcess(contextRef.current, processId, "ACTIVE_CUSTODY");
+      onReceived?.();
       onChanged();
       onClose();
     } catch (error) {

@@ -730,6 +730,15 @@ export function formatDateTime(value: string | null | undefined): string {
   return new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(date);
 }
 
+/** Entrada só informada no cadastro: aparece com o nome certo e nunca entra em conta de dias. `null` = nada a mostrar. */
+export function declaredEntryText(process: Pick<ProcessListItem, "enteredAt" | "declaredEnteredAt" | "status">): string | null {
+  if (process.enteredAt || !process.declaredEnteredAt || process.status === "CANCELLED") return null;
+  const date = new Date(process.declaredEnteredAt);
+  if (Number.isNaN(date.getTime())) return null;
+  const part = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("pt-BR", options).format(date);
+  return `Informada: ${part({ day: "2-digit", month: "2-digit" })} ${part({ hour: "2-digit", minute: "2-digit" })}, confirma na chegada`;
+}
+
 function adaptListItem(input: unknown): ProcessListItem | null {
   const item = readRecord(input);
   if (!item) return null;
@@ -744,12 +753,14 @@ function adaptListItem(input: unknown): ProcessListItem | null {
     vehicleModel: readString(item, ["vehicleModel", "vehicle_model"]) ?? null,
     vehicleColor: readString(item, ["vehicleColor", "vehicle_color"]) ?? null,
     vehicleTypeId: readString(item, ["vehicleTypeId", "vehicle_type_id"]) ?? null,
+    vehicleTypeName: readString(item, ["vehicleTypeName"]) ?? null,
     removalDocumentNumber: readString(item, ["removalDocumentNumber", "removal_document_number"]) ?? null,
     ownerDisplayName: readString(item, ["ownerDisplayName", "owner_display_name"]) ?? null,
     financialInstitutionId: readString(item, ["financialInstitutionId", "financial_institution_id"]) ?? null,
     financialInstitutionName: readString(item, ["financialInstitutionName", "financial_institution_name"]) ?? null,
     vehicleUnidentified: readBoolean(item, ["vehicleUnidentified", "vehicle_unidentified"]) ?? false,
     yardId: readString(item, ["yardId", "yard_id"]) ?? null,
+    yardName: readString(item, ["yardName"]) ?? null,
     branchId: readString(item, ["branchId", "branch_id"]) ?? null,
     branchName: readString(item, ["branchName", "branch_name"]) ?? null,
     uopId: readString(item, ["uopId", "uop_id"]) ?? null,
@@ -760,6 +771,7 @@ function adaptListItem(input: unknown): ProcessListItem | null {
     status,
     statusLabel: readString(item, ["statusLabel"]) ?? getStatusLabel(status),
     enteredAt: readString(item, ["enteredAt", "entered_at"]) ?? null,
+    declaredEnteredAt: readString(item, ["declaredEnteredAt", "declared_entered_at"]) ?? null,
     releasedAt: readString(item, ["releasedAt", "released_at"]) ?? null,
     entryCount: readNumber(item, ["entryCount", "entry_count"]) ?? null,
     frozenAt: readString(item, ["frozenAt", "frozen_at"]) ?? null,
@@ -1005,6 +1017,12 @@ function adaptAuctionLink(event: Record<string, unknown> | undefined): ProcessAu
   return { id: readString(event, ["id"]) ?? null, name: readString(event, ["name"]) ?? null, lotId: readString(event, ["lotId"]) ?? null };
 }
 
+function adaptCurrentSpot(input: Record<string, unknown> | undefined): { readonly id: string; readonly code: string } | null {
+  const id = readString(input, ["id"]);
+  const code = readString(input, ["code"]);
+  return id && code ? { id, code } : null;
+}
+
 function adaptDetail(input: unknown): ProcessDetail | null {
   const base = adaptListItem(input);
   const item = readRecord(input);
@@ -1014,6 +1032,7 @@ function adaptDetail(input: unknown): ProcessDetail | null {
     ...base,
     ...adaptExitView(item, base.id),
     ...(yardTransfer ? { yardTransfer } : {}),
+    ...("currentSpot" in item ? { currentSpot: adaptCurrentSpot(readRecord(item.currentSpot)) } : {}),
     activeAuctionEvent: adaptAuctionLink(readRecord(item.activeAuctionEvent)),
     vehicleChassis: readString(item, ["vehicleChassis", "vehicle_chassis"]) ?? null,
     vehicleRenavam: readString(item, ["vehicleRenavam", "vehicle_renavam"]) ?? null,
@@ -1039,7 +1058,6 @@ function adaptDetail(input: unknown): ProcessDetail | null {
     removalDistanceKm: readString(item, ["removalDistanceKm", "removal_distance_km"]) ?? null,
     removalOriginCity: readString(item, ["removalOriginCity", "removal_origin_city"]) ?? null,
     removalDestinationCity: readString(item, ["removalDestinationCity", "removal_destination_city"]) ?? null,
-    declaredEnteredAt: readString(item, ["declaredEnteredAt", "declared_entered_at"]) ?? null,
     entryRecordOnly: item.entryRecordOnly === true,
     billingEnteredAt: readString(item, ["billingEnteredAt"]) ?? null,
     ownerName: readString(readRecord(item["owner"]), ["name"]) ?? null,

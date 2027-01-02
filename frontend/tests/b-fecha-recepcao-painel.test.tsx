@@ -111,7 +111,8 @@ function createServer(initial?: { inspection?: Json; photos?: string[]; status?:
       complete: Boolean(server.inspection?.completedAt) && requiredSets.every((code) => server.photos.some((photo) => photo.position === code)),
       draftRevision: server.revision(),
       stages: [{ code: "ENTRY", label: "Entrada" }],
-      positions: SETS.map(([code, label, howTo]) => ({ stage: "ENTRY", code, label, howTo, recommended: false, compareKey: code })),
+      positions: [...SETS, ...requiredSets.filter((code) => !SETS.some(([known]) => known === code)).map((code) => [code, `Foto ${code}`, "Enquadre."] as const)]
+        .map(([code, label, howTo]) => ({ stage: "ENTRY", code, label, howTo, recommended: false, compareKey: code })),
     }),
     save(body: Json): Response {
       const { expected_draft_revision: expected, ...changes } = body;
@@ -706,6 +707,38 @@ async function backgroundRefresh() {
   });
   await settle();
 }
+
+test("onze fotos obrigatórias enviadas: cada uma aparece pela resposta do envio e a vistoria é relida uma vez, no fim", async () => {
+  const sets = Array.from({ length: 11 }, (_, index) => `SET_${index + 1}`);
+  const server = createServer({ inspection: COMPLETE_DRAFT, requiredSets: sets });
+  const page = await openDialog();
+  try {
+    const readings = () => server.log.filter(({ method, path }) => method === "GET" && path.endsWith("/inspection")).length;
+    const before = readings();
+    for (const [index, code] of sets.entries()) {
+      await chooseFile(page.container, code, jpeg());
+      assert.match(visible(page.container), new RegExp(`${index + 1} de 11`), "a contagem anda sem reler a vistoria");
+    }
+    assert.equal(server.photos.length, 11);
+    assert.equal(readings() - before, 1, "11 envios, 1 releitura");
+    await press(page.container, "Concluir vistoria");
+    assert.ok(server.inspection?.completedAt, "a conclusão segue valendo");
+  } finally {
+    await page.unmount();
+  }
+});
+
+test("foto enviada depois de outra pessoa concluir: a tela relê e mostra a vistoria concluída", async () => {
+  const server = createServer({ inspection: COMPLETE_DRAFT, photos: ["FRONT"] });
+  const page = await openDialog();
+  try {
+    server.otherSaves({ completedAt: "2026-12-20T13:00:00.000Z" });
+    await chooseFile(page.container, "ROOF", jpeg());
+    assert.equal(buttons(page.container, "Concluir vistoria").length, 0);
+  } finally {
+    await page.unmount();
+  }
+});
 
 test("F8: confirmar os documentos libera Receber veículo e a ficha mostra o recebimento", async () => {
   const server = createServer({

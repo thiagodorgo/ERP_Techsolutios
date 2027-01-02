@@ -3,7 +3,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
-import { Alert, Button, Card } from "../../../../components/ui";
+import { Alert, Button, Card, Modal } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { formatDate, formatDateTime, getStatusLabel } from "../processes.adapter";
 import {
@@ -71,6 +71,7 @@ function SubmitRow({ label, busyLabel, busy, disabled, tone, onClick }: { readon
 
 function HoldCard({ status, busy, run, onHold }: { readonly status: ImpoundStatus; readonly busy: Busy; readonly run: Run; readonly onHold: (foundation: string) => Promise<void> }) {
   const [foundation, setFoundation] = useState("");
+  const [confirming, setConfirming] = useState(false);
   return (
     <ActBox kind="hold" icon={Lock} title="Bloquear processo" tone="danger">
       <p className="ondas-processoatospanel-3" >
@@ -88,8 +89,30 @@ function HoldCard({ status, busy, run, onHold }: { readonly status: ImpoundStatu
         tone="danger"
         busy={busy === "hold"}
         disabled={busy !== null || !foundation.trim()}
-        onClick={() => void run("hold", () => onHold(foundation))}
+        onClick={() => setConfirming(true)}
       />
+      {confirming ? (
+        <Modal title="Bloquear o processo" open onClose={() => setConfirming(false)}>
+          <p style={{ fontSize: 14, color: "var(--tela-texto)" }}>
+            Confirma o bloqueio? O veículo não sai do pátio até o bloqueio ser levantado, com motivo e documento.
+          </p>
+          <p style={{ fontSize: 14, color: "var(--tela-texto)", overflowWrap: "anywhere" }}>Fundamento: {foundation.trim()}</p>
+          <footer className="ondas-vacatespotmodal-1" >
+            <Button type="button" variant="ghost" onClick={() => setConfirming(false)}>Cancelar</Button>
+            <Button
+              type="button"
+              variant="danger"
+              disabled={busy !== null}
+              onClick={() => {
+                setConfirming(false);
+                void run("hold", () => onHold(foundation));
+              }}
+            >
+              Confirmar bloqueio
+            </Button>
+          </footer>
+        </Modal>
+      ) : null}
     </ActBox>
   );
 }

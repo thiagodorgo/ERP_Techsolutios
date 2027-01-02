@@ -29,6 +29,7 @@ const _actionLabels = <String, String>{
   'expense_item.withdraw': 'Retirada de despesa',
   'expense_report.submit': 'Envio do relatório de despesas',
   'expense_receipt.attach': 'Comprovante de despesa',
+  'checklist.yard_run_create': 'Vistoria de chegada',
   'checklist_run.create': 'Abertura de checklist',
   'checklist_answer.upsert': 'Resposta do checklist',
   'checklist_run.complete': 'Conclusão do checklist',
@@ -51,7 +52,10 @@ const _actionLabels = <String, String>{
   'entry_charge.composition_create': 'Itens de cobrança da entrada',
 };
 
-String syncActionLabel(String type) {
+String syncActionLabel(String type, [Map<String, Object?> payload = const {}]) {
+  if (type == 'checklist.yard_run_create' && payload['phase'] == 'exit') {
+    return 'Vistoria de saída';
+  }
   final exact = _actionLabels[type];
   if (exact != null) return exact;
   final domain = syncDomainLabel(type);

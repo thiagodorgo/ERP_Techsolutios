@@ -14,7 +14,8 @@ import { handleAsyncRoute } from "./http.js";
 //  - filtros server-side (action exato, actorId exato, from/to por período);
 //  - paginação (limit 1..200 default 50, offset >= 0), com nextOffset quando há mais;
 //  - projeção §2.8: o DTO externo NUNCA carrega metadata (onde vivem ipAddress/userAgent), token,
-//    refresh_token_hash nem corpo. Só a allowlist {id, action, actor_user_id, actorName, tenant_id, timestamp}.
+//    refresh_token_hash nem corpo. Só a allowlist {id, action, actor_user_id, actorName, tenant_id, timestamp} e, no
+//    evento de processo de custódia, processId para quem tem impound:read e alcança aquele processo.
 // O tenant vem SEMPRE do ator autenticado (nunca X-Tenant-Id externo). 422 para filtro malformado.
 // O pushdown SQL do filtro + índice (tenant_id, created_at) fica deferido a PR-11b (D-Ω4C-SESS-NOMIG):
 // sob volume de teste, o prefixo tenant_id + ordenação basta.
@@ -22,6 +23,7 @@ import { handleAsyncRoute } from "./http.js";
 
 const MAX_LIMIT = 200;
 const DEFAULT_LIMIT = 50;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type AuditEventView = {
   readonly id: string;
@@ -30,6 +32,8 @@ type AuditEventView = {
   readonly actorName?: string;
   readonly tenant_id: string;
   readonly timestamp: Date;
+  /** Só quando o evento é de um processo de custódia e quem lê pode abrir a ficha dele. */
+  readonly processId?: string;
 };
 
 type AuditQuery = {
@@ -49,7 +53,18 @@ const readableActors: ReadableActors = async (actor, ids) => {
   return new Set(ids.filter((id) => canReadUserTarget(reach.actorScope, reach.scopeOf(id), isSamePerson(actor.userId, id))));
 };
 
-export function createAuditRouter(service: ICoreSaasService, resolveReadableActors: ReadableActors = readableActors): Router {
+type ReachableProcesses = (actor: ReturnType<typeof requireTenantContext>, ids: readonly string[]) => Promise<ReadonlySet<string>>;
+
+const reachableProcesses: ReachableProcesses = async (actor, ids) => {
+  const { createDefaultImpoundService } = await import("../../impound/impound.service.js");
+  return (await createDefaultImpoundService()).reachableProcessIds(actor, ids);
+};
+
+export function createAuditRouter(
+  service: ICoreSaasService,
+  resolveReadableActors: ReadableActors = readableActors,
+  resolveReachableProcesses: ReachableProcesses = reachableProcesses,
+): Router {
   const router = Router();
 
   router.get(
@@ -88,8 +103,12 @@ export function createAuditRouter(service: ICoreSaasService, resolveReadableActo
       // Só o nome, e só de quem o recorte acima já deixou o leitor ver. Sem pessoa (sistema), sem campo.
       const names = await resolveUserNames(createUserNameResolver(service), actor.tenantId, page.map((event) => event.actor_user_id));
 
+      // O código do processo só vai a quem pode abrir a ficha: permissão e alcance no pátio.
+      const processIds = actor.permissions.includes("impound:read") ? [...new Set(page.flatMap((event) => processIdOf(event) ?? []))] : [];
+      const openable = processIds.length > 0 ? await resolveReachableProcesses(actor, processIds) : new Set<string>();
+
       response.status(200).json({
-        data: page.map((event) => toAuditEventView(event, names.get(event.actor_user_id))),
+        data: page.map((event) => toAuditEventView(event, names.get(event.actor_user_id), openable)),
         ...(nextOffset === undefined ? {} : { nextOffset }),
       });
     }),
@@ -119,7 +138,8 @@ function toFinancialAuditEventView(event: AuditEvent & { readonly actorLabel: st
 
 // §2.8: allowlist estrita. metadata (ipAddress/userAgent) NUNCA sai. tenant_id aqui é o do PRÓPRIO ator
 // autenticado (não um X-Tenant-Id externo) e faz parte do contrato estável consumido pela tela de Auditoria.
-function toAuditEventView(event: AuditEvent, actorName?: string): AuditEventView {
+function toAuditEventView(event: AuditEvent, actorName: string | undefined, openable: ReadonlySet<string>): AuditEventView {
+  const processId = processIdOf(event);
   return {
     id: event.id,
     action: event.action,
@@ -127,7 +147,13 @@ function toAuditEventView(event: AuditEvent, actorName?: string): AuditEventView
     ...(actorName ? { actorName } : {}),
     tenant_id: event.tenant_id,
     timestamp: event.timestamp,
+    ...(processId && openable.has(processId) ? { processId } : {}),
   };
+}
+
+function processIdOf(event: AuditEvent): string | undefined {
+  const { resourceType, resourceId } = event.metadata ?? {};
+  return resourceType === "impound_process" && typeof resourceId === "string" && UUID_PATTERN.test(resourceId) ? resourceId : undefined;
 }
 
 function matchesFilters(event: AuditEvent, query: AuditQuery): boolean {

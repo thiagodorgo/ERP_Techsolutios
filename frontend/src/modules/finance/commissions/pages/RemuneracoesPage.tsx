@@ -27,7 +27,7 @@ import type { CommissionSummaryItem, CommissionSummaryScope, ConferenceProfessio
 import { CommissionDetailDrawer } from "../components/CommissionDetailDrawer";
 import { PolicyFormModal } from "../components/PolicyFormModal";
 import { ConferenciaRemuneracoesView } from "../components/ConferenciaRemuneracoesView";
-import { RemuneracoesFilterModal } from "../components/RemuneracoesFilterModal";
+import { RemuneracoesFilterModal, type ProfilesReading } from "../components/RemuneracoesFilterModal";
 import { useCommissionsSummary } from "../useCommissionsSummary";
 
 // F8 Remunerações — extrato de comissões por operador/período, com detalhamento por OS.
@@ -80,6 +80,8 @@ function RemuneracoesPageContent() {
   const canReadOwn = can("commissions:read_own");
   const canSettle = can("commissions:settle");
   const canManagePolicy = can("commissions:manage_policy");
+  const canReadProfiles = can("operator_profiles:read") || canSettle;
+  const canReadUsers = can("users:read") || can("field_dispatch:create");
   const scope: CommissionSummaryScope | null = canReadAll ? "all" : canReadOwn ? "own" : null;
 
   const [searchParams, setSearchParams] = useSearchParams();
@@ -91,6 +93,9 @@ function RemuneracoesPageContent() {
   const [selected, setSelected] = useState<SelectedPayee | null>(null);
   // Ω4C PR-10 — conferência/liquidação: Profissionais para o filtro-modal-ao-entrar + estado da conferência.
   const [operatorProfiles, setOperatorProfiles] = useState<OperatorProfileItem[]>([]);
+  // Lista não lida nunca vira "nenhum cadastrado": a janela diz que não carregou e deixa tentar de novo.
+  const [profilesReading, setProfilesReading] = useState<ProfilesReading>("loading");
+  const [profilesAttempt, setProfilesAttempt] = useState(0);
   const [conferenceProfile, setConferenceProfile] = useState<ConferenceProfessional | null>(null);
   // D-Ω4C-REM-MODAL — SÓ em Remunerações: o filtro abre AO ENTRAR (aberto no 1º render do escopo total).
   const [filterOpen, setFilterOpen] = useState(true);
@@ -125,7 +130,7 @@ function RemuneracoesPageContent() {
   // Carrega os usuários da organização uma vez para resolver nomes e popular o seletor.
   // D-007: em mock/erro retorna vazio (degrada para "Operador" sem fabricar identidades).
   useEffect(() => {
-    if (!activeContext || scope !== "all") return;
+    if (!activeContext || scope !== "all" || !canReadUsers) return;
     let active = true;
     void listTenantUsers(context).then((loaded) => {
       if (active) setUsers(loaded);
@@ -133,22 +138,40 @@ function RemuneracoesPageContent() {
     return () => {
       active = false;
     };
-  }, [activeContext, context, scope]);
+  }, [activeContext, canReadUsers, context, scope]);
 
-  // Ω4C PR-10 — Profissionais ATIVOS para o select do filtro-modal (§2.8: só nome, nunca CNH). O select
+  // Ω4C PR-10 — Profissionais: só os ATIVOS entram no select do filtro-modal (§2.8: só nome, nunca CNH); os nomes
+  // de todos identificam quem aparece no extrato, inclusive quem já foi desativado. O select
   // usa o `userId` do Profissional como payee_id da conferência (alinha filtro↔alvo do settle).
   useEffect(() => {
     if (!activeContext || scope !== "all") return;
+    if (!canReadProfiles) {
+      setProfilesReading("refused");
+      return;
+    }
     let active = true;
-    void readAllPages((page) => listOperatorProfilesFromApi(context, { isActive: "active", ...page })).then((loaded) => {
-      if (active) setOperatorProfiles(loaded.items);
+    setProfilesReading("loading");
+    void readAllPages((page) => listOperatorProfilesFromApi(context, page)).then((loaded) => {
+      if (!active) return;
+      const failed = loaded.source === "fallback";
+      if (!failed) setOperatorProfiles(loaded.items);
+      setProfilesReading(failed ? "failed" : "ready");
     });
     return () => {
       active = false;
     };
-  }, [activeContext, context, scope]);
+  }, [activeContext, canReadProfiles, context, profilesAttempt, scope]);
 
-  const nameById = useMemo(() => new Map(users.map((user) => [user.id, user.name])), [users]);
+  const activeProfiles = useMemo(() => operatorProfiles.filter((profile) => profile.isActive), [operatorProfiles]);
+  const payees = useMemo(() => {
+    const named = operatorProfiles.flatMap((profile) => {
+      const name = profile.fullName?.trim();
+      return profile.userId && name ? [[profile.userId, name] as const] : [];
+    });
+    const names = new Map<string, string>([...named, ...users.map((user) => [user.id, user.name] as const)]);
+    return [...names].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+  }, [operatorProfiles, users]);
+  const nameById = useMemo(() => new Map(payees.map((payee) => [payee.id, payee.name])), [payees]);
   const resolveName = useCallback((id: string) => nameById.get(id), [nameById]);
 
   const setParam = useCallback(
@@ -279,7 +302,9 @@ function RemuneracoesPageContent() {
     <>
       <RemuneracoesFilterModal
         open={filterOpen}
-        operatorProfiles={operatorProfiles}
+        operatorProfiles={activeProfiles}
+        profilesReading={profilesReading}
+        onRetryProfiles={() => setProfilesAttempt((current) => current + 1)}
         initialFrom={from}
         initialTo={to}
         initialProfileId={conferenceProfile?.profileId ?? ""}
@@ -311,7 +336,7 @@ function RemuneracoesPageContent() {
           staleBlock={staleBlock}
           errorPanel={errorPanel}
           resolveName={resolveName}
-          users={users}
+          payees={payees}
           payeeId={payeeId}
           onSelectPayee={(value) => setParam("payee_id", value)}
           onOpenDetail={setSelected}
@@ -359,7 +384,7 @@ function RemuneracoesAllView({
   staleBlock,
   errorPanel,
   resolveName,
-  users,
+  payees,
   payeeId,
   onSelectPayee,
   onOpenDetail,
@@ -374,7 +399,7 @@ function RemuneracoesAllView({
   readonly staleBlock: ReactNode;
   readonly errorPanel: ReactNode;
   readonly resolveName: (id: string) => string | undefined;
-  readonly users: TenantUser[];
+  readonly payees: readonly { readonly id: string; readonly name: string }[];
   readonly payeeId: string;
   readonly onSelectPayee: (value: string) => void;
   readonly onOpenDetail: (payee: SelectedPayee) => void;
@@ -525,9 +550,9 @@ function RemuneracoesAllView({
         <div className="remuneracoes__filtro">
           <Select label="Operador" value={payeeId} onChange={(event) => onSelectPayee(event.target.value)}>
             <option value="">Todos os operadores</option>
-            {users.map((user) => (
-              <option key={user.id} value={user.id}>
-                {user.name}
+            {payees.map((payee) => (
+              <option key={payee.id} value={payee.id}>
+                {payee.name}
               </option>
             ))}
           </Select>

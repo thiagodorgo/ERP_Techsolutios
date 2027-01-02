@@ -109,7 +109,7 @@ class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
     unawaited(
       _sendsPositions
           ? coordinator.syncAutomatic()
-          : coordinator.syncIfPending(positions: false),
+          : coordinator.syncIfPending(positions: false, tired: true),
     );
   }
 
@@ -186,8 +186,10 @@ class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
     _recordConnect();
     _pendingTimer = Timer.periodic(
       const Duration(minutes: 1),
-      (_) => unawaited(
-        ref.read(autoSyncCoordinatorProvider.notifier).syncIfPending(),
+      (timer) => unawaited(
+        ref
+            .read(autoSyncCoordinatorProvider.notifier)
+            .syncIfPending(tired: timer.tick % 5 == 0),
       ),
     );
     // Depois do login: a fila que já existia sai sem toque.

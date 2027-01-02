@@ -138,11 +138,14 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
 
   bool _resumeWhenAuthenticated = false;
 
-  /// A passada leve (só posições) está em curso.
-  bool _sendingPositions = false;
+  /// Uma passada leve (só posições ou só fotos da chegada) está em curso.
+  bool _lightPass = false;
 
   /// Uma passada completa foi pedida enquanto a leve rodava.
   bool _fullRequested = false;
+
+  /// Uma foto da chegada foi tirada enquanto outra passada rodava.
+  bool _photosRequested = false;
 
   int _positionFailures = 0;
   DateTime? _positionRetryAt;
@@ -197,7 +200,7 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
     final session = ref.read(bootstrapSessionProvider).asData?.value;
     if (session == null || !_passSessionStillLive(session)) return;
     _running = true;
-    _sendingPositions = true;
+    _lightPass = true;
     final epoch = _currentEpoch();
     try {
       final tenantId = session.activeTenant.tenantId;
@@ -211,15 +214,68 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
     } catch (_) {
       // Fica guardado; a próxima captura ou a passada de um minuto tenta.
     } finally {
-      _running = false;
-      _sendingPositions = false;
-      final ended = _passEnded;
-      _passEnded = null;
-      ended?.complete();
-      if (_fullRequested) {
-        _fullRequested = false;
-        if (ref.mounted) unawaited(_triggerSync());
+      _endPass();
+    }
+  }
+
+  /// Passada leve: envia só as fotos da chegada, logo depois de cada captura.
+  /// Com outra passada em curso, sai assim que ela terminar.
+  Future<void> sendEntryPhotos() async {
+    if (_held) return;
+    if (_running) {
+      _photosRequested = true;
+      return;
+    }
+    if (ref.read(networkStatusProvider) == NetworkStatus.offline) return;
+    final session = ref.read(bootstrapSessionProvider).asData?.value;
+    if (session == null || !_passSessionStillLive(session)) return;
+    _running = true;
+    _lightPass = true;
+    final epoch = _currentEpoch();
+    state = state.copyWith(isRunning: true, clearError: true);
+    try {
+      await _uploadEntryPhotos(session.activeTenant.tenantId);
+    } finally {
+      if (ref.mounted) {
+        if (_passStillValid(epoch)) {
+          state = state.copyWith(
+            isRunning: false,
+            lastSyncAt: DateTime.now().toUtc(),
+          );
+        } else {
+          _stopSuperseded();
+        }
       }
+      _endPass();
+    }
+  }
+
+  Future<void> _uploadEntryPhotos(String tenantId) async {
+    try {
+      await ref
+          .read(yardEntryPhotoServiceProvider)
+          .uploadTenant(tenantId, shouldStop: () => _held);
+    } catch (_) {
+      // Falha isolada: as fotos continuam guardadas para a próxima passada.
+    }
+  }
+
+  /// T-a: quem espera a troca fica sabendo que a passada terminou; o que foi
+  /// pedido durante ela sai agora.
+  void _endPass() {
+    _running = false;
+    _lightPass = false;
+    final ended = _passEnded;
+    _passEnded = null;
+    ended?.complete();
+    final full = _fullRequested;
+    final photos = _photosRequested;
+    _fullRequested = _photosRequested = false;
+    if (!ref.mounted) return;
+    if (full) {
+      unawaited(_triggerSync());
+    } else if (photos) {
+      unawaited(sendEntryPhotos());
     }
   }
 
@@ -232,13 +288,25 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
       action.status == SyncStatus.pending ||
       (action.status == SyncStatus.failed && !isStalledAction(action));
 
-  /// A passada de um minuto: só roda quando há o que enviar.
-  Future<void> syncIfPending({bool positions = true}) async {
-    if (_held || _running || _waitingToRetry) return;
+  /// A passada de um minuto: só roda quando há o que enviar. As fotos da
+  /// chegada não esperam as posições; [tired] tenta também as que já falharam
+  /// várias vezes.
+  Future<void> syncIfPending({
+    bool positions = true,
+    bool tired = false,
+  }) async {
+    if (_held || _running) return;
     if (ref.read(networkStatusProvider) == NetworkStatus.offline) return;
     final session = ref.read(bootstrapSessionProvider).asData?.value;
     if (session == null) return;
     final tenantId = session.activeTenant.tenantId;
+    try {
+      final photos = await ref
+          .read(yardEntryPhotoServiceProvider)
+          .hasPendingUpload(tenantId, tired: tired);
+      if (photos && ref.mounted) await sendEntryPhotos();
+    } catch (_) {}
+    if (!ref.mounted || _held || _running || _waitingToRetry) return;
     var pending = false;
     try {
       final queued = await ref
@@ -250,13 +318,6 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
         ref.read(currentSyncUserIdProvider),
       ).mine.any(_wakesAutomaticResend);
     } catch (_) {}
-    if (!pending && ref.mounted) {
-      try {
-        pending = await ref
-            .read(yardEntryPhotoServiceProvider)
-            .hasPendingUpload(tenantId);
-      } catch (_) {}
-    }
     if (!pending && ref.mounted) {
       try {
         pending = await ref
@@ -352,7 +413,7 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
   /// posições na hora.
   Future<void> triggerManual() async {
     if (_held) return;
-    if (_sendingPositions) {
+    if (_lightPass) {
       final epoch = _currentEpoch();
       await (_passEnded ??= Completer<void>()).future;
       if (!ref.mounted || !_passStillValid(epoch)) return;
@@ -374,7 +435,7 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
   Future<void> _triggerSync({bool manual = false}) async {
     if (_held) return;
     if (_running) {
-      if (_sendingPositions) _fullRequested = true;
+      if (_lightPass) _fullRequested = true;
       return;
     }
     _running = true;
@@ -431,6 +492,10 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
       try {
         await ref.read(syncActionRoutingSweepProvider).sweepTenant(tenantId);
       } catch (_) {}
+      if (superseded()) return;
+      // As fotos da entrada no pátio, por posição: antes dos domínios cuja
+      // falha encerra a passada.
+      await _uploadEntryPhotos(tenantId);
       if (superseded()) return;
 
       try {
@@ -501,13 +566,6 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
         // Falha isolada do upload de foto nao bloqueia os demais dominios.
       }
       if (superseded()) return;
-      // B-FECHA-VISTORIA-FOTOS — as fotos da entrada no pátio, por posição.
-      try {
-        await ref.read(yardEntryPhotoServiceProvider).uploadTenant(tenantId);
-      } catch (_) {
-        // Falha isolada: as fotos continuam guardadas para a próxima passada.
-      }
-      if (superseded()) return;
       try {
         await ref.read(repairPhotoSyncServiceProvider).uploadTenant(tenantId);
       } catch (_) {
@@ -545,15 +603,11 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
       if (superseded()) return;
       state = state.copyWith(isRunning: false, lastSafeError: _safeMessage(e));
     } finally {
-      _running = false;
       // T-c: a passada que não rodou também deixa de estar "em andamento".
       if (ref.mounted && passSession != null && !passStarted) {
         state = state.copyWith(isRunning: false);
       }
-      // T-a: quem espera a troca fica sabendo que a passada terminou.
-      final ended = _passEnded;
-      _passEnded = null;
-      ended?.complete();
+      _endPass();
     }
   }
 

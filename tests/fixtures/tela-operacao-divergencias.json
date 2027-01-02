@@ -1441,18 +1441,6 @@
         },
         {
           "tela": "patios.processDetail",
-          "metodo": "GET",
-          "molde": "/api/v1/yards",
-          "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
-        },
-        {
-          "tela": "patios.processDetail",
-          "metodo": "GET",
-          "molde": "/api/v1/yards/:yardId/occupancy",
-          "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
-        },
-        {
-          "tela": "patios.processDetail",
           "metodo": "PATCH",
           "molde": "/api/v1/financial-institutions/:financialInstitutionId",
           "arquivo": "frontend/src/modules/registry/financial-institutions/financial-institutions.service.ts"
@@ -1780,12 +1768,6 @@
           "metodo": "GET",
           "molde": "/api/v1/yard-cash-sessions/:cashSessionId",
           "arquivo": "frontend/src/modules/patios/release/cash/yard-cash-session.service.ts"
-        },
-        {
-          "tela": "patios.yardDetail",
-          "metodo": "GET",
-          "molde": "/api/v1/yards",
-          "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
         },
         {
           "tela": "patios.yardDetail",

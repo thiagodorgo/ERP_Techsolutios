@@ -424,7 +424,7 @@ export const YARD_AREAS: readonly YardArea[] = [
   // A tela de compras recebe só a lista de escolha (nome e situação), com o mesmo recorte.
   ...area({
     area: "patios", class: "SEPARA", owner: null,
-    reach: ["purchase_orders:create", "purchase_quotes:create", "yard:read"],
+    reach: ["financial_titles:create", "purchase_orders:create", "purchase_quotes:create", "yard:read"],
     evidence: "tests/B-LEG-M11-07-yard-404.test.ts",
   }, [
     "GET /yards",
@@ -1040,7 +1040,7 @@ export const YARD_AREAS: readonly YardArea[] = [
   // A tela de compras recebe só a lista de escolha (nome e situação).
   ...area({
     area: "prestadores", class: "SEPARA", owner: null,
-    reach: ["purchase_orders:create", "purchase_quotes:create", "suppliers:read"],
+    reach: ["financial_titles:create", "purchase_orders:create", "purchase_quotes:create", "suppliers:read"],
     evidence: "tests/leg-m09-03-supplier-access-db.test.ts",
   }, [
     "GET /suppliers",
@@ -2312,6 +2312,14 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /expense-reports/:reportId/rejection",
     "POST /expense-reports/:reportId/return",
   ]),
+  // Quem liquida a remuneração recebe só a lista de escolha (nome e situação).
+  ...area({
+    area: "outras-pessoas", class: "ABERTA", owner: "B-SEG-USUARIO-ALVO (B)",
+    reach: ["commissions:settle", "operator_profiles:read"],
+    evidence: null,
+  }, [
+    "GET /operator-profiles",
+  ]),
   ...area({
     area: "outras-pessoas", class: "ABERTA", owner: "B-SEG-USUARIO-ALVO (B)",
     reach: [
@@ -2320,7 +2328,6 @@ export const YARD_AREAS: readonly YardArea[] = [
     ],
     evidence: null,
   }, [
-    "GET /operator-profiles",
     "POST /operator-profiles",
     "GET /operator-profiles/:profileId",
     "PATCH /operator-profiles/:profileId",
