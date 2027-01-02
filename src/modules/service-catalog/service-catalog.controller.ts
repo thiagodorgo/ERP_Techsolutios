@@ -3,7 +3,7 @@ import type { Request } from "express";
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
-import { toServiceCatalogDto, toServiceCatalogListDto } from "./service-catalog.dto.js";
+import { toServiceCatalogDto, toServiceCatalogListDto, toWorkOrderServiceOptionsDto } from "./service-catalog.dto.js";
 import type { ServiceCatalogService } from "./service-catalog.service.js";
 import { ServiceCatalogError, type ServiceCatalog } from "./service-catalog.types.js";
 
@@ -18,6 +18,20 @@ export class ServiceCatalogController {
 
     return {
       body: toServiceCatalogListDto(result),
+    };
+  }
+
+  async listWorkOrderOptions(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const result = await service.list(actor, {
+      search: request.query.search,
+      limit: request.query.limit || "100",
+      offset: request.query.offset,
+      is_active: "true",
+    });
+
+    return {
+      body: toWorkOrderServiceOptionsDto(result),
     };
   }
 

@@ -538,6 +538,7 @@
  "GET /api/v1/work-orders/:workOrderId/map-start-points": "{work_orders}",
  "GET /api/v1/work-orders/:workOrderId/route": "{work_orders}",
  "GET /api/v1/work-orders/:workOrderId/timeline": "{work_orders}",
+ "GET /api/v1/work-orders/options/services": "{work_orders}",
  "GET /api/v1/work-orders/options/yards": "{work_orders}",
  "GET /api/v1/work-orders/vehicle-options": "{work_orders}",
  "GET /api/v1/yard-areas/:areaId": "{patios}",

@@ -176,6 +176,9 @@ export const YARD_AREAS: readonly YardArea[] = [
   // Os pátios em que a pessoa pode abrir OS: a mesma conta da criação, só id e nome.
   { method: "GET", pattern: "/work-orders/options/yards", area: "patios-da-os", class: "SEPARA",
     owner: null, reach: ["work_orders:create", "service_quotes:approve", "service_quotes:create", "service_quotes:update"], evidence: "tests/b-requisitos-os-patio-opcoes-db.test.ts" },
+  // O catálogo de serviços é da organização inteira: a lista da OS não separa por pátio.
+  { method: "GET", pattern: "/work-orders/options/services", area: "servicos-da-os", class: "DA_ORGANIZACAO",
+    owner: null, reach: ["service_catalog:read", "work_orders:create"], evidence: null },
   { method: "POST", pattern: "/work-orders/field-vehicle/resolve-qr", area: "ordens-de-servico", class: "SEPARA",
     owner: null, reach: ["work_orders:read", "mobile:tow:access"], evidence: "tests/b-patio-etiqueta-qr-field-db.test.ts" },
   // Fotos do pedido da autoridade para o guincheiro: só a OS atribuída a quem lê.

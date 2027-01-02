@@ -29,6 +29,14 @@ const VEHICLE_TEXT = {
   partial: (shown: number, total: number) => `Mostrando ${shown} de ${total}. Digite a placa.`,
 };
 
+const SERVICE_TEXT = {
+  loading: "Carregando serviços…",
+  empty: "Nenhum serviço cadastrado.",
+  error: "Não foi possível carregar os serviços. Tente de novo.",
+  denied: "Seu perfil não permite escolher serviço.",
+  retry: "Tentar de novo",
+};
+
 type FormState = {
   readonly title: string;
   readonly description: string;
@@ -217,7 +225,7 @@ export function WorkOrderForm({
   const [state, setState] = useState<FormState>(initialState);
   const [errors, setErrors] = useState<string[]>([]);
   const [quickCreate, setQuickCreate] = useState<QuickCreateKind>(null);
-  const { customers, vehicles, vehiclesTotal, vehiclesStatus, searchVehicles, teams, services, users, context, addOption } = useRegistryLinkOptions();
+  const { customers, vehicles, vehiclesTotal, vehiclesStatus, searchVehicles, teams, services, servicesStatus, reloadServices, users, context, addOption } = useRegistryLinkOptions();
   const [vehicleSearch, setVehicleSearch] = useState("");
   // A viatura escolhida continua no seletor mesmo quando a busca seguinte não a traz.
   const [pickedVehicle, setPickedVehicle] = useState<VehicleOption | null>(null);
@@ -237,7 +245,7 @@ export function WorkOrderForm({
   const selectedService = state.serviceCatalogId ? services.find((service) => service.id === state.serviceCatalogId) : undefined;
   const requiresDestination = selectedService?.requiresDestination ?? false;
   const serviceType = selectedService?.serviceType ?? null;
-  const opensCustody = Boolean(selectedService?.custodyProfileId);
+  const opensCustody = selectedService?.opensCustody ?? false;
   // O cadastro do serviço manda; sem resposta dele (ou sem serviço), a tela pergunta.
   const declaredVehicle = selectedService?.isVehicleService ?? null;
   const isVehicle = resolveIsVehicle(declaredVehicle, state.vehicleAnswer);
@@ -416,6 +424,17 @@ export function WorkOrderForm({
                   ))}
                 </Select>
               </QuickCreateField>
+              {servicesStatus === "loading" ? <div role="status"><Skeleton lines={1} /><small>{SERVICE_TEXT.loading}</small></div> : null}
+              {servicesStatus === "denied" ? <small role="status">{SERVICE_TEXT.denied}</small> : null}
+              {servicesStatus === "error" ? (
+                <div role="alert">
+                  <small className="form-error">{SERVICE_TEXT.error}</small>{" "}
+                  <Button type="button" variant="secondary" size="sm" onClick={() => void reloadServices()}>
+                    {SERVICE_TEXT.retry}
+                  </Button>
+                </div>
+              ) : null}
+              {servicesStatus === "ready" && services.length === 0 ? <small role="status">{SERVICE_TEXT.empty}</small> : null}
               {declaredVehicle === null ? (
                 <ChoiceField
                   id="work-order-is-vehicle"

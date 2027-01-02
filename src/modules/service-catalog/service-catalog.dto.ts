@@ -26,6 +26,21 @@ export function toServiceCatalogDto(service: ServiceCatalog) {
   };
 }
 
+/** O que o formulário da OS usa do serviço. Preço, termo de cobrança e perfil de custódia ficam fora de propósito. */
+export function toWorkOrderServiceOptionsDto(result: ListServiceCatalogResult) {
+  return {
+    items: result.items.map((service) => ({
+      id: service.id,
+      name: service.name,
+      serviceType: service.serviceType ?? null,
+      requiresDestination: service.requiresDestination,
+      isVehicleService: service.isVehicleService ?? null,
+      opensCustody: Boolean(service.custodyProfileId),
+    })),
+    pagination: { limit: result.limit, offset: result.offset, total: result.total },
+  };
+}
+
 export function toServiceCatalogListDto(result: ListServiceCatalogResult) {
   return {
     items: result.items.map((service) => ({

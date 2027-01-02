@@ -2347,6 +2347,10 @@
   "classe": "LEITURA-OS",
   "n": 1
  },
+ "ROTA GET /api/v1/work-orders/options/services": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/work-orders/options/yards": {
   "classe": "LEITURA",
   "n": 1
