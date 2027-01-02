@@ -172,6 +172,9 @@ export function toWorkOrderListDto(
         serviceLongitude: workOrder.serviceLongitude ?? null,
         assignedOperatorId: workOrder.assignedOperatorId ?? null,
         assignedUserId: workOrder.assignedUserId ?? null,
+        // O app de campo só baixa a lista: sem este id ele não abre a vistoria nem trava o "Concluir OS". Só o id;
+        // o snapshot continua no detalhe.
+        checklistId: workOrder.checklistId ?? null,
         // F6 (Mapa real): badges de manutencao/seguro no pin precisam da viatura da OS
         vehicleId: workOrder.vehicleId ?? null,
         ...(workOrder.operationalVehicle !== undefined ? { vehicle: workOrder.operationalVehicle } : {}),

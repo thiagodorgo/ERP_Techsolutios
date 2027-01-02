@@ -272,6 +272,15 @@ void main() {
       },
     );
 
+    test('o checklistId da lista chega à OS (ou null)', () async {
+      final porId = await _ler([
+        _item('i', {'checklistId': 'tpl-1'}),
+        _item('j', {'checklistId': null}),
+      ]);
+      expect(porId['i']!.checklistId, 'tpl-1');
+      expect(porId['j']!.checklistId, isNull);
+    });
+
     test(
       'servidor antigo (chaves ausentes): null nos 7, sem exceção',
       () async {

@@ -39,6 +39,23 @@ test("toWorkOrderListDto NÃO carrega checklistSnapshot (payload de lista enxuto
   assert.equal("checklistSnapshot" in result.items[0]!, false);
 });
 
+// O app de campo só baixa a LISTA: sem o `checklistId` nela, a vistoria não abre e "Concluir OS" fica liberado.
+test("toWorkOrderListDto carrega checklistId, com o mesmo valor do detalhe, e nada do snapshot", () => {
+  const checklistId = randomUUID();
+  const order = workOrder({ checklistId, checklistSnapshot: SNAPSHOT });
+  const [item] = toWorkOrderListDto({ items: [order], total: 1, limit: 20, offset: 0 }).items;
+  assert.equal((item as Record<string, unknown>).checklistId, toWorkOrderDto(order).checklistId);
+  assert.equal((item as Record<string, unknown>).checklistId, checklistId);
+  assert.equal("checklistSnapshot" in item!, false);
+  assert.equal("checklists" in item!, false);
+});
+
+test("toWorkOrderListDto emite checklistId null quando a OS não tem vistoria", () => {
+  const [item] = toWorkOrderListDto({ items: [workOrder()], total: 1, limit: 20, offset: 0 }).items;
+  assert.equal("checklistId" in item!, true);
+  assert.equal((item as Record<string, unknown>).checklistId, null);
+});
+
 test("buildChecklistSnapshot remove tenant_id e produz o envelope congelado", async () => {
   const { buildChecklistSnapshot } = await import("../src/modules/checklists/checklist.dto.js");
   const template = {
