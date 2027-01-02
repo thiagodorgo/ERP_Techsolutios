@@ -92,6 +92,8 @@ if (!connectionString) {
       timeout: 900_000,
     });
     db = createPrismaClient(drillUrl);
+    // Tabela posterior (MFA-30) que aponta para o cadastro do segundo fator.
+    await db.$executeRawUnsafe('DROP TABLE "trusted_browsers"');
     await db.$executeRawUnsafe('DROP TABLE "mfa_recovery_codes"');
     await db.$executeRawUnsafe('DROP TABLE "mfa_enrollments"');
     await db.$executeRawUnsafe('DROP TABLE "password_recovery_challenges"');

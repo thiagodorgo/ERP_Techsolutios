@@ -144,7 +144,7 @@
     "src/app.ts app.use(\"/api/v1/purchase-quotes/shared\", createPublicPurchaseQuoteShareRouter());": "Só monta as rotas do arquivo de origem; cada uma tem o seu motivo.",
     "src/app.ts app.use(BILLING_WEBHOOK_MOUNT_PATH, createSubscriptionBillingWebhookRouterForApp());": "Aviso de provedor, montado antes da trava central: congelado, o aviso fica na caixa durável, sem efeito financeiro.",
     "src/app.ts app.use(PROVIDER_WEBHOOK_MOUNT_PATH, createProviderWebhookRouter());": "Aviso de provedor, montado antes da trava central: congelado, o aviso fica na caixa durável, sem efeito financeiro.",
-    "src/app.ts app.use(cors({": "Só prepara ou protege a requisição das rotas do arquivo; não grava dado da operação.",
+    "src/app.ts app.use(cors((request, callback) => callback(null, {": "Só prepara ou protege a requisição das rotas do arquivo; não grava dado da operação.",
     "src/app.ts app.use(helmet());": "Só prepara ou protege a requisição das rotas do arquivo; não grava dado da operação.",
     "src/app.ts app.use(logger);": "Só prepara ou protege a requisição das rotas do arquivo; não grava dado da operação.",
     "src/app.ts app.use(parseRequestJson);": "Só prepara ou protege a requisição das rotas do arquivo; não grava dado da operação.",

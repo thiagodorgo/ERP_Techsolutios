@@ -326,6 +326,8 @@ const IMPORT_ALLOWLIST = new Set([
   // transação. Módulo-folha — o fecho transitivo importa só node:crypto, @prisma/client e os dois
   // repositórios de identidade, SEM alcançar src/config/env.ts (o invariante abaixo permanece).
   "../src/modules/auth/services/identity-resolver.js",
+  // B-MFA-CONFIAR-30: o reset da senha cancela os navegadores de confiança. Módulo-folha, sem alcançar src/config/env.ts.
+  "../src/modules/auth/repositories/mfa-login-challenge-revocation.js",
 ]);
 
 function collectModuleSpecifiers(text: string, fileName: string, runtimeOnly = false): string[] {
@@ -387,7 +389,8 @@ test("T1.7 guard de imports (CE-G1): todos os imports de bootstrap-platform-admi
   // B-AUTH-LOGIN-PLATAFORMA: 6 → 7 com o import de identity-resolver.js (troca de contrato
   // justificada no diário do bloco, não enfraquecimento do guard — a allowlist continua fechada
   // e o fecho continua provando que src/config/env.ts não é alcançado).
-  assert.equal(imports.length, 7, `esperava 7 especificadores no script real, recebeu ${imports.length}`);
+  // B-MFA-CONFIAR-30: 7 → 8 com a revogação do navegador de confiança no reset da senha.
+  assert.equal(imports.length, 8, `esperava 8 especificadores no script real, recebeu ${imports.length}`);
   const closure = runtimeClosure(scriptPath);
   assert.ok(![...closure].some((path) => path.replaceAll("\\", "/").endsWith("/src/config/env.ts")), `fecho carregou env.ts: ${[...closure].join(", ")}`);
 });
