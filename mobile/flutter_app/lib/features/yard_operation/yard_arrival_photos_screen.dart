@@ -260,6 +260,12 @@ class _YardArrivalPhotosScreenState
                               label: Text(
                                 _pending.containsKey(slot.position)
                                     ? 'Tentar enviar · ${slot.label}'
+                                    : plan.photos.any(
+                                        (photo) =>
+                                            photo.position == slot.position &&
+                                            photo.status == 'Enviada',
+                                      )
+                                    ? '${slot.label}\nEnviada · trocar'
                                     : '${slot.label}${slot.required ? ' · obrigatória' : ''}${slot.howTo.isEmpty ? '' : '\n${slot.howTo}'}',
                                 textAlign: TextAlign.center,
                               ),
