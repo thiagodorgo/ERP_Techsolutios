@@ -7,10 +7,8 @@ import { fileURLToPath } from "node:url";
 // B-MARCA-LOGIN-SIDEBAR (fatia L) — guardas de arquivo da marca Pátio Sul ERP (DESIGN_SYSTEM.md, "Marca Pátio Sul ERP").
 //   T-L12 cor só por token: nenhum hexadecimal (nem rgb/rgba/hsl) em `LoginPage.tsx` e em `marca.css`; os tokens `--ps-*` do
 //         login existem em `tokens.css` com os valores da seção 4.1 do plano (já corrigidos pela Emenda 2);
-//   T-L13 o repositório é público: o PNG do logo mede 709 × 259 (sem a linha do site), lido do cabeçalho do arquivo;
-//   T-L15 as 3 cores trocam os tokens pelo `data-tema` do elemento raiz (Branca e Preta), com os valores da maquete aprovada;
-//   T-L20 os dois PNG medem 709 × 259 e 709 × 258: nenhum tem a faixa do site (que começa na linha 266 de 304 e na 1107 de
-//         1262 dos originais), lidos do cabeçalho do arquivo.
+//   T-L15 as 3 cores trocam os tokens pelo `data-tema` do elemento raiz (Branca e Preta), com os valores da maquete aprovada.
+// As guardas dos dois logos antigos (T-L13 e T-L20) saíram com os arquivos; a marca única está em `marca-icone-unico.guard.test.ts`.
 // A sidebar estende este arquivo com os tokens `--ps-sb-*` (fatia S1).
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -56,14 +54,6 @@ const LOGIN_TOKENS: ReadonlyArray<readonly [string, string]> = [
   ["--ps-perigo-borda", "#E9B8B0"],
 ];
 
-/** PNG: largura e altura no cabeçalho IHDR (bytes 16 a 23), depois da assinatura de 8 bytes. */
-function pngSize(relative: string): { readonly width: number; readonly height: number } {
-  const bytes = readFileSync(resolve(SRC, relative));
-  assert.equal(bytes.subarray(0, 8).toString("hex"), "89504e470d0a1a0a", `${relative} é PNG`);
-  assert.equal(bytes.subarray(12, 16).toString("ascii"), "IHDR");
-  return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
-}
-
 test("T-L12 cor só por token: sem cor solta no LoginPage.tsx nem no marca.css, e os tokens do login com os valores aprovados", () => {
   const COLOR_LITERAL = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?)\(/gi;
   for (const file of ["pages/LoginPage.tsx", "styles/marca.css"]) {
@@ -79,10 +69,6 @@ test("T-L12 cor só por token: sem cor solta no LoginPage.tsx nem no marca.css, 
   const used = new Set([...read("styles/marca.css").matchAll(/var\((--ps-[a-z0-9-]+)\)/g)].map((match) => match[1]));
   assert.ok(used.size >= 15, `tokens usados pela folha do login: ${used.size}`);
   for (const token of used) assert.ok(root.has(token), `${token} usado no marca.css e ausente do tokens.css`);
-});
-
-test("T-L13 o PNG do logo do login mede 709 × 259 (sem a linha do site), lido do cabeçalho do arquivo", () => {
-  assert.deepEqual(pngSize("brand/patiosul-logo-login.png"), { width: 709, height: 259 });
 });
 
 test("T-L15 as 3 cores: a Branca e a Preta trocam os tokens pelo data-tema do elemento raiz", () => {
@@ -125,16 +111,6 @@ test("T-L15 as 3 cores: a Branca e a Preta trocam os tokens pelo data-tema do el
   for (const token of ["--ps-grafite", "--ps-painel", "--ps-painel-texto", "--ps-cartao-borda", "--ps-cartao-sombra", "--ps-brasa"]) {
     assert.match(marca, new RegExp(`var\\(${token}\\)`), `a folha do login usa ${token}`);
   }
-});
-
-test("T-L20 os dois logos medem 709 × 259 e 709 × 258: nenhum tem a faixa do site", () => {
-  const amarelo = pngSize("brand/patiosul-logo-login.png");
-  const escuro = pngSize("brand/patiosul-logo-login-escuro.png");
-  assert.deepEqual(amarelo, { width: 709, height: 259 }, "o de letras amarelas: cortado na linha 259 (o site começa na 266)");
-  assert.deepEqual(escuro, { width: 709, height: 258 }, "o de letras pretas: cortado na linha 1077 de 1262 e reduzido a 709");
-  // A proporção do corte: a faixa do site começa a 87,5% (266/304) e a 87,7% (1107/1262) da altura dos originais.
-  assert.ok(amarelo.height / 304 < 266 / 304, "o amarelo para antes da faixa do site");
-  assert.ok(escuro.height / Math.round((1262 * 709) / 2958) < 1107 / 1262, "o escuro para antes da faixa do site");
 });
 
 // B-MARCA-LOGIN-SIDEBAR (fatia S1) — as guardas de arquivo da sidebar.

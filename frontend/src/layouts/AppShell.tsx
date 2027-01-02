@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 
-import { PATIOSUL_MARCA_CURTA } from "../brand/patiosul";
 import { CommandPalette, openableNav, useCommandPalette } from "../components/command-palette";
 import { ScreenRefusalBanner } from "../components/patterns";
 import { RecordBoundary, Sidebar, activeSidebarPath, type SidebarCount } from "../components/shell";
@@ -132,7 +131,6 @@ export function AppShell() {
       <div className="ps-shell">
         <Sidebar
           navLabel="Menu principal"
-          brand={PATIOSUL_MARCA_CURTA}
           groups={nav}
           activePath={location.pathname === ACCOUNT_PATH ? ACCOUNT_PATH : activeSidebarPath(nav, menuPath, location.search)}
           counts={counts}

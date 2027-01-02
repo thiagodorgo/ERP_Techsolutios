@@ -98,7 +98,7 @@ function el<K extends keyof HTMLElementTagNameMap>(
 function header(): HTMLElement {
   return el("header", { class: "topbar" }, [
     el("div", { class: "brand" }, [
-      el("span", { class: "brand-mark", ariaHidden: "true" }, ["▤"]),
+      el("span", { class: "brand-mark", ariaHidden: "true" }),
       el("span", { class: "brand-text" }, ["Portal da autoridade solicitante"]),
     ]),
   ]);

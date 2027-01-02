@@ -2,6 +2,7 @@ import { AlertTriangle, CheckCircle, ChevronDown, Clock, Copy, CreditCard, Exter
 import { useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
+import { PATIOSUL_NOME } from "../../../../brand/patiosul";
 import { OVER_LIMIT_NOTE, UsageBadge, formatUsageNumber } from "../../../../components/charts";
 import { DenseExpandableRow } from "../../../../components/dense-list/DenseExpandableRow";
 import { StatusPill } from "../../../../components/patterns";
@@ -46,7 +47,7 @@ export type MySubscriptionViewModel = {
 export type ViewLetter = "A" | "B" | "C";
 
 /** A equipe que atende a organização: sem nome, e-mail nem telefone (o sistema não guarda contato e o repositório é público). */
-export const TEAM = "a equipe TechSolutions que atende a sua organização";
+export const TEAM = `a equipe ${PATIOSUL_NOME} que atende a sua organização`;
 
 export const gb = (count: number) => formatUsageNumber(count);
 
@@ -267,7 +268,7 @@ function situationDetail(screen: MySubscriptionScreen, model: MySubscriptionView
   else
     left.push([
       "Para voltar a ficar em dia",
-      invoice.hasPaymentMean ? "pagar a fatura em aberto" : "pagar a fatura direto com a equipe TechSolutions; muda quando o pagamento for registrado",
+      invoice.hasPaymentMean ? "pagar a fatura em aberto" : `pagar a fatura direto com a equipe ${PATIOSUL_NOME}; muda quando o pagamento for registrado`,
     ]);
   let note: string | undefined;
   if (!invoice)
@@ -477,7 +478,7 @@ export function NoSubscription() {
     <div data-state="empty">
       <EmptyState
         title="Sua organização ainda não tem assinatura"
-        detail="Quando a assinatura da organização for ativada pela equipe TechSolutions, o plano, o uso da franquia e a situação de pagamento aparecem aqui. A tela atualiza sozinha."
+        detail={`Quando a assinatura da organização for ativada pela equipe ${PATIOSUL_NOME}, o plano, o uso da franquia e a situação de pagamento aparecem aqui. A tela atualiza sozinha.`}
       />
     </div>
   );

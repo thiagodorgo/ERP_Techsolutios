@@ -44,26 +44,43 @@
   pointer-events: none;
 }
 
-.ps-login__logo {
+/* ---------- o logo completo (brand/PatioSulLogo.tsx): letras amarelas no fundo escuro, letras pretas no claro ---------- */
+.ps-logo {
   position: relative;
   display: block;
-  width: 280px;
+  flex-shrink: 0;
+  width: 156px;
   max-width: 100%;
+}
+
+.ps-logo img {
+  display: block;
+  width: 100%;
   height: auto;
 }
 
-/* Grafite e Preta: o de letras amarelas. Branca: o de letras pretas, sem moldura, misturado ao fundo claro. */
-.ps-login__logo--escuro {
+/* o painel da entrada é escuro em todas as cores, menos na Branca */
+.ps-logo[data-sobre="painel"] .ps-logo__escuro,
+:root[data-tema="branca"] .ps-logo[data-sobre="painel"] .ps-logo__amarelo {
   display: none;
 }
 
-:root[data-tema="branca"] .ps-login__logo--amarelo {
-  display: none;
-}
-
-:root[data-tema="branca"] .ps-login__logo--escuro {
+:root[data-tema="branca"] .ps-logo[data-sobre="painel"] .ps-logo__escuro {
   display: block;
-  mix-blend-mode: multiply;
+}
+
+/* o fundo das telas é claro em todas as cores, menos no Escuro e no Alto contraste */
+.ps-logo[data-sobre="pagina"] .ps-logo__amarelo,
+:root:is([data-tema="escuro"], [data-tema="contraste"]) .ps-logo[data-sobre="pagina"] .ps-logo__escuro {
+  display: none;
+}
+
+:root:is([data-tema="escuro"], [data-tema="contraste"]) .ps-logo[data-sobre="pagina"] .ps-logo__amarelo {
+  display: block;
+}
+
+.ps-login__marca .ps-logo {
+  width: 440px;
 }
 
 .ps-login__texto {
@@ -541,8 +558,8 @@
     text-align: left;
   }
 
-  .ps-login__logo {
-    width: 180px;
+  .ps-login__marca .ps-logo {
+    width: 220px;
   }
 
   .ps-login__nome {
@@ -580,8 +597,8 @@
     padding: 14px 22px 20px;
   }
 
-  .ps-login:has(.ps-login__cadastro, .ps-login__codigos) .ps-login__logo {
-    width: 120px;
+  .ps-login:has(.ps-login__cadastro, .ps-login__codigos) .ps-login__marca .ps-logo {
+    width: 130px;
   }
 
   .ps-login:has(.ps-login__cadastro, .ps-login__codigos) .ps-login__texto {
@@ -615,7 +632,6 @@
 .ps-sr,
 .ps-sb[data-estado="recolhida"] .ps-sb__texto,
 .ps-sb[data-estado="recolhida"] .ps-sb__busca-texto,
-.ps-sb[data-estado="recolhida"] .ps-sb__nome,
 .ps-sb[data-estado="recolhida"] .ps-sb__info {
   position: absolute;
   width: 1px;
@@ -670,23 +686,14 @@
 .ps-sb[data-estado="recolhida"] .ps-sb__chev-e { display: none; }
 .ps-sb[data-estado="recolhida"] .ps-sb__chev-d { display: block; }
 
-/* topo: marca + nome da organização + sino */
-.ps-sb__topo { display: flex; align-items: center; gap: 10px; padding: 14px 38px 10px 12px; }
+/* topo: o logo completo, centralizado no cartão; com o sino, centralizado no espaço que sobra (os dois sem encostar na borda) */
+.ps-sb__topo { display: flex; align-items: center; gap: 10px; padding: 16px 24px 12px; }
+.ps-sb__topo:has(.ps-sb__sino) { padding: 16px 38px 12px 14px; }
 .ps-sb[data-estado="recolhida"] .ps-sb__topo { flex-direction: column; gap: 8px; padding: 14px 0 6px; }
-.ps-sb__marca {
-  flex-shrink: 0; width: 38px; height: 38px; display: grid; place-items: center; border-radius: 11px;
-  background: transparent; border: 0;
-}
-.ps-sb__marca img { display: block; width: 32px; height: 32px; object-fit: contain; }
-/* a marca na Branca: o amarelo sobre branco dá 1,6, então o ícone aparece em grafite (a imagem some e a máscara dela pinta com o token) */
-:root[data-tema="branca"] .ps-sb__marca {
-  background: var(--ps-sb-marca);
-  -webkit-mask: url("../brand/patiosul-icone.png") center / 32px 32px no-repeat;
-  mask: url("../brand/patiosul-icone.png") center / 32px 32px no-repeat;
-}
-:root[data-tema="branca"] .ps-sb__marca img { opacity: 0; }
-.ps-sb__nome { flex: 1; min-width: 0; line-height: 1.15; }
-.ps-sb__nome b { display: block; font-size: 15px; font-weight: 800; letter-spacing: -.01em; color: var(--ps-sb-texto-forte); }
+.ps-sb__marca { display: block; flex: 1; min-width: 0; background: transparent; border: 0; }
+.ps-sb__marca .ps-logo { width: 100%; }
+/* recolhida: a largura do trilho, abaixo do botão da borda */
+.ps-sb[data-estado="recolhida"] .ps-sb__marca { flex: none; width: 60px; margin-top: 38px; }
 .ps-sb__org {
   display: block; margin-top: 2px; font-size: 11px; font-weight: 600; color: var(--ps-sb-texto-forte);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;

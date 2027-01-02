@@ -140,9 +140,9 @@ test("T-05E-06 contraste do texto e do foco nos três temas, alvo de toque e zoo
       assert.ok(ratio(token[front]!, token[back]!) >= min, `${theme || "claro"}: ${front} sobre ${back} = ${ratio(token[front]!, token[back]!).toFixed(2)}`);
     }
   }
-  // O amarelo da marca não se lê como texto sobre a superfície clara: só no cabeçalho escuro.
+  // O amarelo da marca não se lê como texto sobre a superfície clara: a marca do cabeçalho é a imagem do selo.
   const amarelo = [...css.matchAll(/\n([^\s{}@][^{}]*) \{([^}]*)\}/g)].filter((m) => /(?:^|\s)color: var\(--brand\)/.test(m[2]!)).map((m) => m[1]);
-  assert.deepEqual(amarelo, [".brand-mark"]);
+  assert.deepEqual(amarelo, []);
   assert.match(css, /\n\.row \{[^}]*height: 44px/);
   assert.doesNotMatch(portal("index.html"), /user-scalable\s*=\s*no|maximum-scale/);
 });
