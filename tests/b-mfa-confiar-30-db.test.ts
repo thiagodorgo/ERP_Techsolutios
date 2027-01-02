@@ -178,7 +178,12 @@ if (!connectionString) {
     }
     const hidden = await withTenantRls(h.client, elsewhere.tenantId, (tx) => tx.trustedBrowser.count());
     assert.equal(hidden, 0, "outra organização não enxerga a linha");
-    assert.equal(await h.client.trustedBrowser.count(), 0, "sem organização no contexto, nada aparece");
+    // Sem organização no contexto, o banco não mostra nada: zero linhas, ou a recusa do contexto vazio numa conexão já usada.
+    const outside = await h.client.trustedBrowser.count().catch((error: unknown) => {
+      assert.match(String((error as Error).message), /invalid input syntax for type uuid: ""/);
+      return 0;
+    });
+    assert.equal(outside, 0, "sem organização no contexto, nada aparece");
     assertEntered(await h.login(a, { cookie }), "a de A continua valendo");
   });
 
@@ -385,8 +390,10 @@ if (!connectionString) {
     const askedB = await h.call("/active-tenant", { tenantId: b.tenantId }, { ...bearer, cookie: cookieA });
     assertAsksCode(askedB, "cada organização tem a sua confiança");
     const disguised = `${trustedBrowserCookieName(b.tenantId, b.userId)}=${secretOf(cookieA)}`;
-    assertAsksCode(await h.call("/active-tenant", { tenantId: b.tenantId }, { ...bearer, cookie: disguised }));
-    const trustedB = await h.verify(askedB.body.error.challenge_token as string, await h.freshCode(b), { trustBrowser: true });
+    // Cada pedido novo substitui o passe anterior: vale o último.
+    const askedAgain = await h.call("/active-tenant", { tenantId: b.tenantId }, { ...bearer, cookie: disguised });
+    assertAsksCode(askedAgain);
+    const trustedB = await h.verify(askedAgain.body.error.challenge_token as string, await h.freshCode(b), { trustBrowser: true });
     const cookieB = cookieOf(trustedB);
 
     for (const headers of refused) {
