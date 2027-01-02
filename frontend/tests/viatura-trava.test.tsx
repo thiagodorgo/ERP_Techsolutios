@@ -10,6 +10,7 @@ const { ApiError } = await import("../src/services/api/client");
 const { describeDispatchRefusal, describeDispatchWriteError } = await import("../src/modules/operations/dispatches/dispatches-view.logic");
 const { OperationsDispatchFollowUp } = await import("../src/modules/operations/map/components/OperationsDispatchFollowUp");
 const { OperationsDispatchesPage } = await import("../src/modules/operations/dispatches/pages/OperationsDispatchesPage");
+const { OperationsMapPage } = await import("../src/modules/operations/map/pages/OperationsMapPage");
 after(assertSemErroNoConsole);
 
 const AT = "2027-01-02T12:00:00.000Z";
@@ -106,6 +107,50 @@ test("T-23 Reatribuir desligado em No local e oculto sem permissão", async () =
         botao ? { desligado: propsOf(botao).disabled === true, titulo: botao.getAttribute("title") } : null,
         esperado, `${situacao} permissão=${permissao}`,
       );
+    } finally {
+      await view.unmount();
+    }
+  }
+});
+
+test("CA-12 na página do mapa: o detalhe sem a situação da OS não destrava as trocas", async () => {
+  for (const [situacao, travado] of [["on_site", true], ["accepted", false]] as const) {
+    const item = despacho(situacao);
+    // Como o servidor: a lista traz a situação da OS, o detalhe não.
+    const { workOrderStatus: _situacao, workOrderCode: _codigo, workOrderTitle: _titulo, ...detalhe } = item;
+    const os = { id: "wo-1", code: "OS-00001", title: "Guincho", status: situacao, priority: "medium", serviceAddress: "Av. das Flores, 100", serviceLatitude: -23.42, serviceLongitude: -51.94, createdAt: AT, updatedAt: AT };
+    const pagina = (items: readonly unknown[]) => ({ items, pagination: { limit: 100, offset: 0, total: items.length } });
+    let detalheLido = 0;
+    servidor((call) => {
+      if (call.method !== "GET") return { status: 405, body: {} };
+      if (call.path === "/operations/dispatches/d-1") {
+        detalheLido += 1;
+        return { body: { data: { ...detalhe, timeline: [{ id: "e1", dispatchId: "d-1", workOrderId: "wo-1", eventType: "dispatch_created", fromStatus: null, toStatus: "assigned", actorUserId: null, message: "Despacho criado no teste.", createdAt: AT }] } } };
+      }
+      if (call.path === "/operations/dispatches") return { body: pagina([item]) };
+      if (call.path === "/work-orders") return { body: pagina([os]) };
+      return { body: { items: [], data: [] } };
+    });
+    const view = await montar({
+      page: OperationsMapPage, route: "/operations/map",
+      permissions: ["field_location:read", "work_orders:read", "field_dispatch:read", "field_dispatch:create", "field_dispatch:reassign"],
+    });
+    try {
+      await settle();
+      const chamado = all(view.container, (el) => el.localName === "button" && el.getAttribute("aria-label")?.startsWith("Chamado OS-00001 em atendimento") === true)[0];
+      await view.press(chamado, "chamado em atendimento");
+      await settle();
+      assert.ok(detalheLido > 0, "o detalhe foi lido");
+      assert.ok(text(view.container).includes("Despacho criado no teste."), "a caixa já mostra o detalhe");
+      for (const rotulo of ["Trocar viatura", "Trocar técnico"]) {
+        const botao = view.button(rotulo, view.container);
+        assert.ok(botao, rotulo);
+        assert.deepEqual(
+          { desligado: propsOf(botao).disabled === true, titulo: botao.getAttribute("title") },
+          { desligado: travado, titulo: travado ? "Atendimento iniciado" : null },
+          `${rotulo}, OS ${situacao}`,
+        );
+      }
     } finally {
       await view.unmount();
     }
