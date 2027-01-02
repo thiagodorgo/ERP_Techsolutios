@@ -41,6 +41,15 @@ export function QuitacaoPanel({
 }) {
   const currency = statement?.currency ?? "BRL";
   const underReconciliation = Boolean(statement && (statement.reconciliationPending || statement.overAccruedDailies > 0));
+  // Nada a receber nem a acertar: o botão trava com o motivo. O isento nunca trava aqui, e o envio sem resposta segue conferível.
+  const settled =
+    statement !== null &&
+    !underReconciliation &&
+    !statement.exemption &&
+    statement.balance !== null && !/[1-9]/.test(statement.balance) &&
+    /[1-9]/.test(statement.paidTotal) &&
+    !statement.lines.some((line) => line.kind !== "ADJUSTMENT" && !line.settledAt);
+  const nothingToSettle = settled && !unanswered;
   // B-LEG-M04-10 — o recebimento que a quitação criou, aberto no Financeiro já reduzido a ele. Só existe com o id do
   // recebimento (a conciliação não cria) E com a leitura do destino; o predicado é o mesmo da rota e da aba.
   const receiptHref = settleResult && canViewReceipt ? titleFocusHref(settleResult.titleId) : null;
@@ -95,7 +104,7 @@ export function QuitacaoPanel({
           ) : null}
           {settleResult.estornoCount > 0 ? (
             <p className="ondas-quitacaopanel-2" >
-              {`${settleResult.estornoCount} ${settleResult.estornoCount === 1 ? "estorno de reconciliação lançado" : "estornos de reconciliação lançados"} (diárias acumuladas além do congelamento).`}
+              {`${settleResult.estornoCount} ${settleResult.estornoCount === 1 ? "estorno de reconciliação lançado" : "estornos de reconciliação lançados"} (diárias lançadas depois do início da liberação).`}
             </p>
           ) : null}
           {receiptHref || statementHref ? (
@@ -116,8 +125,9 @@ export function QuitacaoPanel({
       ) : null}
 
       {canSettle ? (
-        <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 12 }}>
-          <Button type="button" variant={settleResult ? "secondary" : "primary"} onClick={onSettle} disabled={busy} aria-label={unanswered ? "Conferir envio da quitação" : "Registrar quitação"} aria-haspopup="dialog">
+        <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: 12, marginTop: 12 }}>
+          {nothingToSettle ? <span id="quitacao-ja-quitado" style={{ fontSize: "var(--text-sm)", color: "var(--text-secondary)" }}>Este veículo já está quitado. Não há valor a receber.</span> : null}
+          <Button type="button" variant={settleResult ? "secondary" : "primary"} onClick={onSettle} disabled={busy || nothingToSettle} aria-describedby={nothingToSettle ? "quitacao-ja-quitado" : undefined} aria-label={unanswered ? "Conferir envio da quitação" : "Registrar quitação"} aria-haspopup="dialog">
             <Coins size={15} aria-hidden /> {unanswered ? "Conferir envio" : "Registrar quitação"}
           </Button>
         </div>
