@@ -6628,7 +6628,7 @@ a.pat-cell-main:focus-visible { outline: 2px solid var(--tela-info); outline-off
 }
 
 .opmap-box__handle { width: 28px; cursor: grab; }
-.opmap-box__handle:hover, .opmap-box__ic:hover { background: var(--border-subtle); color: var(--text-primary); }
+.opmap-box__handle:hover, .opmap-box__ic:hover { background: var(--surface-panel-muted); color: var(--text-primary); }
 
 .opmap-box__body {
   flex: 1;

@@ -815,6 +815,7 @@ export function OperationsMapPage() {
       />
       {windowTechnician ? (
         <OperationsTechnicianWindow
+          key={windowTechnician.id}
           name={windowTechnician.displayName}
           statusLabel={TECHNICIAN_STATE_LABEL[technicianState(windowTechnician)]}
           fixedVehicleLabel={canListVehicles ? (fixedVehicleOfTechnician ? `${fixedVehicleOfTechnician.plate} · ${fixedVehicleOfTechnician.model}` : null) : undefined}

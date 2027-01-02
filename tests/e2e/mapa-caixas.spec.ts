@@ -151,7 +151,6 @@ test("caixas do mapa: arrastar, recarregar e mapa parado", async ({ page }) => {
 });
 
 test("janelas do mapa em paisagem, 1366×768 e 1440×900", async ({ page }) => {
-  test.setTimeout(120_000);
   const writes = await prepareMap(page);
   for (const viewport of [{ width: 1366, height: 768 }, { width: 1440, height: 900 }]) {
     await page.setViewportSize(viewport);
