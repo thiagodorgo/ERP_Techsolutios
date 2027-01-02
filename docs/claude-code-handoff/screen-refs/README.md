@@ -27,6 +27,12 @@ filtram a lista, linhas de uma linha, detalhe que abre embaixo da linha. É a re
 `financeiro.png`. A seção escura no rodapé ("camada de revisão") é nota para o dono, não faz parte da tela, e os
 números são de exemplo. A página carrega as fontes do Google Fonts; sem rede, cai na fonte do sistema.
 
+**Mapa Operacional com caixas móveis e despacho (HTML; aprovado pelo dono em 2027-01-01, `D-DONO-0101-REDE-E-MAPA`):**
+`mapa-operacional-caixas.reference.html` é o alvo do Mapa Operacional, no lugar de `mapa-operacional.png`: mapa em tela cheia,
+cinco caixas que se movem e minimizam (Recebidas, Atendimento, Técnicos, Veículos, Despacho), despacho dentro do mapa com
+confirmação antes de gravar, e janelas em paisagem. Os dados são de exemplo. O campo Bairro aparece na maquete, mas ainda não
+existe no chamado: a tela só o mostra quando o dado existir.
+
 **Pagamento no portal do proprietário (referência para avaliação):**
 [owner-portal-payment.reference.html](owner-portal-payment.reference.html) usa o cabeçalho do
 PWA público. Abra um item para ver seu detalhe ou escolha uma forma de pagamento para abrir
