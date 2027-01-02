@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { dispatchChangesTechnician, recoveredAcceptanceEvent } from "./work-order-dispatch-stage.js";
 
 import {
   assertApprovalRequestOnlyOnCompletion,
@@ -56,6 +57,8 @@ import {
 } from "./work-order-checklists.types.js";
 
 export interface WorkOrderRepository {
+  findActorOperatorProfileId?(tenantId: string, userId: string): Promise<string | undefined>;
+  hasAcceptedDispatch(tenantId: string, workOrderId: string, actorUserId: string): Promise<boolean>;
   /** F3 — a unidade de completar ou trocar o pátio: trava o pátio novo e a pessoa, depois a OS. */
   runYardChangeUnit<T>(input: ChangeWorkOrderYardUnitInput, work: (unit: ChangeWorkOrderYardUnit) => Promise<T>): Promise<T>;
   nextCode(tenantId: string): Promise<string>;
@@ -174,6 +177,11 @@ export function completionEventInput(input: ChangeWorkOrderStatusInput): CreateW
 }
 
 export class InMemoryWorkOrderRepository implements WorkOrderRepository {
+  async findActorOperatorProfileId(tenantId: string, userId: string): Promise<string | undefined> {
+    const { getMemoryOperatorProfileRepositoryForTests } = await import("../operator-profiles/operator-profile.service.js");
+    return (await getMemoryOperatorProfileRepositoryForTests().findByUserId(tenantId, userId))?.id;
+  }
+
   // B-APROVACOES-DURAVEIS (plano §3.6) — o armazém de aprovações em que a conclusão grava o pedido: por padrão, o MESMO
   // que o serviço de aprovações em memória lê.
   constructor(private readonly approvals: Pick<ApprovalRepository, "request"> = getMemoryApprovalRepository()) {}
@@ -532,7 +540,17 @@ export class InMemoryWorkOrderRepository implements WorkOrderRepository {
     return updated;
   }
 
+  async hasAcceptedDispatch(tenantId: string, workOrderId: string, actorUserId: string): Promise<boolean> {
+    const current = this.liveWorkOrder(tenantId, workOrderId);
+    if (current?.assignedUserId !== actorUserId) return false;
+    const { getMemoryFieldDispatchRepositoryForTests } = await import("../field-dispatch/field-dispatch.service.js");
+    const { items } = await getMemoryFieldDispatchRepositoryForTests().list({ tenantId, workOrderId, operatorUserId: actorUserId, status: "accepted", limit: 1, offset: 0 });
+    return items.length === 1;
+  }
+
   async changeStatus(input: ChangeWorkOrderStatusInput): Promise<WorkOrder | undefined> {
+    if (input.recoverDispatchAcceptance && (input.expectedStatus !== "assigned" || input.status !== "on_route" || !input.actorUserId
+      || !await this.hasAcceptedDispatch(input.tenantId, input.workOrderId, input.actorUserId))) return undefined;
     // B-SAN3-26 (C26-08) — paridade com o Prisma: `on_site` só com um veredito emitido por `verifyCheckin`, ANTES do
     // CAS e de qualquer escrita (Emenda 3 da junção com o B-SAN3-23, item 4).
     assertCheckinVerdictForStatus(input);
@@ -541,6 +559,8 @@ export class InMemoryWorkOrderRepository implements WorkOrderRepository {
     const current = this.liveWorkOrder(input.tenantId, input.workOrderId);
     if (!current) return undefined;
     if (current.status !== input.expectedStatus) return undefined;
+    if (input.expectedAssignedOperatorId !== undefined && current.assignedOperatorId !== input.expectedAssignedOperatorId) return undefined;
+    if (input.expectedAssignedUserId !== undefined && current.assignedUserId !== input.expectedAssignedUserId) return undefined;
     // Paridade InMemory↔Prisma da invariante do cancelamento (o Prisma tem o CHECK; aqui é a assertion
     // equivalente): OS 'cancelled' EXIGE decisão financeira (o único caminho legítimo é cancel(), que sempre
     // a grava; o /status legado passou a recusar cancelled). Um caminho rogue falha idêntico nos dois lados.
@@ -571,15 +591,21 @@ export class InMemoryWorkOrderRepository implements WorkOrderRepository {
     // grava o pedido antes do primeiro `await`, sem intervalo entre o status e o pedido.
     let pedido: Promise<unknown> | undefined;
     if (input.approvalRequest) pedido = this.approvals.request(completionApprovalRequestInput(input, input.approvalRequest)); // B-APROV:pedido-na-unidade-memoria
+    const previousEvents = new Set(this.events.keys());
     const effect = input.checkinEvent ? this.createEvent(input.checkinEvent) : pedido;
     this.workOrders.set(updated.id, updated);
-    if (effect || input.status === "completed") {
+    if (effect || input.status === "completed" || input.statusEvent) {
       try {
         if (effect) await effect;
+        if (input.recoverDispatchAcceptance) await this.createEvent(recoveredAcceptanceEvent(input.tenantId, input.workOrderId, input.actorUserId!));
+        if (input.statusEvent && input.status !== "completed") await this.createEvent(input.statusEvent);
         if (input.status === "completed" && !input.checkinEvent) await this.createEvent(completionEventInput(input));
+        const { getMemoryFieldDispatchRepositoryForTests } = await import("../field-dispatch/field-dispatch.service.js");
+        await getMemoryFieldDispatchRepositoryForTests().syncWorkOrderStage(updated, input.actorUserId);
       } catch (error) {
         // Tudo ou nada também na memória: se o efeito falha, a OS volta ao que era.
         this.workOrders.set(current.id, current);
+        for (const id of this.events.keys()) if (!previousEvents.has(id)) this.events.delete(id);
         throw error;
       }
     }
@@ -656,6 +682,8 @@ export class InMemoryWorkOrderRepository implements WorkOrderRepository {
       message: input.event.message,
       metadata: input.event.metadata,
     });
+    const { getMemoryFieldDispatchRepositoryForTests } = await import("../field-dispatch/field-dispatch.service.js");
+    await getMemoryFieldDispatchRepositoryForTests().syncWorkOrderStage(updated, input.actorUserId);
     this.towIntakeReceipts.set(
       towIntakeReceiptKey(input.tenantId, input.actorUserId, input.clientActionId),
       {
@@ -761,7 +789,7 @@ export class InMemoryWorkOrderRepository implements WorkOrderRepository {
     // sobre a OS viva, no mesmo tique da gravação.
     if (current.status !== input.event.fromStatus) return undefined;
     const now = new Date();
-    const nextStatus: WorkOrderStatus = current.status === "open" ? "assigned" : current.status;
+    const nextStatus: WorkOrderStatus = current.status === "open" || dispatchChangesTechnician(current, { userId: input.userId, operatorProfileId: input.operatorId }) ? "assigned" : current.status;
     const workOrder: WorkOrder = {
       ...current,
       assignedOperatorId: input.operatorId,
