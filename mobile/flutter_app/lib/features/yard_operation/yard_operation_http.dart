@@ -294,7 +294,8 @@ class DioYardOperationBackend extends YardOperationBackend {
     final body = (await client.get(
       '/api/v1/impound-processes/${Uri.encodeComponent(processId)}/checklist-runs',
     )).data;
-    final data = body is Map ? body['data'] : null;
+    // A lista vem na raiz; respostas com `data` continuam aceitas.
+    final data = body is Map ? body['data'] ?? body : null;
     final list = data is List ? data : (data is Map ? data['items'] : null);
     if (list is! List) throw const FormatException('Vistorias indisponíveis.');
     final runs = list
@@ -308,6 +309,7 @@ class DioYardOperationBackend extends YardOperationBackend {
     final collection = runs.where((r) => r['role'] == 'collection').toList();
     final arrival = runs.where((r) => r['role'] == 'custody_yard').toList();
     if (collection.isEmpty) return null;
+    if (arrival.isEmpty) throw const YardArrivalMissing();
     // Nunca escolher entre versões ambíguas nem tratar falta como igualdade.
     if (collection.length != 1 || arrival.length != 1) {
       throw StateError('Não foi possível identificar as vistorias vigentes.');

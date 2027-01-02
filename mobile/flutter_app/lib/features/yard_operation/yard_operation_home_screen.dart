@@ -69,6 +69,7 @@ class _YardOperationHomeScreenState
       _term = _search.text;
     }
     setState(() {
+      _error = null;
       _page = _backend!.list(online: _online, search: _term, offset: _offset);
       _page!.ignore();
     });
@@ -226,7 +227,13 @@ class _YardOperationHomeScreenState
       _error = null;
     });
     try {
-      final values = await _backend!.compare(item.processId);
+      List<YardCollectionValue>? values;
+      var missing = 'Sem vistoria de coleta';
+      try {
+        values = await _backend!.compare(item.processId);
+      } on YardArrivalMissing {
+        missing = 'Sem vistoria de chegada';
+      }
       if (!mounted || !_allowed) return;
       await showDialog<void>(
         context: context,
@@ -235,7 +242,7 @@ class _YardOperationHomeScreenState
           content: SizedBox(
             width: 640,
             child: values == null
-                ? const Text('Sem vistoria de coleta')
+                ? Text(missing)
                 : SingleChildScrollView(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
@@ -267,8 +274,9 @@ class _YardOperationHomeScreenState
     } catch (_) {
       if (mounted) {
         setState(
-          () => _error =
-              'Comparação indisponível · tente novamente com internet.',
+          () => _error = _online
+              ? 'Comparação indisponível. Tente de novo.'
+              : 'Comparação precisa de internet.',
         );
       }
     } finally {
@@ -286,6 +294,7 @@ class _YardOperationHomeScreenState
 
   Future<void> _openActions(YardProcessItem item) async {
     if (!_allowed || _busy != null) return;
+    if (_error != null) setState(() => _error = null);
     final action = await showDialog<String>(
       context: context,
       builder: (ctx) => Consumer(
