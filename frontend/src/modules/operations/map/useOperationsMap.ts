@@ -318,12 +318,14 @@ export function useOperationsMapSnapshot(context: OperationsMapApiContext, enabl
     };
   }, [enabled, context, reconnectAttempt, refresh]);
 
-  const calls = buildMapCalls(state.scope === context ? state : initialData, removals.items);
+  const current = state.scope === context ? state : initialData;
+  const calls = useMemo(() => buildMapCalls(current, removals.items), [current, removals.items]);
+  const callGroups = useMemo(() => groupMapCalls(calls), [calls]);
   return {
     ...(state.scope === context ? state : { ...initialData, loading: !isMockMode(), isRefreshing: false, realtime: createRealtimeState("unavailable") }),
     removals,
     calls,
-    callGroups: groupMapCalls(calls),
+    callGroups,
     vehiclePositions,
     refresh,
     autoRefresh,

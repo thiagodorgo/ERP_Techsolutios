@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type DragEvent } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { Map as MlMap, GeoJSONSource, MapGeoJSONFeature, Popup as MlPopup, PopupOptions } from "maplibre-gl";
 
@@ -30,6 +30,7 @@ import type { MapViewState } from "../hooks/useMapViewMemory";
 import type { FieldLocationItem, OperationsMapFocusTarget, OperationsMapPadding, OperationsMapWorkOrderPin } from "../operations-map.types";
 import type { WorkOrderPriority } from "../../../work-orders/work-orders.types";
 import { vehiclePositionIsStale, type OperationalVehiclePosition } from "../vehicle-assignments.service";
+import { nearestOnScreen, readDraggedWorkOrderId, resolveMapDropTarget } from "../map/dnd";
 
 /**
  * Ω1 (J-002) → J-MAPAS-10 (PLANO-MAPA-PIXEL) → B-MAPA-AWS F4 — Canvas real do Mapa Operacional com
@@ -65,6 +66,9 @@ type Props = {
   readonly pulsingWorkOrderIds?: ReadonlySet<string>;
   readonly resizeSignal?: number;
   readonly mapPadding?: OperationsMapPadding;
+  readonly canDropWorkOrder?: boolean;
+  readonly onDropWorkOrder?: (workOrderId: string, location: FieldLocationItem) => void;
+  readonly onSelectVehicle?: (vehicleId: string) => void;
   // J-MAPAS-10 — rotas tracejadas técnico→OS (builder puro routeLines; página monta e filtra).
   readonly routes?: WorkOrderRouteFeatureCollection;
   // J-MAPAS-10 — memória da visão: câmera inicial (salva > Brasil z4) + save no moveend.
@@ -102,7 +106,27 @@ export function OperationsMapLibreCanvas({
   panTarget,
   renderWorkOrderPopup,
   closePopupSignal,
+  canDropWorkOrder = false,
+  onDropWorkOrder,
+  onSelectVehicle,
 }: Props) {
+  const onSelectVehicleRef = useRef(onSelectVehicle);
+  onSelectVehicleRef.current = onSelectVehicle;
+  // Chamado arrastado sobre o mapa: o técnico mais perto do ponteiro fica destacado.
+  const [dropRing, setDropRing] = useState<{ x: number; y: number }>();
+  function dropTargetAt(event: DragEvent<HTMLElement>) {
+    const map = mapRef.current;
+    const element = containerRef.current;
+    if (!map || !element || !onDropWorkOrder) return null;
+    const box = element.getBoundingClientRect();
+    const points = locationsRef.current.map((item) => {
+      const point = map.project([item.longitude, item.latitude]);
+      return { item, x: point.x, y: point.y };
+    });
+    const pointer = { x: event.clientX - box.left, y: event.clientY - box.top };
+    const location = resolveMapDropTarget(nearestOnScreen(pointer, points), canDropWorkOrder);
+    return location ? { location, ring: points.find((point) => point.item === location)! } : null;
+  }
   const containerRef = useRef<HTMLDivElement | null>(null);
   // "Centralizar" devolve a visão com que o mapa abriu.
   const openingViewRef = useRef(initialView);
@@ -127,9 +151,9 @@ export function OperationsMapLibreCanvas({
         element.textContent = "🚙";
         element.style.opacity = stale ? "0.55" : "1";
         Object.assign(element.style, { width: "44px", height: "44px", borderRadius: "10px", background: "var(--surface-panel)", color: "var(--text-primary)", border: "2px solid var(--color-status-info)", cursor: "pointer", fontSize: "24px" });
-        const popup = new library.Popup({ closeButton: true, maxWidth: "280px" }).setText(label);
-        const marker = new library.Marker({ element }).setLngLat([vehicle.longitude, vehicle.latitude]).setPopup(popup).addTo(map);
-        cleanup.push(() => { marker.remove(); popup.remove(); });
+        element.addEventListener("click", () => onSelectVehicleRef.current?.(vehicle.vehicleId));
+        const marker = new library.Marker({ element }).setLngLat([vehicle.longitude, vehicle.latitude]).addTo(map);
+        cleanup.push(() => { marker.remove(); });
       }
     });
     return () => { disposed = true; cleanup.forEach(remove => remove()); };
@@ -729,7 +753,25 @@ export function OperationsMapLibreCanvas({
   }
 
   return (
-    <section className="operations-map-libre" aria-label="Mapa operacional">
+    <section
+      className="operations-map-libre"
+      aria-label="Mapa operacional"
+      onDragOver={(event) => {
+        const target = dropTargetAt(event);
+        if (target) event.preventDefault();
+        setDropRing(target ? { x: target.ring.x, y: target.ring.y } : undefined);
+      }}
+      onDragLeave={() => setDropRing(undefined)}
+      onDrop={(event) => {
+        setDropRing(undefined);
+        const target = dropTargetAt(event);
+        if (!target) return;
+        event.preventDefault();
+        const workOrderId = readDraggedWorkOrderId(event.dataTransfer);
+        if (workOrderId) onDropWorkOrder?.(workOrderId, target.location);
+      }}
+    >
+      {dropRing ? <span className="opmap-droptarget" style={{ left: dropRing.x, top: dropRing.y }} aria-hidden="true" /> : null}
       <div ref={containerRef} className="operations-map-libre__canvas" role="application" aria-label="Mapa dos Técnicos de Campo" />
       {status === "ready" ? (
         <OperationsMapZoomControls

@@ -36,9 +36,11 @@ export async function listAllMapRemovals(context: OperationsMapApiContext, signa
   }
 }
 
+const NO_REMOVALS: readonly RemovalItem[] = [];
+
 export function useMapRemovals(context: OperationsMapApiContext, enabled = true, managed = false) {
   const allowed = enabled && canReadMapRemovals(context);
-  const empty: MapRemovalsState = { items: [], status: allowed ? "loading" : "disabled", stale: false };
+  const empty: MapRemovalsState = { items: NO_REMOVALS, status: allowed ? "loading" : "disabled", stale: false };
   const [snapshot, setSnapshot] = useState<{ context: OperationsMapApiContext; state: MapRemovalsState }>();
   const currentContext = useRef(context);
   currentContext.current = context;

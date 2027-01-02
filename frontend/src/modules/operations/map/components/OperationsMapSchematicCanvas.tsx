@@ -1,5 +1,5 @@
 import { AlertTriangle, LocateFixed, Map, MapPin, Minus, Plus } from "lucide-react";
-import { useState, type CSSProperties } from "react";
+import { useState, type CSSProperties, type DragEvent } from "react";
 import { Link } from "react-router-dom";
 
 import { Chip } from "../../../../components/ui";
@@ -9,6 +9,7 @@ import {
   getMarkerPosition,
   getVehicleFleetBadges,
 } from "../operations-map.adapter";
+import { readDraggedWorkOrderId, resolveMapDropTarget } from "../map/dnd";
 import { getDispatchStatusLabel } from "../../dispatches/dispatches.adapter";
 import { getWorkOrderStatusLabel } from "../../../work-orders/work-orders.adapter";
 import type { FieldLocationItem, OperationsMapWorkOrderPin } from "../operations-map.types";
@@ -45,7 +46,13 @@ export function OperationsMapSchematicCanvas({
   showDispatches = false,
   maintenanceVehicleIds,
   insuredVehicleIds,
+  canDropWorkOrder = false,
+  onDropWorkOrder,
+  onSelectVehicle,
 }: {
+  canDropWorkOrder?: boolean;
+  onDropWorkOrder?: (workOrderId: string, location: FieldLocationItem) => void;
+  onSelectVehicle?: (vehicleId: string) => void;
   vehiclePositions?: readonly OperationalVehiclePosition[];
   workOrderPins?: readonly OperationsMapWorkOrderPin[];
   locations: readonly FieldLocationItem[];
@@ -56,6 +63,20 @@ export function OperationsMapSchematicCanvas({
   insuredVehicleIds?: readonly string[];
 }) {
   const [zoom, setZoom] = useState(1);
+  const [dropTargetId, setDropTargetId] = useState<string>();
+  const accepts = (location: FieldLocationItem) => Boolean(resolveMapDropTarget(location, canDropWorkOrder && Boolean(onDropWorkOrder)));
+  const over = (event: DragEvent<HTMLElement>, location: FieldLocationItem) => {
+    if (!accepts(location)) return;
+    event.preventDefault();
+    setDropTargetId(location.id);
+  };
+  const drop = (event: DragEvent<HTMLElement>, location: FieldLocationItem) => {
+    setDropTargetId(undefined);
+    if (!accepts(location)) return;
+    event.preventDefault();
+    const workOrderId = readDraggedWorkOrderId(event.dataTransfer);
+    if (workOrderId) onDropWorkOrder?.(workOrderId, location);
+  };
   return (
     <section className="operations-map-canvas" aria-label="Visualização operacional">
       <header>
@@ -81,8 +102,11 @@ export function OperationsMapSchematicCanvas({
             >
               <button
                 type="button"
-                className={`operations-map-marker ${selectedId === location.id ? "is-selected" : ""} ${location.isStale ? "is-stale" : ""}`}
+                className={`operations-map-marker ${selectedId === location.id ? "is-selected" : ""} ${location.isStale ? "is-stale" : ""}${dropTargetId === location.id ? " is-droptarget" : ""}`}
                 onClick={() => onSelect(location)}
+                onDragOver={(event) => over(event, location)}
+                onDragLeave={() => setDropTargetId((current) => (current === location.id ? undefined : current))}
+                onDrop={(event) => drop(event, location)}
                 aria-label={`Selecionar ${location.displayName}`}
               >
                 {location.isStale ? <AlertTriangle size={15} /> : <MapPin size={15} />}
@@ -126,7 +150,9 @@ export function OperationsMapSchematicCanvas({
       </div>
       <footer>
         {(workOrderPins?.length ?? 0) > 0 ? <span>◆ {workOrderPins!.length} OS com localização · consulte a lista de chamados</span> : null}
-        {(vehiclePositions?.length ?? 0) > 0 ? <span>🚙 {vehiclePositions!.length} veículos com posição · consulte o painel Veículos</span> : null}
+        {(vehiclePositions ?? []).map((vehicle) => (
+          <button key={vehicle.vehicleId} type="button" className="opmap-car-chip" onClick={() => onSelectVehicle?.(vehicle.vehicleId)}>🚙 {vehicle.plate}</button>
+        ))}
         <span>
           <MapPin size={14} /> Atual
         </span>

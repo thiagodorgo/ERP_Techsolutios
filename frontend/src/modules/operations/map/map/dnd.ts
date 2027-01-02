@@ -37,3 +37,21 @@ export function readDraggedWorkOrderId(dataTransfer: DataTransferLike): string |
 export function canDropOnTechnician(status: FieldLocationStatus, canAllocate: boolean): boolean {
   return canAllocate && isAllocatableFieldLocationStatus(status);
 }
+
+/** Soltar no mapa: o canvas acha o técnico; aqui se decide se ele recebe. */
+export function resolveMapDropTarget<T extends { readonly status: FieldLocationStatus }>(location: T | null | undefined, canAllocate: boolean): T | null {
+  if (!location) return null;
+  if (!canDropOnTechnician(location.status, canAllocate)) return null;
+  return location;
+}
+
+/** O técnico desenhado mais perto do ponteiro, dentro do raio do marcador. */
+export function nearestOnScreen<T>(pointer: { readonly x: number; readonly y: number }, points: readonly { readonly item: T; readonly x: number; readonly y: number }[], radius = 28): T | null {
+  let best: T | null = null;
+  let bestDistance = radius;
+  for (const point of points) {
+    const distance = Math.hypot(point.x - pointer.x, point.y - pointer.y);
+    if (distance <= bestDistance) { best = point.item; bestDistance = distance; }
+  }
+  return best;
+}
