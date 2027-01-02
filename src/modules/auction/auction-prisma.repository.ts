@@ -1,4 +1,3 @@
-import { env } from "../../config/env.js";
 import { assertRecyclingTerm, readRecyclingFactsTx } from "./auction.recycling-term.js";
 import { checkAuctionDateTx, refuseAuctionDate } from "./auction-date-eligibility.js";
 import { currentWinnerTx, writeWinnerVersionTx } from "./auction-winner-version-prisma.js";
@@ -318,10 +317,10 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
       throw new AuctionError(409, "AUCTION_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
     if (input.readiness) {
-      const { candidate, fromEntryEnabled } = input.readiness;
+      const { candidate } = input.readiness;
       const facts = await readLockedAuctionReadiness(this.client, input.tenantId, input.processId, candidate);
-      const { reasons } = auctionReadiness(facts, { now: new Date(), fromEntryEnabled });
-      if (reasons.length > 0) throw markAuctionReadinessError(input.processId, reasons, fromEntryEnabled);
+      const { reasons } = auctionReadiness(facts, { now: new Date() });
+      if (reasons.length > 0) throw markAuctionReadinessError(input.processId, reasons);
     } else if (await new PrismaReleaseRepository(this.client).hasActiveRelease(input.tenantId, input.processId)) {
       throw new AuctionError(409, "AUCTION_GUARD_FAILED", "auction_release_in_progress", "A release is in progress; the vehicle cannot become auction-eligible.");
     }
@@ -558,7 +557,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
       throw new AuctionError(409, "AUCTION_GUARD_FAILED", "recycling_release_in_progress", "A release is in progress; the vehicle cannot be sent to direct recycling.");
     }
     const unrecoverableFrozenAt = input.occurredAt;
-    const legalBasis = assertRecyclingTerm({ ...await readRecyclingFactsTx(this.client, input.tenantId, input.processId), fromEntryEnabled: env.AUCTION_TERM_FROM_ENTRY_ENABLED }, input.legalAct, input.occurredAt);
+    const legalBasis = assertRecyclingTerm({ ...await readRecyclingFactsTx(this.client, input.tenantId, input.processId) }, input.legalAct, input.occurredAt);
     // Preparacao e ato final usam o mesmo cliente e a mesma transacao RLS.
     await this.thawLegacyFreezeAtomic(input.tenantId, input.processId);
     const closing = await closeDailiesInReleaseTransaction({ tenantId: input.tenantId, processId: input.processId, occurredAt: input.occurredAt, actorId: input.actorId }, this.client, undefined, true);
@@ -857,6 +856,13 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
       select: { id: true, event_id: true },
     });
     const linkedEventId = eventId ?? lot?.event_id;
+    const previousSales = await this.client.$queryRaw<Array<{ auctioned_on: Date | null }>>`
+      SELECT max(s.auctioned_on) AS auctioned_on FROM auction_attempts s
+      WHERE s.tenant_id = ${tenantId}::uuid AND s.process_id = ${processId}::uuid AND s.outcome = 'SOLD'
+        AND EXISTS (SELECT 1 FROM auction_attempts d
+          WHERE d.tenant_id = s.tenant_id AND d.process_id = s.process_id
+            AND d.outcome = 'NO_PAYMENT' AND d.defaulted_sale_round = s.round_number)
+    `;
     let eventDate: string | undefined;
     if (linkedEventId) {
       const rows = await this.client.$queryRaw<Array<{ auction_on: Date }>>`
@@ -879,6 +885,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
       enteredAt: context?.enteredAt,
       eventDate,
       sentAt: sent?.completed_at ?? undefined,
+      previousSaleOn: previousSales[0]?.auctioned_on?.toISOString().slice(0, 10),
     };
   }
 
@@ -2647,7 +2654,7 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
           }
           const facts = await readLockedAuctionReadiness(tx, tenantId, pid, candidate);
           const { reasons } = auctionReadiness(facts, {
-            now, fromEntryEnabled: writeScope.readiness.fromEntryEnabled,
+            now,
             auctionOn, eventBranchId: lockedEvent[0].branch_id, timezone: candidate.timezone,
           });
           if (reasons.length > 0) {

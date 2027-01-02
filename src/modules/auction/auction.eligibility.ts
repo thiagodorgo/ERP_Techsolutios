@@ -57,20 +57,19 @@ type AuctionNoticeTermReason = "owner_notice_missing" | "deadline_not_reached";
 
 function auctionNoticeTermStart(
   candidate: AuctionNoticeTermCandidate,
-  fromEntryEnabled: boolean,
 ): Date | AuctionNoticeTermReason {
-  if (candidate.ownerArAt) return candidate.ownerArAt;
-  if (!candidate.registeredNotice) return "owner_notice_missing";
-  if (fromEntryEnabled && candidate.enteredAt) return candidate.enteredAt;
-  return "deadline_not_reached";
+  if (!candidate.ownerArAt && !candidate.registeredNotice) {
+    return "owner_notice_missing"; // LEIDIA:sem-aviso
+  }
+  if (!candidate.enteredAt) return "deadline_not_reached";
+  return candidate.enteredAt; // LEIDIA:entrada
 }
 
 export function auctionNoticeTermReason(
   candidate: AuctionNoticeTermCandidate,
   now: Date,
-  fromEntryEnabled: boolean,
 ): AuctionNoticeTermReason | undefined {
-  const start = auctionNoticeTermStart(candidate, fromEntryEnabled);
+  const start = auctionNoticeTermStart(candidate);
   if (typeof start === "string") return start;
   return isAuctionDeadlineReached(start, candidate.auctionEligibleDay, now) ? undefined : "deadline_not_reached";
 }
@@ -131,7 +130,6 @@ export type AuctionReadinessCandidate = AuctionNoticeTermCandidate & {
 
 export type AuctionReadinessContext = {
   readonly now: Date;
-  readonly fromEntryEnabled: boolean;
 } & (
   | { readonly auctionOn?: undefined }
   | {
@@ -155,7 +153,7 @@ export function auctionReadiness(
   const referenceInstant = context.auctionOn === undefined
     ? context.now
     : auctionReferenceInstant(context.auctionOn, context.now, context.timezone);
-  const start = auctionNoticeTermStart(candidate, context.fromEntryEnabled);
+  const start = auctionNoticeTermStart(candidate);
   const reasons: string[] = [];
   if (context.auctionOn !== undefined) {
     if (auctionDateIsPast(context.auctionOn, context.now, context.timezone)) {

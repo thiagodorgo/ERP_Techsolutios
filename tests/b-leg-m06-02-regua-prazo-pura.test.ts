@@ -11,22 +11,21 @@ const candidate = {
 
 const present = {
   now: new Date("2026-03-03T12:00:00Z"),
-  fromEntryEnabled: false,
 };
 
-test("régua pura: o piso vence aos 60 dias do AR e o perfil pode alongar", () => {
+test("régua pura: o piso vence aos 60 dias da entrada e o perfil pode alongar", () => {
   assert.deepEqual(auctionReadiness(candidate, {
     ...present,
-    now: new Date("2026-03-02T12:00:00Z"),
+    now: new Date("2026-03-02T11:59:59.999Z"),
   }), {
     reasons: ["deadline_not_reached"],
-    eligible_from: "2026-03-03T12:00:00.000Z",
+    eligible_from: "2026-03-02T12:00:00.000Z",
   });
   assert.deepEqual(auctionReadiness(candidate, present), {
     reasons: [],
-    eligible_from: "2026-03-03T12:00:00.000Z",
+    eligible_from: "2026-03-02T12:00:00.000Z",
   });
-  assert.deepEqual(auctionReadiness({ ...candidate, auctionEligibleDay: 61 }, present), {
+  assert.deepEqual(auctionReadiness({ ...candidate, auctionEligibleDay: 62 }, present), {
     reasons: ["deadline_not_reached"],
     eligible_from: "2026-03-04T12:00:00.000Z",
   });
@@ -46,9 +45,9 @@ test("régua pura: a entrada limita a contagem quando o AR é anterior", () => {
   });
 });
 
-test("régua pura: sem AR a entrada exige aviso registrado e chave ligada", () => {
+test("régua pura: sem AR a entrada exige aviso registrado sem chave", () => {
   const withoutAr = { ...candidate, ownerArAt: undefined };
-  const enabled = { ...present, fromEntryEnabled: true };
+  const enabled = { ...present };
   assert.deepEqual(auctionReadiness(withoutAr, present), {
     reasons: ["owner_notice_missing"],
     eligible_from: undefined,
@@ -59,8 +58,8 @@ test("régua pura: sem AR a entrada exige aviso registrado e chave ligada", () =
   });
   const notified = { ...withoutAr, registeredNotice: true };
   assert.deepEqual(auctionReadiness(notified, present), {
-    reasons: ["deadline_not_reached"],
-    eligible_from: undefined,
+    reasons: [],
+    eligible_from: "2026-03-02T12:00:00.000Z",
   });
   assert.deepEqual(auctionReadiness(notified, enabled), {
     reasons: [],
@@ -75,7 +74,7 @@ test("régua pura: data do evento usa a hora local e aptidão presente usa agora
   };
   const now = new Date("2026-03-01T00:30:00Z");
   const event = { ...present, now, timezone: "America/Sao_Paulo" };
-  const eligible_from = "2026-03-03T00:30:00.000Z";
+  const eligible_from = "2026-03-02T12:00:00.000Z";
   assert.deepEqual(auctionReadiness(candidateWithLateNotice, { ...present, now }), {
     reasons: ["deadline_not_reached"],
     eligible_from,
@@ -84,7 +83,7 @@ test("régua pura: data do evento usa a hora local e aptidão presente usa agora
     reasons: ["deadline_not_reached"],
     eligible_from,
   });
-  assert.deepEqual(auctionReadiness(candidateWithLateNotice, { ...event, auctionOn: "2026-03-02" }), {
+  assert.deepEqual(auctionReadiness(candidateWithLateNotice, { ...event, auctionOn: "2026-03-03" }), {
     reasons: [],
     eligible_from,
   });
@@ -94,7 +93,7 @@ test("régua pura: acumula falta de aviso e restrições ativas, com financiamen
   const alertOnly = [{ type: "FINANCING" }, { type: "RENAJUD" }];
   assert.deepEqual(auctionReadiness({ ...candidate, restrictionAlerts: alertOnly }, present), {
     reasons: [],
-    eligible_from: "2026-03-03T12:00:00.000Z",
+    eligible_from: "2026-03-02T12:00:00.000Z",
   });
   assert.deepEqual(auctionReadiness({
     ...candidate,

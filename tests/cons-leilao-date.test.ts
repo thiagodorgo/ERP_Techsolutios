@@ -16,18 +16,18 @@ const { resolveUserAccessScope } = await import("../src/modules/core-saas/access
 test("D8: prazo na data do leilão respeita AR, entrada, piso federal e perfil maior", () => {
   const base = { enteredAt: new Date("2026-12-01T12:00:00Z"), ownerArAt: new Date("2026-12-31T12:00:00Z"), auctionEligibleDay: 60 };
   const now = new Date("2026-12-31T12:00:00Z");
-  assert.deepEqual(auctionDateReasons(base, "2027-02-28", "UTC", now), ["deadline_not_reached"]);
-  assert.deepEqual(auctionDateReasons(base, "2027-03-01", "UTC", now), []);
-  assert.deepEqual(auctionDateReasons({ ...base, auctionEligibleDay: 90 }, "2027-03-01", "UTC", now), ["deadline_not_reached"]);
-  assert.deepEqual(auctionDateReasons({ ...base, auctionEligibleDay: 0 }, "2027-02-28", "UTC", now), ["deadline_not_reached"]);
-  assert.deepEqual(auctionDateReasons({ ...base, enteredAt: undefined }, "2027-03-01", "UTC", now), ["deadline_not_reached"]);
+  assert.deepEqual(auctionDateReasons(base, "2027-01-29", "UTC", now), ["deadline_not_reached"]);
+  assert.deepEqual(auctionDateReasons(base, "2027-01-30", "UTC", now), []);
+  assert.deepEqual(auctionDateReasons({ ...base, auctionEligibleDay: 90 }, "2027-01-30", "UTC", now), ["deadline_not_reached"]);
+  assert.deepEqual(auctionDateReasons({ ...base, auctionEligibleDay: 0 }, "2027-01-29", "UTC", now), ["deadline_not_reached"]);
+  assert.deepEqual(auctionDateReasons({ ...base, enteredAt: undefined }, "2027-01-30", "UTC", now), ["deadline_not_reached"]);
 });
 
 test("D8: registrar venda sem AR no cadastro não é barrado pelo prazo; mudar a data sem AR continua recusado", () => {
   const semAr = { enteredAt: new Date("2026-12-01T12:00:00Z"), auctionEligibleDay: 60 };
   const now = new Date("2026-12-31T12:00:00Z");
   assert.deepEqual(auctionDateReasons(semAr, "2026-12-30", "UTC", now), []);
-  assert.deepEqual(auctionDateReasons(semAr, "2027-03-01", "UTC", now, false), ["owner_notice_missing"]);
+  assert.deepEqual(auctionDateReasons(semAr, "2027-01-30", "UTC", now, false), ["owner_notice_missing"]);
   assert.deepEqual(auctionDateReasons({ ...semAr, ownerArAt: new Date("2026-12-20T12:00:00Z") }, "2026-12-30", "UTC", now), ["deadline_not_reached"]);
 });
 

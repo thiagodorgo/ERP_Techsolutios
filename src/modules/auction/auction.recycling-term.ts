@@ -12,7 +12,6 @@ export type RecyclingFacts = {
   readonly ownerNotified: boolean;
   readonly ownerArAt?: Date | null;
   readonly registeredNotice?: boolean;
-  readonly fromEntryEnabled?: boolean;
 };
 
 function refused(reason: string, message: string): never {
@@ -36,9 +35,12 @@ export function assertRecyclingTerm(facts: RecyclingFacts, act: RecyclingAct, no
       refused("recycling_term_not_reached", "A reciclagem pelo § 16 exige mais de um ano de permanência no depósito.");
     }
   } else {
-    const ar = facts.ownerArAt ?? (facts.registeredNotice === true && facts.fromEntryEnabled === true ? enteredAt : undefined);
-    if (!ar || !Number.isFinite(ar.getTime()) || ar < enteredAt || now.getTime() < ar.getTime() + 60 * 86_400_000) {
-      refused("recycling_term_not_reached", "Aguarde 60 dias desde a entrega ou tentativa registrada no aviso de recebimento.");
+    if (!facts.ownerArAt && !facts.registeredNotice) {
+      refused("recycling_owner_not_notified", "Registre a notificação inicial ao proprietário ou a dispensa fundamentada.");
+    }
+    if ((facts.ownerArAt && (!Number.isFinite(facts.ownerArAt.getTime()) || facts.ownerArAt < enteredAt))
+      || now.getTime() < enteredAt.getTime() + 60 * 86_400_000) {
+      refused("recycling_term_not_reached", "Aguarde 60 dias desde a entrada do veículo no pátio.");
     }
   }
   if (!facts.ownerNotified) {

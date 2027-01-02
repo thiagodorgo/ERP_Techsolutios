@@ -1,5 +1,4 @@
 import type { Prisma } from "@prisma/client";
-import { env } from "../../config/env.js";
 import { auctionDateIsPast, auctionReadiness, auctionReferenceInstant, type AuctionNoticeTermCandidate } from "./auction.eligibility.js";
 import { AuctionLotsNotEligibleError } from "./auction.types.js";
 import { readRecyclingFactsTx } from "./auction.recycling-term.js";
@@ -15,7 +14,7 @@ export function auctionDateReasons(candidate: AuctionNoticeTermCandidate, auctio
   if (!Number.isFinite(candidate.auctionEligibleDay)) return ["deadline_not_reached"];
   const reasons = auctionReadiness({ ...candidate, restrictionAlerts: [] }, {
     now: auctionReferenceInstant(auctionOn, now, timezone),
-    auctionOn, timezone, fromEntryEnabled: env.AUCTION_TERM_FROM_ENTRY_ENABLED,
+    auctionOn, timezone,
   }).reasons;
   if (!recordingSale && auctionDateIsPast(auctionOn, now, timezone)) reasons.unshift("event_date_in_past");
   return reasons;

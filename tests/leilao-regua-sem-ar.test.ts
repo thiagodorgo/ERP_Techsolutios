@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import test, { before, after, type TestContext } from "node:test";
+import test, { before, after } from "node:test";
 
-import { env, envSchema } from "../src/config/env.js";
 import { auctionReferenceInstant, hasRegisteredOwnerNotice } from "../src/modules/auction/auction.eligibility.js";
 import { InMemoryAuctionEventRepository, type AuctionRepository } from "../src/modules/auction/auction.repository.js";
 import { AuctionEventService, AuctionService, type AuctionEligibilityCandidateData } from "../src/modules/auction/auction.service.js";
@@ -74,34 +73,21 @@ async function listFixture(candidates: AuctionEligibilityCandidateData[]) {
   } };
 }
 
-function withFlag(t: TestContext, enabled: boolean): void {
-  const original = env.AUCTION_TERM_FROM_ENTRY_ENABLED;
-  env.AUCTION_TERM_FROM_ENTRY_ENABLED = enabled;
-  t.after(() => { env.AUCTION_TERM_FROM_ENTRY_ENABLED = original; });
-}
+{
+  test(`regua: sem AR com aviso registrado aos 59 e 60 dias`, async (t) => {
 
-test("a chave da régua é desligada por padrão e rejeita valor inválido", () => {
-  assert.equal(envSchema.parse({ ...process.env, AUCTION_TERM_FROM_ENTRY_ENABLED: undefined }).AUCTION_TERM_FROM_ENTRY_ENABLED, false);
-  const result = envSchema.safeParse({ ...process.env, AUCTION_TERM_FROM_ENTRY_ENABLED: "indevido" });
-  assert.equal(result.success, false);
-  assert.ok(result.error?.issues.some((issue) => issue.path[0] === "AUCTION_TERM_FROM_ENTRY_ENABLED"));
-});
-
-for (const enabled of [true, false]) {
-  test(`regua: sem AR com aviso registrado aos 59 e 60 dias (chave ${enabled})`, async (t) => {
-    withFlag(t, enabled);
     const cases = registered.flatMap((row) => [candidate(59, [row]), candidate(60, [row])]);
     const { list } = await listFixture(cases);
     for (const [index, row] of cases.entries()) {
       const item = await list(row.processId);
-      const eligible = enabled && index % 2 === 1;
+      const eligible = index % 2 === 1;
       assert.deepEqual(item.reasons, eligible ? [] : ["deadline_not_reached"]);
       assert.equal(item.eligible, eligible);
     }
   });
 
-  test(`regua: sem aviso válido nunca entra, nem por lote (chave ${enabled})`, async (t) => {
-    withFlag(t, enabled);
+  test(`regua: sem aviso válido nunca entra, nem por lote`, async (t) => {
+
     const cases = [candidate(60, []), candidate(59, []), ...unregistered.flatMap((row) => [candidate(60, [row]), candidate(59, [row])])];
     const { event, service, list } = await listFixture(cases);
     for (const row of cases) {
@@ -120,11 +106,11 @@ for (const enabled of [true, false]) {
     assert.deepEqual((await service.listLots(actor, event.id, {})).items, []);
   });
 
-  test(`regua: data do AR prevalece sobre a entrada (chave ${enabled})`, async (t) => {
-    withFlag(t, enabled);
+  test(`regua: entrada prevalece sobre a data do AR`, async (t) => {
+
     const cases = [59, 60].map((days) => candidate(120, [unregistered[1]], new Date(reference.getTime() - days * DAY)));
     const { list } = await listFixture(cases);
-    assert.deepEqual((await list(cases[0].processId)).reasons, ["deadline_not_reached"]);
+    assert.deepEqual((await list(cases[0].processId)).reasons, []);
     assert.equal((await list(cases[1].processId)).eligible, true);
   });
 }
@@ -163,7 +149,7 @@ async function markFixture(days: number, notifications: readonly ProcessNotifica
 }
 
 test("marcar apto aplica o prazo, a falta de aviso e as restrições antes de gravar", async (t) => {
-  withFlag(t, true);
+
   await assert.rejects((await markFixture(59, [registered[0]]))(), { reason: "auction_deadline_not_reached" });
   assert.equal((await (await markFixture(60, [registered[0]]))()).status, "AUCTION_ELIGIBLE");
   await assert.rejects((await markFixture(60, [unregistered[0]]))(), { reason: "owner_notice_missing" });
@@ -176,7 +162,7 @@ test("marcar apto aplica o prazo, a falta de aviso e as restrições antes de gr
 });
 
 test("regua: lista, avulsa, massa e apto mantêm a ordem dos motivos", async (t) => {
-  withFlag(t, true);
+
   const restrictionAlerts = [
     { type: "JUDICIAL_CASE", label: "Processo judicial" },
     { type: "THEFT", label: "Furto" },

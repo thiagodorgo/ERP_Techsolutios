@@ -95,12 +95,9 @@ test("T-P15: regua: furto bloqueio e processo judicial param em todo ato", async
   const { env } = await import("../src/config/env.js");
   const { withTenantRls } = await import("../src/database/rls.js");
   const { localDateStr } = await import("../src/utils/local-calendar.js");
-  const previousFromEntry = env.AUCTION_TERM_FROM_ENTRY_ENABLED;
   const previousInternal = env.AUCTION_INTERNAL_CONDUCT_ENABLED;
-  env.AUCTION_TERM_FROM_ENTRY_ENABLED = true;
   env.AUCTION_INTERNAL_CONDUCT_ENABLED = false;
   t.after(() => {
-    env.AUCTION_TERM_FROM_ENTRY_ENABLED = previousFromEntry;
     env.AUCTION_INTERNAL_CONDUCT_ENABLED = previousInternal;
   });
 

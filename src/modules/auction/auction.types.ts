@@ -301,7 +301,7 @@ export type MarkEligibleInput = {
   readonly expectedFrom: ImpoundStatus; // ACTIVE_CUSTODY (guarda de corrida sob lock)
   readonly actorId?: string;
   readonly occurredAt: Date;
-  readonly readiness?: { readonly candidate: AuctionReadinessCandidate; readonly fromEntryEnabled: boolean };
+  readonly readiness?: { readonly candidate: AuctionReadinessCandidate };
 };
 
 // recordAttemptAtomic: 1 tx — (Ω5P PR-13a) PRÉ-CHECA o auction_edicts da round_number sob o lock (409
