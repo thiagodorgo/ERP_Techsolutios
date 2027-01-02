@@ -79,7 +79,7 @@ test("Dashboard 'Concluídas' com 403 (forbidden) → degrada para explicação 
   const detail = buildDashboardKpiDetail(kpi, "api", forbidden, canAll);
   assert.equal(detail.body.kind, "explain");
   const html = renderModal(detail);
-  assert.match(html, /A série diária fica indisponível/);
+  assert.match(html, /O gráfico por dia não está disponível agora/);
   // Sem gráfico: o TrendChart renderiza role="img"; o corpo degradado não.
   assert.doesNotMatch(html, /role="img"/);
 });
