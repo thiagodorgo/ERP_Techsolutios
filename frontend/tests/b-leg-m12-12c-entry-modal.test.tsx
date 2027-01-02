@@ -237,7 +237,7 @@ test("T-F9: o rascunho guarda a data de entrada e os itens, e o modal volta com 
   const key = processDraftKey("org-f9");
   const preview = adaptEntryChargePreviewResponse(PREVIEW_RESPONSE);
   const chargeItems = selectEntryChargeItems(preview, [], false).slice(0, 1);
-  writeProcessDraft(key, { ...EMPTY_PROCESS_DRAFT, step: 1, plate: "ABC1D23", enteredAt: "2026-12-01T08:30", entryDateReason: "Motivo X", chargeItems, chargeItemsTouched: true }, storage);
+  writeProcessDraft(key, { ...EMPTY_PROCESS_DRAFT, step: 1, plate: "ABC1D23", enteredAt: "2026-12-01T08:30", enteredAtTouched: true, entryDateReason: "Motivo X", chargeItems, chargeItemsTouched: true }, storage);
   const read = readProcessDraft(key, storage);
   assert.equal(read?.enteredAt, "2026-12-01T08:30");
   assert.equal(read?.entryDateReason, "Motivo X");

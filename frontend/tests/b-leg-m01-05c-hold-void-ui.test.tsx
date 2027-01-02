@@ -253,6 +253,8 @@ const RELEASE_EVENT = event(3, { from: "JUDICIAL_HOLD", to: "ACTIVE_CUSTODY", ac
 const HOLD_AGAIN = event(4, { from: "AUCTION_CLOSED", to: "AUCTION_CLOSED", action: "HOLD", holdId: "h-2" }, "2026-10-07T12:00:00.000Z");
 const OLD_FSM_HOLD = event(2, { from: "ACTIVE_CUSTODY", to: "JUDICIAL_HOLD" }, "2026-10-05T12:00:00.000Z");
 
+const confirmHold = () => press(elements(dom.doc.body, (el) => el.localName === "button" && text(el).trim() === "Confirmar bloqueio")[0]);
+
 const visible = (root: MiniDomNode) => ({
   bloquear: Boolean(byAria(root, "Bloquear processo")),
   levantar: Boolean(byAria(root, "Levantar bloqueio")),
@@ -369,6 +371,8 @@ test("B-LEG-M01-05c: atos do processo aparecem só com a chave literal, no estad
       net.events = [event(1, null), HOLD_EVENT];
       net.status = "JUDICIAL_HOLD";
       await press(byAria(view.container, "Bloquear processo"));
+      assert.deepEqual(net.posts, [], "antes de confirmar, nada é gravado");
+      await confirmHold();
       assert.deepEqual(net.posts, [{ path: HOLD_PATH, body: { foundation: "Ofício 12/2026, 3ª Vara" } }]);
       assert.ok(calls.filter((call) => call === `GET /impound-processes/${PROCESS_ID}/events`).length > eventsBefore, "os eventos foram relidos");
       assert.deepEqual(visible(view.container), { bloquear: false, levantar: true, anular: false }, "agora o cartão é o de levantar");
@@ -422,6 +426,7 @@ test("B-LEG-M01-05c: atos do processo aparecem só com a chave literal, no estad
         const isVoid = path === VOID_PATH;
         await typeInto(byId(view.container, isVoid ? "ato-anular-motivo" : "ato-bloqueio-fundamento"), "Motivo do ato");
         await press(byAria(view.container, isVoid ? "Anular processo" : "Bloquear processo"));
+        if (!isVoid) await confirmHold();
         const shown = text(atosPanel(view.container)!);
         assert.ok(shown.includes(message), `${reason}: "${message}"`);
         assert.doesNotMatch(shown, new RegExp(reason), `${reason}: o código interno não aparece`);

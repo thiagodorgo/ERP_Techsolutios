@@ -19,6 +19,7 @@ export function ProcessIdentityCard({
   vehicleTypeName,
   canOpenServiceOrder = false,
   removalParties,
+  printed = false,
 }: {
   readonly process: ProcessDetail;
   readonly yardName: string | null;
@@ -29,6 +30,8 @@ export function ProcessIdentityCard({
   readonly canOpenServiceOrder?: boolean;
   /** Nomes de quem fez a remoção, só para quem lê os cadastros; ausente = não mostra. */
   readonly removalParties?: readonly { readonly label: string; readonly name: string }[];
+  /** No impresso aprovado a autoridade sai só no cabeçalho; este campo traz apenas o agente. */
+  readonly printed?: boolean;
 }) {
   return (
     <>
@@ -52,7 +55,7 @@ export function ProcessIdentityCard({
           <Info label="Motorista" value={process.driverName ?? "—"} />
           <Info label="Proprietário" value={process.ownerName ?? "—"} />
           <Info label="Endereço do proprietário" value={formatOwnerAddress(process.ownerAddress)} />
-          <Info label="Órgão / agente" value={process.originAgentName ?? "—"} />
+          <Info label="Órgão / agente" value={[...new Set([printed ? null : process.originAuthority, process.originAgentName])].filter(Boolean).join(" · ") || "—"} />
           <Info label="Nº do procedimento" value={process.authorityCaseNumber ?? "—"} />
           <Info label="Nº do auto/BO" value={process.incidentReportNumber ?? "—"} />
           <Info label="Entrada no pátio" value={formatDateTime(process.enteredAt)} />

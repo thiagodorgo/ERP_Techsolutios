@@ -47,12 +47,14 @@ type ComparisonPanelProps = {
   readonly processId: string;
   readonly context: ProcessesApiContext;
   readonly exitRequired?: boolean;
+  /** A vistoria de recepção está concluída: sem comparação, o que falta é só a saída. */
+  readonly entryCompleted?: boolean;
   readonly showAction?: boolean;
   /** A mesma lista da aba Vistorias: é dela que vêm a situação de cada lado e a substituição de versão. */
   readonly runs?: readonly ChecklistRunSummaryItem[];
 };
 
-export function YardExitComparisonPanel({ processId, context, exitRequired, runs, showAction = true }: ComparisonPanelProps) {
+export function YardExitComparisonPanel({ processId, context, exitRequired, entryCompleted = false, runs, showAction = true }: ComparisonPanelProps) {
   const allowed = ["impound:read", "checklist_runs:read"].every((permission) => context.permissions?.includes(permission));
   const { data, loaded, denied, failed, loadedAt, reload } = useYardExitComparison(context, processId, allowed);
   const action = runs ? yardExitInspectionAction(processId, runs, context.permissions ?? []) : null;
@@ -77,7 +79,7 @@ export function YardExitComparisonPanel({ processId, context, exitRequired, runs
       ) : failed && !data ? (
         <StatePanel tone="error" embedded title="Não foi possível carregar a comparação" detail="Nada foi alterado." actions={<StatePanelAction label="Tentar novamente" onClick={() => void reload()} />} />
       ) : !data || nothingToCompare ? (
-        <StatePanel tone="empty" embedded title="Ainda sem vistoria de entrada ou de saída" detail="As diferenças aparecem quando há registros das duas etapas." />
+        <StatePanel tone="empty" embedded title={entryCompleted ? "Falta a vistoria de saída" : "Ainda sem vistoria de entrada ou de saída"} detail="As diferenças aparecem quando há registros das duas etapas." />
       ) : (
         <>
           {failed ? <StaleDataBanner lastUpdatedAt={loadedAt} onRetry={() => void reload()} /> : null}

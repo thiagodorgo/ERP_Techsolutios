@@ -40,11 +40,16 @@ type Reply = { readonly status: number; readonly body: unknown };
 
 async function openDialog(reply: Reply = { status: 200, body: { data: PROCESS } }, process: ProcessDetail = PROCESS, permissions: string[] = ["impound:correct_entry_date"]) {
   const sent: Array<Record<string, unknown>> = [];
+  const paths: string[] = [];
   let saved = 0;
   globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
     const isPatch = init?.method === "PATCH";
     if (isPatch) sent.push(JSON.parse(String(init!.body)) as Record<string, unknown>);
-    const answer = isPatch ? reply : { status: 200, body: { data: [] } };
+    const path = new URL(String(_input), "http://x").pathname;
+    paths.push(path);
+    const answer = isPatch ? reply : path.endsWith("/entry-options")
+      ? { status: 200, body: { data: { yards: [], profiles: [], vehicleTypes: [{ id: "tipo-auto", name: "Automóvel" }] } } }
+      : { status: 200, body: { data: [] } };
     return new Response(JSON.stringify(answer.body), { status: answer.status, headers: { "content-type": "application/json" } });
   }) as typeof fetch;
   const container = dom.doc.createElement("div") as MiniDomElement;
@@ -61,6 +66,11 @@ async function openDialog(reply: Reply = { status: 200, body: { data: PROCESS } 
   return {
     sent,
     savedCount: () => saved,
+    paths,
+    vehicleTypes: () => {
+      const wrapper = elements(container, (el) => el.localName === "label" && text(el).includes("Tipo de veículo"))[0]!;
+      return elements(wrapper, (el) => el.localName === "option").map((el) => text(el));
+    },
     screen: () => text(container),
     disabled: (label: string) => propsOf(field(label)).disabled,
     entry: () => propsOf(field("Entrada no pátio")) as { type: string; value: string },
@@ -140,6 +150,21 @@ test("tela: a recusa por falta de tarifa aparece em portugues", async () => {
   assert.equal(dialog.savedCount(), 0);
   assert.equal(dialog.entry().value, "2026-12-12T00:00", "o que a pessoa digitou continua na tela");
   await dialog.close();
+});
+
+test("tipo de veículo: quem não lê o cadastro escolhe entre as opções da abertura, e o tipo inativo gravado continua à vista", async () => {
+  const operator = ["impound:read", "impound:update", "impound:create"];
+  const current = await openDialog(undefined, { ...PROCESS, vehicleTypeId: "tipo-auto", vehicleTypeName: "Automóvel" } as ProcessDetail, operator);
+  assert.deepEqual(current.vehicleTypes(), ["Automóvel"]);
+  assert.ok(!current.paths.some((path) => path.endsWith("/vehicle-types")), "não pede o cadastro que lhe é recusado");
+  await current.close();
+  const inactive = await openDialog(undefined, { ...PROCESS, vehicleTypeId: "tipo-antigo", vehicleTypeName: "Triciclo" } as ProcessDetail, operator);
+  assert.deepEqual(inactive.vehicleTypes(), ["Triciclo", "Automóvel"]);
+  await inactive.close();
+  const reader = await openDialog(undefined, { ...PROCESS, vehicleTypeId: "tipo-antigo", vehicleTypeName: "Triciclo" } as ProcessDetail, ["impound:read", "impound:update"]);
+  assert.deepEqual(reader.vehicleTypes(), ["Triciclo"]);
+  assert.ok(!reader.paths.some((path) => path.endsWith("/entry-options")), "sem a chave de abrir, não pede as opções");
+  await reader.close();
 });
 
 test("data e motivo exigem permissão própria, com a ajuda visível", async () => {

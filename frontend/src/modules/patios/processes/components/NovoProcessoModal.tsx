@@ -66,6 +66,17 @@ const STEP_NAMES = ["Veículo e proprietário", "Origem e remoção", "Conferir 
 
 type LoadState = "loading" | "ready" | "error";
 
+/** Campo do formulário cujo erro tem outro nome; os demais usam o próprio. */
+const ERRORS_OF_FIELD: Partial<Record<keyof ProcessDraft, readonly ProcessCreateField[]>> = {
+  plate: ["vehiclePlate"],
+  brand: ["vehicleBrand"],
+  model: ["vehicleModel"],
+  color: ["vehicleColor"],
+  unidentified: ["vehiclePlate", "unidentifiedReason"],
+  step: [],
+  actionId: [],
+};
+
 const NO_ENTRY_OPTIONS: EntryOptions = { yards: [], profiles: [], vehicleTypes: [] };
 
 export function NovoProcessoModal({
@@ -85,10 +96,10 @@ export function NovoProcessoModal({
   const parties = useRemovalPartyOptions(context, permissions, { credentials: true });
   const canSeeEntryValues = permissions.includes("charging:read");
   const draftKey = processDraftKey(context.tenantId, userId);
-  // Sem data no rascunho, a entrada começa em "agora" (o minuto corrente, neste navegador).
+  // Sem data no rascunho, ou com a que ninguém tocou, a entrada começa em "agora" (o minuto corrente, neste navegador).
   const [form, setForm] = useState<ProcessDraft>(() => {
     const draft = readProcessDraft(draftKey) ?? EMPTY_PROCESS_DRAFT;
-    return { ...draft, actionId: draft.actionId || newImpoundActionId(), enteredAt: draft.enteredAt || entryDateInputValue(new Date()) };
+    return { ...draft, actionId: draft.actionId || newImpoundActionId(), enteredAt: (draft.enteredAtTouched && draft.enteredAt) || entryDateInputValue(new Date()) };
   });
   const [{ yards, profiles, vehicleTypes }, setOptions] = useState<EntryOptions>(NO_ENTRY_OPTIONS);
   const [optionsState, setOptionsState] = useState<LoadState>("loading");
@@ -109,19 +120,24 @@ export function NovoProcessoModal({
   const saved = useRef(false);
   const step = Math.min(Math.max(form.step, 0), 2);
   const actionsRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (fieldErrors.removalCalledTime || fieldErrors.removalArrivalTime || fieldErrors.removalDistanceKm) setOriginSection("route");
-    else if (Object.keys(fieldErrors).length > 0) setOriginSection("origin");
-    if (Object.keys(fieldErrors).length > 0) setVehicleSection("vehicle");
-  }, [fieldErrors]);
-
+  // Mostra os erros e leva às abas deles. Corrigir um campo só apaga o erro dele: não tira a pessoa da aba em que está.
+  const showFieldErrors = (errors: Partial<Record<ProcessCreateField, string>>) => {
+    setFieldErrors(errors);
+    setOriginSection(errors.removalCalledTime || errors.removalArrivalTime || errors.removalDistanceKm ? "route" : "origin");
+    setVehicleSection("vehicle");
+  };
+  const clearFieldErrors = (fields: readonly ProcessCreateField[]) => setFieldErrors((current) =>
+    fields.some((field) => current[field]) ? Object.fromEntries(Object.entries(current).filter(([field]) => !fields.includes(field as ProcessCreateField))) : current);
 
   // O aviso cresce abaixo da dobra: a janela rola até ele e os botões ficarem à vista.
   useEffect(() => {
     if (notice) actionsRef.current?.scrollIntoView?.({ block: "end" });
   }, [notice]);
 
-  const set = <K extends keyof ProcessDraft>(field: K, value: ProcessDraft[K]) => setForm((current) => ({ ...current, [field]: value }));
+  const set = <K extends keyof ProcessDraft>(field: K, value: ProcessDraft[K]) => {
+    setForm((current) => ({ ...current, [field]: value }));
+    clearFieldErrors(ERRORS_OF_FIELD[field] ?? [field as ProcessCreateField]);
+  };
 
   useEffect(() => clearProcessDraft(legacyProcessDraftKey(context.tenantId)), [context.tenantId]);
 
@@ -173,6 +189,7 @@ export function NovoProcessoModal({
     const driverGone = form.towDriverId !== "" && kept.towDriverId === "";
     setPartyNotice(driverGone ? "O guincheiro não atende neste pátio e saiu. Escolha de novo." : null);
     setForm((current) => ({ ...withYard(current, next, towDrivers), yardId: next }));
+    clearFieldErrors(["yardId"]);
   }
 
   // Acesso com um pátio só: ele já vem escolhido (o servidor também o herdaria).
@@ -305,7 +322,7 @@ export function NovoProcessoModal({
       const errors = validateProcessCreate(payload).filter((error) => processCreateFieldStep(error.field) < next);
       const firstStep = firstStepWithError(errors);
       if (firstStep !== null) {
-        setFieldErrors(Object.fromEntries(errors.map((error) => [error.field, error.message])));
+        showFieldErrors(Object.fromEntries(errors.map((error) => [error.field, error.message])));
         set("step", firstStep);
         return;
       }
@@ -342,11 +359,13 @@ export function NovoProcessoModal({
     const errors = validateProcessCreate(payload);
     const firstStep = firstStepWithError(errors);
     if (firstStep !== null) {
-      setFieldErrors(Object.fromEntries(errors.map((error) => [error.field, error.message])));
+      showFieldErrors(Object.fromEntries(errors.map((error) => [error.field, error.message])));
       set("step", firstStep);
       return;
     }
     setFieldErrors({});
+    // O envio pode ter chegado: a hora enviada fica no rascunho para a nova tentativa ser a mesma.
+    set("enteredAtTouched", true);
     setSaving(true);
     try {
       const result = await createProcess(context, payload);
@@ -365,7 +384,7 @@ export function NovoProcessoModal({
         // O servidor recusou: a criação é atômica, nada foi gravado. Com campo, volta ao passo dele com o campo
         // marcado; preço ou tarifa mudados pedem uma prévia nova.
         const failure = describeProcessCreateFailure({ status: error.status, reason: error.reason, field: error.field });
-        if (failure.field) setFieldErrors({ [failure.field]: failure.message });
+        if (failure.field) showFieldErrors({ [failure.field]: failure.message });
         setServerError(failure.message);
         if (failure.step !== null) set("step", failure.step);
         // Item recusado sem o lançamento livre de itens: a sugestão mudou depois de lida. Lê de novo para conferir.
@@ -608,7 +627,7 @@ export function NovoProcessoModal({
           type="datetime-local"
           value={form.enteredAt}
           max={entryDateInputValue(new Date())}
-          onChange={(event) => set("enteredAt", event.target.value)}
+          onChange={(event) => { set("enteredAt", event.target.value); set("enteredAtTouched", true); }}
           aria-invalid={invalid("enteredAt")}
           helper="Padrão: agora. Não aceita data futura."
         />
@@ -630,7 +649,7 @@ export function NovoProcessoModal({
         options={parties}
         errors={fieldErrors}
         yardId={form.yardId}
-        onChange={(next) => { setPartyNotice(null); setForm((current) => ({ ...current, ...next })); }}
+        onChange={(next) => { setPartyNotice(null); setForm((current) => ({ ...current, ...next })); clearFieldErrors(["supplierId", "towDriverId", "authorityCredentialId"]); }}
       />
       {partyNotice ? <div role="status" className="novo-processo-full-width">{partyNotice}</div> : null}
     </div>

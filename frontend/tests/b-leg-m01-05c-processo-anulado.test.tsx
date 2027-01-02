@@ -245,7 +245,7 @@ test("B-LEG-M01-05c: processo anulado aparece Anulado, tom audit, sem ação da 
         assert.match(statusChip!.getAttribute("class") ?? "", /ui-tone-audit/, `${appearance}: tom de auditoria`);
         assert.doesNotMatch(shown, /Em remoção/, `${appearance}: nunca "Em remoção"`);
         assert.doesNotMatch(shown, /Registrar chegada ao pátio/, `${appearance}: a FSM não oferece a chegada`);
-        assert.match(shown, /Nenhuma transição disponível/, `${appearance}: a transição de estado não tem ação`);
+        assert.match(shown, /Nada a fazer aqui agora\./, `${appearance}: a transição de estado não tem ação`);
         assert.equal(byAria(view.container, "Anular processo"), undefined, `${appearance}: anulado não se anula de novo`);
       } finally {
         await view.unmount();

@@ -107,7 +107,7 @@ export function DossiePrintDocument({
       </header>
 
       <div style={stack}>
-        <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} spotUnread={spotUnread} />
+        <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} spotUnread={spotUnread} printed />
 
         <Card title="Vistoria de recepção">
           <InspectionSection view={inspection} context={context} />
