@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 // B-J4 (P-J4-ROTA-CONTA-PATIOS, f4) — PUT /api/v1/financial-accounts/:id/yards no PostgreSQL, pela rota HTTP,
 // sob papel NOSUPERUSER NOBYPASSRLS. Prova o que a memória não alcança: o recorte pelo alcance EFETIVO do ator,
 // a recusa de pátio de outra organização, o caixa aberto e a conta cadastrada do pátio que travam a retirada,
@@ -82,6 +83,7 @@ if (!connectionString) {
        WHERE c.table_schema = 'public' AND c.column_name = 'tenant_id' AND c.data_type = 'uuid'`;
     await admin.$transaction(
       async (tx) => {
+        await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
         await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
         await tx.$executeRawUnsafe("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id = ANY($1::uuid[]))", tenants);
         for (const { name } of tables) await tx.$executeRawUnsafe(`DELETE FROM "${name}" WHERE tenant_id = ANY($1::uuid[])`, tenants);

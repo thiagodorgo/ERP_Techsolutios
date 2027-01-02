@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -322,6 +323,7 @@ async function teardown(admin: PrismaClient, tenantId: string): Promise<void> {
     if (achou.length > 0) comLinha.push(table_name);
   }
   await admin.$transaction(async (tx) => {
+    await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
     await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
     await tx.$executeRawUnsafe("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id = $1::uuid)", tenantId);
     for (const table_name of comLinha) await tx.$executeRawUnsafe(`DELETE FROM "${table_name}" WHERE tenant_id = $1::uuid`, tenantId);

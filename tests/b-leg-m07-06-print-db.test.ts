@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -355,6 +356,7 @@ async function seed(db: ReturnType<typeof createPrismaClient>, tenant: string, u
 
 async function cleanup(db: ReturnType<typeof createPrismaClient>, tenant: string, identity?: string, removeGroup = true): Promise<void> {
   await db.$transaction(async (tx) => {
+    await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
     await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
     for (const table of ["audit_logs", "economic_group_managers", "auth_identity_links", "user_permission_grants", "fiscal_documents", "process_charges", "impound_processes", "user_access_scopes", "user_role_assignments", "economic_group_members", "fiscal_service_classifications", "fiscal_tax_rules", "tenant_fiscal_settings", "yards", "branches", "jurisdiction_profiles", "users"]) {
       await tx.$executeRawUnsafe(`DELETE FROM "${table}" WHERE tenant_id = $1::uuid`, tenant);

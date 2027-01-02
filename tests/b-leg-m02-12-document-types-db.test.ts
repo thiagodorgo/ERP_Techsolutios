@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 // B-LEG-M02-12b: produto usa papel de aplicação; administração usada só para semear e conferir.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -63,6 +64,7 @@ async function fixture() {
 
 async function cleanup(tenantId: string) {
   await prisma.$transaction(async (tx) => {
+    await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
     await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
     await tx.processDocumentPrint.deleteMany({ where: { tenant_id: tenantId } });
     await tx.impoundProcessDocument.deleteMany({ where: { tenant_id: tenantId } });

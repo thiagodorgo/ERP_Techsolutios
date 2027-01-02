@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 import { withPlatformAdminFixtureLock } from "./helpers/shared-global-roles.js";
 import "dotenv/config";
 
@@ -101,6 +102,7 @@ if (!process.env.DATABASE_URL) {
           }
 
           await db.$transaction(async (tx) => {
+            await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
             await tx.$executeRawUnsafe(
               `INSERT INTO role_permissions (role_id, permission_id)
                SELECT r.id, p.id FROM roles r CROSS JOIN permissions p

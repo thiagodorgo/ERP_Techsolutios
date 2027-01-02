@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { parsePlatformFleetAccessDto } from "../src/modules/platform/platform-fleet-access.validator.js";
@@ -62,6 +63,7 @@ test("T-19 o Admin da Plataforma abre e fecha a Frota de uma pessoa", {
       const { drainCloudUsageBestEffortForTests } = await import("../src/modules/cloud-usage/cloud-usage.service.js");
       await drainCloudUsageBestEffortForTests();
       await db.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
         await tx.auditLog.deleteMany({ where: { tenant_id: { in: tenantIds } } });
         await tx.authSession.deleteMany({ where: { tenant_id: { in: tenantIds } } });
         await tx.userPermissionGrant.deleteMany({ where: { tenant_id: { in: tenantIds } } });

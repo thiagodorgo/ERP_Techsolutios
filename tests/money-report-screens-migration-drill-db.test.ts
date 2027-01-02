@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -44,6 +45,7 @@ test("relatórios financeiros: migração repetível e prefixo quebrado atômico
   const countKeys = () => db.permission.count({ where: target });
   assert.equal(await countKeys(), 2, "deploy cria as duas chaves");
   await db.$transaction([
+    db.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL),
     db.rolePermission.deleteMany({ where: { permission: target } }),
     db.permission.deleteMany({ where: target }),
   ]);

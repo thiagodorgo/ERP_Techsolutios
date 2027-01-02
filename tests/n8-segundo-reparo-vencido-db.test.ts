@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -37,7 +38,8 @@ if (!url) {
       const count = await prisma.$queryRawUnsafe<Array<{ n: number }>>("SELECT count(*)::int AS n FROM process_notifications WHERE tenant_id = $1::uuid AND process_id = $2::uuid AND kind = 'REPAIR_PRESENTATION_OVERDUE'", tenant, processId);
       assert.equal(count[0].n, 1);
     } finally {
-      await prisma.$transaction(async tx => { await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'"); await sweepTenant(tx as never, tenant, []); }, { timeout: 120_000 });
+      await prisma.$transaction(async tx => {
+        await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL); await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'"); await sweepTenant(tx as never, tenant, []); }, { timeout: 120_000 });
       await prisma.$disconnect();
     }
   });

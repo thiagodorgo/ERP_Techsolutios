@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -239,6 +240,7 @@ test("F2 · pendências do carimbo financeiro por conta", { skip: !databaseUrl &
       if (tenantId) {
         const where = { tenant_id: tenantId };
         await db.$transaction([
+    db.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL),
           db.cheque.deleteMany({ where }),
           db.financialEntry.deleteMany({ where }),
           db.financialTitle.deleteMany({ where }),

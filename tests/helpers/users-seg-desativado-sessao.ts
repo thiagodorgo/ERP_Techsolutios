@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./rbac-table-locks.js";
 import { request as httpRequest } from "node:http";
 import type { Server } from "node:http";
 
@@ -165,6 +166,7 @@ export async function desmontarSessaoReal(h: SessaoRealHarness): Promise<void> {
       `;
 
       await h.admin.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
         // Trava a organização antes de varrer: gravação paralela de outra suíte espera e não deixa linha órfã.
         await tx.$queryRaw`SELECT id FROM tenants WHERE id = ANY(${[...h.tenantIds]}::uuid[]) ORDER BY id FOR UPDATE`;
         await tx.$executeRaw`SET LOCAL session_replication_role = 'replica'`;

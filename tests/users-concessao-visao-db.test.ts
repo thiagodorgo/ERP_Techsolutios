@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -90,6 +91,7 @@ if (!connectionString) {
         if (existente) return existente;
         const { id: roleId } = await ensureSharedGlobalRole(admin, { key });
         await admin.$transaction(async (tx) => {
+          await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
           await tx.$executeRawUnsafe("SELECT pg_advisory_xact_lock(20260863::bigint)");
           for (const permissao of (ROLE_PERMISSIONS as Record<string, readonly string[]>)[key]) {
             const [{ id: pid }] = await tx.$queryRawUnsafe<Array<{ id: string }>>(
@@ -505,6 +507,7 @@ async function teardown(admin: PrismaClient, tenantId: string): Promise<void> {
       ORDER BY c.table_name`,
   );
   await admin.$transaction(async (tx) => {
+    await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
     await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
     await tx.$executeRawUnsafe("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id = $1::uuid)", tenantId);
     for (const { table_name } of tabelas) await tx.$executeRawUnsafe(`DELETE FROM "${table_name}" WHERE tenant_id = $1::uuid`, tenantId);

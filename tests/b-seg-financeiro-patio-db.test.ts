@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 import { seedLedgerCharge } from "./helpers/payout-ledger-seed.js";
 // B-SEG-FINANCEIRO-PATIO, parte A — cheque e título só do pátio de quem pede, no PostgreSQL, pela rota HTTP, sob papel
 // NOSUPERUSER NOBYPASSRLS. Pátios 1 e 2 na mesma filial, e uma segunda organização. Toda recusa por pátio tem de ser
@@ -151,6 +152,7 @@ if (!connectionString) {
        WHERE c.table_schema = 'public' AND c.column_name = 'tenant_id' AND c.data_type = 'uuid'`;
     await admin.$transaction(
       async (tx) => {
+        await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
         await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
         await tx.$executeRawUnsafe("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id = ANY($1::uuid[]))", tenants);
         for (const { name } of tables) await tx.$executeRawUnsafe(`DELETE FROM "${name}" WHERE tenant_id = ANY($1::uuid[])`, tenants);

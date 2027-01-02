@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 /**
  * B-PAGINA-DO-CAIXA — Fatia F1 (servidor) contra Postgres real (T-01, T-02, T-03, T-04, T-05, T-13 estado do quadro).
  *
@@ -985,6 +986,7 @@ after(async () => {
     );
     for (const tenantId of h.tenantIds) {
       await h.admin.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
         await tx.$executeRawUnsafe(`SET LOCAL session_replication_role = 'replica'`);
         for (const { table_name } of tables) {
           await tx.$executeRawUnsafe(`DELETE FROM "${table_name}" WHERE tenant_id = $1::uuid`, tenantId);

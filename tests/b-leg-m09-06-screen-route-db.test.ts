@@ -1,3 +1,4 @@
+import { RBAC_MIGRATION_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -55,7 +56,12 @@ test("T-R4-G0-05-db: migração mantém todos os atos e concede as duas telas pa
   try {
     await client.query("BEGIN");
     // A migração varre os papéis de todas as organizações: sem a trava, a limpeza de outra suíte apaga um papel no meio (23503).
-    await client.query("LOCK TABLE roles IN SHARE ROW EXCLUSIVE MODE");
+    await client.query(RBAC_MIGRATION_LOCK_SQL);
+    // O job backend também roda sem seed; o arranjo exige atos e telas presentes.
+    await client.query(
+      "INSERT INTO permissions (key, description) SELECT key, key FROM unnest($1::text[]) AS fixture(key) ON CONFLICT (key) DO NOTHING",
+      [[credentialAction, vehicleRead, vehicleCreate, credentialScreen, vehicleScreen]],
+    );
     // Limpeza de suíte vizinha em modo réplica não corre a cascata e deixa concessão de papel já apagado, estado que a chave
     // estrangeira impede fora dos testes. A retirada vale só nesta transação, que termina em ROLLBACK.
     const orphans = await client.query("DELETE FROM role_permissions rp WHERE NOT EXISTS (SELECT 1 FROM roles r WHERE r.id = rp.role_id)");

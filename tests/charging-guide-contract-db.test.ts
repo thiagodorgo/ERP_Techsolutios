@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -360,6 +361,7 @@ async function teardown(deps: { admin: any; role: EphemeralRole; tenants: string
   );
   for (const tenantId of tenants) {
     await admin.$transaction(async (tx: any) => {
+      await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
       await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
       for (const { table_name } of tables) {
         if (table_name === "roles") continue;

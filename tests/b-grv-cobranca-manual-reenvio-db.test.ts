@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 // B-GRV-COBRANCA-MANUAL-REENVIO — reenviar uma cobrança lançada à mão não cobra o cliente duas vezes. Pela ROTA REAL, no
 // PostgreSQL, sob papel efêmero NOSUPERUSER NOBYPASSRLS. O retrato de cada caso conta cobranças, eventos da cadeia de
 // custódia, auditorias e o saldo da guia: é o dinheiro que o balcão cobra.
@@ -726,6 +727,7 @@ async function purgeTenants(admin: any, tenantIds: readonly string[]): Promise<v
         AND table_name IN (SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE')`,
   )) as Array<{ table_name: string }>;
   await admin.$transaction(async (tx: any) => {
+    await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
     await tx.$executeRawUnsafe(`SET LOCAL session_replication_role = 'replica'`);
     for (const { table_name } of tables) await tx.$executeRawUnsafe(`DELETE FROM "${table_name}" WHERE tenant_id = ANY($1::uuid[])`, tenantIds);
     await tx.$executeRawUnsafe(`DELETE FROM branches WHERE tenant_id = ANY($1::uuid[])`, tenantIds);

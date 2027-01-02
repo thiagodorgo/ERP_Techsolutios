@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -110,6 +111,7 @@ if (!connectionString) {
         const existente = papeis.get(key);
         if (existente) return existente;
         const id = await admin.$transaction(async (tx) => {
+          await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
           await tx.$executeRawUnsafe("SELECT pg_advisory_xact_lock(20260863::bigint)");
           const achado = await tx.$queryRawUnsafe<Array<{ id: string }>>(
             "SELECT id FROM roles WHERE key = $1 AND tenant_id IS NULL ORDER BY created_at ASC LIMIT 1",
@@ -490,11 +492,12 @@ if (!connectionString) {
       } catch {
         // sem uso de nuvem pendente
       }
+      // Encerra e drena o cliente do app antes da limpeza administrativa.
+      await efemera.drop();
       for (const tenantId of tenants) {
         await clearFleetTrackingFixture(admin, tenantId);
         await teardown(admin, tenantId);
       }
-      await efemera.drop();
       await admin.$disconnect();
       fs.rmSync(dirAnexos, { recursive: true, force: true });
     }
@@ -511,6 +514,7 @@ async function teardown(admin: PrismaClient, tenantId: string): Promise<void> {
       ORDER BY c.table_name`,
   );
   await admin.$transaction(async (tx) => {
+    await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
     await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
     await tx.$executeRawUnsafe("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id = $1::uuid)", tenantId);
     for (const { table_name } of tabelas) await tx.$executeRawUnsafe(`DELETE FROM "${table_name}" WHERE tenant_id = $1::uuid`, tenantId);

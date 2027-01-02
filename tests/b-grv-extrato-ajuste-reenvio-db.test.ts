@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -247,6 +248,7 @@ if (!connectionString) {
       if (!org) continue;
       await admin.$transaction(
         async (tx: any) => {
+          await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
           await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
           await sweepTenant(tx, org.tenantId, []);
         },

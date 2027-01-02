@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 import { endOfLocalDay, localDateStr } from "../src/modules/charging/charge.accrual.js";
 import "dotenv/config";
 
@@ -262,6 +263,7 @@ if (!connectionString) {
     const timeoutMs = 120_000; // explícito: o savepoint triplica os comandos da varredura (o padrão do Prisma é 5 s)
     await client.$transaction(
       async (tx) => {
+        await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
         await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
         await sweepTenant(sweepClientWithSavepoints(tx), tenantId, []);
       },

@@ -99,7 +99,7 @@ if (!connectionString) {
 
   test("T-07A-04: dicionário divergente falha antes da escrita da tabela", async () => {
     const h = await harness();
-    const { repository, input } = await tableCommitFixture(h);
+    const { repository, input } = await tableCommitFixture(h, "origem-identidade-divergente");
     const before = await tableCommitState(h, input.batchId);
     assert.deepEqual(before.batch.checkpoint, { nextTableIndex: 1, lastTable: "status_veiculos" });
     assert.equal(before.records.length, 1);
@@ -115,7 +115,7 @@ if (!connectionString) {
 
   test("T-07A-05: identidade completa e igual permite commit e retomada", async () => {
     const h = await harness();
-    const { repository, input } = await tableCommitFixture(h);
+    const { repository, input } = await tableCommitFixture(h, "origem-identidade-igual");
     const before = await tableCommitState(h, input.batchId);
     const committed = await repository.commitTable(h.tenantId, input);
     const checkpoint = { nextTableIndex: 2, lastTable: "motoristas" };
@@ -169,7 +169,7 @@ if (!connectionString) {
     const h = await harness();
     const repository = new PrismaLegacyImportRepository(h.role.client);
     const batch = await repository.createBatch(h.tenantId, identity);
-    const sourceKey = randomUUID();
+    const sourceKey = "origem-duvida-idempotencia";
     const input: CommitLegacyImportTableInput = {
       ...identity,
       batchId: batch.id,
@@ -219,7 +219,7 @@ if (!connectionString) {
 
   test("07a: projeção M03 mantém seu erro de versão do dicionário", async () => {
     const h = await harness();
-    const { repository, input } = await tableCommitFixture(h);
+    const { repository, input } = await tableCommitFixture(h, "origem-dicionario-m03");
     const before = await tableCommitState(h, input.batchId);
 
     await assert.rejects(repository.projectM03Archive(h.tenantId, {
@@ -281,10 +281,9 @@ if (!connectionString) {
     scope: "archive" as const,
   };
 
-  async function tableCommitFixture(h: Harness) {
+  async function tableCommitFixture(h: Harness, sourceKey: string) {
     const repository = new PrismaLegacyImportRepository(h.role.client);
     const batch = await repository.createBatch(h.tenantId, identity);
-    const sourceKey = randomUUID();
     const record = (table: "status_veiculos" | "motoristas", keyColumn: string): LegacyHistoricalRecordInput => ({
       sourceSystem: "synthetic_legacy",
       sourceTable: table,
