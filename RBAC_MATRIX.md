@@ -514,4 +514,6 @@ O Estoque não recebe `suppliers:read` nem `yard:read`: as telas Fornecedores, P
 
 As listas de fornecedores e pátios aceitam também `financial_titles:create` (Financeiro), com a mesma resposta curta.
 
+`commissions:settle` lê a lista de profissionais (`GET /api/v1/operator-profiles`) só com nome e situação. Nenhum perfil recebe permissão nova.
+
 **Aprovação de cotação fechada por padrão enquanto não houver limite de gasto:** somente o administrador da organização e o gestor do grupo, representado por `tenant_admin` na organização, aprovam. O papel `manager` não identifica o gestor pai. `finance` e `legacy_finance` não aprovam, mesmo que tenham uma concessão individual da ação. O limite de gasto pertence ao bloco d01-gestorpai; sua integração deve preceder a habilitação do Financeiro. A regra vale também pela rota genérica de aprovações. Quem criou ou enviou continua impedido de decidir a própria cotação.
