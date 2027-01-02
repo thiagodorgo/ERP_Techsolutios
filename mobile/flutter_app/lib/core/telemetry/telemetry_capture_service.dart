@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 import '../config/app_config.dart';
 import '../location/device_location_provider.dart';
 import '../location/location_consent_store.dart';
+import '../sync/arrival_cadence.dart';
 import '../sync/sync_models.dart';
 import 'open_access_mark.dart';
 import 'telemetry_event.dart';
@@ -48,9 +49,10 @@ class TelemetryCaptureResult {
 
 /// Serviço de captura de telemetria. Coleta heartbeat (GPS consent-gated) numa
 /// cadência + `distanceFilter`, e emite os eventos de ciclo (connect/disconnect)
-/// e recusa. Um só timer, que roda enquanto `start()` estiver ativo — também
-/// com o app minimizado (D-DONO-2512-APP-TRES-RESPOSTAS), mantido pelo
-/// [ContinuousLocationTracker] do aparelho. NÃO usa WorkManager nem isolate:
+/// e recusa. Uma só [ArrivalCadence], enquanto `start()` estiver ativo — também
+/// com o app minimizado (D-DONO-2512-APP-TRES-RESPOSTAS): a posição que chega
+/// do [ContinuousLocationTracker] mantém a cadência se o relógio do app dormir.
+///  NÃO usa WorkManager nem isolate:
 /// app encerrado, nada é capturado.
 class TelemetryCaptureService {
   TelemetryCaptureService({
@@ -68,6 +70,7 @@ class TelemetryCaptureService {
     this.onHeartbeatQueued,
     this.claimBuffer,
     this.openAccessMark,
+    this.onCadence,
   }) : _store = store,
        _deviceLocationProvider = deviceLocationProvider,
        _consentStore = consentStore,
@@ -98,7 +101,12 @@ class TelemetryCaptureService {
   /// A marca do acesso aberto, para a saída não se perder com o app fechado.
   final OpenAccessMark? openAccessMark;
 
-  Timer? _timer;
+  /// Chamado ao fim de cada vez da cadência, com ou sem ponto novo: o que está
+  /// guardado sai mesmo com a pessoa parada.
+  final void Function()? onCadence;
+
+  ArrivalCadence? _cadence;
+  TenantIdResolver? _tenantIdResolver;
   bool _active = false;
 
   /// Muda a cada `stop`. A captura que começou num ciclo de primeiro plano só
@@ -116,16 +124,19 @@ class TelemetryCaptureService {
   /// enquanto ativo não empilham timers.
   void start(TenantIdResolver tenantIdResolver) {
     _active = true;
-    _timer ??= Timer.periodic(
-      heartbeatInterval,
-      (_) => _onTick(tenantIdResolver),
+    _tenantIdResolver = tenantIdResolver;
+    final cadence = _cadence ??= ArrivalCadence(
+      interval: heartbeatInterval,
+      clock: _clock,
+      run: () => _onTick(),
     );
+    cadence.start();
     final provider = _deviceLocationProvider;
     if (provider is ContinuousLocationTracker) {
       final tracker = provider as ContinuousLocationTracker;
       // Sem a permissão de enviar, o aparelho não é mantido ligado.
       _hasLocationSendPermission()
-          ? tracker.startTracking()
+          ? tracker.startTracking(onPosition: cadence.arrived)
           : tracker.stopTracking();
     }
   }
@@ -136,8 +147,7 @@ class TelemetryCaptureService {
   void stop() {
     _active = false;
     _foregroundCycle++;
-    _timer?.cancel();
-    _timer = null;
+    _cadence?.stop();
     final provider = _deviceLocationProvider;
     if (provider is ContinuousLocationTracker) {
       (provider as ContinuousLocationTracker).stopTracking();
@@ -147,10 +157,10 @@ class TelemetryCaptureService {
     _lastLng = null;
   }
 
-  Future<void> _onTick(TenantIdResolver tenantIdResolver) async {
+  Future<void> _onTick() async {
     if (!_active) return;
     final cycle = _foregroundCycle;
-    final tenantId = tenantIdResolver();
+    final tenantId = _tenantIdResolver?.call();
     if (tenantId == null || tenantId.trim().isEmpty) return;
     try {
       await captureHeartbeat(
@@ -166,6 +176,7 @@ class TelemetryCaptureService {
     } catch (_) {
       // A marca do acesso também não derruba o app.
     }
+    if (_active && cycle == _foregroundCycle) onCadence?.call();
   }
 
   /// Captura um heartbeat GPS. **Gate de consentimento do cliente**

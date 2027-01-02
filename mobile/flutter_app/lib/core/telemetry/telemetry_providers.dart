@@ -54,6 +54,9 @@ final openAccessMarkProvider = Provider<OpenAccessMark>(
   (_) => OpenAccessMark(),
 );
 
+/// Hora do aparelho usada pela captura (trocada nos testes).
+final telemetryClockProvider = Provider<TelemetryClock>((_) => DateTime.now);
+
 /// Serviço de captura — long-lived (mantém o timer de foreground). O gate de
 /// permissão `field_location:send` é lido do bootstrap no momento da captura.
 final telemetryCaptureServiceProvider = Provider<TelemetryCaptureService>((
@@ -75,7 +78,9 @@ final telemetryCaptureServiceProvider = Provider<TelemetryCaptureService>((
         false,
     claimBuffer: (tenantId) =>
         ref.read(locationConsentSyncProvider).claimBuffer(tenantId),
+    clock: ref.watch(telemetryClockProvider),
     openAccessMark: ref.watch(openAccessMarkProvider),
+    onCadence: () => ref.read(pendingPassCadenceProvider).arrived(),
     onHeartbeatQueued: () => unawaited(
       ref.read(autoSyncCoordinatorProvider.notifier).sendPositions(),
     ),

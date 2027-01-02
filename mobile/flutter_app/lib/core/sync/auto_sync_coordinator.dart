@@ -16,6 +16,7 @@ import '../location/location_consent_providers.dart';
 import '../network/api_error.dart';
 import '../network/connectivity_repository.dart';
 import '../telemetry/telemetry_providers.dart';
+import 'arrival_cadence.dart';
 import 'expense_sync_pass.dart';
 import 'sync_action_routing.dart';
 import 'sync_models.dart';
@@ -293,6 +294,21 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
   static bool _wakesAutomaticResend(SyncAction action) =>
       action.status == SyncStatus.pending ||
       (action.status == SyncStatus.failed && !isStalledAction(action));
+
+  int _pendingPasses = 0;
+
+  /// A vez da passada de um minuto. Com a passada leve em curso (o ponto que
+  /// acabou de chegar saindo), espera ela terminar: o resto da fila não perde a
+  /// vez. A cada cinco, tenta também as fotos que já falharam várias vezes.
+  Future<void> pendingPass() async {
+    final tired = ++_pendingPasses % 5 == 0;
+    if (_lightPass) {
+      final epoch = _currentEpoch();
+      await (_passEnded ??= Completer<void>()).future;
+      if (!ref.mounted || !_passStillValid(epoch)) return;
+    }
+    await syncIfPending(tired: tired);
+  }
 
   /// A passada de um minuto: só roda quando há o que enviar. As fotos da
   /// chegada não esperam as posições; [tired] tenta também as que já falharam
@@ -622,6 +638,18 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
     return 'Falha na sincronização. Tente novamente.';
   }
 }
+
+/// A cadência da passada de um minuto, ligada junto com a captura.
+final pendingPassCadenceProvider = Provider<ArrivalCadence>((ref) {
+  final cadence = ArrivalCadence(
+    interval: const Duration(minutes: 1),
+    clock: () => ref.read(autoSyncCoordinatorProvider.notifier).clock(),
+    run: () =>
+        unawaited(ref.read(autoSyncCoordinatorProvider.notifier).pendingPass()),
+  );
+  ref.onDispose(cadence.stop);
+  return cadence;
+});
 
 final autoSyncCoordinatorProvider =
     NotifierProvider<AutoSyncCoordinator, AutoSyncState>(

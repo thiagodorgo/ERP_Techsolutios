@@ -14,6 +14,7 @@ import '../core/config/app_config.dart';
 import '../core/network/connectivity_bridge.dart';
 import '../core/location/location_consent_providers.dart';
 import '../core/location/location_gate.dart';
+import '../core/sync/arrival_cadence.dart';
 import '../core/sync/auto_sync_coordinator.dart';
 import '../core/telemetry/telemetry_capture_service.dart';
 import '../core/telemetry/telemetry_providers.dart';
@@ -42,7 +43,7 @@ class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
   String? _captureOwner;
   TelemetryCaptureService? _activeCapture;
   String? _captureTenant;
-  Timer? _pendingTimer;
+  ArrivalCadence? _pendingPass;
   bool _sendsPositions = false;
 
   @override
@@ -127,8 +128,8 @@ class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
   }
 
   void _stopCapture() {
-    _pendingTimer?.cancel();
-    _pendingTimer = null;
+    _pendingPass?.stop();
+    _pendingPass = null;
     _activeCapture?.stop();
     _activeCapture = null;
     _captureOwner = null;
@@ -192,14 +193,9 @@ class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
     );
     capture.start(_activeTenantId);
     _recordConnect();
-    _pendingTimer = Timer.periodic(
-      const Duration(minutes: 1),
-      (timer) => unawaited(
-        ref
-            .read(autoSyncCoordinatorProvider.notifier)
-            .syncIfPending(tired: timer.tick % 5 == 0),
-      ),
-    );
+    final pendingPass = ref.read(pendingPassCadenceProvider);
+    _pendingPass = pendingPass;
+    pendingPass.start();
     // Depois do login: a fila que já existia sai sem toque.
     scheduleMicrotask(() {
       if (mounted) _syncNow();

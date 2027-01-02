@@ -133,12 +133,14 @@ class GeolocatorDeviceLocationProvider
   static const _updateFreshness = Duration(minutes: 2);
 
   StreamSubscription<geo.Position>? _updates;
+  void Function()? _onPosition;
   int _trackingCycle = 0;
   geo.Position? _lastUpdate;
   DateTime? _lastUpdateAt;
 
   @override
-  void startTracking() {
+  void startTracking({void Function()? onPosition}) {
+    _onPosition = onPosition;
     final port = _port;
     if (port is! LocationUpdatesGeolocatorPort) return;
     unawaited(
@@ -163,6 +165,7 @@ class GeolocatorDeviceLocationProvider
             (position) {
               _lastUpdate = position;
               _lastUpdateAt = _clock();
+              _onPosition?.call();
             },
             onError: (Object _) {
               _lastUpdate = null;
@@ -175,6 +178,7 @@ class GeolocatorDeviceLocationProvider
 
   @override
   void stopTracking() {
+    _onPosition = null;
     _trackingCycle++;
     final updates = _updates;
     _updates = null;

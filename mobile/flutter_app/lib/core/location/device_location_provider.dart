@@ -14,7 +14,8 @@ abstract class DeviceLocationStatusReader {
 /// quem captura e guarda continua sendo o serviço de telemetria, por
 /// [DeviceLocationProvider.currentLocation].
 abstract interface class ContinuousLocationTracker {
-  void startTracking();
+  /// [onPosition] avisa cada posição que chega, sem entregá-la.
+  void startTracking({void Function()? onPosition});
   void stopTracking();
 }
 
