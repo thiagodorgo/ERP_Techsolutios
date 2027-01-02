@@ -1,7 +1,7 @@
 import { summarizeOpenCharges } from "../charging/charge.repository.js";
 import { parseCsv } from "../../infra/csv.js";
 import { formatCents, parseCents } from "../reports/billing/billing.money.js";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { notifySettledLotsAfterCommit, type SettledLotNotifier } from "./auction-settled-notice.js";
 import type { RecordAuctionWinnerResult } from "./auction-winner-version.js";
 import { assertRecyclingTerm } from "./auction.recycling-term.js";
@@ -784,11 +784,13 @@ export class AuctionService {
 
   // POST .../auction/default (impound:transition). AUCTIONED→ACTIVE_CUSTODY (inadimplência art. 42). Limpa congelamento legado antes da reintegração. Registra
   // NO_PAYMENT (rodada de reintegração; a linha SOLD original permanece imutável) + STATUS_CHANGE default_reintegrated.
-  async defaultAuction(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<RecordSaleResult> {
+  async defaultAuction(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord, allowRoundReading = false): Promise<RecordSaleResult> {
     const normalizedId = parseRequiredUuid(processId, "processId");
     const process = await this.assertAuctionProcessScope(actor, normalizedId);
-    const roundNumber = await this.resolveRoundNumber(actor.tenantId, normalizedId, body, "default");
-    const expectedCustodySeq = parseCustodySeq(body.custody_seq ?? body.custodySeq);
+    const reading = await this.returnReading(actor, normalizedId, "NO_PAYMENT", body);
+    if (!allowRoundReading) parseCustodySeq(body.custody_seq ?? body.custodySeq);
+    const { roundNumber, expectedCustodySeq, requestKey } = reading;
+    if (reading.replay) return { attempt: reading.replay, created: false, status: process.status };
     if (process.custodySeqHead !== expectedCustodySeq) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "auction_reading_stale", "A leitura do leilão mudou. Atualize a tela e tente novamente.");
     }
@@ -808,11 +810,27 @@ export class AuctionService {
       tenantId: actor.tenantId,
       processId: normalizedId,
       expectedFrom: decision.from,
+      requestKey,
       expectedCustodySeq,
       roundNumber,
       actorId: actor.userId,
       occurredAt: new Date(),
     });
+  }
+
+  private async returnReading(actor: { tenantId: string; userId?: string }, processId: string, outcome: "NO_PAYMENT" | "DESERTED", body: RawRecord) {
+    const seq = body.custody_seq ?? body.custodySeq;
+    const round = body.round_number ?? body.roundNumber;
+    if (seq == null && round == null) throw new AuctionError(409, "AUCTION_CONFLICT", "auction_reading_stale", "Atualize a tela do leilão antes de confirmar a volta ao pátio.");
+    const requestKey = createHash("sha256").update(JSON.stringify([actor.userId ?? null, outcome, round ?? null, seq ?? null, body.client_action_id ?? null, body.notes ?? null])).digest("hex");
+    const receipt = await this.repository.findReturnReplay?.(actor.tenantId, processId, requestKey, outcome);
+    const state = await this.repository.getState(actor.tenantId, processId);
+    const replayRound = receipt?.roundNumber ?? (seq == null && round != null ? parseRoundNumber(round) : undefined);
+    const replay = state?.attempts.find((attempt) => attempt.roundNumber === replayRound && attempt.outcome === outcome);
+    const roundNumber = replay?.roundNumber ?? await this.resolveRoundNumber(actor.tenantId, processId, body, outcome === "NO_PAYMENT" ? "default" : "lotted");
+    // Uma rodada explícita também identifica a leitura. Sequência enviada nunca é substituída.
+    const expectedCustodySeq = seq == null ? state?.custodySeqHead ?? 0 : parseCustodySeq(seq);
+    return { requestKey, roundNumber, expectedCustodySeq, replay, state };
   }
 
   // POST .../auction/reclaim (impound:transition). LOTTED→ACTIVE_CUSTODY (reclamado art. 26 §1º, antes da consumação).
@@ -839,12 +857,15 @@ export class AuctionService {
     return this.toView(snapshot);
   }
 
-  async recordDesertedAfterLot(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<AuctionView> {
+  async recordDesertedAfterLot(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord, allowRoundReading = false): Promise<AuctionView> {
     const normalizedId = parseRequiredUuid(processId, "processId");
     const process = await this.assertAuctionProcessScope(actor, normalizedId);
-    const roundNumber = await this.resolveRoundNumber(actor.tenantId, normalizedId, body, "lotted");
+    const reading = await this.returnReading(actor, normalizedId, "DESERTED", body);
+    if (!allowRoundReading) parseCustodySeq(body.custody_seq ?? body.custodySeq);
+    const { roundNumber, requestKey } = reading;
+    if (reading.replay && reading.state) return this.toView(reading.state);
     const notes = parseNotes(body.notes);
-    const desertExpectedSeq = parseCustodySeq(body.custody_seq ?? body.custodySeq);
+    const desertExpectedSeq = reading.expectedCustodySeq;
     const desertReadingFresh = process.custodySeqHead === desertExpectedSeq;
     if (!desertReadingFresh) throw new AuctionError(409, "AUCTION_CONFLICT", "auction_reading_stale", "The auction reading is stale; reload and retry.");
     const decision = resolveTransition(process, "ACTIVE_CUSTODY", { auctionReclaim: { reasonMissing: false }, reason: "deserted_after_lot" });
@@ -855,6 +876,7 @@ export class AuctionService {
       expectedFrom: decision.from,
       roundNumber,
       expectedCustodySeq: desertExpectedSeq,
+      requestKey,
       notes,
       actorId: actor.userId,
       occurredAt: desertOccurredAt,
@@ -976,12 +998,22 @@ export class AuctionService {
     actor: AuctionActorContext,
     eventId: string,
     input: { readonly lotId?: string; readonly processId?: string },
+    returnBody?: RawRecord,
   ): Promise<{ readonly processId: string } | { readonly code: EventLotLineCode }> {
     const ref: AuctionEventLotRef = {
       ...(input.lotId ? { lotId: parseRequiredUuid(input.lotId, "lot_id").toLowerCase() } : {}),
       ...(input.processId ? { processId: parseRequiredUuid(input.processId, "process_id").toLowerCase() } : {}),
     };
-    const eventLot = await this.repository.findActiveLotInEvent(actor.tenantId, eventId, ref.lotId ? { lotId: ref.lotId } : ref);
+    let eventLot = await this.repository.findActiveLotInEvent(actor.tenantId, eventId, ref.lotId ? { lotId: ref.lotId } : ref);
+    if (!eventLot && returnBody && ["NO_PAYMENT", "DESERTED"].includes(String(returnBody.outcome))) {
+      const historical = await this.repository.findActiveLotInEvent(actor.tenantId, eventId, { ...ref, includeClosed: true });
+      if (historical) {
+        await this.assertAuctionProcessScope(actor, historical.processId);
+        const reading = await this.returnReading(actor, historical.processId, returnBody.outcome as "NO_PAYMENT" | "DESERTED", returnBody);
+        if (!reading.replay) throw new AuctionError(409, "AUCTION_CONFLICT", "auction_reading_stale", "A leitura do leilão mudou. Atualize a tela e tente novamente.");
+        eventLot = historical;
+      }
+    }
     // Linha só com o lote e lote que não existe neste evento: o código de sempre.
     if (!eventLot && ref.lotId && !ref.processId && !(await this.repository.getLotById?.(actor.tenantId, eventId, ref.lotId))) return { code: "LOT_NOT_FOUND" };
     if (!eventLot) return { code: "LOT_NOT_IN_EVENT" };
@@ -1106,7 +1138,7 @@ export class AuctionService {
           failedCount++;
           continue;
         }
-        const target = await this.resolveEventLot(actor, normalizedEventId, { lotId, processId });
+        const target = await this.resolveEventLot(actor, normalizedEventId, { lotId, processId }, { ...item, client_action_id: item.client_action_id ?? body.client_action_id });
         if ("code" in target) {
           rows.push({ row: i + 1, code: target.code, reason: EVENT_LOT_LINE_REASONS[target.code] });
           failedCount++;
@@ -1115,7 +1147,9 @@ export class AuctionService {
         const resolvedProcessId = target.processId;
         const roundNumber = await this.resolveRoundNumber(actor.tenantId, resolvedProcessId, item, outcome === "NO_PAYMENT" ? "default" : "lotted");
         const itemBody: RawRecord = {
-          round_number: roundNumber,
+          round_number: outcome === "SOLD" ? roundNumber : item.round_number ?? item.roundNumber,
+          custody_seq: item.custody_seq ?? item.custodySeq,
+          client_action_id: item.client_action_id ?? body.client_action_id,
           outcome: item.outcome,
           sold_amount: item.sold_amount,
           winner_ref: item.winner_ref,
@@ -1129,7 +1163,7 @@ export class AuctionService {
           auction_on: readAuctionDate(item),
           accept_auction_date: item.accept_auction_date,
         };
-        await this.assertSameOutcome(actor.tenantId, resolvedProcessId, roundNumber, outcome as AuctionOutcome);
+        if (outcome === "SOLD") await this.assertSameOutcome(actor.tenantId, resolvedProcessId, roundNumber, outcome as AuctionOutcome);
         let result: unknown;
         let created = true;
         if (outcome === "SOLD") {
@@ -1137,8 +1171,7 @@ export class AuctionService {
           created = sale.created;
           result = sale;
         } else if (outcome === "DESERTED") {
-          // recordDesertedAfterLot requires custody_seq (optimistic lock).
-          // In batch mode, we fetch the current custodySeqHead from the process and inject it.
+          // A volta usa a rodada ou a leitura recebida, sem fabricar uma leitura para o cliente.
           const desertProcess = await this.impound.findProcessById(actor.tenantId, resolvedProcessId);
           // R2-1886 §1 (A-R1.2): DESERTED sobre processo LOTTED reusa recordDesertedAfterLot, cuja rota dedicada
           // exige auction:reclaim. Ato por outcome+estado → exige a MESMA autoridade; sem ela, erro de linha e ZERO escrita.
@@ -1147,11 +1180,11 @@ export class AuctionService {
             failedCount++;
             continue;
           }
-          const desertItemBody: RawRecord = { ...itemBody, custody_seq: desertProcess?.custodySeqHead ?? 0 };
-          result = await this.recordDesertedAfterLot(actor, resolvedProcessId, desertItemBody);
+          const desertItemBody: RawRecord = itemBody;
+          created = !(await this.returnReading(actor, resolvedProcessId, "DESERTED", desertItemBody)).replay;
+          result = await this.recordDesertedAfterLot(actor, resolvedProcessId, desertItemBody, true);
         } else {
-          const defaultProcess = await this.impound.findProcessById(actor.tenantId, resolvedProcessId);
-          const defaulted = await this.defaultAuction(actor, resolvedProcessId, { ...itemBody, custody_seq: defaultProcess?.custodySeqHead ?? 0 });
+          const defaulted = await this.defaultAuction(actor, resolvedProcessId, itemBody, true);
           created = defaulted.created;
           result = defaulted;
         }
@@ -1301,7 +1334,7 @@ export class AuctionService {
           await this.saveImportReceipt(actor.tenantId, importId, lineNo, { outcome: outcome || undefined, externalRef, status: "REJECTED", errorCode: "PROCESS_MISSING", errorReason: "process_id ou lot_id obrigatório na importação." });
           continue;
         }
-        const target = await this.resolveEventLot(actor, normalizedEventId, { lotId, processId });
+        const target = await this.resolveEventLot(actor, normalizedEventId, { lotId, processId }, { round_number: roundNumber, outcome });
         if ("code" in target) {
           const reason = EVENT_LOT_LINE_REASONS[target.code];
           rows.push({ row: lineNo, status: "REJECTED", code: target.code, reason });
@@ -1322,7 +1355,7 @@ export class AuctionService {
           accept_auction_date: getCol(cols, "accept_auction_date")?.toLowerCase() === "true",
         };
         targetProcessId = resolvedProcessId;
-        await this.assertSameOutcome(actor.tenantId, resolvedProcessId, roundNumber, outcome as AuctionOutcome);
+        if (outcome !== "NO_PAYMENT") await this.assertSameOutcome(actor.tenantId, resolvedProcessId, roundNumber, outcome as AuctionOutcome);
         let attemptId: string | undefined;
         let replayed = false;
         if (outcome === "SOLD") {
@@ -1333,10 +1366,13 @@ export class AuctionService {
           // R2-1886 §1: DESERTED reusa recordDesertedAfterLot SÓ em LOTTED, e esse ato exige auction:reclaim.
           const desertProcess = await this.impound.findProcessById(actor.tenantId, resolvedProcessId);
           if (!desertProcess) throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
-          if (desertProcess.status !== "LOTTED") {
-            rows.push({ row: lineNo, status: "REJECTED", code: "invalid_transition", reason: "Resultado DESERTED só é suportado pela FSM sobre processo LOTTED." });
+          const desertedReplay = (await this.returnReading(actor, resolvedProcessId, "DESERTED", itemBody)).replay;
+          if (!desertedReplay && desertProcess.status !== "LOTTED") {
+            const code = desertProcess.status === "ACTIVE_CUSTODY" ? "auction_already_returned" : "invalid_transition";
+            const reason = desertProcess.status === "ACTIVE_CUSTODY" ? "Este veículo já voltou ao pátio. Atualize a tela antes de registrar outro resultado." : "O veículo não está aguardando resultado sem lance neste leilão.";
+            rows.push({ row: lineNo, status: "REJECTED", code, reason });
             rejectedCount++;
-            await this.saveImportReceipt(actor.tenantId, importId, lineNo, { outcome, externalRef, processId: resolvedProcessId, status: "REJECTED", errorCode: "invalid_transition", errorReason: "Resultado DESERTED só é suportado pela FSM sobre processo LOTTED." });
+            await this.saveImportReceipt(actor.tenantId, importId, lineNo, { outcome, externalRef, processId: resolvedProcessId, status: "REJECTED", errorCode: code, errorReason: reason });
             continue;
           }
           if (!(actor.permissions ?? []).includes("auction:reclaim")) {
@@ -1345,11 +1381,11 @@ export class AuctionService {
             await this.saveImportReceipt(actor.tenantId, importId, lineNo, { outcome, externalRef, processId: resolvedProcessId, status: "REJECTED", errorCode: "AUC_PERMISSAO_INSUFICIENTE", errorReason: "O registro de deserto sobre lote lotado exige a permissão auction:reclaim." });
             continue;
           }
-          const desertItemBody: RawRecord = { ...itemBody, custody_seq: desertProcess.custodySeqHead ?? 0 };
-          await this.recordDesertedAfterLot(actor, resolvedProcessId, desertItemBody);
+          const desertItemBody: RawRecord = itemBody;
+          await this.recordDesertedAfterLot(actor, resolvedProcessId, desertItemBody, true);
+          replayed = Boolean(desertedReplay);
         } else {
-          const defaultProcess = await this.impound.findProcessById(actor.tenantId, resolvedProcessId);
-          const defaultRes = await this.defaultAuction(actor, resolvedProcessId, { ...itemBody, custody_seq: defaultProcess?.custodySeqHead ?? 0 });
+          const defaultRes = await this.defaultAuction(actor, resolvedProcessId, itemBody, true);
           attemptId = defaultRes.attempt.id;
           replayed = defaultRes.created === false;
         }
@@ -1360,8 +1396,11 @@ export class AuctionService {
       } catch (err) {
         const ae = err instanceof AuctionError ? err : null;
         rejectedCount++;
-        const code = resultLineCode(ae?.reason) ?? "ERROR";
-        const reason = ae?.message ?? (err instanceof ImpoundError ? err.message : "Não foi possível registrar o resultado.");
+        const alreadyReturned = err instanceof ImpoundError && targetProcessId !== undefined
+          && (await this.impound.findProcessById(actor.tenantId, targetProcessId))?.status === "ACTIVE_CUSTODY";
+        const code = alreadyReturned ? "auction_already_returned" : resultLineCode(ae?.reason) ?? "ERROR";
+        const reason = alreadyReturned ? "Este veículo já voltou ao pátio. Atualize a tela antes de registrar outro resultado."
+          : ae?.message ?? (err instanceof ImpoundError ? err.message : "Não foi possível registrar o resultado.");
         rows.push({ row: lineNo, status: "REJECTED", code, reason, ...(ae?.changed ? { changed: ae.changed } : {}) });
         await this.saveImportReceipt(actor.tenantId, importId, lineNo, { outcome: outcome || undefined, externalRef, processId: ae?.changed ? targetProcessId : undefined, status: "REJECTED", errorCode: code, errorReason: reason });
         // B-LEILAO V2: a importação que traz resultado diferente do gravado CRIA A DIFERENÇA PENDENTE (outra pessoa decide).
@@ -2611,6 +2650,7 @@ const memoryEventRepository = new InMemoryAuctionEventRepository(
         // B-LEG-M06-04 — estado FSM e congelamento das diárias (paridade com o builder Prisma).
         status: process.status ?? null,
         frozenAt: process.frozenAt ?? null,
+        custodySeq: process.custodySeqHead,
         restrictionAlerts: restrictions.filter((restriction) => restriction.processId === id).map((restriction) => ({ type: restriction.type, label: LEGAL_RESTRICTION_TYPE_LABELS[restriction.type] })),
       });
     }

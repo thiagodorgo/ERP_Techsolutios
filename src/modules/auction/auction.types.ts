@@ -120,6 +120,7 @@ export const AUCTION_EVENT_WINDOWS = ["next_30"] as const;
 export type AuctionEventWindow = (typeof AUCTION_EVENT_WINDOWS)[number];
 
 export type AuctionLotProcessSnapshot = {
+  readonly custodySeq?: number;
   readonly conduct?: string | null;
   readonly yardId: string | null;
   readonly profileId: string;
@@ -473,6 +474,7 @@ export type CloseAuctionInput = {
 // diária volta a contar a partir da volta; a pausa anterior é preservada). REGISTRA NO_PAYMENT (linha append-only nova
 // p/ a rodada de reintegração; a linha SOLD original permanece imutável I2) + STATUS_CHANGE default_reintegrated.
 export type DefaultAuctionInput = {
+  readonly requestKey?: string;
   readonly tenantId: string;
   readonly processId: string;
   readonly expectedFrom: ImpoundStatus; // AUCTIONED
@@ -502,6 +504,7 @@ export type ReclaimAuctionInput = {
 };
 
 export type DesertAfterLotInput = {
+  readonly requestKey?: string;
   readonly tenantId: string;
   readonly processId: string;
   readonly expectedFrom: ImpoundStatus;

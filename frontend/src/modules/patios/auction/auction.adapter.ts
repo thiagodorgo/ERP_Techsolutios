@@ -278,6 +278,8 @@ export function auctionActionErrorMessage(reason: string | null | undefined, sta
       return "Este veículo não está aguardando revenda.";
     case "resale_round_not_new":
       return "Use uma rodada nova, com número maior que as rodadas já encerradas.";
+    case "auction_already_returned":
+      return "Este veículo já voltou ao pátio. Atualize a lista antes de registrar outro resultado.";
     case "auction_reading_stale":
       return "As informações do leilão mudaram. Recarregue o dossiê e tente novamente.";
     case "custody_seq_required":
@@ -784,6 +786,7 @@ export function adaptAuctionLotRow(input: unknown): AuctionLotRow | null {
     id,
     processId,
     conduct: readString(process, ["conduct"]) ?? null,
+    custodySeq: readNumber(process, ["custody_seq", "custodySeq"]) ?? null,
     classification,
     classificationLabel: classification ? getClassificationLabel(classification) : null,
     status,

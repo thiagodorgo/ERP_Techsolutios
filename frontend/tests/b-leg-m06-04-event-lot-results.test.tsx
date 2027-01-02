@@ -24,9 +24,10 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   return new Response(JSON.stringify({ data: { rows: [row] } }), { status: 207, headers: { "content-type": "application/json" } });
 }) as typeof fetch;
 
-const lot = { id: "lot-1", processId: "proc-1", classification: null, classificationLabel: null, status: "PLANNED", processRestricted: false, plate: "ABC1D23", vehicleLabel: null, vehicleTypeName: null, enteredAt: null, restrictionAlerts: [], withdrawnAt: null, withdrawReason: null, conduct: "INTERNAL" };
+const lot = { custodySeq: 37, id: "lot-1", processId: "proc-1", classification: null, classificationLabel: null, status: "PLANNED", processRestricted: false, plate: "ABC1D23", vehicleLabel: null, vehicleTypeName: null, enteredAt: null, restrictionAlerts: [], withdrawnAt: null, withdrawReason: null, conduct: "INTERNAL" };
 
-async function mount(access: { canRecordResult?: boolean; canWithdraw?: boolean } = {}) {
+async function mount(access: { canRecordResult?: boolean; canWithdraw?: boolean; permissions?: readonly string[] } = {}) {
+  const { permissions = ["auction:reclaim"], ...gates } = access;
   writes = []; lineCode = undefined;
   const done: string[] = [];
   let changed = 0;
@@ -34,7 +35,7 @@ async function mount(access: { canRecordResult?: boolean; canWithdraw?: boolean 
   dom.doc.body.appendChild(container);
   const root = createRoot(container as never);
   await act(async () => {
-    root.render(<EventLotActions eventId="ev-1" lot={lot} access={{ context: { tenantId: "org-a", permissions: ["auction:reclaim"] }, canRecordResult: true, canWithdraw: true, onChanged: () => { changed += 1; }, ...access }} onDone={(message) => done.push(message)} />);
+    root.render(<EventLotActions eventId="ev-1" lot={lot} access={{ context: { tenantId: "org-a", permissions }, canRecordResult: true, canWithdraw: true, onChanged: () => { changed += 1; }, ...gates }} onDone={(message) => done.push(message)} />);
   });
   const all = (match: (el: MiniDomElement) => boolean) => elements(container as unknown as MiniDomElement, match);
   const button = (label: string) => all((el) => el.localName === "button" && text(el).trim() === label)[0];
@@ -123,5 +124,31 @@ test("P01-UI-2 · volta do lote exige confirmação e deixa a rodada para o serv
     const [result] = writes[0].body.results as Record<string, unknown>[];
     assert.equal(result.outcome, "NO_PAYMENT");
     assert.equal(result.round_number, undefined);
+    assert.equal(result.custody_seq, 37, "envia a leitura exibida, sem buscar leitura nova na confirmação");
+    assert.equal(result.client_action_id, writes[0].body.client_action_id);
   } finally { await view.unmount(); }
+});
+
+test("P01-UI-3 · leitura vencida recusada pela API explica que a pessoa deve atualizar", async () => {
+  const view = await mount();
+  try {
+    lineCode = "auction_reading_stale";
+    await view.click("Sem pagamento");
+    await view.click("Confirmar volta ao pátio");
+    assert.match(view.screen(), /Recarregue.*tente novamente/i);
+    assert.deepEqual(view.done, []);
+    assert.equal(view.changed(), 0);
+    assert.equal(writes.length, 1);
+  } finally { await view.unmount(); }
+});
+
+test("P01-UI-4 · sem auction:reclaim a entrada Deserto fica oculta", async () => {
+  const denied = await mount({ permissions: [] });
+  try {
+    assert.equal(denied.button("Deserto"), undefined);
+    assert.ok(denied.button("Sem pagamento"));
+  } finally { await denied.unmount(); }
+  const allowed = await mount();
+  try { assert.ok(allowed.button("Deserto")); }
+  finally { await allowed.unmount(); }
 });

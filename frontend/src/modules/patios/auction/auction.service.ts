@@ -313,7 +313,7 @@ export async function withdrawAuctionLot(context: AuctionApiContext, eventId: st
 // responde 207 com uma linha por resultado: linha com `code` NÃO foi gravada, mesmo com a chamada respondendo bem.
 export async function recordEventLotResult(context: AuctionApiContext, eventId: string, input: EventLotResultInput): Promise<void> {
   try {
-    const result: Record<string, unknown> = { lot_id: input.lotId, round_number: input.roundNumber, outcome: input.outcome };
+    const result: Record<string, unknown> = { lot_id: input.lotId, round_number: input.roundNumber, outcome: input.outcome, custody_seq: input.custodySeq, client_action_id: input.clientActionId };
     if (input.outcome === "SOLD") {
       result.winner_ref = input.winnerRef;
       result.sold_amount = input.soldAmount;

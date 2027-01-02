@@ -1868,6 +1868,40 @@ ${thaw.out}`;
     assert.deepEqual(await dailySeqs(ctx), Array.from({ length: 180 }, (_, i) => i + 1));
   });
 
+  test("P01-N4-db · repositório Prisma relê custody_seq antes de qualquer gravação", async () => {
+    const { enteredAt, auctionOn } = auctionSaleFixture(95);
+    const ctx = await seed("P01-N4", { status: "AUCTION_ELIGIBLE", enteredAt });
+    const t0 = enteredAt.getTime();
+    await prepBackdated(ctx, new Date(t0 + 90 * MS_PER_DAY), new Date(t0 + 92 * MS_PER_DAY));
+    const auction = await createDefaultAuctionService();
+    await auction.recordSale(actor(ctx), ctx.processId, saleBody(undefined, undefined, auctionOn));
+    const before = await auctionRepo.getState(ctx.tenantId, ctx.processId);
+    const result = await outcome(() => auctionRepo.defaultAuctionAtomic({
+      tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "AUCTIONED",
+      expectedCustodySeq: before!.custodySeqHead! - 1, roundNumber: 2,
+      occurredAt: new Date(), actorId: ctx.userId,
+    }));
+    assert.equal(result, "409 auction_reading_stale");
+    assert.deepEqual(await auctionRepo.getState(ctx.tenantId, ctx.processId), before);
+  });
+
+  test("P01-A3-db · repositório recusa edital de rodada ocupada depois da volta", async () => {
+    const { enteredAt, auctionOn } = auctionSaleFixture(95);
+    const ctx = await seed("P01-A3", { status: "AUCTION_ELIGIBLE", enteredAt });
+    const t0 = enteredAt.getTime();
+    await prepBackdated(ctx, new Date(t0 + 90 * MS_PER_DAY), new Date(t0 + 92 * MS_PER_DAY));
+    const auction = await createDefaultAuctionService();
+    await auction.recordSale(actor(ctx), ctx.processId, saleBody(undefined, undefined, auctionOn));
+    await auction.defaultAuction(actor(ctx), ctx.processId, { round_number: 2, custody_seq: (await auction.get(actor(ctx), ctx.processId)).custodySeq });
+    const before = await auctionRepo.getState(ctx.tenantId, ctx.processId);
+    assert.equal(await outcome(() => auctionRepo.registerEdictAtomic({
+      tenantId: ctx.tenantId, processId: ctx.processId, roundNumber: 2,
+      classification: "CONSERVED", edictReference: "ED-2", businessDays: 15,
+      publishedAt: new Date(), occurredAt: new Date(), actorId: ctx.userId,
+    })), "409 resale_round_not_new");
+    assert.deepEqual(await auctionRepo.getState(ctx.tenantId, ctx.processId), before);
+  });
+
   test("S2 · resgate mantém a sequência de 150 diárias até o teto de 180", async () => {
     const ctx = await seed("S2", { status: "AUCTION_ELIGIBLE", enteredAt: ago(250) });
     const charge = await createDefaultChargeService();

@@ -256,7 +256,7 @@ test("T-10: defaultAuction preserva SOLD imutável + defaulted_sale_round; relot
   ].join("\n");
   await grantOrg(tenantId, who.userId);
   const eventT10 = await seedEvent(tenantId, who.userId, ctx.processId);
-  const replayDefault = await auction.recordResults(who, eventT10, { results: [{ process_id: ctx.processId, outcome: "NO_PAYMENT" }] });
+  const replayDefault = await auction.recordResults(who, eventT10, { results: [{ process_id: ctx.processId, outcome: "NO_PAYMENT", round_number: 2 }] });
   assert.equal(replayDefault.failedCount, 0);
   assert.equal((replayDefault.rows[0] as { created: boolean }).created, false);
   const importConflict = await auction.importResults(who, eventT10, { content: csvConflict, file_name: "conflict.csv" });
@@ -308,4 +308,27 @@ test("T-R5: PARTIAL com recibos persistidos = resposta; replay devolve o mesmo b
   assert.equal(replay.status, "PARTIAL", "replay preserva o status PARTIAL");
   const attemptsAfter = (await auction.get(who, ctx.processId)).attempts.length;
   assert.equal(attemptsAfter, attemptsBefore, "replay não cria novo attempt");
+});
+
+test("C3-T-ARQUIVO · veículo já devolvido tem código próprio e não grava nova volta", async () => {
+  const tenantId = await reset();
+  const ctx = await makeEligibleProcess(tenantId);
+  const auction = createMemoryAuctionService();
+  const who = actor(tenantId);
+  await makeLotted(ctx, auction, who);
+  await auction.recordSale(who, ctx.processId, { round_number: 1, sold_amount: "9000.00", winner_ref: "WINNER", sale_note_reference: "NOTE", auction_on: localDateStr(new Date(), "America/Sao_Paulo") });
+  await auction.defaultAuction(who, ctx.processId, { round_number: 2, custody_seq: (await auction.get(who, ctx.processId)).custodySeq });
+  // Lote legado ativo, como o site publicado antes do conserto podia deixar.
+  const eventId = await seedEvent(tenantId, who.userId, ctx.processId);
+  const before = await auction.get(who, ctx.processId);
+  const content = `process_id,outcome,round_number\n${ctx.processId},NO_PAYMENT,3\n`;
+  const result = await auction.importResults(who, eventId, { content, file_name: "retorno.csv" });
+  assert.equal(result.appliedCount, 0);
+  assert.equal(result.rejectedCount, 1);
+  const row = result.rows[0] as { code: string; reason: string };
+  assert.equal(row.code, "auction_already_returned");
+  assert.match(row.reason, /veículo já voltou ao pátio/i);
+  assert.deepEqual(await auction.get(who, ctx.processId), before);
+  const saved = await getMemoryAuctionRepositoryForTests().listResultImportRows(tenantId, result.importId!);
+  assert.equal(saved[0].errorCode, "auction_already_returned");
 });

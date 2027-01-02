@@ -60,7 +60,7 @@ export function EventLotActions({ eventId, lot, access, onDone }: { readonly eve
   }
 
   const record = (outcome: AuctionOutcome, input: Omit<EventLotResultInput, "lotId" | "outcome" | "clientActionId">) =>
-    void run(outcome, () => recordEventLotResult(access.context, eventId, { ...input, roundNumber: undefined, lotId: lot.id, outcome, clientActionId: actionId.current }));
+    void run(outcome, () => recordEventLotResult(access.context, eventId, { ...input, roundNumber: undefined, custodySeq: lot.custodySeq, lotId: lot.id, outcome, clientActionId: actionId.current }));
 
   function submitSimple(outcome: "DESERTED" | "NO_PAYMENT") {
     record(outcome, {});

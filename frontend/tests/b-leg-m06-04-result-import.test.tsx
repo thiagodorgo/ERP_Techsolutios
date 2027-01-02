@@ -334,3 +334,10 @@ test("T-04B-TIMEOUT-01: limite do pedido libera a tela e preserva a seleção se
   assert.match(text(view.container), /Confira os resultados antes de reenviar/);
   assert.ok(view.button("Confirmar resultados da seleção"));
 });
+
+test("C3-UI-ARQUIVO · recibo explica em português que o veículo já voltou", () => {
+  const result = adaptResultImportReceipt({ data: { row_count: 1, applied_count: 0, replayed_count: 0, rejected_count: 1,
+    rows: [{ row: 2, status: "REJECTED", code: "auction_already_returned", reason: "technical internal message" }] } });
+  assert.match(result.rows[0].message ?? "", /veículo já voltou ao pátio/i);
+  assert.doesNotMatch(result.rows[0].message ?? "", /technical|internal/);
+});

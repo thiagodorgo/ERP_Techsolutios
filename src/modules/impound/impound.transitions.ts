@@ -95,7 +95,7 @@ export type TransitionInputs = {
   readonly auctionLot?: AuctionLotGateInput;        // AUCTION_PREP→LOTTED (edital completo da rodada + min_bid)
   readonly auctionSale?: AuctionSaleGateInput;      // LOTTED→AUCTIONED (arremate: winner + sold>=min_bid + nota)
   readonly auctionClose?: AuctionCloseGateInput;    // AUCTIONED→AUCTION_CLOSED (consumação: pagamento + nota)
-  readonly auctionDefault?: AuctionDefaultGateInput; // AUCTIONED→LOTTED (inadimplência art. 42; reintegração)
+  readonly auctionDefault?: AuctionDefaultGateInput; // AUCTIONED→ACTIVE_CUSTODY (inadimplência art. 42; reintegração)
   readonly auctionReclaim?: AuctionReclaimGateInput; // LOTTED→ACTIVE_CUSTODY (reclamado art. 26 §1º)
   readonly auctionPickup?: AuctionPickupGateInput;   // AUCTION_CLOSED→TRANSFERRED_OUT (retirada pelo arrematante)
 };
@@ -231,7 +231,7 @@ export type AuctionCloseGateInput = {
   readonly paymentUnconfirmed: boolean;
 };
 
-// Ω5P PR-13b — INADIMPLÊNCIA (AUCTIONED→LOTTED, art. 42). Limpa o congelamento legado antes da reintegração e volta ao lote. saleMissing =
+// Ω5P PR-13b — INADIMPLÊNCIA (AUCTIONED→ACTIVE_CUSTODY, art. 42). Limpa o congelamento legado antes da reintegração e volta à custódia. saleMissing =
 // não há arremate (SOLD) para inadimplir (belt-and-suspenders; a legalidade FSM já garante from=AUCTIONED). Reason DISTINTO.
 export type AuctionDefaultGateInput = {
   readonly saleMissing: boolean;
@@ -771,7 +771,7 @@ export const ENABLED_EDGES: readonly (readonly [ImpoundStatus, ImpoundStatus])[]
   ["AUCTION_ELIGIBLE", "DIRECT_RECYCLING"],
   ["ACTIVE_CUSTODY", "DIRECT_RECYCLING"],
   // Ω5P PR-13b — a máquina de VENDA habilitada (GATED pelo auction.service): PREPARO → LOTE → ARREMATE → CONSUMAÇÃO,
-  // + INADIMPLÊNCIA (AUCTIONED→LOTTED, art. 42) e RECLAMADO (LOTTED→ACTIVE_CUSTODY, art. 26 §1º). DIRECT_RECYCLING→
+  // + INADIMPLÊNCIA (AUCTIONED→ACTIVE_CUSTODY, art. 42) e RECLAMADO (LOTTED→ACTIVE_CUSTODY, art. 26 §1º). DIRECT_RECYCLING→
   // CLOSED e a distribuição do §6º (I7) seguem em PR-14/encerramento.
   ["AUCTION_ELIGIBLE", "AUCTION_PREP"],
   ["AUCTION_PREP", "LOTTED"],

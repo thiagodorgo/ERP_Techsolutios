@@ -236,6 +236,7 @@ export type AuctionEventDetail = AuctionEventListItem & {
 
 // Linha do lote do leilão (GET /auction-events/:id/lots → items[]). process ausente/restrito → sem placa (recorte).
 export type AuctionLotRow = {
+  readonly custodySeq?: number | null;
   readonly conduct?: string | null;
   readonly id: string;
   readonly processId: string;
@@ -257,6 +258,7 @@ export type AuctionLotRow = {
 
 // Um resultado registrado pela tela do leilão (POST /auction-events/:eventId/results).
 export type EventLotResultInput = {
+  readonly custodySeq?: number | null;
   readonly lotId: string;
   readonly roundNumber?: number;
   readonly outcome: AuctionOutcome;

@@ -1115,6 +1115,7 @@ test("P01-T3 · não pagamento exige leitura atual, inclusive em reentrega e no 
   await backdateToAuction(ctx, new Date(enteredAt.getTime() + 90 * MS_PER_DAY), new Date(enteredAt.getTime() + 92 * MS_PER_DAY));
   await auction.recordSale(who(ctx), ctx.processId, saleBody(undefined, undefined, auctionOn));
   const seq = (await processOf(ctx)).custodySeqHead;
+  assert.equal(await outcome(auction.defaultAuction(who(ctx), ctx.processId, {})), "409 auction_reading_stale");
   assert.equal(await outcome(auction.defaultAuction(who(ctx), ctx.processId, { round_number: 2 })), "422 custody_seq_required");
   assert.equal(await outcome(auction.defaultAuction(who(ctx), ctx.processId, { round_number: 2, custody_seq: seq - 1 })), "409 auction_reading_stale");
   assert.equal(await outcome(repo.defaultAuctionAtomic({ tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "AUCTIONED", expectedCustodySeq: seq - 1, roundNumber: 2, occurredAt: new Date() })), "409 auction_reading_stale");
@@ -1123,7 +1124,7 @@ test("P01-T3 · não pagamento exige leitura atual, inclusive em reentrega e no 
   const first = await auction.defaultAuction(who(ctx), ctx.processId, { round_number: 2, custody_seq: seq });
   assert.equal(first.created, true);
   assert.equal(first.status, "ACTIVE_CUSTODY");
-  assert.equal(await outcome(auction.defaultAuction(who(ctx), ctx.processId, { round_number: 2, custody_seq: seq })), "409 auction_reading_stale");
+  assert.equal((await auction.defaultAuction(who(ctx), ctx.processId, { round_number: 2, custody_seq: seq })).created, false);
   const freshSeq = (await processOf(ctx)).custodySeqHead;
   assert.equal((await auction.defaultAuction(who(ctx), ctx.processId, { round_number: 2, custody_seq: freshSeq })).created, false);
   assert.equal((await auction.defaultAuction(who(ctx), ctx.processId, { custody_seq: freshSeq })).created, false);
