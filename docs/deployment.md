@@ -1120,6 +1120,51 @@ simples. Onde houver Content-Security-Policy, liberar:
 - `connect-src` e `img-src`: `https://maps.geo.sa-east-1.amazonaws.com`
 - `worker-src`: `blob:` (o MapLibre cria o worker a partir de um blob)
 
+## Navegação do app pela AWS: ligar e voltar atrás
+
+Nasce desligada. Ligar exige autorização do dono e três partes: a chave de rotas, a configuração do servidor e a
+escolha do grupo econômico no painel. Nenhuma delas liga o mapa web, a geocodificação ou o endereço pela posição.
+
+| Variável | Valor | Tipo |
+|---|---|---|
+| `MOBILE_NAVIGATION_AWS_ENABLED` | `true` | ambiente |
+| `MOBILE_NAVIGATION_AWS_SERVER_KEY` | chave só de cálculo de rota | segredo |
+| `AWS_LOCATION_MOBILE_MAP_KEY` | chave só de mapa, presa ao aplicativo | segredo |
+| `AWS_LOCATION_REGION` | região das duas chaves | ambiente |
+| `MOBILE_NAVIGATION_CAP_PER_TENANT_DAY` | teto por pátio ativo | ambiente |
+| `MOBILE_NAVIGATION_CAP_GLOBAL_DAY` | teto de todas as organizações somadas; é a trava que vale | ambiente |
+| `MOBILE_NAVIGATION_MIN_INTERVAL_SECONDS` | intervalo por pessoa e OS, mínimo 5 | ambiente |
+
+Em produção, ligada, o servidor recusa subir sem uma das duas chaves, com região inválida, com duas chaves iguais
+(rota, mapa e `AWS_LOCATION_SERVER_KEY` são sempre distintas) ou com um dos tetos em zero.
+
+**Ligar**
+1. Publicar a versão do servidor que tem estas variáveis, ainda sem elas. Nada muda.
+2. Dar à execução da tarefa leitura só dos dois segredos novos. Sem isso a tarefa nova não inicia.
+3. Anotar a revisão em uso. Registrar a nova com a tabela acima e esperar a saúde. Conferir que
+   `AWS_LOCATION_ROUTES_ENABLED`, `GEOCODING_ENABLED` e `AWS_LOCATION_AUTOCOMPLETE_ENABLED` seguem ausentes ou `false`.
+4. Em **Mapa do app** (`GET /platform/mobile-navigation`), conferir que "Tudo AWS" está disponível e que todos os grupos
+   têm `mode` e `effective_mode` em `off`. Um grupo gravado como `aws` passa a valer neste passo, sem novo clique.
+5. Conferir os membros vigentes e futuros do grupo. A escolha vale para toda organização dele. Havendo outra, não ligar.
+6. Escolher "Tudo AWS" só nesse grupo, com motivo. Fica na auditoria. Vale no pedido seguinte, sem reiniciar.
+7. No celular, fechar o app por completo e abrir de novo. A OS precisa de posição de coleta e de destino, e a
+   organização, de ao menos um pátio ativo (sem pátio, o teto é zero e a resposta é 429).
+8. Provar o isolamento: outra organização recebe `navigation.mode = off` e `map_style_url = null`, e a rota responde 409.
+
+**Voltar atrás**, do mais rápido ao mais amplo:
+1. Painel: "Desligado" no grupo. A próxima rota já responde 409. Quem está navegando termina com a rota carregada, e o
+   mapa para quando o app é reaberto.
+2. `MOBILE_NAVIGATION_AWS_ENABLED=false`, em nova revisão, ou a volta à revisão anotada. Desliga todos os grupos. A
+   escolha do grupo continua gravada: desligue também no painel, ou ela volta quando a variável voltar.
+3. Chave vazada: apagar a chave na AWS e fazer o passo 2. É o único jeito de parar o mapa na hora, porque o celular
+   busca o mapa direto na AWS.
+
+Não há dado a desfazer.
+
+**Limites da trava.** A reserva é contada no Redis antes de cada rota, e sem resposta dele a rota não é pedida. O dia vira
+à meia-noite de São Paulo. Apagar o Redis zera a contagem do dia. Os blocos de mapa não passam pelo servidor e não têm
+teto aqui: o controle deles é o alarme na AWS.
+
 #### Operação de campo no navegador (guincho e pátio)
 
 A decisão de 01/01 determina UMA página de login web para guincheiro,

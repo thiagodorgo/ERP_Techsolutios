@@ -35,7 +35,12 @@ type AmazonLocationClientOptions = {
   readonly timeoutMs?: number;
 };
 
-export const locationKeyValues = [env.AWS_LOCATION_SERVER_KEY].filter((value) => value.length > 0);
+/** As chaves da Amazon Location que o saneador de log apaga de toda linha. */
+export const locationKeyValues = [
+  env.AWS_LOCATION_SERVER_KEY,
+  env.MOBILE_NAVIGATION_AWS_SERVER_KEY,
+  env.AWS_LOCATION_MOBILE_MAP_KEY,
+].filter((value) => value.length > 0);
 
 export class AmazonLocationClient {
   private readonly fetchImpl: FetchLike;

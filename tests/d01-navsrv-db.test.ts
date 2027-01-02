@@ -79,18 +79,28 @@ test("T-NAV-db-02: reserva real de Redis fecha teto e intervalo sem consumir or�
   const tenantKey = `mobile-navigation:daily:${date}:${tenant}`, globalKey = `mobile-navigation:daily:${date}:global`, cooldown = `mobile-navigation:interval:${tenant}:${user}:${wo}`;
   assert.equal(await redis.command("GET", globalKey), null, "Redis deve ser exclusivo e estar limpo para esta prova");
   const limits = { dailyTenantCap: 1, dailyGlobalCap: 2, minIntervalSeconds: 30 };
+  let crowdKeys: string[] = [];
   const secondTenant = randomUUID(), secondKey = `mobile-navigation:daily:${date}:${secondTenant}`;
   try {
-    assert.equal(await consumeNavigationAllowance(redis, tenant, user, wo, limits), true);
-    assert.equal(await consumeNavigationAllowance(redis, tenant, user, wo, limits), false);
-    assert.equal(await consumeNavigationAllowance(redis, tenant, user, "another", limits), false);
+    assert.equal(await consumeNavigationAllowance(redis, tenant, user, wo, limits), "granted");
+    assert.equal(await consumeNavigationAllowance(redis, tenant, user, wo, { ...limits, dailyTenantCap: 2 }), "interval", "cedo demais");
+    assert.equal(await consumeNavigationAllowance(redis, tenant, user, wo, limits), "daily_cap", "o motivo definitivo prevalece");
+    assert.equal(await consumeNavigationAllowance(redis, tenant, user, "another", limits), "daily_cap");
     assert.equal(Number(await redis.command("GET", tenantKey)), 1);
     assert.equal(Number(await redis.command("GET", globalKey)), 1);
     assert.ok(Number(await redis.command("TTL", cooldown)) > 0);
-    assert.equal(await consumeNavigationAllowance(redis, secondTenant, user, wo, limits), true);
-    assert.equal(await consumeNavigationAllowance(redis, randomUUID(), user, wo, limits), false, "teto global");
+    assert.equal(await consumeNavigationAllowance(redis, secondTenant, user, wo, limits), "granted");
+    assert.equal(await consumeNavigationAllowance(redis, randomUUID(), user, wo, limits), "daily_cap", "teto global");
     assert.equal(Number(await redis.command("GET", globalKey)), 2);
+    // Trava real: pedidos simultâneos de organizações diferentes não passam do teto global.
+    const crowd = Array.from({ length: 20 }, () => randomUUID());
+    crowdKeys = crowd.flatMap(id => [`mobile-navigation:daily:${date}:${id}`, `mobile-navigation:interval:${id}:${user}:${wo}`]);
+    const results = await Promise.all(crowd.map(id => consumeNavigationAllowance(redis, id, user, wo, { dailyTenantCap: 50, dailyGlobalCap: 7, minIntervalSeconds: 30 })));
+    assert.equal(results.filter(result => result === "granted").length, 5, "2 já usadas + 5 = teto de 7");
+    assert.equal(results.filter(result => result === "daily_cap").length, 15);
+    assert.equal(Number(await redis.command("GET", globalKey)), 7);
   } finally {
+    if (crowdKeys.length) await redis.command("DEL", ...crowdKeys);
     await redis.command("DEL", tenantKey, globalKey, cooldown, secondKey, `mobile-navigation:interval:${secondTenant}:${user}:${wo}`);
   }
 });

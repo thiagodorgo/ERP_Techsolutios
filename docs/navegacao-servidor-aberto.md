@@ -66,6 +66,7 @@ consome consultas de mapa e cálculo de rota por uso. Desligado mantém apenas
 
 Para Tudo AWS, `AWS_LOCATION_MOBILE_MAP_KEY` deve ter escopo exclusivo de leitura
 do mapa, validade e alarme. A chave que autoriza rotas fica em
-`AWS_LOCATION_SERVER_KEY`, somente no servidor. Nunca reutilize a mesma chave;
-o painel recusa essa configuração. O escopo das chaves deve ser conferido pelo
+`MOBILE_NAVIGATION_AWS_SERVER_KEY`, somente no servidor. Nunca reutilize a mesma chave;
+o painel recusa essa configuração e, em produção, o servidor não sobe. O passo a passo
+está em `docs/deployment.md`, seção "Navegação do app pela AWS". O escopo das chaves deve ser conferido pelo
 operador na configuração do provedor, antes de habilitar o grupo.

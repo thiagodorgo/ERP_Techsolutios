@@ -3990,7 +3990,11 @@ tabela nova.
 - `POST /mobile/work-orders/:workOrderId/navigation-route` (`mobile:tow:access` e `work_orders:update`, OS atribuída à pessoa). Corpo: `leg`,
   `position` e `reason`. Resposta: `route_id`, `distance_meters`, `duration_seconds`, `geometry`, `steps` e `attribution`.
   Erros: 400 `invalid_navigation_request`, 404 para OS fora do alcance, 409 `navigation_disabled`, 429
-  `navigation_limit_reached` e 503 `navigation_unavailable`. Posição e endereço não vão para log nem auditoria.
+  `navigation_limit_reached` (teto do dia, definitivo até a virada), 503 `navigation_retry_later` (pedido antes do intervalo
+  mínimo, temporário) e 503 `navigation_unavailable` (fornecedor ou contador fora do ar). Sem reserva no contador, o
+  fornecedor não é chamado. Posição e endereço não vão para log nem auditoria.
+- O modo `aws` depende de `MOBILE_NAVIGATION_AWS_ENABLED` e `MOBILE_NAVIGATION_AWS_SERVER_KEY`, próprias da navegação do app.
+  Ele não liga `POST /operations/map/routes` nem `GET /work-orders/:id/route`, que seguem em `AWS_LOCATION_ROUTES_ENABLED`.
 - `GET /platform/mobile-navigation` e `PUT /platform/mobile-navigation/:groupId` (Admin Plataforma com
   `platform:modules:manage`). Erros: 400 `invalid_group_id` e `invalid_navigation_setting`, 404 `economic_group_not_found`,
   409 `navigation_version_conflict` e `navigation_not_configured`.

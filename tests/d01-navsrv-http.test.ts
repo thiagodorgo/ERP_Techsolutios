@@ -13,6 +13,7 @@ import { createMobileRouter } from "../src/modules/mobile/mobile.routes.js";
 import { createModuleGate } from "../src/modules/navigation/module-gate.middleware.js";
 import { createNavigationSettingsRouter } from "../src/modules/mobile-navigation/navigation-settings.routes.js";
 import { MemoryNavigationSettingsStore, NavigationSettingsService } from "../src/modules/mobile-navigation/navigation-settings.js";
+import type { NavigationAllowance } from "../src/modules/mobile-navigation/navigation-limits.js";
 import { loadNavigationWorkOrder, loadNavigationDestination, NavigationService } from "../src/modules/mobile-navigation/navigation.service.js";
 import { InMemoryWorkOrderRepository } from "../src/modules/work-orders/work-order.repository.js";
 import { WorkOrderService } from "../src/modules/work-orders/work-order.service.js";
@@ -20,7 +21,8 @@ import { WorkOrderService } from "../src/modules/work-orders/work-order.service.
 test("T-NAV-HTTP: JWT, bootstrap seguinte, atribuição real da OS, destino, off e erros seguros", async () => {
   const registry = new CoreSaasRegistry(new InMemoryCoreSaasStore());
   const tenant = registry.createTenant({ name: "Organização de teste", modules: ["work_orders", "field_operations"] });
-  const otherTenant = registry.createTenant({ name: "Outra organização", modules: ["work_orders"] });
+  const otherTenant = registry.createTenant({ name: "Outra organização", modules: ["work_orders", "field_operations"] });
+  const otherUser = registry.createUser({ tenantId: otherTenant.id, name: "Técnico vizinho", email: "neighbor@example.test", roles: ["technician"] });
   const user = registry.createUser({ tenantId: tenant.id, name: "Técnico", email: "navigation@example.test", roles: ["technician"] });
   const group = randomUUID();
   const settings = new NavigationSettingsService(new MemoryNavigationSettingsStore([{ id: group, name: "Grupo" }], { [tenant.id]: group }), {
@@ -29,13 +31,14 @@ test("T-NAV-HTTP: JWT, bootstrap seguinte, atribuição real da OS, destino, off
   const repo = new InMemoryWorkOrderRepository();
   const wo = await repo.create({ tenantId: tenant.id, code: "NAV-1", title: "Navegação", priority: "medium", yardId: "yard-a", assignedOperatorId: user.id, assignedUserId: user.id, serviceLatitude: -23, serviceLongitude: -46, destinationLatitude: -24, destinationLongitude: -47 });
   const wrongAssignment = await repo.create({ tenantId: tenant.id, code: "NAV-2", title: "Outra atribuição", priority: "medium", yardId: "yard-b", assignedOperatorId: randomUUID(), assignedUserId: user.id, serviceLatitude: -23, serviceLongitude: -46 });
+  const otherWo = await repo.create({ tenantId: otherTenant.id, code: "NAV-3", title: "OS vizinha", priority: "medium", yardId: "yard-c", assignedOperatorId: otherUser.id, assignedUserId: otherUser.id, serviceLatitude: -23, serviceLongitude: -46 });
   const workOrders = new WorkOrderService(repo, { resolveActorOperatorProfileIdStrict: async () => undefined });
   const destinations: unknown[] = [];
-  let allowed = true, upstream = true;
+  let allowance: NavigationAllowance = "granted", upstream = true, reserves = 0;
   const navigation = new NavigationService(settings, {
     authorize: (actor, id) => loadNavigationWorkOrder(workOrders, actor, id),
     loadDestination: (actor, id, leg) => loadNavigationDestination(workOrders, actor, id, leg),
-    consume: async () => allowed,
+    consume: async () => { reserves++; return allowance; },
     calculate: async (_mode, _origin, destination) => {
       if (!upstream) throw new Error("never-public");
       destinations.push(destination);
@@ -85,9 +88,28 @@ test("T-NAV-HTTP: JWT, bootstrap seguinte, atribuição real da OS, destino, off
     assert.equal(destinations.length, 2);
     assert.equal((await request(`/mobile/work-orders/${wrongAssignment.id}/navigation-route`, tech, body)).status, 403, "assigned_user_id não concede a OS atribuída a outro operador");
     assert.equal(destinations.length, 2);
-    allowed = false;
-    assert.equal((await request(path, tech, body)).body.error.reason, "navigation_limit_reached");
-    allowed = true; upstream = false;
+    allowance = "daily_cap";
+    const capped = await request(path, tech, body);
+    assert.deepEqual([capped.status, capped.body.error.reason], [429, "navigation_limit_reached"]);
+    allowance = "interval";
+    const early = await request(path, tech, { ...body, reason: "off_route" });
+    assert.deepEqual([early.status, early.body.error.reason], [503, "navigation_retry_later"]);
+    allowance = "granted";
+    // Tudo AWS só no grupo desta organização: o mapa vai com a chave de mapa; a vizinha não recebe mapa nem rota.
+    assert.equal((await request(`/platform/mobile-navigation/${group}`, admin, { mode: "aws", version: 1, reason: "Passar para a AWS" })).status, 200);
+    const boot = (await request("/mobile/bootstrap", tech)).body.data.navigation;
+    assert.equal(boot.mode, "aws");
+    assert.match(boot.map_style_url, /[?&]key=only-map(&|$)/);
+    const neighbor = await token("technician", otherTenant.id, otherUser.id);
+    const neighborBoot = await request("/mobile/bootstrap", neighbor);
+    assert.deepEqual(neighborBoot.body.data.navigation, { mode: "off", map_style_url: null });
+    assert.equal(JSON.stringify([boot, neighborBoot.body]).includes("never-public"), false);
+    const reservesBefore = reserves;
+    const neighborRoute = await request(`/mobile/work-orders/${otherWo.id}/navigation-route`, neighbor, body);
+    assert.deepEqual([neighborRoute.status, neighborRoute.body.error.reason], [409, "navigation_disabled"]);
+    assert.equal(reserves, reservesBefore, "a organização desligada não gasta reserva");
+    assert.equal(destinations.length, 2);
+    upstream = false;
     const unavailable = await request(path, tech, body);
     assert.equal(unavailable.status, 503);
     assert.equal(unavailable.body.error.reason, "navigation_unavailable");

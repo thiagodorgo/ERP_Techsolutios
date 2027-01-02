@@ -75,9 +75,10 @@ export class MemoryNavigationSettingsStore implements NavigationSettingsStore {
 let defaultStore: Promise<NavigationSettingsStore> | undefined;
 export async function createDefaultNavigationSettings(): Promise<NavigationSettingsService> {
   defaultStore ??= env.CORE_SAAS_PERSISTENCE === "prisma" ? Promise.all([import("../../database/prisma.js"), import("./navigation-settings.prisma.js")]).then(([{ prisma }, { PrismaNavigationSettingsStore }]) => new PrismaNavigationSettingsStore(prisma)) : Promise.resolve(new MemoryNavigationSettingsStore());
+  // A navegação do app tem chave e liga/desliga próprios: as rotas do mapa web e a chave de endereço não a alcançam.
   return new NavigationSettingsService(await defaultStore, {
-    openRoutingBaseUrl: env.OPEN_ROUTING_BASE_URL, awsServerKey: env.AWS_LOCATION_SERVER_KEY, awsMobileMapKey: env.AWS_LOCATION_MOBILE_MAP_KEY,
-    awsRegion: env.AWS_LOCATION_REGION, awsRoutesEnabled: env.AWS_LOCATION_ROUTES_ENABLED,
+    openRoutingBaseUrl: env.OPEN_ROUTING_BASE_URL, awsServerKey: env.MOBILE_NAVIGATION_AWS_SERVER_KEY, awsMobileMapKey: env.AWS_LOCATION_MOBILE_MAP_KEY,
+    awsRegion: env.AWS_LOCATION_REGION, awsRoutesEnabled: env.MOBILE_NAVIGATION_AWS_ENABLED,
     dailyTenantCap: env.MOBILE_NAVIGATION_CAP_PER_TENANT_DAY, dailyGlobalCap: env.MOBILE_NAVIGATION_CAP_GLOBAL_DAY, minIntervalSeconds: env.MOBILE_NAVIGATION_MIN_INTERVAL_SECONDS,
   });
 }

@@ -362,6 +362,9 @@ export const envSchema = z.object({
   AWS_LOCATION_SERVER_KEY: z.string().trim().default(""),
   AWS_LOCATION_MOBILE_MAP_KEY: z.string().trim().default(""),
   OPEN_ROUTING_BASE_URL: z.string().trim().default(""),
+  // Rota do app pela AWS: chave e liga/desliga próprios, separados das rotas do mapa web e da chave de endereço.
+  MOBILE_NAVIGATION_AWS_ENABLED: booleanFlag(false),
+  MOBILE_NAVIGATION_AWS_SERVER_KEY: z.string().trim().default(""),
   MOBILE_NAVIGATION_CAP_PER_TENANT_DAY: z.coerce.number().int().nonnegative().default(0),
   MOBILE_NAVIGATION_CAP_GLOBAL_DAY: z.coerce.number().int().nonnegative().default(0),
   MOBILE_NAVIGATION_MIN_INTERVAL_SECONDS: z.coerce.number().int().min(5).max(3600).default(30),
@@ -807,6 +810,24 @@ export const envSchema = z.object({
       path: ["AWS_LOCATION_REVERSE_GEOCODE_ENABLED"],
       message: "aws_location_caps_required_in_production",
     });
+  }
+
+  // A navegação do app só liga em produção completa: chave de rotas, chave de mapa do app, região e os dois tetos
+  // positivos. Rota, mapa e endereço usam chaves distintas, para uma chave vazada não servir a outra coisa.
+  if (value.NODE_ENV === "production" && value.MOBILE_NAVIGATION_AWS_ENABLED) {
+    const routeKey = value.MOBILE_NAVIGATION_AWS_SERVER_KEY;
+    const mapKey = value.AWS_LOCATION_MOBILE_MAP_KEY;
+    const addressKey = value.AWS_LOCATION_SERVER_KEY;
+    const refuse = (message: string) =>
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["MOBILE_NAVIGATION_AWS_ENABLED"], message });
+    if (!routeKey || !mapKey || !/^[a-z]{2}-[a-z]+-\d+$/.test(value.AWS_LOCATION_REGION)) {
+      refuse("mobile_navigation_keys_and_region_required_in_production");
+    } else if (routeKey === mapKey || routeKey === addressKey || mapKey === addressKey) {
+      refuse("mobile_navigation_keys_must_be_distinct");
+    }
+    if (value.MOBILE_NAVIGATION_CAP_PER_TENANT_DAY <= 0 || value.MOBILE_NAVIGATION_CAP_GLOBAL_DAY <= 0) {
+      refuse("mobile_navigation_caps_required_in_production");
+    }
   }
 
   const routeCaps = [

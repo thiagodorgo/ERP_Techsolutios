@@ -65,9 +65,9 @@ function routing(settings: NavigationSettingsService, authorize = true) {
     loadDestination: async (_actor, _id, leg) => leg === "pickup" ? [-46.1, -23.1] : [-47, -24],
     consume: async (tenant, user, wo, limits) => {
       const key = `${tenant}:${user}:${wo}`;
-      if (values.has(key)) return false;
+      if (values.has(key)) return "interval";
       values.set(key, 1);
-      return limits.dailyTenantCap > 0;
+      return limits.dailyTenantCap > 0 ? "granted" : "daily_cap";
     },
     calculate: async (mode, origin, destination) => { calls.push({ mode, origin, destination }); return route; },
   });
@@ -87,12 +87,12 @@ test("T-NAV-05: modo off não chama fornecedor; destino e organização vêm da 
   await assert.rejects(routing(settings, false).service.route(tech, "wo-a", request), { statusCode: 404 });
   assert.equal(calls.length, 1);
 });
-test("T-NAV-06: teto/intervalo fecham e corpo não aceita destino do cliente", async () => {
+test("T-NAV-06: intervalo fecha como temporário e corpo não aceita destino do cliente", async () => {
   const { settings } = fixture();
   await settings.change(admin, "group-a", change);
   const { service, calls } = routing(settings);
   await service.route(tech, "wo-a", request);
-  await assert.rejects(service.route(tech, "wo-a", { ...request, reason: "off_route" }), { statusCode: 429, reason: "navigation_limit_reached" });
+  await assert.rejects(service.route(tech, "wo-a", { ...request, reason: "off_route" }), { statusCode: 503, reason: "navigation_retry_later" });
   assert.equal(calls.length, 1);
   for (const body of [{ ...request, destination: [1, 2] }, { ...request, position: { latitude: 100, longitude: 0 } }, { ...request, reason: "other" }]) assert.throws(() => parseNavigationRequest(body));
   await routing(settings).service.route(tech, "wo-a", { ...request, leg: "dropoff" });
@@ -100,7 +100,7 @@ test("T-NAV-06: teto/intervalo fecham e corpo não aceita destino do cliente", a
 test("T-NAV-07: fornecedor indisponível retorna erro seguro", async () => {
   const { settings } = fixture();
   await settings.change(admin, "group-a", change);
-  const service = new NavigationService(settings, { authorize: async () => undefined, loadDestination: async () => [-46, -23], consume: async () => true, calculate: async () => { throw new Error(config.awsServerKey); } });
+  const service = new NavigationService(settings, { authorize: async () => undefined, loadDestination: async () => [-46, -23], consume: async () => "granted", calculate: async () => { throw new Error(config.awsServerKey); } });
   await assert.rejects(service.route(tech, "wo-a", request), (error: Error & { reason?: string }) => error.reason === "navigation_unavailable" && !error.message.includes(config.awsServerKey));
 });
 test("T-NAV-08: normaliza Valhalla público e AWS TurnByTurn no mesmo contrato", () => {
@@ -131,15 +131,15 @@ test("T-NAV-09: HTTP aberto e AWS mantêm fornecedor e parâmetros do contrato",
 test("T-NAV-10: teto Redis tem chave própria por organização e intervalo; falha fecha", async () => {
   const calls: string[][] = [];
   const redis = { command: async (...args: string[]) => { calls.push(args); return 1; } };
-  assert.equal(await consumeNavigationAllowance(redis, "org-a", "tech-a", "wo-a", config, new Date("2027-01-01T13:00:00Z")), true);
+  assert.equal(await consumeNavigationAllowance(redis, "org-a", "tech-a", "wo-a", config, new Date("2027-01-01T13:00:00Z")), "granted");
   const call = calls[0]!;
   assert.equal(call[0], "EVAL");
   assert.equal(call[2], "3");
   assert.match(call[3]!, /^mobile-navigation:daily:2027-01-01:org-a$/);
   assert.match(call[5]!, /^mobile-navigation:interval:org-a:tech-a:wo-a$/);
   assert.equal(call.some(part => part.includes("latitude")), false);
-  assert.equal(await consumeNavigationAllowance({ command: async () => { throw new Error("redis down"); } }, "org-a", "tech-a", "wo-a", config), false);
-  assert.equal(await consumeNavigationAllowance(redis, "org-a", "tech-a", "wo-a", { ...config, dailyTenantCap: 0 }), false);
+  assert.equal(await consumeNavigationAllowance({ command: async () => { throw new Error("redis down"); } }, "org-a", "tech-a", "wo-a", config), "unavailable");
+  assert.equal(await consumeNavigationAllowance(redis, "org-a", "tech-a", "wo-a", { ...config, dailyTenantCap: 0 }), "daily_cap");
   assert.equal(calls.length, 1);
 });
 test("T-NAV-11: AWS preserva índice global em várias pernas e número da saída da rotatória", () => {

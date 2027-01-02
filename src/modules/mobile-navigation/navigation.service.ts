@@ -5,7 +5,7 @@ import { capForActiveYards } from "../geo-routing/active-yard-cap.js";
 import { env } from "../../config/env.js";
 import { createDefaultWorkOrderService, type WorkOrderService } from "../work-orders/work-order.service.js";
 import { createDefaultNavigationSettings, type NavigationConfig, type NavigationSettingsService } from "./navigation-settings.js";
-import { consumeNavigationAllowance } from "./navigation-limits.js";
+import { consumeNavigationAllowance, type NavigationAllowance } from "./navigation-limits.js";
 import { createNavigationProvider } from "./navigation-providers.js";
 import { NavigationError, point, type NavigationActor, type NavigationRoute, type NavPoint } from "./navigation.types.js";
 
@@ -22,7 +22,7 @@ export function parseNavigationRequest(raw: unknown) {
 type NavigationDeps = {
   authorize(actor: NavigationActor, id: string): Promise<unknown>;
   loadDestination(actor: NavigationActor, id: string, leg: "pickup" | "dropoff"): Promise<NavPoint>;
-  consume(tenantId: string, userId: string, workOrderId: string, limits: NavigationConfig): Promise<boolean>;
+  consume(tenantId: string, userId: string, workOrderId: string, limits: NavigationConfig): Promise<NavigationAllowance>;
   calculate(mode: "open" | "aws", origin: NavPoint, destination: NavPoint): Promise<NavigationRoute>;
 };
 export class NavigationService {
@@ -35,7 +35,12 @@ export class NavigationService {
     const destination = point(await this.deps.loadDestination(actor, workOrderId, input.leg));
     const { mode } = await this.settings.bootstrap(actor.tenantId);
     if (mode === "off") throw new NavigationError(409, "navigation_disabled", "A navegação está desligada. Use Abrir no GPS.");
-    if (!(await this.deps.consume(actor.tenantId, actor.userId, workOrderId, this.settings.config))) throw new NavigationError(429, "navigation_limit_reached", "Limite de navegação atingido. Use Abrir no GPS.");
+    // A reserva vem ANTES da chamada paga, e só `granted` passa. O app trata 429 como definitivo (para de recalcular) e
+    // 503 como temporário: por isso só o teto do dia responde 429.
+    const allowance = await this.deps.consume(actor.tenantId, actor.userId, workOrderId, this.settings.config);
+    if (allowance === "daily_cap") throw new NavigationError(429, "navigation_limit_reached", "Limite de navegação atingido. Use Abrir no GPS.");
+    if (allowance === "interval") throw new NavigationError(503, "navigation_retry_later", "Aguarde alguns segundos para pedir a rota de novo.");
+    if (allowance !== "granted") throw new NavigationError(503, "navigation_unavailable", "A navegação está indisponível. Use Abrir no GPS.");
     try { return await this.deps.calculate(mode, [input.position.longitude, input.position.latitude], destination); }
     catch { throw new NavigationError(503, "navigation_unavailable", "A navegação está indisponível. Use Abrir no GPS."); }
   }
@@ -68,7 +73,7 @@ export async function createDefaultNavigationService(): Promise<NavigationServic
         const yards = env.CORE_SAAS_PERSISTENCE === "prisma" ? await (await import("../yard/yard-prisma.repository.js")).createPrismaYardRepository() : (await import("../yard/yard.service.js")).getMemoryYardRepositoryForTests();
         const dailyTenantCap = await capForActiveYards(yards, tenantId, limits.dailyTenantCap);
         return await consumeNavigationAllowance(getRedisClient(), tenantId, userId, workOrderId, { ...limits, dailyTenantCap });
-      } catch { return false; }
+      } catch { return "unavailable"; }
     },
     calculate: createNavigationProvider(settings.config),
   });
