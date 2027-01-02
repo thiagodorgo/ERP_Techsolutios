@@ -126,9 +126,11 @@ WorkOrder _order({String? color = 'Prata'}) => WorkOrder(
 class _OrderRemote extends PendingBackendWorkOrderRemoteApi {
   List<WorkOrder> items = [];
   int reads = 0;
+  ApiError? error;
   @override
   Future<List<WorkOrder>> fetchWorkOrders({String? tenantId}) async {
     reads++;
+    if (error case final failure?) throw failure;
     return items;
   }
 }
@@ -454,7 +456,8 @@ void main() {
     t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
     t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await t.pumpAndSettle();
-    expect(orders.reads, before + 1);
+    // Uma da lista e uma da OS recebida que ainda não está no aparelho (D-24).
+    expect(orders.reads, before + 2);
     expect(find.byKey(const Key('dispatch-inbox-$_despacho')), findsOneWidget);
     await t.pumpWidget(const SizedBox());
   });
@@ -550,6 +553,45 @@ void main() {
       expect(actions, hasLength(2));
       expect(actions.last.payload['dispatch_id'], next.id);
       expect(find.text('execução liberada'), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+    });
+  });
+
+  group('D-24 — OS recebida sem os dados', () {
+    testWidgets('a tela de aceite busca e mostra cliente e endereço', (
+      t,
+    ) async {
+      final orders = _OrderRemote()..items = [_order()];
+      final a = _Arnes(withOrder: false, ordersRemote: orders);
+      await a.open(t);
+      expect(find.text('Cliente de Teste'), findsOneWidget);
+      expect(find.textContaining('Rua das Flores, 100'), findsOneWidget);
+      expect(orders.reads, 1);
+      await t.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a caixa busca e mostra a OS', (t) async {
+      final orders = _OrderRemote()..items = [_order()];
+      final a = _Arnes(withOrder: false, ordersRemote: orders);
+      await t.pumpWidget(a.app(const Scaffold(body: FieldDispatchInbox())));
+      await t.pumpAndSettle();
+      expect(find.text('OS recebida da central'), findsNothing);
+      expect(find.textContaining('OS-2412'), findsOneWidget);
+      expect(orders.reads, 1);
+      await t.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('sem internet fica o texto e pede uma vez só', (t) async {
+      final orders = _OrderRemote()..error = const ApiNetworkError();
+      final a = _Arnes(withOrder: false, ordersRemote: orders);
+      await a.open(t);
+      await t.pump(fieldDispatchAutoRefresh);
+      await t.pumpAndSettle();
+      expect(
+        find.text('Os dados da OS chegam na próxima atualização da sua lista.'),
+        findsOneWidget,
+      );
+      expect(orders.reads, 1);
       await t.pumpWidget(const SizedBox());
     });
   });
