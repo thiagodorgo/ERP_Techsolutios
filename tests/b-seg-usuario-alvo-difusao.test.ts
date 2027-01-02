@@ -203,6 +203,7 @@ function chavesDe(objeto: ts.ObjectLiteralExpression, onde: string): string[] {
 test("T-USR-81b todo ponto que publica no tempo real usa só chaves da lista", () => {
   const nomes = new Set<string>(broker.FIELD_OPS_REALTIME_EVENT_NAMES);
   const vistos: string[] = [];
+  let publicacoesDoAceite = 0;
   percorrer((no, arquivo) => {
     if (!ts.isCallExpression(no) || !/^(publishDomainEvent|publish)$/.test(no.expression.getText()) || no.arguments.length < 2) return;
     const usados: string[] = [];
@@ -215,10 +216,18 @@ test("T-USR-81b todo ponto que publica no tempo real usa só chaves da lista", (
       const { publicas, identidades } = broker.FIELD_OPS_REALTIME_ALLOWLIST[nome as broker.FieldOpsRealtimeEventName];
       assert.deepEqual(chavesDe(corpo, arquivo).sort(), [...publicas, ...identidades].sort(), `${arquivo}: ${nome}`);
       vistos.push(nome);
+      let metodo: ts.Node | undefined = no.parent;
+      while (metodo && !ts.isMethodDeclaration(metodo)) metodo = metodo.parent;
+      if (arquivo === "src/modules/field-dispatch/field-dispatch.service.ts"
+        && metodo && ts.isMethodDeclaration(metodo) && metodo.name.getText() === "acceptAsTechnician") {
+        assert.equal(nome, "field_dispatch.status_changed");
+        publicacoesDoAceite += 1;
+      }
     }
   });
-  // Um dos pontos publica cancelamento ou mudança de situação. O 11º é a troca do carro do chamado (mapa de veículos).
-  assert.equal(vistos.length, 11);
+  // Um ponto publica cancelamento ou mudança de situação; o 12º é o aceite do técnico, inclusive tardio.
+  assert.equal(vistos.length, 12);
+  assert.equal(publicacoesDoAceite, 1);
   assert.deepEqual([...new Set(vistos)].sort(), [...nomes].sort());
 });
 
