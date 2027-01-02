@@ -357,6 +357,9 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     if (!EDICT_REGISTRABLE_STATES.includes(locked.status as ImpoundStatus) && !edictResalePending) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "auction_edict_wrong_state", "An auction edict can only be registered while the process is in active custody or auction-eligible.");
     }
+    if (edictRoundHasResult) {
+      throw new AuctionError(409, "AUCTION_CONFLICT", "resale_round_not_new", "A resale must use a round newer than every recorded outcome.");
+    }
     // IDEMPOTÊNCIA sob o lock (pré-check antes do INSERT; o partial-unique auction_edicts_round_idem_key é o BACKSTOP —
     // um 23505 no create abortaria a tx, por isso pré-checamos sob o FOR UPDATE que serializa os registros da rodada).
     const existingRows = await this.client.$queryRaw<EdictRecord[]>`
@@ -369,9 +372,6 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     `;
     if (existingRows.length > 0) {
       return { edict: mapEdict(existingRows[0]), created: false };
-    }
-    if (edictRoundHasResult) {
-      throw new AuctionError(409, "AUCTION_CONFLICT", "resale_round_not_new", "A resale must use a round newer than every recorded outcome.");
     }
     let edictRow;
     try {

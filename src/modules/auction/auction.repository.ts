@@ -1523,14 +1523,14 @@ export class InMemoryAuctionRepository implements AuctionRepository, AuctionResu
     if (!EDICT_REGISTRABLE_STATES.includes(process.status) && !memoryEdictResalePending) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "auction_edict_wrong_state", "An auction edict can only be registered while the process is in active custody or auction-eligible.");
     }
+    if (isRoundNotNew(memoryEdictAttempts, input.roundNumber)) {
+      throw new AuctionError(409, "AUCTION_CONFLICT", "resale_round_not_new", "A resale must use a round newer than every recorded outcome.");
+    }
     const existing = this.edicts.find(
       (edict) => edict.tenantId === input.tenantId && edict.processId === input.processId && edict.roundNumber === input.roundNumber,
     );
     if (existing) {
       return { edict: existing, created: false };
-    }
-    if (isRoundNotNew(memoryEdictAttempts, input.roundNumber)) {
-      throw new AuctionError(409, "AUCTION_CONFLICT", "resale_round_not_new", "A resale must use a round newer than every recorded outcome.");
     }
     const now = new Date();
     const edict: AuctionEdict = {
