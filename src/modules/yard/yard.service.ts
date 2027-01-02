@@ -153,6 +153,15 @@ export class YardService {
     return this.getScopedYard(actor, yardId, () => this.resolveReadScope(actor));
   }
 
+  /**
+   * B-SIDEBAR-NOME-PATIO — o nome do pátio de quem só alcança UM pátio ativo (o menu lateral o mostra); `null` quando
+   * alcança nenhum ou vários. Mesmo alcance e mesmo recorte da lista acima: nada que a pessoa não alcance sai daqui.
+   */
+  async onlyReachableYard(actor: YardActorContext): Promise<{ readonly name: string } | null> {
+    const { items, total } = await this.list(actor, { active: "true", limit: "2" });
+    return total === 1 && items[0] ? { name: items[0].name } : null;
+  }
+
   private async getScopedYard(
     actor: YardActorContext,
     yardId: string,

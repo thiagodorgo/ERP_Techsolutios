@@ -24,6 +24,7 @@ import { YardFormModal } from "../components/YardFormModal";
 import { YardPriceSheetPanel } from "../components/YardPriceSheetPanel";
 import { YardSpotFormModal } from "../components/YardSpotFormModal";
 import { timezoneLabel } from "../components/aparencias/patiosAparencias.shared";
+import { useAnnounceOpenYard } from "../openYard";
 import { payoutRuleAccess } from "../usePayoutRules";
 import { linkLabel, useYardLinkOptions } from "../useYardLinkOptions";
 import { formatDocumentBr, formatPhoneBr, formatZipCodeBr, getYardActiveLabel, getYardActiveTone } from "../yards.adapter";
@@ -158,6 +159,8 @@ export function PatioDetailPage() {
   const [spotsError, setSpotsError] = useState<string | null>(null);
   const [spotsAreaId, setSpotsAreaId] = useState<string | null>(null);
   const spotsRequestRef = useRef(0);
+  // B-SIDEBAR-NOME-PATIO — o menu lateral mostra o nome do pátio aberto.
+  useAnnounceOpenYard(activeContext?.tenantId, yard);
 
   const [yardModalOpen, setYardModalOpen] = useState(false);
   const [areaModal, setAreaModal] = useState<{ open: boolean; area: YardAreaItem | null }>({ open: false, area: null });

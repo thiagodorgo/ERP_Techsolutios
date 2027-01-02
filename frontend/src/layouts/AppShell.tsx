@@ -8,6 +8,7 @@ import { ACCOUNT_PATH, TextSizeFrame, useAccountShell } from "../modules/account
 import type { ReportNavigationOutletContext } from "../modules/navigation/report-navigation.access";
 import { useGroupPanelMenuScope } from "../modules/group-panel/useGroupPanelMenuScope";
 import { PermissionGuard } from "../guards/PermissionGuard";
+import { useSidebarPlaceName } from "../modules/context/useSidebarPlaceName";
 import { hasOrganizationNavigation, navigationScreenAllows } from "../modules/navigation/navigation-screen.access";
 import { getUnreadNotificationCount } from "../modules/notifications/notification.service";
 import { useReportSessionKey } from "../modules/report-common/useReportSessionKey";
@@ -99,6 +100,23 @@ export function AppShell() {
   }, [activeContext, permissions, session?.accessToken]);
 
   const counterOwner = JSON.stringify([session?.user.id, activeContext?.tenantId, activeContext?.branchId]);
+  // B-SIDEBAR-NOME-PATIO — o nome ao lado da caminhonete: organização ou pátio (ver o hook).
+  const placeContext = useMemo(() => {
+    if (!activeContext || !session) return null;
+    return {
+      token: session.accessToken,
+      tenantId: activeContext.tenantId,
+      branchId: activeContext.branchId,
+      role: activeContext.role,
+      permissions: activeContext.permissions,
+    };
+  }, [activeContext, session?.accessToken]);
+  const placeName = useSidebarPlaceName({
+    owner: counterOwner,
+    context: placeContext,
+    organizationName: activeContext?.tenantName?.trim() || null,
+    pathname: location.pathname,
+  });
   const unread = useSidebarCount(counterOwner, notificationContext, "notifications:changed", readUnread);
   const pendingApprovals = useSidebarCount(counterOwner, approvalContext, "approvals:changed", readPendingApprovals);
 
@@ -131,6 +149,7 @@ export function AppShell() {
       <div className="ps-shell">
         <Sidebar
           navLabel="Menu principal"
+          placeName={placeName}
           groups={nav}
           activePath={location.pathname === ACCOUNT_PATH ? ACCOUNT_PATH : activeSidebarPath(nav, menuPath, location.search)}
           counts={counts}

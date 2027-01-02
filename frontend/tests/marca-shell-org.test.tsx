@@ -265,16 +265,20 @@ test("T-S6 as guardas do shell: sem sessão vai para /login; sem organização v
   }
 });
 
-test("T-S8 sem ficção: o nome vem da sessão (sem nome, o perfil), e o cabeçalho mostra só o logo", async () => {
+test("T-S8 sem ficção: o nome vem da sessão (sem nome, o perfil), e o cabeçalho mostra a caminhonete e a organização", async (t) => {
+  t.mock.method(globalThis, "fetch", async (input: unknown) =>
+    Response.json(String(input).endsWith("/me") ? { data: { tenant: { id: "org-exemplo" }, onlyYard: null } } : { data: [] }));
   seed({ roles: ["Administrador"], name: "Alice Prado" });
   let view = await mount("/dashboard");
   try {
     const all = text(view.container);
     assert.match(all, /Alice Prado/, "o nome vem da sessão");
     assert.match(all, /Administrador/, "o perfil aparece");
-    assert.ok(byTag(view.container, "img").some((el) => el.getAttribute("alt") === "Pátio Sul Brasil"), "a marca vem no logo");
-    assert.doesNotMatch(all, /Pátio Sul/, "sem legenda ao lado do logo");
-    assert.doesNotMatch(all, /Organização Exemplo/, "o nome da organização ativa não aparece no cabeçalho");
+    // D-DONO-0101-SIDEBAR-NOME-DO-PATIO: saiu o logo completo; o cabeçalho diz a organização ativa, sem marca fixa.
+    await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
+    assert.ok(!byTag(view.container, "img").some((el) => el.getAttribute("alt") === "Pátio Sul Brasil"), "sem o logo completo");
+    assert.doesNotMatch(text(view.container), /Pátio Sul/, "nenhum nome fixo de marca");
+    assert.match(text(view.container), /Organização Exemplo/, "o nome da organização ativa aparece no cabeçalho");
     for (const fiction of ["TechSolutions", "PLATAFORMA ERP", "Rafael Souza"]) assert.doesNotMatch(all, new RegExp(fiction), `${fiction} não aparece`);
   } finally {
     await view.unmount();

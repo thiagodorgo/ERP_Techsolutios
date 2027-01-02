@@ -62,6 +62,7 @@ import { createServiceCatalogRouter } from "./modules/service-catalog/index.js";
 import { createPriceTableRouter } from "./modules/price-tables/index.js";
 import { createTariffRouter } from "./modules/tariffs/index.js";
 import { createYardGroupRouter, createYardRouter } from "./modules/yard/index.js";
+import { createDefaultYardService } from "./modules/yard/yard.service.js";
 import { createPayoutRouter } from "./modules/payouts/payout.routes.js";
 import { rejectPlatformIdentities } from "./modules/payouts/payout-platform-identity.js";
 import { createJurisdictionRouter } from "./modules/jurisdiction/index.js";
@@ -312,6 +313,10 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
     const { resolveActorReach } = await import("./modules/core-saas/access-scope/user-target-reach.js");
     const scope = await resolveActorReach({ tenantId, actorUserId: userId });
     return { organizationWide: scope.organizationWide };
+  }, undefined, async (tenantId, userId) => {
+    // B-SIDEBAR-NOME-PATIO — o alcance é o da lista de pátios; a pessoa e a organização vêm só do token.
+    const yards = await createDefaultYardService();
+    return yards.onlyReachableYard({ tenantId, userId, roles: [], permissions: [] });
   }));
   // B-CONFIGURACOES-USUARIO (F1) — a conta da própria pessoa: /me/account e /me/preferences. Logo depois do router de
   // `/me`, atrás do mesmo portão de sessão; pessoa e organização vêm só do token. git add src/app.ts, senão CI route_not_found.

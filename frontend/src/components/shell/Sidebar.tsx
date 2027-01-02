@@ -2,7 +2,7 @@ import { Bell, ChevronLeft, ChevronRight, LogOut, Search, Settings, type LucideI
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
-import { PatioSulLogo } from "../../brand/PatioSulLogo";
+import { PATIOSUL_CAMINHONETE } from "../../brand/patiosul";
 
 // B-MARCA-LOGIN-SIDEBAR (fatia S1) — a sidebar da marca Pátio Sul ERP, na biblioteca (CLAUDE.md §4 item 3).
 // Alvo: docs/claude-code-handoff/screen-refs/sidebar-patiosul.reference.html (a V4 aprovada em 28/11, CLAUDE.md §11).
@@ -26,6 +26,8 @@ export type SidebarProps = {
   /** O nome de quem entrou, da sessão. Sem nome, o bloco mostra o perfil. */
   readonly userName?: string | null;
   readonly roleLabel: string;
+  /** O nome ao lado da caminhonete (organização ou pátio). Sem nome, só a caminhonete. */
+  readonly placeName?: string | null;
   readonly collapsed: boolean;
   readonly onToggleCollapsed: () => void;
   readonly onSignOut: () => void;
@@ -83,6 +85,7 @@ export function Sidebar({
   counts = {},
   userName,
   roleLabel,
+  placeName,
   collapsed,
   onToggleCollapsed,
   onSignOut,
@@ -108,8 +111,14 @@ export function Sidebar({
       </button>
 
       <div className="ps-sb__topo">
-        <span className="ps-sb__marca">
-          <PatioSulLogo sobre="painel" />
+        <span className="ps-sb__marca" title={collapsed ? placeName ?? undefined : undefined}>
+          {/* Decorativa: quem dá o nome é o texto ao lado, lido uma vez só (também recolhida, onde ele some da vista). */}
+          <img className="ps-sb__caminhonete" src={PATIOSUL_CAMINHONETE} width={384} height={107} alt="" />
+          {placeName ? (
+            <span className="ps-sb__nome" title={collapsed ? undefined : placeName}>
+              {placeName}
+            </span>
+          ) : null}
         </span>
         {bell ? (
           <Link

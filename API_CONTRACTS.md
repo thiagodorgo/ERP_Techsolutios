@@ -398,7 +398,7 @@ As duas rotas de cadastro retornam **Pátio Sul** como emissor e prefixo da cont
 > jamais vaza por essa via, preservando o anti-enumeração. **Não coberto, declarado:** multi-réplica/Redis e
 > política de `X-Forwarded-For` ficam em `P-O6R-B07-RATE-LIMIT-DISTRIBUIDO`; a enumeração pelo
 > `400 TENANT_ID_REQUIRED` idem.
-| GET | `/me` | Autenticado | Perfil do usuário + organização + papéis + permissões efetivas do ator. |
+| GET | `/me` | Autenticado | Perfil do usuário + organização + papéis + permissões efetivas do ator. `onlyYard`: `{ name }` do pátio quando o ator alcança um único pátio ativo (mesmo recorte de `GET /yards`), `null` com nenhum ou vários; ausente se a leitura falhar. É o nome que o menu lateral mostra. |
 | GET | `/me/tenants` | Autenticado (JWT) | Organizações **vinculadas à identidade** do ator (vínculo explícito; nunca correlação por e-mail). Normaliza preguiçosamente o par do token. |
 | GET | `/sessions` | `sessions:read` | Sessões ativas da organização (filtrável por usuário). |
 | GET | `/sessions/access-history` | `audit.read` | Histórico de acessos (último login por usuário). |
