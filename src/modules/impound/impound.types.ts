@@ -813,6 +813,7 @@ export type ImpoundProcessListRow = ImpoundProcess & {
   readonly exit?: ImpoundProcessExitSummary;
   readonly termIssued?: boolean;
   readonly vehicleTypeName?: string | null;
+  readonly yardName?: string | null;
   readonly delivery?: ImpoundProcessDelivery;
   readonly receptionPending?: ReceptionPending | null;
   readonly activeAuctionEvent?: { readonly id: string; readonly name: string } | null;
@@ -840,9 +841,17 @@ export type LegalRestrictionAlert = {
 
 export type ActiveAuctionLot = { readonly id: string; readonly name: string; readonly lotId: string };
 
+/** Onde o veículo está, para quem lê a ficha sem ler o cadastro de Pátios. `currentSpot: null` = lida e sem vaga. */
+export type ImpoundProcessPlace = {
+  readonly yardName: string | null;
+  readonly vehicleTypeName: string | null;
+  readonly currentSpot: { readonly id: string; readonly code: string } | null;
+};
+
 // Dossiê (GET /impound-processes/:processId): processo + restrições + perfil operacional (A5).
 export type ImpoundProcessDetail = {
   readonly process: ImpoundProcess;
+  readonly place: ImpoundProcessPlace;
   readonly activeAuctionEvent: ActiveAuctionLot | null;
   readonly legalRestrictions: readonly ProcessLegalRestriction[];
   readonly operationalProfile?: ProcessOperationalProfile;

@@ -1735,6 +1735,14 @@ export class ImpoundService {
     return { process, scope };
   }
 
+  /** Dos processos pedidos, os que a pessoa pode abrir: o mesmo recorte da ficha, numa leitura só. */
+  async reachableProcessIds(actor: ImpoundActorContext, processIds: readonly string[]): Promise<ReadonlySet<string>> {
+    if (processIds.length === 0 || !actor.permissions.includes("impound:read")) return new Set();
+    const scope = await this.resolveScope(actor);
+    const { items } = await this.repository.listProcesses({ tenantId: actor.tenantId, processIds, limit: processIds.length, offset: 0 });
+    return new Set(items.filter((item) => canAccessScopedResource(scope, { yardId: item.yardId, authorityId: item.profileId })).map(({ id }) => id));
+  }
+
   async releaseQueueExportView(actor: ImpoundActorContext) {
     const scope = await this.resolveScope(actor);
     const key = JSON.stringify([
@@ -2492,14 +2500,15 @@ export class ImpoundService {
   async getDetail(actor: ImpoundActorContext, processId: string): Promise<ImpoundProcessDetail> {
     this.assertPermission(actor, "impound:read", "legal_read_forbidden", "A leitura do dossiê exige permissão.");
     const { process, scope } = await this.getWithScope(actor, processId);
-    const [named, legalRestrictions, operationalProfile, [yardTransfer], activeAuctionEvent] = await Promise.all([
+    const [named, legalRestrictions, operationalProfile, [yardTransfer], activeAuctionEvent, place] = await Promise.all([
       this.withEntryBranchNames(actor.tenantId, process),
       this.repository.listLegalRestrictions(actor.tenantId, process.id),
       this.repository.getOperationalProfile(actor.tenantId, process.id),
       this.repository.listYardTransfersInTransit({ tenantId: actor.tenantId, processId: process.id }),
       this.repository.findActiveAuctionLot(actor.tenantId, process.id),
+      this.repository.findProcessPlace(process),
     ]);
-    return { process: named, legalRestrictions, operationalProfile, activeAuctionEvent, ...(yardTransfer ? { yardTransfer } : {}), ...(await this.exitView(actor, process)), ...(await this.receptionActionsView(actor, process, scope)) };
+    return { process: named, place, legalRestrictions, operationalProfile, activeAuctionEvent, ...(yardTransfer ? { yardTransfer } : {}), ...(await this.exitView(actor, process)), ...(await this.receptionActionsView(actor, process, scope)) };
   }
 
   // A ficha indica quais atos pode oferecer. A escrita volta a conferir as condições vigentes.
