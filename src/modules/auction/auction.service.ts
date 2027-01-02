@@ -1178,7 +1178,7 @@ export class AuctionService {
           auction_on: readAuctionDate(item),
           accept_auction_date: item.accept_auction_date,
         };
-        await this.assertSameOutcome(actor.tenantId, resolvedProcessId, roundNumber, outcome as AuctionOutcome);
+        if (outcome !== "NO_PAYMENT" || item.sold_amount !== undefined) await this.assertSameOutcome(actor.tenantId, resolvedProcessId, roundNumber, outcome as AuctionOutcome);
         let result: unknown;
         let created = true;
         if (outcome === "SOLD") {
@@ -1370,7 +1370,7 @@ export class AuctionService {
           accept_auction_date: getCol(cols, "accept_auction_date")?.toLowerCase() === "true",
         };
         targetProcessId = resolvedProcessId;
-        await this.assertSameOutcome(actor.tenantId, resolvedProcessId, roundNumber, outcome as AuctionOutcome);
+        if (outcome !== "NO_PAYMENT" || getCol(cols, "sold_amount") !== undefined) await this.assertSameOutcome(actor.tenantId, resolvedProcessId, roundNumber, outcome as AuctionOutcome);
         let attemptId: string | undefined;
         let replayed = false;
         if (outcome === "SOLD") {
