@@ -15,7 +15,7 @@ import {
   type ChecklistApplicabilityRule,
   type UpdateChecklistApplicabilityRuleInput,
 } from "./applicability/checklist-applicability.types.js";
-import type { DeclaredApplicabilityRule } from "./checklist.repository.js";
+import type { DeclaredApplicabilityRule, WorkOrderRunPhase } from "./checklist.repository.js";
 import { createHash, randomUUID } from "node:crypto";
 
 import { env } from "../../config/env.js";
@@ -750,6 +750,18 @@ export class ChecklistService {
     }
 
     return visible;
+  }
+
+  /**
+   * As vistorias das OS de uma página, em UMA consulta (modelo, fase e situação). Porta interna da lista de OS: quem
+   * chama já recortou as OS pelo alcance do ator.
+   */
+  async listRunPhasesForWorkOrders(
+    actor: ActorContext,
+    workOrderIds: readonly string[],
+  ): Promise<readonly WorkOrderRunPhase[]> {
+    if (workOrderIds.length === 0) return [];
+    return this.repository.listRunPhasesForWorkOrders(actor.tenantId, workOrderIds);
   }
 
   /**

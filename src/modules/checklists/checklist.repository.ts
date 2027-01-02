@@ -451,6 +451,8 @@ export interface ChecklistRepository {
     relatedEntityType: string,
     relatedEntityId: string,
   ): Promise<readonly ChecklistRun[]>;
+  /** As vistorias de VÁRIAS OS numa leitura só (a página da lista): apenas modelo, fase e situação. */
+  listRunPhasesForWorkOrders(tenantId: string, workOrderIds: readonly string[]): Promise<readonly WorkOrderRunPhase[]>;
   hasCollectionReceipt(tenantId: string, userId: string, actionId: string): Promise<boolean>;
   /** O resultado já gravado desta MESMA ação de coleta (mesmo ator, vistoria e conteúdo); `null` = ainda não aplicada. */
   findCollectionReplay(tenantId: string, runId: string, receipt: CollectionReceiptIdentity): Promise<RepositoryRunDetails | null>;
@@ -500,6 +502,13 @@ export const YARD_CHECKLIST_ROLES = ["custody_yard", "custody_exit"] as const;
 export function isYardChecklistRun(run: Pick<ChecklistRun, "role">): boolean {
   return run.role === "custody_yard" || run.role === "custody_exit";
 }
+
+export type WorkOrderRunPhase = {
+  readonly workOrderId: string;
+  readonly templateId: string;
+  readonly role: string | null;
+  readonly status: string;
+};
 
 export class InMemoryChecklistRepository implements ChecklistRepository {
   readonly applicability = new InMemoryChecklistApplicabilityRepository();
@@ -873,6 +882,18 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
           run.relatedEntityId === relatedEntityId,
       )
       .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  }
+
+  async listRunPhasesForWorkOrders(
+    tenantId: string,
+    workOrderIds: readonly string[],
+  ): Promise<readonly WorkOrderRunPhase[]> {
+    const wanted = new Set(workOrderIds);
+    return [...this.runs.values()].flatMap((run) =>
+      run.tenantId === tenantId && run.relatedEntityType === "work_order" && run.relatedEntityId && wanted.has(run.relatedEntityId)
+        ? [{ workOrderId: run.relatedEntityId, templateId: run.templateId, role: run.role ?? null, status: run.status }]
+        : [],
+    );
   }
 
   async listRuns(tenantId: string): Promise<readonly ChecklistRun[]> {

@@ -150,6 +150,8 @@ export function toWorkOrderListDto(
   // B-LEG-M04-07 07e — a situação de faturamento por OS (`describeBillingStatusForList`). `undefined` = o
   // ator não tem `work_order_financials:read`: a chave não sai em NENHUM item (sem permissão, não aparece).
   billingStatusByWorkOrder?: ReadonlyMap<string, WorkOrderBillingStatus>,
+  // A vistoria que o app pode terminar, por OS (`describeChecklistIdForList`). OS sem entrada no mapa sai `null`.
+  checklistIdByWorkOrder?: ReadonlyMap<string, string>,
 ) {
   return {
     items: result.items.map((workOrder) => {
@@ -172,9 +174,9 @@ export function toWorkOrderListDto(
         serviceLongitude: workOrder.serviceLongitude ?? null,
         assignedOperatorId: workOrder.assignedOperatorId ?? null,
         assignedUserId: workOrder.assignedUserId ?? null,
-        // O app de campo só baixa a lista: sem este id ele não abre a vistoria nem trava o "Concluir OS". Só o id;
-        // o snapshot continua no detalhe.
-        checklistId: workOrder.checklistId ?? null,
+        // O app de campo só baixa a lista: este id abre a vistoria e trava o "Concluir OS". Não é "a OS tem modelo
+        // vinculado" (isso é o detalhe), e sim "há vistoria que esta pessoa termina no app".
+        checklistId: checklistIdByWorkOrder?.get(workOrder.id) ?? null,
         // F6 (Mapa real): badges de manutencao/seguro no pin precisam da viatura da OS
         vehicleId: workOrder.vehicleId ?? null,
         ...(workOrder.operationalVehicle !== undefined ? { vehicle: workOrder.operationalVehicle } : {}),

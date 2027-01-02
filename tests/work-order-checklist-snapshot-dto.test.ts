@@ -39,15 +39,19 @@ test("toWorkOrderListDto NÃO carrega checklistSnapshot (payload de lista enxuto
   assert.equal("checklistSnapshot" in result.items[0]!, false);
 });
 
-// O app de campo só baixa a LISTA: sem o `checklistId` nela, a vistoria não abre e "Concluir OS" fica liberado.
-test("toWorkOrderListDto carrega checklistId, com o mesmo valor do detalhe, e nada do snapshot", () => {
+// O `checklistId` da lista quer dizer "há vistoria que esta pessoa termina no app", decidido pelo serviço; o vínculo da
+// OS é o do detalhe. Mandar o vínculo cru trava o "Concluir OS" do app (tests/app-vistoria-lista-caminho.test.ts).
+test("toWorkOrderListDto: o checklistId vem da decisão do serviço, nunca do vínculo cru, e nada do snapshot", () => {
   const checklistId = randomUUID();
   const order = workOrder({ checklistId, checklistSnapshot: SNAPSHOT });
-  const [item] = toWorkOrderListDto({ items: [order], total: 1, limit: 20, offset: 0 }).items;
-  assert.equal((item as Record<string, unknown>).checklistId, toWorkOrderDto(order).checklistId);
-  assert.equal((item as Record<string, unknown>).checklistId, checklistId);
-  assert.equal("checklistSnapshot" in item!, false);
-  assert.equal("checklists" in item!, false);
+  const result = { items: [order], total: 1, limit: 20, offset: 0 };
+  const [com] = toWorkOrderListDto(result, undefined, undefined, undefined, new Map([[order.id, checklistId]])).items;
+  const [sem] = toWorkOrderListDto(result).items;
+  assert.equal(com!.checklistId, checklistId);
+  assert.equal(sem!.checklistId, null);
+  assert.equal(toWorkOrderDto(order).checklistId, checklistId);
+  assert.equal("checklistSnapshot" in com!, false);
+  assert.equal("checklists" in com!, false);
 });
 
 test("toWorkOrderListDto emite checklistId null quando a OS não tem vistoria", () => {

@@ -50,6 +50,7 @@ import type { AuditRequestContext } from "../core-saas/audit/audit-request-conte
 import { resolveUsersReach } from "../core-saas/access-scope/user-target-reach.js";
 import { canReadUserTarget, isSamePerson, canAccessRequiredYard } from "../core-saas/access-scope/user-access-scope.js";
 import { fieldServiceKindOf, type FieldServiceKind } from "./work-order.field-kind.js";
+import { actorInspectsInApp, appInspectionChecklistId, type WorkOrderInspectionRun } from "./work-order-app-inspection.js";
 import { canonicalTowIntakeHash, parseTowIntakeV1, TOW_INTAKE_VERSION, type TowIntakePayload } from "./work-order.tow-intake.js";
 import type {
   ActiveDispatchAtSiteResolver,
@@ -309,6 +310,11 @@ export type WorkOrderReferenceResolvers = {
     actor: WorkOrderActorContext,
     workOrderId: string,
   ) => Promise<readonly { readonly role: string | null; readonly status: string }[]>;
+  // As vistorias das OS da página, numa consulta só, para o `checklistId` da lista. AUSENTE = nenhuma OS leva o id.
+  readonly listChecklistRunPhasesForList?: (
+    actor: WorkOrderActorContext,
+    workOrderIds: readonly string[],
+  ) => Promise<readonly WorkOrderInspectionRun[]>;
 };
 
 export type WorkOrderYardOption = { readonly id: string; readonly name: string };
@@ -1341,6 +1347,36 @@ export class WorkOrderService {
       const kind = await this.serviceKindOf(actor, item, typeInfoByCatalog);
       // Só o tipo conhecido entra no mapa; o resto cai no `unknown` do DTO (fail-closed, um ponto só de padrão).
       if (kind !== "unknown") result.set(item.id, kind);
+    }
+    return result;
+  }
+
+  /**
+   * O `checklistId` de cada OS da página, só onde a vistoria tem caminho que termina no app (work-order-app-inspection.ts).
+   * Quem não vistoria no app não gera consulta. Sem `catch`: uma lista sem o id por falha de leitura apagaria a vistoria
+   * do aparelho; com a lista em erro, o app mantém o que já tem.
+   */
+  async describeChecklistIdForList(
+    actor: WorkOrderActorContext,
+    items: readonly WorkOrder[],
+    serviceKindByWorkOrder: ReadonlyMap<string, FieldServiceKind>,
+  ): Promise<ReadonlyMap<string, string>> {
+    const result = new Map<string, string>();
+    const resolver = this.references.listChecklistRunPhasesForList;
+    const linked = items.filter((item) => item.checklistId);
+    if (!resolver || linked.length === 0 || !actorInspectsInApp(actor)) return result;
+
+    const runsByWorkOrder = new Map<string, WorkOrderInspectionRun[]>();
+    for (const run of await resolver(actor, linked.map((item) => item.id))) {
+      runsByWorkOrder.set(run.workOrderId, [...(runsByWorkOrder.get(run.workOrderId) ?? []), run]);
+    }
+    for (const item of linked) {
+      const id = appInspectionChecklistId(
+        item,
+        runsByWorkOrder.get(item.id) ?? [],
+        serviceKindByWorkOrder.get(item.id) ?? "unknown",
+      );
+      if (id) result.set(item.id, id);
     }
     return result;
   }
@@ -3420,6 +3456,10 @@ function createDefaultReferenceResolvers(): WorkOrderReferenceResolvers {
       const runs = await service.listRunsForWorkOrder(actor, workOrderId, undefined, { roleAware: true });
 
       return runs.map((run) => ({ role: run.role ?? null, status: run.status }));
+    },
+    listChecklistRunPhasesForList: async (actor, workOrderIds) => {
+      const { createDefaultChecklistService } = await import("../checklists/checklist.service.js");
+      return (await createDefaultChecklistService()).listRunPhasesForWorkOrders(actor, workOrderIds);
     },
     // §10.2.9 — `isApplicabilityRuleCustomerScoped` fica DESLIGADO nesta fatia, e não por esquecimento: sem
     // rota que crie regra, nenhuma linha pode nascer `resolved`, logo nenhuma linha tem `rule_id` e não há o
