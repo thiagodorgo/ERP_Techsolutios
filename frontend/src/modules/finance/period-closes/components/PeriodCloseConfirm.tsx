@@ -32,7 +32,8 @@ export function PeriodCloseConfirm({
   const label = periodLabel(detail.period);
   const disputes = detail.checklist?.inDisputeTitles ?? 0;
   const forcing = action === "close" && disputes > 0;
-  const running = action === "close" && detail.period >= toPeriodKey(new Date());
+  const lastDay = action === "close" && detail.period >= toPeriodKey(new Date()) ? lastDayOfPeriod(detail.period) : null;
+  const running = lastDay !== null;
   const blocked = sending || (running && !earlyAccepted);
   const textarea = (title: string) => (
     <label style={{ display: "grid", gap: 6, fontSize: 12.5, fontWeight: 700, color: "var(--tela-texto)" }}>
@@ -52,7 +53,7 @@ export function PeriodCloseConfirm({
       {running ? (
         <div style={{ display: "grid", gap: 10 }}>
           <p role="alert" className="pat-banner pat-banner--error" style={{ margin: 0 }}>
-            {`${label} ainda não acabou: vai até ${lastDayOfPeriod(detail.period).split("-").reverse().join("/")}. Se fechar agora, param os recebimentos, as despesas, as retiradas e os estornos deste mês, inclusive no caixa do pátio, até um administrador reabrir.`}
+            {`${label} ainda não acabou: vai até ${lastDay.split("-").reverse().join("/")}. Se fechar agora, param os recebimentos, as despesas, as retiradas e os estornos deste mês, inclusive no caixa do pátio, até um administrador reabrir.`}
           </p>
           <label style={{ display: "flex", gap: 8, alignItems: "center", minHeight: 44, fontSize: 13, fontWeight: 700, color: "var(--tela-texto)" }}>
             <input type="checkbox" checked={earlyAccepted} disabled={sending} onChange={(event) => setEarlyAccepted(event.currentTarget.checked)} />

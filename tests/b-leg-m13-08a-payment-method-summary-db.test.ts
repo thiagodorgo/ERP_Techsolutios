@@ -53,6 +53,29 @@ if (!connectionString) {
     }
   });
 
+  test("B-61 (db): a quitação estornada e o estorno não entram no mês, nos meios nem no retrato; o saldo bate", async () => {
+    const h = await bootstrap();
+    try {
+      const a = await seed(h, "pm-par");
+      const occurred_at = new Date().toISOString();
+      const wrong = await h.entryService.create(a.actor, { account_id: a.account, direction: "in", amount: 100, payment_method: "pix", occurred_at });
+      await h.entryService.create(a.actor, { account_id: a.account, direction: "in", amount: 400, payment_method: "pix", occurred_at });
+      await h.entryService.reverse(a.actor, wrong.id, { reason: "Lançado errado" });
+      const { RlsPrismaFinancialSummaryRepository } = await import("../src/modules/financial-summary/financial-summary-prisma.repository.js");
+      const summary = await new RlsPrismaFinancialSummaryRepository(h.client).getSummary({ tenantId: a.tenantId, now: new Date() });
+      assert.deepEqual([summary.settledThisMonth.inflow, summary.settledThisMonth.outflow, summary.cash.totalBalance], [400, 0, 400]);
+      assert.deepEqual(summary.settledByPaymentMethod.find((item) => item.paymentMethod === "pix"), { paymentMethod: "pix", inflow: 400, outflow: 0, net: 400, entryCount: 1 });
+      const { PrismaFinancialPeriodCloseStore } = await import("../src/modules/financial-period-closes/financial-period-close-prisma.repository.js");
+      const { computeSnapshotBody } = await import("../src/modules/financial-period-closes/financial-period-close.snapshot.js");
+      const period = h.deriveCompetencia(new Date());
+      const rows = await new PrismaFinancialPeriodCloseStore(h.client).loadCompetencia(a.tenantId, period);
+      const body = computeSnapshotBody(rows.titles, rows.entries, { period, computedAt: "", closedBy: null, forced: false, forcedReason: null });
+      assert.deepEqual([body.entries.in.sumAmount, body.entries.out.sumAmount, body.material.entries.in.sumAmount], [400, 0, 500]);
+    } finally {
+      await teardown(h);
+    }
+  });
+
   test("T-08A-02 (db, papel SEM bypass): o resumo standalone sob RLS vê só os meios da organização; sem o contexto viria vazio", async (t) => {
     const h = await bootstrap();
     let role: { readonly roleName: string; readonly client: import("@prisma/client").PrismaClient; drop(): Promise<void> } | undefined;
