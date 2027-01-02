@@ -191,22 +191,45 @@ export async function confirmForcedEnrollment(challengeToken: string, code: stri
   return { session: mapLoginResponse(body), recoveryCodes: body.data.recovery_codes ?? [] };
 }
 
-export async function refreshWithJwt(refreshToken: string): Promise<AuthTokenUpdate> {
-  const response = await fetch(`${apiBaseUrl()}/auth/refresh`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      refreshToken,
-    }),
-  });
+/** Prazo da renovação: vencido, ela solta a vez para as outras abas e a sessão fica como está. */
+export const SESSION_RENEWAL_TIMEOUT_MS = 30_000;
+export const SYSTEM_BUSY_MESSAGE = "O sistema está ocupado. Tente de novo.";
 
-  if (!response.ok) {
-    throw new Error("Sessão expirada. Faça login novamente.");
+/** A renovação não teve resposta que valha (servidor ocupado, rede ou prazo). Não diz nada sobre a sessão: ela fica. */
+export class SessionRenewalUnavailableError extends Error {
+  constructor() {
+    super(SYSTEM_BUSY_MESSAGE);
+    this.name = "SessionRenewalUnavailableError";
+  }
+}
+
+/** Só 400, 401 e 403 são recusa da sessão; todo o resto é `SessionRenewalUnavailableError`. */
+export async function refreshWithJwt(refreshToken: string): Promise<AuthTokenUpdate> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), SESSION_RENEWAL_TIMEOUT_MS);
+
+  try {
+    const response = await fetch(`${apiBaseUrl()}/auth/refresh`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        refreshToken,
+      }),
+      signal: controller.signal,
+    });
+
+    if (response.ok) return mapTokenUpdate((await response.json()) as RefreshApiResponse);
+    if (![400, 401, 403].includes(response.status)) throw new SessionRenewalUnavailableError();
+  } catch {
+    // Rede caída, prazo vencido, servidor ocupado ou resposta ilegível.
+    throw new SessionRenewalUnavailableError();
+  } finally {
+    clearTimeout(timer);
   }
 
-  return mapTokenUpdate((await response.json()) as RefreshApiResponse);
+  throw new Error("Sessão expirada. Faça login novamente.");
 }
 
 export async function logoutWithJwt(refreshToken: string): Promise<void> {
