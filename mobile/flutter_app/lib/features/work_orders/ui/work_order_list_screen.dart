@@ -148,7 +148,7 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
   }
 
   bool _ehHoje(WorkOrder o) {
-    final t = o.scheduledAt;
+    final t = o.scheduledAt?.toLocal();
     if (t == null) return false;
     final agora = DateTime.now();
     return t.year == agora.year && t.month == agora.month && t.day == agora.day;
@@ -962,7 +962,9 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
               statusLabel: wo.status.label,
               statusTone: pillToneFromStatus(wo.status.statusTone),
               address: wo.serviceAddress.isEmpty ? null : wo.serviceAddress,
-              time: wo.scheduledAt != null ? _fmtDate(wo.scheduledAt!) : null,
+              time: wo.scheduledAt != null
+                  ? _fmtDate(wo.scheduledAt!.toLocal())
+                  : null,
               vehicleLabel: wo.serviceType?.label,
               pendingChips: [(block.tenantName, PillTone.purple)],
               onTap: enabled ? () => open(wo) : null,
