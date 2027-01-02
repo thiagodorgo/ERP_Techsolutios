@@ -73,12 +73,19 @@ export async function getYard(context: YardsApiContext, yardId: string): Promise
 
 export async function createYard(context: YardsApiContext, payload: YardCreatePayload): Promise<YardItem | null> {
   const response = await apiRequest<unknown>("/yards", { ...context, method: "POST", body: payload });
+  announceYardChange();
   return adaptYardResponse(response);
 }
 
 export async function updateYard(context: YardsApiContext, yardId: string, patch: YardUpdatePayload): Promise<YardItem | null> {
   const response = await apiRequest<unknown>(`/yards/${yardId}`, { ...context, method: "PATCH", body: patch });
+  announceYardChange();
   return adaptYardResponse(response);
+}
+
+/** B-SIDEBAR-NOME-PATIO — o menu lateral mostra o nome do pátio: pátio gravado, ele relê. */
+function announceYardChange(): void {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event("yards:changed"));
 }
 
 // B-CADASTROS-COMPLETOS (F4) — grupos de pátios: lista, cria (POST) e renomeia (PATCH). Sem apagar (desativação lógica).

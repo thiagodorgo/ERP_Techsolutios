@@ -11,7 +11,8 @@ import { readPng, type PngImage } from "./helpers/png";
 //   T-IU1 o logo da web é byte a byte o do app, nas duas versões, e as duas só diferem na cor das letras;
 //   T-IU2 todo ícone derivado (aba, portais, Android, iOS, app na web) é o MESMO desenho, comparado ponto a ponto;
 //   T-IU3 o fundo dos ícones é o grafite da marca, sem transparência, e o desenho cabe na máscara redonda;
-//   T-IU4 as telas usam o logo completo, a aba e o celular usam só a caminhonete, e os desenhos antigos não voltam.
+//   T-IU4 as telas usam o logo completo (o menu lateral, só a caminhonete), a aba e o celular usam só a caminhonete, e os
+//         desenhos antigos não voltam.
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const at = (relative: string) => resolve(ROOT, relative);
@@ -157,7 +158,10 @@ test("T-IU4 as telas usam o logo completo, a aba e o celular usam só a caminhon
   for (const page of ["ContextSelectionPage", "LoginPage", "account-link/AccountLinkViewA", "change-password/ChangePasswordViewA"]) {
     assert.match(text(`frontend/src/pages/${page}.tsx`), /<PatioSulLogo sobre="(painel|pagina)" \/>/, `${page} mostra o logo`);
   }
-  assert.match(text("frontend/src/components/shell/Sidebar.tsx"), /<PatioSulLogo sobre="painel" \/>/);
+  // D-DONO-0101-SIDEBAR-NOME-DO-PATIO: na barra, a caminhonete da fonte única com o nome ao lado, sem o logo completo.
+  const sidebar = text("frontend/src/components/shell/Sidebar.tsx");
+  assert.match(sidebar, /src=\{PATIOSUL_CAMINHONETE\}/);
+  assert.doesNotMatch(sidebar, /PatioSulLogo/);
   for (const portal of ["owner-portal", "authority-portal"]) {
     const dir = `portals/${portal}`;
     assert.equal(existsSync(at(`${dir}/public/icon.svg`)), false, `${portal}: o desenho antigo saiu`);
