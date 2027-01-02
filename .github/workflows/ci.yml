@@ -95,6 +95,11 @@ jobs:
       - name: Apply migrations (Prisma)
         run: npx prisma migrate deploy
 
+      # Os papéis vivem em TABELA. Sem este passo, o resultado de um teste dependia de outro arquivo da mesma
+      # fatia ter provisionado antes. É o mesmo comando da publicação; as fatias do Postgres usam o seed.
+      - name: Provision roles and permissions
+        run: npm run db:provision-rbac
+
       - name: Build
         # B-ARNES-RBAC-TIMEOUT: compila dist/ ANTES dos testes (tests/persistent-rbac-middleware.test.ts
         # roda um filho contra dist/, sem tsx). Cada fatia builda o próprio dist/; Q-CI-HEAP (06/12):
