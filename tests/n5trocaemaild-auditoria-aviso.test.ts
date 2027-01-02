@@ -34,6 +34,7 @@ test("cancelamento gera auditoria sem e-mail nem token", async () => {
   const audits: Array<Record<string, unknown>> = [];
   const tx = {
     $executeRaw: async () => 1,
+    $queryRaw: async () => [],
     auditLog: { create: async (args: { data: Record<string, unknown> }) => { audits.push(args.data); } },
   };
   const client = { $transaction: async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx) };

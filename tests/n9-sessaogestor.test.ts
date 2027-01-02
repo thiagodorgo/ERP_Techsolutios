@@ -46,6 +46,8 @@ for (const operation of ["revoke", "invite"] as const) {
       providerChangeConfirmer: { findFirst: async () => null },
       $queryRaw: async (parts: TemplateStringsArray, ...values: string[]) => {
         const sql = parts.join("?");
+        if (sql.includes("FROM users") && sql.includes("FOR NO KEY UPDATE")) return [{ id: values[1] }];
+        if (sql.includes("FROM trusted_browsers")) return [];
         if (sql.includes("economic_group_members")) {
           probes++;
           return [{ tenantId, groupId, validFrom: "2000-01-01", validTo: null }];

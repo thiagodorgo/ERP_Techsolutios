@@ -33,7 +33,11 @@ test("sessões e histórico omitem usuários fora do alcance antes de resolver r
 
 test("revogação não altera sessão de usuário invisível ou fora da alçada", async () => {
   let writes = 0;
-  const tx = { authSession: {
+  // A trava da pessoa vem antes da decisão; a recusa não chega à confiança do navegador.
+  const tx = { $queryRaw: async (parts: TemplateStringsArray) => {
+    assert.match(parts.join("?"), /FROM users .* FOR NO KEY UPDATE/);
+    return [];
+  }, authSession: {
     findFirst: async () => ({ user_id: "alvo" }),
     updateMany: async () => { writes += 1; return { count: 1 }; },
   } };
