@@ -1374,6 +1374,7 @@
     "src/modules/reports/report.service.ts jobs.enqueue actor.tenantId": "Só coloca o pedido na fila; a execução pede admissão no executor da fila quando há organização.",
     "src/modules/service-catalog/service-catalog.routes.ts router.get \"/service-catalog\"": "Rota interna, só consulta, atrás da trava central: responde 409 com a organização congelada.",
     "src/modules/service-catalog/service-catalog.routes.ts router.get \"/service-catalog/:serviceId\"": "Rota interna, só consulta, atrás da trava central: responde 409 com a organização congelada.",
+    "src/modules/service-catalog/service-catalog.routes.ts router.get \"/work-orders/options/services\"": "Rota interna, só consulta, atrás da trava central: responde 409 com a organização congelada.",
     "src/modules/service-catalog/service-catalog.routes.ts router.patch \"/service-catalog/:serviceId\"": "Rota interna que grava, atrás da trava central: responde 409 antes do serviço com a organização congelada.",
     "src/modules/service-catalog/service-catalog.routes.ts router.post \"/service-catalog\"": "Rota interna que grava, atrás da trava central: responde 409 antes do serviço com a organização congelada.",
     "src/modules/service-catalog/service-catalog.routes.ts router.use(createPersistentRbacContextMiddleware());": "Só prepara ou protege a requisição das rotas do arquivo; não grava dado da operação.",

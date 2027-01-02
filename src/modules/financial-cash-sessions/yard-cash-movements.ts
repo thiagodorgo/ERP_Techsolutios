@@ -3,7 +3,7 @@ import { canReadCashDrawer } from "../core-saas/permissions/money-visibility.js"
 import { FinancialCashSessionError } from "./financial-cash-session.service.js";
 import type { CashSessionTransaction } from "./financial-cash-session.repository.js";
 import { mayReverseCashIn } from "./cash-in.service.js";
-import type { CashDifferenceReview, CashInDisplay, CashInMovement, CashSessionFlows, FinancialCashSessionActor, YardCashMovementKind } from "./financial-cash-session.types.js";
+import type { CashDifferenceReview, CashInDisplay, CashInMovement, CashOutDisplay, CashOutReversalOf, CashSessionFlows, FinancialCashSessionActor, YardCashMovementKind } from "./financial-cash-session.types.js";
 
 /**
  * B-PAGINA-DO-CAIXA F1 — leitura do pedido e montagem da resposta das duas rotas do dia (movimento e histórico).
@@ -124,6 +124,20 @@ export type YardCashMovementsResponse = {
   };
   readonly total: number;
   readonly items: readonly YardCashMovementItem[];
+  /** Pedidos de saída de quem lê que não viraram lançamento. Fora de `items`, `total` e `totals`. */
+  readonly myCashOuts?: readonly MyCashOutItem[];
+};
+
+export type MyCashOutItem = {
+  readonly id: string;
+  readonly yardId: string;
+  readonly kind: string;
+  readonly amount: string;
+  readonly destination: string;
+  readonly description: string | null;
+  readonly status: "pending" | "rejected";
+  readonly requestedAt: string;
+  readonly rejectReason: string | null;
 };
 
 export type YardCashMovementItem = {
@@ -144,6 +158,12 @@ export type YardCashMovementItem = {
   readonly cashOutKind?: string;
   readonly destination?: string;
   readonly registeredBy?: string;
+  readonly cashOutReceiptId?: string;
+  readonly cashOutDescription?: string;
+  readonly cashOutResponsible?: string;
+  readonly cashOutApprovedBy?: string;
+  readonly cashOutReversed?: boolean;
+  readonly cashOutReversalOf?: CashOutReversalOf;
 };
 
 export type YardCashHistoryResponse = {
@@ -196,6 +216,38 @@ export function displayCashIn(supply: CashInMovement, actor: FinancialCashSessio
   };
 }
 
+/** O que a despesa ou a retirada mostra na linha e no detalhe; o estorno dela diz de qual saída é. */
+export function displayCashOut(row: CashOutDisplay & { readonly createdBy: string }, nameOf: (id: string) => string) {
+  if (row.cashOutRequestId === undefined) return row.cashOutReversalOf === undefined ? {} : { cashOutReversalOf: row.cashOutReversalOf };
+  return {
+    cashOutRequestId: row.cashOutRequestId, cashOutKind: row.cashOutKind, destination: row.destination,
+    registeredBy: nameOf(row.requestedBy ?? row.createdBy),
+    cashOutReceiptId: row.cashOutReceiptId, cashOutDescription: row.cashOutDescription, cashOutResponsible: row.cashOutResponsible,
+    cashOutApprovedBy: row.cashOutApprovedBy === undefined ? undefined : nameOf(row.cashOutApprovedBy),
+    cashOutReversed: row.cashOutReversed === true,
+  };
+}
+
+/** Pessoas citadas numa linha da gaveta: quem lançou, quem pediu e quem autorizou. */
+export function peopleOf(row: CashOutDisplay & { readonly createdBy: string }): string[] {
+  return [row.createdBy, row.requestedBy, row.cashOutApprovedBy].filter((id): id is string => Boolean(id));
+}
+
+/** Só os pedidos da própria pessoa, nos pátios que ela alcança. Quem não movimenta saídas não tem pedidos a acompanhar. */
+export async function mountMyCashOuts(
+  ctx: CashSessionTransaction,
+  actor: FinancialCashSessionActor,
+  scope: YardScope,
+  query: MovementsQuery,
+): Promise<{ readonly myCashOuts?: readonly MyCashOutItem[] }> {
+  if (!actor.permissions.includes("charging:cash_out") || actor.deniedPermissions?.includes("charging:cash_out")) return {};
+  const yardIds = query.yardId !== undefined ? [query.yardId] : scope.organizationWide ? null : [...scope.yardIds];
+  const rows = await ctx.findOwnCashOutRequests(actor.tenantId, actor.userId, yardIds, query.start, query.end);
+  return {
+    myCashOuts: rows.map(({ amountCents, requestedAt, ...row }) => ({ ...row, amount: money(amountCents), requestedAt: requestedAt.toISOString() })),
+  };
+}
+
 export async function mountMovements(
   ctx: CashSessionTransaction,
   actor: FinancialCashSessionActor,
@@ -209,7 +261,7 @@ export async function mountMovements(
   // Assim, um recebimento entre leituras não faz os subtotais contradizerem o total.
   const groups = await ctx.sumDayByPerson(actor.tenantId, yardIds, start, end); // WHOLE_DAY_TOTALS
   const page = await ctx.findDayRows(actor.tenantId, yardIds, start, end, { method, search }, limit, offset);
-  const names = await ctx.findUserNames(actor.tenantId, [...groups.map((row) => row.userId), ...page.rows.flatMap((row) => [row.createdBy, ...(row.requestedBy ? [row.requestedBy] : [])])]);
+  const names = await ctx.findUserNames(actor.tenantId, [...groups.map((row) => row.userId), ...page.rows.flatMap(peopleOf)]);
   const nameOf = (id: string): string => names.get(id) ?? REMOVED_USER_LABEL;
   const totals = new Map<string, bigint>();
   const people = new Map<string, { userId: string; receivedCents: bigint; byMethod: Map<string, bigint> }>();
@@ -251,10 +303,7 @@ export async function mountMovements(
         method: row.method,
         amount: money(row.amountCents),
         receivedBy: row.kind === "other_out" && row.cashOutRequestId === undefined ? null : nameOf(row.createdBy), // OUTFLOW_ANONYMOUS_UNLESS_COUNTER
-        ...(row.cashOutRequestId === undefined ? {} : {
-          cashOutRequestId: row.cashOutRequestId, cashOutKind: row.cashOutKind, destination: row.destination,
-          registeredBy: nameOf(row.requestedBy ?? row.createdBy),
-        }),
+        ...displayCashOut(row, nameOf),
         ...(row.cashIn === undefined ? {} : { cashIn: displayCashIn(row.cashIn, actor, nameOf(row.createdBy)) }),
         inDrawer: row.inDrawer,
         paidOn: row.paidOn?.toISOString() ?? null,

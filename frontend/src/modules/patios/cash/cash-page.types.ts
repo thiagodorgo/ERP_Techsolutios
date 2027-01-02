@@ -1,5 +1,7 @@
 // B-PAGINA-DO-CAIXA F2 — o dia do caixa do pátio. Todo valor é texto com duas casas e vem somado do servidor.
 
+import type { YardCashOutName } from "../release/cash/yard-cash-session.types";
+
 export const CASH_METHODS = ["pix", "card", "cash", "transfer", "boleto", "counter_received"] as const;
 export type CashMethod = (typeof CASH_METHODS)[number];
 
@@ -9,7 +11,25 @@ export type CashOutKind = "expense" | "withdrawal";
 export type DrawerKind = CashOutKind | "supply";
 export type CashOutStatus = "paid" | "pending" | "rejected" | "cancelled";
 /** O que o servidor decidiu. `entryId` é a linha do movimento, quando o dinheiro saiu. */
-export type CashOutAnswer = { readonly status: CashOutStatus; readonly entryId: string | null };
+export type CashOutAnswer = {
+  readonly status: CashOutStatus;
+  readonly entryId: string | null;
+  /** Só no pedido que passou do limite: o limite do dia e quanto o pátio já tinha usado dele, somados no servidor. */
+  readonly limit?: { readonly value: string; readonly used: string };
+};
+
+/** Pedido de saída de quem está na tela que não virou lançamento: espera o gestor ou foi recusado. */
+export type MyCashOut = {
+  readonly id: string;
+  readonly yardId: string;
+  readonly kind: CashOutKind;
+  readonly amount: string;
+  readonly destination: string;
+  readonly description: string | null;
+  readonly status: "pending" | "rejected";
+  readonly requestedAt: string;
+  readonly rejectReason: string | null;
+};
 
 export type PendingCashOut = {
   readonly id: string;
@@ -45,7 +65,19 @@ export type CashMovement = {
   readonly receiptId: string | null;
   readonly vehicle: { readonly plate: string; readonly model: string | null } | null;
   /** Despesa ou retirada paga por esta página; null em qualquer outra linha. */
-  readonly cashOut: { readonly requestId: string; readonly kind: CashOutKind; readonly destination: string; readonly registeredBy: string | null } | null;
+  readonly cashOut: {
+    readonly requestId: string;
+    readonly kind: CashOutKind;
+    readonly destination: string;
+    readonly registeredBy: string | null;
+    readonly description?: string;
+    readonly responsible?: string;
+    readonly approvedBy?: string;
+    readonly receiptId?: string;
+    readonly reversed?: boolean;
+  } | null;
+  /** Esta linha é o estorno de uma despesa ou retirada. */
+  readonly cashOutReversalOf?: YardCashOutName;
   /** Entrada avulsa (dinheiro que não vem de veículo) ou o estorno dela; null em qualquer outra linha. */
   readonly cashIn: CashInDetail | null;
 };
@@ -81,6 +113,8 @@ export type CashDayReport = {
   /** Quantos lançamentos o filtro de agora tem, em todas as páginas. */
   readonly total: number;
   readonly items: readonly CashMovement[];
+  /** Fora dos totais e da lista: nenhum deles tirou dinheiro da gaveta. */
+  readonly myCashOuts?: readonly MyCashOut[];
 };
 
 export type CashToReview = { readonly count: number; readonly short: string; readonly over: string };

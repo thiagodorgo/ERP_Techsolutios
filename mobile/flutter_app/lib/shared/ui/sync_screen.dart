@@ -17,11 +17,13 @@ import '../../core/sync/sync_providers.dart';
 import '../../core/sync/sync_resolution_side_effects.dart';
 import '../../core/sync/sync_stalled_resolver.dart';
 import '../../core/sync/sync_user_scope.dart';
+import '../../features/checklists/data/yard_entry_photo_upload.dart';
 import '../../features/work_orders/data/work_order_conflict_resolution_service.dart';
 import '../../features/work_orders/data/work_order_repository.dart';
 import '../../features/work_orders/data/work_order_vehicle.dart';
 import '../../features/work_orders/data/work_order_yard_options.dart';
 import '../../features/work_orders/ui/work_order_detail_screen.dart';
+import '../../features/yard_operation/yard_plates.dart';
 import '../theme/ps_cores.dart';
 import '../theme/ps_letra.dart';
 import 'erp_components.dart';
@@ -230,7 +232,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
       builder: (dialogContext) => AlertDialog(
         title: const Text('Descartar este item?'),
         content: Text(
-          '«${_actionLabel(action.type)}» de ${_domainLabel(action.type)} '
+          '«${_actionLabel(action)}» de ${_domainLabel(action.type)} '
           'deixa de ser enviado e fica marcado como Descartado neste aparelho. '
           'O que você registrou continua guardado no aparelho. Se o item '
           'chegou ao servidor antes da falha, o registro continua lá.',
@@ -261,6 +263,14 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
     final queue = ref.watch(syncQueueRepositoryProvider);
     final userId = ref.watch(currentSyncUserIdProvider);
     final channelOff = ref.watch(expenseSyncChannelOffProvider);
+    final entryPhotos = session == null
+        ? 0
+        : ref
+                  .watch(
+                    pendingEntryPhotosProvider(session.activeTenant.tenantId),
+                  )
+                  .value ??
+              0;
     SyncPresentation present(SyncAction a) =>
         presentSyncAction(a, expenseChannelOff: channelOff);
 
@@ -358,9 +368,10 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                       if (counts.pending +
                               counts.synced +
                               counts.errors +
-                              counts.conflicts >
+                              counts.conflicts +
+                              entryPhotos >
                           0) ...[
-                        _SummaryRow(counts: counts),
+                        _SummaryRow(counts: counts, entryPhotos: entryPhotos),
                         const SizedBox(height: 12),
                       ],
 
@@ -469,7 +480,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                               rightKeyName: 'use-server',
                               title: 'Conflito · ${_domainLabel(c.type)}',
                               body:
-                                  '${_actionLabel(c.type)} — ${c.type.startsWith('work_order.') && c.lastSafeError == 'Conflito remoto exige decisão manual.' ? 'Escolha Minha versão para reenviar ou Da central para atualizar a OS.' : c.lastSafeError ?? 'Alterado na central.'} Sua versão está no aparelho.',
+                                  '${_actionLabel(c)} — ${c.type.startsWith('work_order.') && c.lastSafeError == 'Conflito remoto exige decisão manual.' ? 'Escolha Minha versão para reenviar ou Da central para atualizar a OS.' : c.lastSafeError ?? 'Alterado na central.'} Sua versão está no aparelho.',
                               leftLabel: 'Minha versão',
                               rightLabel: 'Da central',
                               onLeft: () =>
@@ -492,8 +503,8 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                                 'Envio não concluído · ${_domainLabel(s.type)}',
                             // B-SAN3-16 (P5): o não enviável diz a causa, não "N tentativas".
                             body: s.lastErrorCode == syncUnroutableErrorCode
-                                ? '${_actionLabel(s.type)}: ${s.lastSafeError ?? syncUnroutableVersionMessage}'
-                                : '${_actionLabel(s.type)}: não enviado; guardado no aparelho.'
+                                ? '${_actionLabel(s)}: ${s.lastSafeError ?? syncUnroutableVersionMessage}'
+                                : '${_actionLabel(s)}: não enviado; guardado no aparelho.'
                                       '${canDiscardSyncAction(s.type) ? '' : _nonDiscardableMessage(s.type)}',
                             leftLabel: 'Descartar',
                             rightLabel: 'Tentar de novo',
@@ -614,7 +625,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                                 keyPrefix: 'legacy',
                                 leftKeyName: 'discard',
                                 rightKeyName: 'assume',
-                                title: _actionLabel(l.type),
+                                title: _actionLabel(l),
                                 body: blockedOtherEmployeeExpense
                                     ? 'De outro usuário: só ele pode assumir.'
                                     : canDiscard
@@ -670,7 +681,14 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                       const SizedBox(height: 20),
 
                       // ── Domain groups ─────────────────────────────────────────────
-                      if (part.mine.isEmpty &&
+                      if (entryPhotos > 0)
+                        _GroupHeader(
+                          title: 'Fotos da chegada',
+                          icon: Icons.photo_camera_outlined,
+                          pending: entryPhotos,
+                        ),
+                      if (entryPhotos == 0 &&
+                          part.mine.isEmpty &&
                           othersAwaiting.isEmpty &&
                           legacyAwaiting.isEmpty)
                         const Center(child: Text('Tudo enviado'))
@@ -1021,17 +1039,19 @@ class _BackendPendingNotice extends StatelessWidget {
 // ── Summary KPI row ──────────────────────────────────────────────────────────
 
 class _SummaryRow extends StatelessWidget {
-  const _SummaryRow({required this.counts});
+  const _SummaryRow({required this.counts, required this.entryPhotos});
 
   final SyncPresentationCounts counts;
+  final int entryPhotos;
 
   @override
   Widget build(BuildContext context) {
+    final pending = counts.pending + entryPhotos;
     final chips = <Widget>[
-      if (counts.pending > 0)
+      if (pending > 0)
         _KpiChip(
           label: 'A enviar',
-          value: counts.pending,
+          value: pending,
           color: context.psCores.atencao,
         ),
       if (counts.synced > 0)
@@ -1203,68 +1223,92 @@ class _DomainGroup extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          // Sem largura para tudo, as contagens descem para a linha de baixo.
-          child: SizedBox(
-            width: double.infinity,
-            child: Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      _domainIcon(domain),
-                      size: 16,
-                      color: context.psCores.textoMudo,
-                    ),
-                    const SizedBox(width: 6),
-                    Flexible(
-                      child: Text(
-                        domain,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: PsLetra.tituloCartao,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                Wrap(
-                  spacing: 4,
-                  runSpacing: 4,
-                  children: [
-                    if (pending > 0)
-                      _StatusPill(
-                        label: '$pending a enviar',
-                        color: context.psCores.atencao,
-                      ),
-                    if (failed > 0)
-                      _StatusPill(
-                        label: failed == 1 ? '1 erro' : '$failed erros',
-                        color: context.psCores.erro,
-                      ),
-                    if (conflicts > 0)
-                      _StatusPill(
-                        label: conflicts == 1
-                            ? '1 conflito'
-                            : '$conflicts conflitos',
-                        color: context.psCores.erro,
-                      ),
-                  ],
-                ),
-              ],
-            ),
-          ),
+        _GroupHeader(
+          title: domain,
+          icon: _domainIcon(domain),
+          pending: pending,
+          failed: failed,
+          conflicts: conflicts,
         ),
         for (final action in actions)
           _ActionRow(action: action, presentation: present(action)),
         const SizedBox(height: 8),
       ],
+    );
+  }
+}
+
+/// O nome do grupo e quantos itens dele estão em cada situação.
+class _GroupHeader extends StatelessWidget {
+  const _GroupHeader({
+    required this.title,
+    required this.icon,
+    this.pending = 0,
+    this.failed = 0,
+    this.conflicts = 0,
+  });
+
+  final String title;
+  final IconData icon;
+  final int pending;
+  final int failed;
+  final int conflicts;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      // Sem largura para tudo, as contagens descem para a linha de baixo.
+      child: SizedBox(
+        width: double.infinity,
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 16, color: context.psCores.textoMudo),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    title,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: PsLetra.tituloCartao,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            Wrap(
+              spacing: 4,
+              runSpacing: 4,
+              children: [
+                if (pending > 0)
+                  _StatusPill(
+                    label: '$pending a enviar',
+                    color: context.psCores.atencao,
+                  ),
+                if (failed > 0)
+                  _StatusPill(
+                    label: failed == 1 ? '1 erro' : '$failed erros',
+                    color: context.psCores.erro,
+                  ),
+                if (conflicts > 0)
+                  _StatusPill(
+                    label: conflicts == 1
+                        ? '1 conflito'
+                        : '$conflicts conflitos',
+                    color: context.psCores.erro,
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -1296,14 +1340,20 @@ class _StatusPill extends StatelessWidget {
   }
 }
 
-class _ActionRow extends StatelessWidget {
+class _ActionRow extends ConsumerWidget {
   const _ActionRow({required this.action, required this.presentation});
 
   final SyncAction action;
   final SyncPresentation presentation;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final processId = action.type == yardRunCreateActionType
+        ? action.payload['process_id']
+        : null;
+    final plate = processId is String
+        ? (ref.watch(yardPlatesProvider).value ?? const {})[processId]
+        : null;
     final hasError =
         presentation == SyncPresentation.failed ||
         presentation == SyncPresentation.stalled ||
@@ -1325,7 +1375,9 @@ class _ActionRow extends StatelessWidget {
         visualDensity: VisualDensity.compact,
         leading: Icon(_statusIcon(presentation), size: 18),
         title: Text(
-          _actionLabel(action.type),
+          plate == null
+              ? _actionLabel(action)
+              : '${_actionLabel(action)} · $plate',
           style: const TextStyle(fontSize: PsLetra.tituloCartao),
         ),
         subtitle: Column(
@@ -1436,7 +1488,8 @@ IconData _domainIcon(String domain) => switch (domain) {
   _ => Icons.sync_outlined,
 };
 
-String _actionLabel(String type) => syncActionLabel(type);
+String _actionLabel(SyncAction action) =>
+    syncActionLabel(action.type, action.payload);
 
 String _toneForSync(SyncPresentation p) => switch (p) {
   SyncPresentation.awaitingBackend => 'info',

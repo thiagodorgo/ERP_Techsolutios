@@ -29,11 +29,10 @@ import { useNarrowScreen } from "../../../registry/price-tables/useNarrowScreen"
 import { useDefaultYardFilter } from "../../../account/default-yard";
 import { listYardsFromApi } from "../../yards/yards.service";
 import { readAllPages } from "../../../../services/api/read-all-pages";
-import type { YardItem } from "../../yards/yards.types";
 import { listVehicleTypesFromApi } from "../../../registry/vehicle-types/vehicle-types.service";
-import type { VehicleTypeItem } from "../../../registry/vehicle-types/vehicle-types.types";
 import { formatMoney } from "../../charges/charges.adapter";
 import { NovoProcessoModal } from "../components/NovoProcessoModal";
+import { getEntryOptions, type EntryOption } from "../entry-options.service";
 import { PreEntradaModal } from "../components/PreEntradaModal";
 import { ProcessStatusChip } from "../components/ProcessStatusChip";
 import { ManualNotesDetail, NfseLinesDetail, NfseSummaryCards } from "../components/NfseListPanel";
@@ -42,7 +41,7 @@ import { IndicatorCard } from "../components/aparencias/processosLista.shared";
 import type { ListFocus, ProcessosViewProps } from "../components/aparencias/processosLista.shared";
 import { ProcessosViewB } from "../components/aparencias/ProcessosViewB";
 import { YardTransfersPanel } from "../components/YardTransfersPanel";
-import { createWarningText, formatCount, formatDate, formatDateTime, getVehicleLabel, STATUS_OPTIONS } from "../processes.adapter";
+import { createWarningText, declaredEntryText, formatCount, formatDate, formatDateTime, getVehicleLabel, STATUS_OPTIONS } from "../processes.adapter";
 import {
   AWAITING_RECEIPT_FILTERS,
   AWAITING_RECEIPT_LABEL,
@@ -140,7 +139,7 @@ export function ProcessosPage() {
   const [focus, setFocus] = useState<ListFocus | null>(() => panelFocusFromSearchParams(searchParams) ?? focusFromCardKey(searchParams.get("cartao"), today, "B"));
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
 
-  const [yards, setYards] = useState<YardItem[]>([]);
+  const [yards, setYards] = useState<readonly EntryOption[]>([]);
   // Pátio padrão da pessoa: só quando o endereço chegou sem filtro nenhum. "Todos os pátios" escolhido à mão fica no
   // endereço, para a volta da ficha não religar o padrão.
   const [allYardsChosen, setAllYardsChosen] = useState(() => searchParams.get("patio") === ALL_YARDS);
@@ -223,7 +222,7 @@ export function ProcessosPage() {
   );
   useAutoRefresh(reload, { enabled: Boolean(activeContext) });
 
-  const [vehicleTypes, setVehicleTypes] = useState<VehicleTypeItem[]>([]);
+  const [vehicleTypes, setVehicleTypes] = useState<readonly EntryOption[]>([]);
   const [sectors, setSectors] = useState<readonly ProcessBranchOption[]>([]);
   const canReadFinancialInstitutions = can("financial_institutions:read");
   const { items: financialInstitutions } = useFinancialInstitutions({ enabled: canReadFinancialInstitutions });
@@ -233,6 +232,8 @@ export function ProcessosPage() {
   const columnOptions = useMemo(() => (canReadFiscal ? PROCESS_COLUMN_OPTIONS : PROCESS_COLUMN_OPTIONS.filter((option) => option.key !== "fiscal" && option.key !== "fiscalAmount")), [canReadFiscal]);
 
   const canCreate = can("impound:create");
+  const readsYards = can("yard:read");
+  const readsVehicleTypes = can("vehicle_types:read");
   const backendRoles = session?.user.backendRoles;
   const canPreentry = !menu.loading && !menu.isFallback && menu.items.some((item) => item.path === "/patios/processos") && canAccessExitQueue(permissions, backendRoles, ["impound:create"], "screen:patios.processes");
   const canReadProcess = canAccessExitQueue(permissions, backendRoles, ["impound:read"], [
@@ -308,12 +309,26 @@ export function ProcessosPage() {
   useEffect(() => {
     if (!activeContext) return;
     let active = true;
-    void readAllPages((page) => listYardsFromApi(context, page)).then((data) => {
-      if (active) setYards(data.items);
-    });
-    void readAllPages((page) => listVehicleTypesFromApi(context, { isActive: "active", ...page })).then((data) => {
-      if (active) setVehicleTypes(data.items);
-    });
+    setYards([]);
+    setVehicleTypes([]);
+    if (readsYards) {
+      void readAllPages((page) => listYardsFromApi(context, page)).then((data) => {
+        if (active) setYards(data.items);
+      });
+    }
+    if (readsVehicleTypes) {
+      void readAllPages((page) => listVehicleTypesFromApi(context, { isActive: "active", ...page })).then((data) => {
+        if (active) setVehicleTypes(data.items);
+      });
+    }
+    // Sem a leitura do cadastro, quem abre processo usa as opções da abertura. Sem as duas, ficam os nomes que a lista traz.
+    if (canPreentry && (!readsYards || !readsVehicleTypes)) {
+      void getEntryOptions(context).then((options) => {
+        if (!active) return;
+        if (!readsYards) setYards(options.yards);
+        if (!readsVehicleTypes) setVehicleTypes(options.vehicleTypes);
+      }, () => undefined);
+    }
     // B-LEG-M12-12b — setores do recorte para o filtro. Sem resposta, o filtro fica só com "Todos os setores".
     void listProcessBranchOptions(context)
       .then((data) => {
@@ -323,7 +338,7 @@ export function ProcessosPage() {
     return () => {
       active = false;
     };
-  }, [activeContext, context]);
+  }, [activeContext, context, canPreentry, readsYards, readsVehicleTypes]);
 
   // As UOPs são as do pátio escolhido; a resposta de um pátio que já mudou é descartada.
   const [uops, setUops] = useState<{ readonly yardId: string; readonly items: readonly ProcessBranchOption[]; readonly failed: boolean }>({ yardId: "", items: [], failed: false });
@@ -338,8 +353,10 @@ export function ProcessosPage() {
   }, [activeContext, context, yardFilter]);
   const yardUops = uops.yardId === yardFilter ? uops : null;
 
-  const yardNameById = useMemo(() => new Map(yards.map((yard) => [yard.id, yard.name])), [yards]);
-  const vehicleTypeNameById = useMemo(() => new Map(vehicleTypes.map((item) => [item.id, item.name])), [vehicleTypes]);
+  const yardChoices = useListedOptions(yards, items, context.tenantId, listedYard);
+  const vehicleTypeChoices = useListedOptions(vehicleTypes, items, context.tenantId, listedVehicleType);
+  const yardNameById = useMemo(() => new Map(yardChoices.map((yard) => [yard.id, yard.name])), [yardChoices]);
+  const vehicleTypeNameById = useMemo(() => new Map(vehicleTypeChoices.map((item) => [item.id, item.name])), [vehicleTypeChoices]);
 
   const narrow = useNarrowScreen("(max-width: 980px)");
   const { visibleColumns, chooseColumns, saveError: columnSaveError } = useAccountColumns({
@@ -397,7 +414,7 @@ export function ProcessosPage() {
     {
       key: "vehicleType",
       header: "Tipo",
-      render: (process) => process.vehicleTypeId ? vehicleTypeNameById.get(process.vehicleTypeId) ?? "Tipo de veículo" : <span className="pat-vehicle-types-muted">—</span>,
+      render: (process) => process.vehicleTypeId ? process.vehicleTypeName ?? vehicleTypeNameById.get(process.vehicleTypeId) ?? "Tipo de veículo" : <span className="pat-vehicle-types-muted">—</span>,
     },
     {
       key: "removalDocument",
@@ -419,7 +436,7 @@ export function ProcessosPage() {
     {
       key: "yard",
       header: "Pátio",
-      render: (process) => (process.yardId ? yardNameById.get(process.yardId) ?? "Pátio" : <span className="pat-vehicle-types-muted">Sem pátio</span>),
+      render: (process) => (process.yardId ? process.yardName ?? yardNameById.get(process.yardId) ?? "Pátio" : <span className="pat-vehicle-types-muted">Sem pátio</span>),
     },
     {
       key: "sectorUop",
@@ -434,7 +451,11 @@ export function ProcessosPage() {
       header: "Entrada",
       sortable: true,
       tabular: true,
-      render: (process) => (process.enteredAt ? formatDate(process.enteredAt) : <span className="pat-vehicle-types-muted">—</span>),
+      render: (process) => {
+        if (process.enteredAt) return formatDate(process.enteredAt);
+        const declared = declaredEntryText(process);
+        return declared ? <span className="pat-processes-ellipsis pat-vehicle-types-muted" title={declared}>{declared}</span> : <span className="pat-vehicle-types-muted">—</span>;
+      },
     },
     {
       key: "days",
@@ -525,8 +546,8 @@ export function ProcessosPage() {
   const renderDetail = (process: ProcessListItem, extra?: ReactNode) => (
     <ProcessRowDetail
       process={process}
-      yardName={process.yardId ? yardNameById.get(process.yardId) ?? "Pátio" : null}
-      vehicleTypeName={process.vehicleTypeId ? vehicleTypeNameById.get(process.vehicleTypeId) ?? null : null}
+      yardName={process.yardId ? process.yardName ?? yardNameById.get(process.yardId) ?? "Pátio" : null}
+      vehicleTypeName={process.vehicleTypeId ? process.vehicleTypeName ?? vehicleTypeNameById.get(process.vehicleTypeId) ?? null : null}
       canUpdate={canUpdate}
       canAllocate={canAllocate}
       canReceive={canReceive}
@@ -651,7 +672,7 @@ export function ProcessosPage() {
           </Select>
           <Select label="Pátio" value={yardFilter} onChange={(event) => { markChosen(); setAllYardsChosen(!event.target.value); setYardFilter(event.target.value); setUopFilter(""); }}>
             <option value="">Todos os pátios</option>
-            {yards.map((yard) => (
+            {yardChoices.map((yard) => (
               <option key={yard.id} value={yard.id}>
                 {yard.name}
               </option>
@@ -672,7 +693,7 @@ export function ProcessosPage() {
           {parties.canTowDrivers ? <PartyFilterSelect label="Guincheiro" all="Todos os guincheiros" value={partyFilter.towDriverId} status={parties.status} items={towDriversOf(parties.towDrivers, partyFilter.supplierId)} onChange={(id) => setPartyFilter((current) => ({ ...current, towDriverId: id }))} /> : null}
           <Select label="Tipo de veículo" value={vehicleTypeFilter} onChange={(event) => setVehicleTypeFilter(event.target.value)}>
             <option value="">Todos os tipos</option>
-            {vehicleTypes.map((item) => (
+            {vehicleTypeChoices.map((item) => (
               <option key={item.id} value={item.id}>{item.name}</option>
             ))}
           </Select>
@@ -930,6 +951,32 @@ function RestrictionCell({ process }: { readonly process: ProcessListItem }) {
   );
 }
 
+const listedYard = (process: ProcessListItem) => ({ id: process.yardId, name: process.yardName });
+const listedVehicleType = (process: ProcessListItem) => ({ id: process.vehicleTypeId, name: process.vehicleTypeName });
+
+/** O cadastro lido ou, sem ele, os nomes que as linhas já trouxeram nesta organização: filtrar não pode encolher as opções. */
+function useListedOptions(
+  registered: readonly EntryOption[],
+  items: readonly ProcessListItem[],
+  tenantId: string | undefined,
+  read: (process: ProcessListItem) => { readonly id: string | null | undefined; readonly name: string | null | undefined },
+): readonly EntryOption[] {
+  const [seen, setSeen] = useState<{ readonly tenantId: string | undefined; readonly options: readonly EntryOption[] }>({ tenantId, options: [] });
+  useEffect(() => {
+    setSeen((current) => {
+      const kept = current.tenantId === tenantId ? current.options : [];
+      const names = new Map(kept.map((option) => [option.id, option.name]));
+      for (const process of items) {
+        const { id, name } = read(process);
+        if (id && name) names.set(id, name);
+      }
+      if (current.tenantId === tenantId && names.size === kept.length) return current;
+      return { tenantId, options: [...names].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, "pt-BR")) };
+    });
+  }, [items, read, tenantId]);
+  return registered.length > 0 ? registered : seen.tenantId === tenantId ? seen.options : [];
+}
+
 /** Detalhe da linha (abre embaixo): propriedades em três colunas e as ações conforme o perfil. */
 function ProcessRowDetail({
   process,
@@ -963,8 +1010,9 @@ function ProcessRowDetail({
   );
   const base = `/patios/processos/${process.id}`;
   // O ato de receber mora na ficha (chegada, vistoria e ativação); o detalhe só leva até ele.
-  const receive = Boolean(process.delivery) && receiptSection(process.status) !== null
-    && (process.status === "IN_REMOVAL" ? canRegisterArrival : canReceive);
+  // O processo aberto à mão não tem entrega do guincho: a chegada dele também se registra por aqui.
+  const receive = receiptSection(process.status) !== null
+    && (process.status === "IN_REMOVAL" ? canRegisterArrival : Boolean(process.delivery) && canReceive);
   return (
     <div className="pat-ab-detail-content" data-detalhe-de={process.id}>
       <div className="pat-ab-detail-grid processos-detail-grid">
@@ -993,7 +1041,7 @@ function ProcessRowDetail({
               {field("Registrada em", formatDateTime(process.receptionPending.recordedAt))}
             </>
           ) : null}
-          {field("Entrada", process.enteredAt ? formatDate(process.enteredAt) : "Não informada")}
+          {field("Entrada", process.enteredAt ? formatDate(process.enteredAt) : declaredEntryText(process) ?? "Não informada")}
           {field("Autoridade", process.originAuthority || "Não informada")}
           {field("Lacre", process.sealNumber || "Sem lacre")}
           {process.delivery && !process.enteredAt ? (

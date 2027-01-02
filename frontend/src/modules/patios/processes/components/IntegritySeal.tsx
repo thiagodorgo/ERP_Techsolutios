@@ -1,7 +1,7 @@
 import { ShieldAlert, ShieldCheck } from "lucide-react";
 import type { CSSProperties } from "react";
 
-import { truncateHash } from "../processes.adapter";
+import { formatDateTime, truncateHash } from "../processes.adapter";
 import type { VerifyResult } from "../processes.types";
 // Selo de integridade (I2) — a UI expõe a verificação da cadeia de hash do backend (GET /verify). NÃO recomputa:
 // valid → verde "Cadeia íntegra (N eventos)"; inválido → vermelho "Adulteração detectada no evento #brokenAt".
@@ -31,6 +31,8 @@ export function IntegritySeal({ verify, loading }: { readonly verify: VerifyResu
     );
   }
 
+  // A atualização automática não refaz a conferência: o selo diz de quando ela é.
+  const checked = verify.checkedAt ? ` · Conferida em ${formatDateTime(verify.checkedAt)}` : "";
   const plural = (n: number) => (n === 1 ? "evento" : "eventos");
 
   if (verify.valid) {
@@ -39,7 +41,7 @@ export function IntegritySeal({ verify, loading }: { readonly verify: VerifyResu
         <ShieldCheck size={18} aria-hidden />
         <div>
           <strong>{`Cadeia íntegra (${verify.eventCount} ${plural(verify.eventCount)})`}</strong>
-          <div className="ondas-integrityseal-3" >{`Selo: ${truncateHash(verify.headHash)}`}</div>
+          <div className="ondas-integrityseal-3" >{`Selo: ${truncateHash(verify.headHash)}${checked}`}</div>
         </div>
       </div>
     );
@@ -50,7 +52,7 @@ export function IntegritySeal({ verify, loading }: { readonly verify: VerifyResu
       <ShieldAlert size={18} aria-hidden />
       <div>
         <strong>{verify.brokenAt != null ? `Adulteração detectada no evento #${verify.brokenAt}` : "Adulteração detectada"}</strong>
-        <div className="ondas-integrityseal-3" >{`Cadeia verificada em ${verify.eventCount} ${plural(verify.eventCount)} · Selo: ${truncateHash(verify.headHash)}`}</div>
+        <div className="ondas-integrityseal-3" >{`Cadeia verificada em ${verify.eventCount} ${plural(verify.eventCount)} · Selo: ${truncateHash(verify.headHash)}${checked}`}</div>
       </div>
     </div>
   );

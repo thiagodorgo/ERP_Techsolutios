@@ -429,4 +429,47 @@ void main() {
       },
     );
   }
+
+  // ── A8 do ensaio ───────────────────────────────────────────────────────────
+
+  testWidgets('A8: o campo aceita usuário e a recuperação não o recebe', (
+    tester,
+  ) async {
+    final h = await _pumpApp(tester, {
+      _recoveryPath: _Reply(200, _resposta(deliveryEnabled: true)),
+    });
+    expect(find.text('E-mail ou usuário'), findsOneWidget);
+    expect(find.byTooltip('Mostrar senha'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).at(0), 'agente.exemplo');
+    await _abrirFolha(tester);
+    final campo = find.byKey(const Key('recuperar-email'));
+    expect(tester.widget<TextField>(campo).controller!.text, isEmpty);
+
+    await tester.enterText(campo, 'agente.exemplo');
+    await tester.tap(find.byKey(const Key('recuperar-enviar')));
+    await tester.pumpAndSettle();
+    expect(h.adapter.count(_recoveryPath), 0);
+    expect(
+      find.text(
+        'Digite um e-mail. Autoridade: peça um novo link a quem fez o seu '
+        'cadastro.',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('A8: e-mail já digitado continua indo para a recuperação', (
+    tester,
+  ) async {
+    await _pumpApp(tester, {});
+    await tester.enterText(find.byType(TextField).at(0), _email);
+    await _abrirFolha(tester);
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const Key('recuperar-email')))
+          .controller!
+          .text,
+      _email,
+    );
+  });
 }

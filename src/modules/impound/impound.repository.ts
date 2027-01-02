@@ -102,6 +102,7 @@ import type {
   EntryCatalogRef,
   EntryChargeDraft,
   EntryPricingContext,
+  ImpoundProcessPlace,
   ImpoundProcessExitSummary,
   ImpoundProcess,
   ImpoundHold,
@@ -601,6 +602,8 @@ export interface ImpoundRepository {
   listScopedProcesses(tenantId: string, scope?: { allowedYardIds: readonly string[]; allowedProfileIds: readonly string[]; allowedBranchIds: readonly string[] }): Promise<readonly ImpoundProcessSummary[]>;
   findExitSummary(tenantId: string, processId: string): Promise<ImpoundProcessExitSummary | undefined>;
   findActiveAuctionLot(tenantId: string, processId: string): Promise<ActiveAuctionLot | null>;
+  /** Nome do pátio e do tipo e a vaga do processo recebido. Quem chama já conferiu o alcance sobre ele. */
+  findProcessPlace(process: ImpoundProcess): Promise<ImpoundProcessPlace>;
   findProcessById(tenantId: string, processId: string): Promise<ImpoundProcess | undefined>;
   serviceOrderOf(input: { readonly tenantId: string; readonly processId: string }): Promise<string | null>;
   listLegalRestrictions(tenantId: string, processId: string): Promise<readonly ProcessLegalRestriction[]>;
@@ -1229,7 +1232,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     const rolesByParty = this.processPartyRoles.get(process.id);
     const roles = [...(rolesByParty?.values() ?? [])].flat();
     const owners = roles.filter((r) => r.role === "OWNER" && !r.endedAt);
-    if (gap === "missing_owner") return owners.length === 0;
+    // O nome informado no cadastro também é proprietário: só falta quem não tem nem a pessoa nem o nome.
+    if (gap === "missing_owner") return owners.length === 0 && !process.ownerName;
     return owners.some((owner) => {
       const contacts = this.partyContacts.get(owner.partyId) ?? [];
       return !contacts.some((c) => c.isCurrent !== false && (c.street != null || c.postalCode != null));
@@ -1270,13 +1274,12 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     const exitSummary = exit
       ? { kind: exit.kind, destinationType: exit.destinationType, destinationLabel: exit.destinationLabel, exitAt: exit.exitAt, reason: exit.reason, courtCaseNumber: exit.courtCaseNumber, courtName: exit.courtName, officerName: exit.officerName, orderReference: exit.orderReference, debtOpenAmount: exit.debtOpenAmount, termIssued: exit.kind === "JUDICIAL" }
       : undefined;
-    const vehicleTypeName = process.vehicleTypeId !== undefined && this.vehicleTypeNameLookup
-      ? await this.vehicleTypeNameLookup(process.tenantId, process.vehicleTypeId)
-      : null;
+    const vehicleTypeName = await this.vehicleTypeNameOf(process);
+    const yardName = await this.yardNameOf(process);
     const lot = await this.findActiveAuctionLot(process.tenantId, process.id);
     const activeAuctionEvent = lot ? { id: lot.id, name: lot.name } : null;
     const delivery = await this.deliveryOf(process);
-    return { ...process, entryCount, vehicleTypeName, activeAuctionEvent, ...(delivery ? { delivery } : {}), ...(releasedAt !== undefined ? { releasedAt } : {}), ...(exitSummary ? { exit: exitSummary, termIssued: exitSummary.termIssued } : {}) };
+    return { ...process, entryCount, vehicleTypeName, yardName, activeAuctionEvent, ...(delivery ? { delivery } : {}), ...(releasedAt !== undefined ? { releasedAt } : {}), ...(exitSummary ? { exit: exitSummary, termIssued: exitSummary.termIssued } : {}) };
   }
 
   async findExitSummary(tenantId: string, processId: string): Promise<ImpoundProcessExitSummary | undefined> {
@@ -1347,6 +1350,25 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     );
     return items.flatMap(({ status, metadata }) => status === "stored" && typeof metadata.documentType === "string"
       ? [metadata.documentType] : []);
+  }
+
+  async findProcessPlace(process: ImpoundProcess): Promise<ImpoundProcessPlace> {
+    const spot = await this.occupiedSpot(process.tenantId, process);
+    return {
+      yardName: await this.yardNameOf(process),
+      vehicleTypeName: await this.vehicleTypeNameOf(process),
+      currentSpot: spot ? { id: spot.id, code: spot.code } : null,
+    };
+  }
+
+  private async yardNameOf(process: ImpoundProcess): Promise<string | null> {
+    return process.yardId ? (await this.yardRepository?.findYardById(process.tenantId, process.yardId))?.name ?? null : null;
+  }
+
+  private async vehicleTypeNameOf(process: ImpoundProcess): Promise<string | null> {
+    return process.vehicleTypeId !== undefined && this.vehicleTypeNameLookup
+      ? this.vehicleTypeNameLookup(process.tenantId, process.vehicleTypeId)
+      : null;
   }
 
   async findActiveAuctionLot(tenantId: string, processId: string): Promise<ActiveAuctionLot | null> {
@@ -1645,9 +1667,13 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   }
 
   // Vaga que o processo ocupa agora (no máximo uma: índice único do banco).
-  private async occupiedSpotId(tenantId: string, process: ImpoundProcess): Promise<string | undefined> {
+  private async occupiedSpot(tenantId: string, process: ImpoundProcess) {
     if (!this.yardRepository || !process.yardId) return undefined;
-    return (await this.yardRepository.listSpotsByYard({ tenantId, yardId: process.yardId })).find((spot) => spot.currentProcessId === process.id)?.id;
+    return (await this.yardRepository.listSpotsByYard({ tenantId, yardId: process.yardId })).find((spot) => spot.currentProcessId === process.id);
+  }
+
+  private async occupiedSpotId(tenantId: string, process: ImpoundProcess): Promise<string | undefined> {
+    return (await this.occupiedSpot(tenantId, process))?.id;
   }
 
   // Anular libera a vaga; no repetido, ela passa para o que fica quando ele não tem uma: o veículo está lá.

@@ -1,3 +1,4 @@
+import { withoutReversedPairs } from "../financial-entries/reversed-pairs.js";
 import { roundMoney } from "../financial-titles/financial-title.validators.js";
 import type {
   Checklist,
@@ -98,7 +99,8 @@ export function computeSnapshotBody(
       payable: { ...material.titles.payable, sumPaid: payablePaid },
       byStatus: countStatuses(titles),
     },
-    entries: material.entries,
+    // B-61 — o que a tela mostra é o líquido: o par estornado no mês não conta. `material` segue bruto (D1, conferência).
+    entries: computeMaterialSnapshot([], withoutReversedPairs(entries)).entries,
     balance: {
       // pós-análise M-1: exclui cancelados (não são "abertos") — o Dashboard Ω4-8 consome estes campos.
       receivableOpen: sumOpen(receivable),

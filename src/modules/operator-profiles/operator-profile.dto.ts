@@ -20,6 +20,19 @@ export function toOperatorProfileDto(profile: OperatorProfile) {
   };
 }
 
+/** Só o que o seletor precisa: resposta de quem paga remuneração sem `operator_profiles:read`. */
+export function toOperatorProfileChoiceListDto(result: ListOperatorProfileResult) {
+  return {
+    items: result.items.map((profile) => ({
+      id: profile.id,
+      userId: profile.userId,
+      fullName: profile.fullName ?? null,
+      isActive: profile.isActive,
+    })),
+    pagination: { limit: result.limit, offset: result.offset, total: result.total },
+  };
+}
+
 export function toOperatorProfileListDto(result: ListOperatorProfileResult) {
   return {
     items: result.items.map((profile) => ({

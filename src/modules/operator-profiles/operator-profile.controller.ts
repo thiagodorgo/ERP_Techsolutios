@@ -3,7 +3,7 @@ import type { Request } from "express";
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
-import { toOperatorProfileDto, toOperatorProfileListDto } from "./operator-profile.dto.js";
+import { toOperatorProfileChoiceListDto, toOperatorProfileDto, toOperatorProfileListDto } from "./operator-profile.dto.js";
 import type { OperatorProfile } from "./operator-profile.types.js";
 import type { OperatorProfileService } from "./operator-profile.service.js";
 
@@ -14,8 +14,11 @@ export class OperatorProfileController {
 
   async list(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const result = await service.list(actor, request.query as Record<string, unknown>);
-    return { body: toOperatorProfileListDto(result) };
+    const query = request.query as Record<string, unknown>;
+    if (actor.permissions.includes("operator_profiles:read")) {
+      return { body: toOperatorProfileListDto(await service.list(actor, query)) };
+    }
+    return { body: toOperatorProfileChoiceListDto(await service.listChoices(actor, query)) };
   }
 
   async create(request: Request) {

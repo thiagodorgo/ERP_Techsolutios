@@ -4,7 +4,7 @@ import type { KeyboardEvent, ReactNode } from "react";
 
 import { KpiStatCard, kpiRowClass } from "../../../../../components/patterns";
 import { Button, Card } from "../../../../../components/ui";
-import { formatCount, NO_RESTRICTION_TEXT } from "../../processes.adapter";
+import { declaredEntryText, formatCount, NO_RESTRICTION_TEXT } from "../../processes.adapter";
 import {
   activeRestrictions,
   daysInYard,
@@ -69,6 +69,7 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
   const [visited, setVisited] = useState<ReadonlySet<DossieSectionId>>(() => new Set([first]));
   const active = activeRestrictions(process, now);
   const days = daysInYard(process, now);
+  const declaredEntry = declaredEntryText(process);
   const photoStatus = photosStatus(inspection);
   const noRequiredPhotos = inspection?.requiredSets.length === 0;
   const show = (ids: readonly DossieSectionId[]) => {
@@ -104,7 +105,7 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
       id: "custodia",
       icon: Warehouse,
       label: "Custódia e vaga",
-      summary: days === null ? "Sem data de entrada" : `${days} dia(s) no pátio`,
+      summary: days === null ? declaredEntry ?? "Sem data de entrada" : `${days} dia(s) no pátio`,
       content: (
         <>
           {sections.history}
@@ -161,7 +162,7 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
       {banners}
       <div className="pat-kpi-row pat-kpi-row--4">
         <KpiStatCard icon={AlertTriangle} iconColor="var(--color-status-escalated)" iconBg="var(--surface-panel-muted)" value={active.length} label="Restrições ativas" hint="registradas no sistema" onClick={() => only("restricoes")} pressed={isOnly("restricoes")} />
-        <KpiStatCard icon={CalendarClock} iconColor="var(--color-status-info)" iconBg="var(--surface-panel-muted)" value={days === null ? "—" : days} label="Dias no pátio" hint="desde a entrada" onClick={() => only("custodia")} pressed={isOnly("custodia")} />
+        <KpiStatCard icon={CalendarClock} iconColor="var(--color-status-info)" iconBg="var(--surface-panel-muted)" value={days === null ? "—" : days} label="Dias no pátio" hint={declaredEntry ?? "desde a entrada"} onClick={() => only("custodia")} pressed={isOnly("custodia")} />
         <KpiStatCard
           icon={Camera}
           iconColor={inspection?.complete ? "var(--color-status-success)" : "var(--color-status-warning)"}
@@ -172,7 +173,7 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
           onClick={() => only("vistoria")}
           pressed={isOnly("vistoria")}
         />
-        <KpiStatCard icon={FileText} iconColor="var(--color-status-info)" iconBg="var(--surface-panel-muted)" value={formatCount(documentsCount)} label="Documentos recebidos" hint="ofícios não anulados" onClick={() => only("docs")} pressed={isOnly("docs")} />
+        <KpiStatCard icon={FileText} iconColor="var(--color-status-info)" iconBg="var(--surface-panel-muted)" value={formatCount(documentsCount)} label="Ofícios recebidos" hint="ofícios não anulados" onClick={() => only("docs")} pressed={isOnly("docs")} />
       </div>
 
       {sections.vehicleLookup}

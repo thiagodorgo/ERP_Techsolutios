@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 
 import { Card } from "../../../../../components/ui";
 import type { ReleaseView } from "../../../release/release.types";
-import { formatDate, NO_SERVER_DATA } from "../../processes.adapter";
+import { formatDate } from "../../processes.adapter";
 import { photoPositionLabel } from "../../recepcao.logic";
 import type { DossieSectionId } from "./ProcessoDossieViewC";
 import { InspectionAbsence } from "../RecepcaoPanel";
@@ -202,6 +202,12 @@ export function photosStatus(inspection: InspectionView): string {
   return inspection.complete ? "Completa" : "Incompleta";
 }
 
+/** As fotos que valem para a posição na entrada; a invalidada não conta. */
+function photoCountText(inspection: NonNullable<InspectionView>, code: string): string {
+  const count = inspection.photos.filter((photo) => photo.status !== "invalidated" && (photo.stage === null || photo.stage === "ENTRY") && (photo.position ?? photo.set) === code).length;
+  return count === 0 ? "sem foto" : count === 1 ? "1 foto" : `${count} fotos`;
+}
+
 export function RequiredSetsCard({ inspection }: { readonly inspection: InspectionView }) {
   return (
     <Card title="Conjuntos exigidos">
@@ -215,11 +221,11 @@ export function RequiredSetsCard({ inspection }: { readonly inspection: Inspecti
         <>
           <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13 }}>
             {inspection.requiredSets.map((code) => (
-              <li key={code}>{photoPositionLabel(inspection.positions, code)}</li>
+              <li key={code}>{photoPositionLabel(inspection.positions, code)}: {photoCountText(inspection, code)}</li>
             ))}
           </ul>
           <p style={{ margin: "8px 0 0", fontSize: 12, color: "var(--text-secondary)" }}>
-            Situação: <strong>{photosStatus(inspection)}</strong> · fotos feitas de cada conjunto: {NO_SERVER_DATA}
+            Situação: <strong>{photosStatus(inspection)}</strong>
           </p>
         </>
       )}

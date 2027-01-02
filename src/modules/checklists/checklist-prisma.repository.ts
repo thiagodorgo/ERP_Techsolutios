@@ -11,7 +11,7 @@ import {
   type CreateChecklistApplicabilityRuleInput,
   type UpdateChecklistApplicabilityRuleInput,
 } from "./applicability/checklist-applicability.types.js";
-import { missingApplicabilityRules, nextChecklistAnswerVersion, prepareChecklistRunUpdate, type DeclaredApplicabilityRule } from "./checklist.repository.js";
+import { missingApplicabilityRules, nextChecklistAnswerVersion, prepareChecklistRunUpdate, type DeclaredApplicabilityRule, type WorkOrderRunPhase } from "./checklist.repository.js";
 import {
   appendCloudUsageInTx,
   appendChecklistRunUsageInTx,
@@ -972,6 +972,26 @@ export class PrismaChecklistRepository implements ChecklistRepository {
     return records.map(mapRunRecord);
   }
 
+  async listRunPhasesForWorkOrders(
+    tenantId: string,
+    workOrderIds: readonly string[],
+  ): Promise<readonly WorkOrderRunPhase[]> {
+    const records = (await this.client.checklistRun.findMany({
+      where: {
+        tenant_id: tenantId,
+        related_entity_type: "work_order",
+        related_entity_id: { in: [...workOrderIds] },
+      },
+      select: { related_entity_id: true, template_id: true, role: true, status: true },
+    })) as readonly { related_entity_id: string | null; template_id: string; role: string | null; status: string }[];
+
+    return records.flatMap((record) =>
+      record.related_entity_id === null
+        ? []
+        : [{ workOrderId: record.related_entity_id, templateId: record.template_id, role: record.role, status: record.status }],
+    );
+  }
+
   async getRun(tenantId: string, runId: string): Promise<RepositoryRunDetails | null> {
     const record = await this.client.checklistRun.findFirst({
       where: {
@@ -1790,6 +1810,10 @@ export class RlsPrismaChecklistRepository implements ChecklistRepository {
     return this.withTenant(tenantId, (repository) =>
       repository.listRunsByRelatedEntity(tenantId, relatedEntityType, relatedEntityId),
     );
+  }
+
+  listRunPhasesForWorkOrders(tenantId: string, workOrderIds: readonly string[]): Promise<readonly WorkOrderRunPhase[]> {
+    return this.withTenant(tenantId, (repository) => repository.listRunPhasesForWorkOrders(tenantId, workOrderIds));
   }
 
   hasCollectionReceipt(tenantId: string, userId: string, actionId: string): Promise<boolean> {

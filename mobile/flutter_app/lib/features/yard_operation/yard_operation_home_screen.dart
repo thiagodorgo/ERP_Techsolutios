@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -64,9 +66,10 @@ class _YardOperationHomeScreenState
   void _reload({bool reset = false}) {
     if (reset) {
       _offset = 0;
-      _term = _search.text;
+      _term = _search.text.trim().toUpperCase();
     }
     setState(() {
+      _error = null;
       _page = _backend!.list(online: _online, search: _term, offset: _offset);
       _page!.ignore();
     });
@@ -224,7 +227,13 @@ class _YardOperationHomeScreenState
       _error = null;
     });
     try {
-      final values = await _backend!.compare(item.processId);
+      List<YardCollectionValue>? values;
+      var missing = 'Sem vistoria de coleta';
+      try {
+        values = await _backend!.compare(item.processId);
+      } on YardArrivalMissing {
+        missing = 'Sem vistoria de chegada';
+      }
       if (!mounted || !_allowed) return;
       await showDialog<void>(
         context: context,
@@ -233,7 +242,7 @@ class _YardOperationHomeScreenState
           content: SizedBox(
             width: 640,
             child: values == null
-                ? const Text('Sem vistoria de coleta')
+                ? Text(missing)
                 : SingleChildScrollView(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
@@ -265,8 +274,9 @@ class _YardOperationHomeScreenState
     } catch (_) {
       if (mounted) {
         setState(
-          () => _error =
-              'Comparação indisponível · tente novamente com internet.',
+          () => _error = _online
+              ? 'Comparação indisponível. Tente de novo.'
+              : 'Comparação precisa de internet.',
         );
       }
     } finally {
@@ -284,6 +294,7 @@ class _YardOperationHomeScreenState
 
   Future<void> _openActions(YardProcessItem item) async {
     if (!_allowed || _busy != null) return;
+    if (_error != null) setState(() => _error = null);
     final action = await showDialog<String>(
       context: context,
       builder: (ctx) => Consumer(
@@ -354,6 +365,7 @@ class _YardOperationHomeScreenState
             ),
           ),
         );
+        await _refreshList();
       case 'inspection':
         if (_rotuloVistoria(backend, item) != null) await _inspect(item);
       case 'compare':
@@ -374,6 +386,7 @@ class _YardOperationHomeScreenState
       networkStatusProvider,
       (_, status) => _refresh.setOnline(status == NetworkStatus.online),
     );
+    ref.listen(yardSentSignalProvider, (_, _) => unawaited(_refreshList()));
     if (!access.enabled) {
       return const Scaffold(
         body: Center(child: Text('Sem acesso à operação do pátio.')),
@@ -495,6 +508,25 @@ class _YardOperationHomeScreenState
                 ),
               ),
             if (_busy != null && !_confirming) const LinearProgressIndicator(),
+            if (_term.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Row(
+                  children: [
+                    Expanded(child: Text('Placa: $_term')),
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        minimumSize: const Size(48, 48),
+                      ),
+                      onPressed: () {
+                        _search.clear();
+                        _reload(reset: true);
+                      },
+                      child: const Text('Limpar'),
+                    ),
+                  ],
+                ),
+              ),
             if (backend.canViewFleet)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),

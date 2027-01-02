@@ -23,6 +23,7 @@ import {
 import { formatMoney, getServiceQuotePriceSourceLabel } from "../service-quotes.adapter";
 import { createServiceQuote, getServiceQuote, getWorkOrderYard, updateServiceQuote } from "../service-quotes.service";
 import type { ServiceQuotePriceSource, ServiceQuoteReferenceOption, ServiceQuoteRow, ServiceQuotesApiContext } from "../service-quotes.types";
+import type { ServiceQuoteReferences } from "../useServiceQuoteReferences";
 import { useQuoteServiceName } from "./ServiceQuoteApproveDialog";
 import { newActionId } from "../../../../lib/action-id";
 
@@ -109,6 +110,8 @@ function useOrderYard(context: ServiceQuotesApiContext, workOrderId: string): Or
 export function ServiceQuoteFormModal({
   context,
   services = [],
+  servicesStatus = "ready",
+  onReloadServices,
   customers = [],
   workOrders = [],
   quote,
@@ -118,6 +121,8 @@ export function ServiceQuoteFormModal({
 }: {
   readonly context: ServiceQuotesApiContext;
   readonly services?: readonly ServiceQuoteReferenceOption[];
+  readonly servicesStatus?: ServiceQuoteReferences["servicesStatus"];
+  readonly onReloadServices?: () => Promise<void>;
   readonly customers?: readonly ServiceQuoteReferenceOption[];
   readonly workOrders?: readonly ServiceQuoteReferenceOption[];
   /** Com orçamento, a janela completa os dados dele; sem, cria um novo. */
@@ -316,6 +321,18 @@ export function ServiceQuoteFormModal({
                   <option value="">Escolha o serviço</option>
                   <Options options={services} />
                 </RefSelect>
+                {servicesStatus === "loading" ? <small role="status">Carregando serviços…</small> : null}
+                {servicesStatus === "denied" ? <small role="status">Seu perfil não permite escolher serviço.</small> : null}
+                {servicesStatus === "ready" && services.length === 0 ? <small role="status">Nenhum serviço cadastrado.</small> : null}
+                {servicesStatus === "error" ? (
+                  <div role="alert">
+                    <Alert title="Não foi possível carregar os serviços." tone="warning">
+                      <Button type="button" variant="secondary" className="ui-button ui-button--secondary ui-button--md ondas-orcamento-formulario-7" onClick={() => void onReloadServices?.()}>
+                        Tentar de novo
+                      </Button>
+                    </Alert>
+                  </div>
+                ) : null}
                 <RefSelect id={FIELD_ID.workOrderId} label="Ordem de serviço" value={form.workOrderId} onChange={(value) => update("workOrderId", value)}>
                   <option value="">Sem ordem de serviço</option>
                   <Options options={workOrders} />

@@ -28,7 +28,7 @@ test("07c popups cabem em paisagem com ações visíveis", async () => {
 
   // Sem nome, o formulário não envia nada e diz o que falta.
   await submit(field(box, "Nova conta a pagar"));
-  assert.match(plain(box), /Escreva quem recebe o pagamento\./);
+  assert.match(plain(box), /Escolha o fornecedor ou escreva quem recebe\./);
   await unmount();
 
   const accounts = await mount(FinanceiroPage, { url: "/finance?aba=contas", permissions: FINANCE });

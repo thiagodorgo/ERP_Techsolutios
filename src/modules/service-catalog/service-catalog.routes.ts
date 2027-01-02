@@ -29,6 +29,16 @@ export function createServiceCatalogRouter(
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());
 
+  // Quem cria a OS escolhe o serviço sem ter a tela do cadastro, que mostra preço.
+  router.get(
+    "/work-orders/options/services",
+    requirePermission(SERVICE_CATALOG_PERMISSIONS.read),
+    requirePermission("work_orders:create"),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.listWorkOrderOptions(request));
+    }),
+  );
+
   router.get(
     "/service-catalog",
     requirePermission(M03_SCREEN_PERMISSIONS.billingCatalog),

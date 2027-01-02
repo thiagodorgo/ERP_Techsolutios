@@ -378,6 +378,7 @@ const SUMMARY = {
     { yardId: "yard-sul", yardName: "Pátio Sul", totalSpots: 40, occupiedSpots: 8, freeSpots: 30, blockedSpots: 2 },
   ],
   totalProcesses: 140,
+  activeProcesses: 138,
   processesByPhase: { RECEPTION: 5, CUSTODY: 120, RELEASE: 9, AUCTION: 4, CLOSED: 2 },
   overdueNotifications: 0,
   releaseQueueDepth: 9,

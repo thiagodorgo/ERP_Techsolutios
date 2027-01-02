@@ -50,24 +50,22 @@ export function TransicaoFsmPanel({
       setReason("");
       onDone();
     } catch (err) {
-      setError(err instanceof TransitionError ? err.message : "Não foi possível concluir a transição.");
+      setError(err instanceof TransitionError ? err.message : "Não foi possível concluir.");
     } finally {
       setBusy(null);
     }
   }
 
   return (
-    <Card title="Transição de estado">
-      {!canTransition ? (
-        <StatePanel tone="empty" title="Somente leitura"
-          detail="Você não tem permissão para alterar o estado deste processo de custódia." />
-      ) : actions.length === 0 ? (
-        holdActive ? (
-          <StatePanel tone="empty" title="Bloqueio ativo" detail="Use Levantar bloqueio, em Atos do processo." />
-        ) : (
-          <StatePanel tone="empty" title="Nenhuma transição disponível"
-            detail="Não há ação de custódia habilitada a partir do estado atual do processo." />
-        )
+    <Card title="Situação do veículo">
+      {!holdActive && actions.length === 0 ? (
+        <StatePanel tone="empty" title="Nada a fazer aqui agora."
+          detail="A situação atual do veículo não tem um próximo passo por aqui." />
+      ) : !canTransition ? (
+        <StatePanel tone="empty" title="Sem permissão"
+          detail="Você não pode mudar a situação do veículo." />
+      ) : holdActive ? (
+        <StatePanel tone="empty" title="Bloqueio ativo" detail="Use Levantar bloqueio, em Atos do processo." />
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           {error ? (

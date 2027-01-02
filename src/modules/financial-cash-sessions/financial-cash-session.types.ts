@@ -30,6 +30,27 @@ export type CashOutDisplay = {
   readonly destination?: string;
   readonly requestedBy?: string;
   readonly cashOutReceiptId?: string;
+  readonly cashOutDescription?: string;
+  readonly cashOutResponsible?: string;
+  readonly cashOutApprovedBy?: string;
+  readonly cashOutReversed?: boolean;
+  /** Esta linha é o estorno de uma despesa ou retirada do mesmo caixa. */
+  readonly cashOutReversalOf?: CashOutReversalOf;
+};
+
+export type CashOutReversalOf = { readonly kind: string; readonly destination: string; readonly description: string | null };
+
+/** Pedido de saída da própria pessoa que não virou lançamento: espera o gestor ou foi recusado. */
+export type OwnCashOutRequest = {
+  readonly id: string;
+  readonly yardId: string;
+  readonly kind: string;
+  readonly amountCents: bigint;
+  readonly destination: string;
+  readonly description: string | null;
+  readonly status: "pending" | "rejected";
+  readonly requestedAt: Date;
+  readonly rejectReason: string | null;
 };
 
 /** B-PAGINA-DO-CAIXA F1 — um movimento do dia (quitação, estorno, outra entrada ou outra saída em dinheiro). */

@@ -176,7 +176,7 @@ test("T-47-4: projeção da ficha mascara os dados pessoais por padrão sem alte
     createdAt: now, updatedAt: now, ownerName: "Pessoa de Teste", driverName: "Condutor de Teste",
     ownerStreet: "Rua de Teste", ownerNumber: "42", ownerPostalCode: "12345000",
   };
-  const detail = { process, legalRestrictions: [], activeAuctionEvent: null };
+  const detail = { process, place: { yardName: null, vehicleTypeName: null, currentSpot: null }, legalRestrictions: [], activeAuctionEvent: null };
   const masked = toImpoundProcessDetailDto(detail);
   assert.equal(masked.owner.name, maskName(process.ownerName));
   assert.equal(masked.driverName, maskName(process.driverName));

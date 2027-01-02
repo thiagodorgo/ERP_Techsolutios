@@ -16,6 +16,11 @@ export function getPreviousRefreshOwner(token: string): SessionOwner | undefined
   return previousRefreshCredential?.token === token ? previousRefreshCredential.owner : undefined;
 }
 
+/** Outra aba renovou: o token que esta aba ainda usa passa a ser reconhecido como o anterior da mesma pessoa. */
+export function rememberReplacedCredential({ accessToken, user, tenant }: AuthSession): void {
+  previousRefreshCredential = { token: accessToken, owner: { user, tenant } };
+}
+
 export function getStoredAuthSession(): AuthSession | null {
   const stored = window.localStorage.getItem(authSessionStorageKey);
 
@@ -99,10 +104,7 @@ export function updateStoredAuthTokens(tokens: AuthTokenUpdate): AuthSession | n
     sessionId: tokens.sessionId ?? session.sessionId,
   };
 
-  previousRefreshCredential = {
-    token: session.accessToken,
-    owner: { user: session.user, tenant: session.tenant },
-  };
+  rememberReplacedCredential(session);
   setStoredAuthSession(nextSession);
 
   return nextSession;

@@ -6,11 +6,11 @@ import { useAuth } from "../../providers/AuthProvider";
 import { useTenantContext } from "../../providers/TenantProvider";
 import { listCustomersFromApi } from "../registry/customers/customers.service";
 import type { Customer } from "../registry/customers/customers.types";
-import { listServiceCatalogFromApi } from "../registry/service-catalog/service-catalog.service";
 import type { ServiceItem } from "../registry/service-catalog/service-catalog.types";
 import { listTeamsFromApi, listTenantUsers } from "../registry/teams/teams.service";
 import type { Team, TenantUser } from "../registry/teams/teams.types";
 import type { Vehicle } from "../registry/vehicles/vehicles.types";
+import { listWorkOrderServiceOptions, toWorkOrderServiceOption, type WorkOrderServiceOption } from "./service-options.service";
 import { listVehicleOptionsFromApi, type VehicleOption, type VehicleOptionsData } from "./vehicle-options.service";
 
 // B1 (OS integrada): carrega, uma vez, os cadastros mesclados (A1-A4) para popular os
@@ -43,7 +43,9 @@ export type RegistryLinkOptions = {
   readonly vehiclesStatus: "loading" | "ready" | "error" | "denied";
   readonly searchVehicles: (term: string) => Promise<void>;
   readonly teams: Team[];
-  readonly services: ServiceItem[];
+  readonly services: WorkOrderServiceOption[];
+  readonly servicesStatus: "loading" | "ready" | "error" | "denied";
+  readonly reloadServices: () => Promise<void>;
   readonly users: TenantUser[];
   readonly loading: boolean;
   readonly context: RegistryLinkContext;
@@ -66,7 +68,9 @@ export function useRegistryLinkOptions(): RegistryLinkOptions {
   // Só a busca mais nova vale: resposta atrasada (outra placa, outra organização) é descartada.
   const vehiclesGate = useRef(createLatestRequestGate()).current;
   const [teams, setTeams] = useState<Team[]>([]);
-  const [services, setServices] = useState<ServiceItem[]>([]);
+  const [services, setServices] = useState<WorkOrderServiceOption[]>([]);
+  const [servicesStatus, setServicesStatus] = useState<RegistryLinkOptions["servicesStatus"]>("loading");
+  const servicesGate = useRef(createLatestRequestGate()).current;
   const [users, setUsers] = useState<TenantUser[]>([]);
   const [loading, setLoading] = useState(false);
 
@@ -97,21 +101,31 @@ export function useRegistryLinkOptions(): RegistryLinkOptions {
     [applyVehicles, context, vehiclesGate],
   );
 
+  const reloadServices = useCallback(async () => {
+    const ticket = servicesGate.begin();
+    setServicesStatus("loading");
+    const data = await listWorkOrderServiceOptions(context);
+    if (!servicesGate.isLatest(ticket)) return;
+    setServices(data.items);
+    setServicesStatus(data.status);
+  }, [context, servicesGate]);
+
   useEffect(() => {
     if (!activeContext) return;
-    // Lista própria, fora do `Promise.all`: a falha dela tem aviso e nova tentativa.
+    // Listas próprias, fora do `Promise.all`: a falha delas tem aviso e nova tentativa.
     setVehicles([]);
     setVehiclesTotal(0);
     void searchVehicles("");
+    setServices([]);
+    void reloadServices();
 
     let cancelled = false;
     setLoading(true);
 
     void (async () => {
-      const [customersData, teamsData, servicesData, usersData] = await Promise.all([
+      const [customersData, teamsData, usersData] = await Promise.all([
         readAllPages((page) => listCustomersFromApi(context, { search: "", isActive: "active", ...page })),
         readAllPages((page) => listTeamsFromApi(context, page)),
-        readAllPages((page) => listServiceCatalogFromApi(context, page)),
         // Usuários alimentam o seletor de líder no cadastro rápido de Equipe; degrada para [].
         listTenantUsers(context),
       ]);
@@ -120,7 +134,6 @@ export function useRegistryLinkOptions(): RegistryLinkOptions {
       // Cliente: apenas cadastros ativos podem ser vinculados a uma nova OS.
       setCustomers(customersData.items.filter((item) => item.isActive));
       setTeams(teamsData.items);
-      setServices(servicesData.items);
       setUsers(usersData);
       setLoading(false);
     })();
@@ -128,8 +141,9 @@ export function useRegistryLinkOptions(): RegistryLinkOptions {
     return () => {
       cancelled = true;
       vehiclesGate.invalidate();
+      servicesGate.invalidate();
     };
-  }, [activeContext, context, searchVehicles, vehiclesGate]);
+  }, [activeContext, context, reloadServices, searchVehicles, servicesGate, vehiclesGate]);
 
   // Injeta um cadastro recém-criado (via modal de cadastro rápido) no topo do seletor,
   // deixando-o imediatamente selecionável sem recarregar as listas.
@@ -148,10 +162,10 @@ export function useRegistryLinkOptions(): RegistryLinkOptions {
         setTeams((prev) => prependRegistryOption(prev, entity as Team));
         break;
       case "service":
-        setServices((prev) => prependRegistryOption(prev, entity as ServiceItem));
+        setServices((prev) => prependRegistryOption(prev, toWorkOrderServiceOption(entity as ServiceItem)));
         break;
     }
   }, []);
 
-  return { customers, vehicles, vehiclesTotal, vehiclesStatus, searchVehicles, teams, services, users, loading, context, addOption };
+  return { customers, vehicles, vehiclesTotal, vehiclesStatus, searchVehicles, teams, services, servicesStatus, reloadServices, users, loading, context, addOption };
 }

@@ -3,8 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Pencil, Plus, Receipt, Trash2 } from "lucide-react";
 import { Link } from "react-router-dom";
 
-import { readAllPages } from "../../../../services/api/read-all-pages";
-import { Alert } from "../../../../components/ui";
+import { Alert, Button } from "../../../../components/ui";
 import { formatMoneyInput, parseMoneyInput } from "../../../finance/entries/useFinanceActions";
 import { parsePtBrNumber } from "../../../fleet/damages/damages.adapter";
 import { formatDueDate, getTitleStatusLabel, getTitleStatusTone } from "../../../finance/titles/financial-titles.adapter";
@@ -32,8 +31,7 @@ import {
   type InvoiceOutcome,
 } from "../../work-order-invoice.model";
 import type { WorkOrderStatus } from "../../work-orders.types";
-import { listServiceCatalogFromApi } from "../../../registry/service-catalog/service-catalog.service";
-import type { ServiceItem } from "../../../registry/service-catalog/service-catalog.types";
+import { listWorkOrderServiceOptions, type WorkOrderServiceOption, type WorkOrderServiceOptionsData } from "../../service-options.service";
 import { InvoiceWorkOrderDialog, type InvoiceShown } from "../InvoiceWorkOrderDialog";
 // Ω3F-3b — aba "Financeiro" do Hub da OS (spec §1.3 / §1.1 0:24–1:08): itens da tabela de valores
 // (valor CONGELADO no lançamento, anti-refaturamento) + item avulso ("+", ex.: pedágio) + edição
@@ -109,8 +107,9 @@ export function FinancialTab({
   // → o backend resolve a tarifa vigente do cliente e CONGELA o valor (anti-refaturamento).
   const [addingTariff, setAddingTariff] = useState(false);
   const [tariff, setTariff] = useState<TariffState>(EMPTY_TARIFF);
-  const [services, setServices] = useState<readonly ServiceItem[]>([]);
+  const [services, setServices] = useState<readonly WorkOrderServiceOption[]>([]);
   const [servicesLoading, setServicesLoading] = useState(false);
+  const [servicesStatus, setServicesStatus] = useState<WorkOrderServiceOptionsData["status"]>("ready");
 
   // B-SAN3-25 — faturamento e títulos da OS.
   const [invoicing, setInvoicing] = useState(false);
@@ -217,21 +216,19 @@ export function FinancialTab({
     }
   };
 
+  const loadServices = async () => {
+    setServicesLoading(true);
+    const options = await listWorkOrderServiceOptions({ ...context, permissions: [...permissions] });
+    setServices(options.items);
+    setServicesStatus(options.status);
+    setServicesLoading(false);
+  };
+
   const openTariffForm = async () => {
     const next = !addingTariff;
     setAddingTariff(next);
     setAdding(false);
-    if (next && services.length === 0) {
-      setServicesLoading(true);
-      try {
-        const catalog = await readAllPages((page) => listServiceCatalogFromApi(context, { isActive: "active", ...page }));
-        setServices(catalog.items);
-      } catch {
-        setError("Não foi possível carregar o catálogo de serviços.");
-      } finally {
-        setServicesLoading(false);
-      }
-    }
+    if (next && services.length === 0) await loadServices();
   };
 
   const addTariff = async () => {
@@ -391,6 +388,13 @@ export function FinancialTab({
           <div style={{ fontSize: 12.5, fontWeight: 700, color: "var(--tela-info-texto)", marginBottom: 10 }}>Lançar serviço da tabela de valores do cliente</div>
           {servicesLoading ? (
             <div style={{ fontSize: 12.5, color: "var(--tela-texto-4)" }}>Carregando serviços…</div>
+          ) : servicesStatus === "error" ? (
+            <div role="alert">
+              <small className="form-error">Não foi possível carregar os serviços. Tente de novo.</small>{" "}
+              <Button type="button" variant="secondary" size="sm" onClick={() => void loadServices()}>Tentar de novo</Button>
+            </div>
+          ) : servicesStatus === "denied" ? (
+            <small role="status">Seu perfil não permite escolher serviço.</small>
           ) : (
             <>
               <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 10 }}>

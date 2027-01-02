@@ -266,12 +266,16 @@ export function DossieLiberacao({
             {people.error ? <p role="alert">{people.error} <Button type="button" variant="secondary" onClick={() => void people.reload()}>Tentar novamente</Button></p> : null}
             {people.stale ? <><StaleDataBanner lastUpdatedAt={null} onRetry={() => void people.reload()} /><p role="status">Atualize as pessoas antes de salvar a retirada</p></> : null}
             {eligible.map((person) => <label key={person.id} className="ondas-dossieliberacao-5" ><input type="radio" name="recipient-party" checked={selectedPartyId === person.partyId} onChange={() => choosePerson(person.partyId)} /> {person.roleLabel} · {person.snapshot.displayName}</label>)}
-            {eligible.length === 0 ? <p>Registre a pessoa no cartão Pessoas do processo antes de indicar quem retira.</p> : null}
+            {eligible.length > 0 ? null : release.recipientName && !release.recipientPartyId ? (
+              <p>Já informado na abertura: {release.recipientName}. Para trocar quem retira, cadastre a outra pessoa no cartão Pessoas do processo, nesta ficha.</p>
+            ) : (
+              <p>Registre a pessoa no cartão Pessoas do processo antes de indicar quem retira.</p>
+            )}
           </fieldset>
           <fieldset className="ondas-dossieliberacao-3" >
             <legend className="ondas-dossieliberacao-4" >Quem recebe a nota</legend>
             {invoiceRoles.map((role) => <label key={role} className="ondas-dossieliberacao-5" ><input type="radio" name="invoice-recipient" checked={invoiceRecipient === role} onChange={() => chooseInvoice(role)} /> {role === "OWNER" ? "Proprietário" : role === "ATTORNEY" ? "Procurador" : "Condutor"}</label>)}
-            {invoiceRoles.length === 0 ? <p>Nenhuma pessoa ativa apta a receber a nota.</p> : null}
+            {invoiceRoles.length === 0 ? <p>Nenhuma pessoa ativa apta a receber a nota. A nota precisa de uma pessoa cadastrada: inclua no cartão Pessoas do processo, nesta ficha.</p> : null}
           </fieldset>
           </div>
           {selected && thirdParty ? <label className="ui-field" htmlFor="release-recipient-authorization"><span>Autorização do terceiro *</span><input id="release-recipient-authorization" className="ui-input" value={authorization} onChange={(event) => { touch(); setAuthorization(event.target.value); }} /></label> : null}

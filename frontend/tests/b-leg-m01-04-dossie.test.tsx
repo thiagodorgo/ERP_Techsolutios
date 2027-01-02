@@ -145,7 +145,6 @@ type Net = {
   release: "open" | "missing";
   documents: number;
   inspectionMissing?: boolean;
-  occupancyStatus?: number;
   /** Segura a resposta do detalhe até ser solta (para ver o estado de carregamento). */
   gate: Promise<void> | null;
 };
@@ -179,9 +178,6 @@ function installFetch() {
     if (path === `${base}/checklist-runs`) return json(200, { items: [] });
     if (path === `${base}/charge-comments`) return json(200, { items: [] });
     if (path === `${base}/notifications`) return json(200, { items: [] });
-    if (path === "/yards/patio-1/occupancy") return net.occupancyStatus === 503
-      ? json(503, { error: { reason: "unavailable" } })
-      : json(200, { data: { summary: {}, items: [{ id: "vaga-1", areaId: "area-1", code: "A01", status: "OCCUPIED", currentProcessId: PROCESS_ID }] } });
     if (path === "/vehicle-types" || path === "/yards") return json(200, { items: [], pagination: { limit: 100, offset: 0, total: 0 } });
     return notFound();
   }) as typeof fetch;
@@ -264,7 +260,6 @@ function resetNet() {
   net.documents = 2;
   net.gate = null;
   net.inspectionMissing = false;
-  net.occupancyStatus = 200;
 }
 
 test("T-14 Ficha: restrições com fonte/data, caseNumber só autorizado, estados loading/empty/error/403/stale", async () => {
@@ -406,7 +401,7 @@ test("T-34 o que falta para liberar vem dos checks do servidor (quadro ao lado d
   resetNet();
 });
 
-test("T-33 os agregados sem servidor mostram \"Sem dado do servidor\" (X de Y das fotos)", async () => {
+test("T-33 os agregados vêm do servidor e cada posição exigida diz quantas fotos já tem", async () => {
   resetNet();
   const view = await mount();
   try {
@@ -417,11 +412,12 @@ test("T-33 os agregados sem servidor mostram \"Sem dado do servidor\" (X de Y da
     // Os outros blocos vêm da mesma resposta: 1 restrição ativa, 7 eventos encadeados, 2 ofícios.
     assert.equal(kpiValue(kpi(view.container, "Restrições ativas")), "1");
     assert.equal(kpiValue(kpi(view.container, "Eventos encadeados")), "7");
-    assert.equal(kpiValue(kpi(view.container, "Documentos recebidos")), "2");
+    assert.equal(kpiValue(kpi(view.container, "Ofícios recebidos")), "2");
     assert.ok(kpi(view.container, "Dias no pátio"), "o bloco da aparência B veio para a tela");
-    // A seção de vistoria lista os conjuntos exigidos e diz que a contagem não vem do servidor.
+    // A seção de vistoria lista os conjuntos exigidos e quantas fotos cada um já tem.
     assert.match(text(view.container), /Conjuntos exigidos/);
-    assert.match(text(view.container), /Sem dado do servidor/);
+    assert.match(text(view.container), /: sem foto/);
+    assert.doesNotMatch(text(view.container), /Sem dado do servidor|Documentos recebidos/);
   } finally {
     await view.unmount();
   }
@@ -615,9 +611,11 @@ test("T-FDOSSIE-ESTORNO: POST confirmado e atualização da guia durante a renov
   }
 });
 
-test("T-FDOSSIE-VAGA: uma liberação de vaga aberta perde validade quando a conferência falha", async () => {
+test("T-FDOSSIE-VAGA: uma liberação de vaga aberta perde validade quando a vaga deixa de vir informada", async () => {
   resetNet();
-  net.detailBody = () => detail({ yardId: "patio-1" });
+  const parked = { yardId: "patio-1", yardName: "Pátio de Teste" };
+  const informed = () => detail({ ...parked, currentSpot: { id: "vaga-1", code: "A01" } });
+  net.detailBody = informed;
   const view = await mount({ closed: true });
   const hasDialog = () => elements(dom.doc.body, (el) => el.getAttribute("role") === "dialog" && /vaga/i.test(text(el))).length > 0;
   const tick = async () => {
@@ -627,10 +625,10 @@ test("T-FDOSSIE-VAGA: uma liberação de vaga aberta perde validade quando a con
   try {
     await press(elements(view.container, (el) => el.localName === "button" && text(el) === "Liberar vaga")[0]);
     assert.equal(hasDialog(), true);
-    net.occupancyStatus = 503;
+    net.detailBody = () => detail(parked);
     await tick();
     assert.equal(hasDialog(), false);
-    net.occupancyStatus = 200;
+    net.detailBody = informed;
     await tick();
     assert.equal(hasDialog(), false, "a tentativa antiga não reabre depois de recuperar a leitura");
     assert.ok(elements(view.container, (el) => el.localName === "button" && text(el) === "Liberar vaga")[0]);

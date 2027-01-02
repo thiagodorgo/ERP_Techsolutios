@@ -72,6 +72,7 @@ import {
   RepoPartyBridge,
   type PartyBridge,
 } from "./financial-title-party-bridge.js";
+import type { TitleAsRead } from "./financial-title.dto.js";
 import { FINANCIAL_TITLE_OPEN_STATUSES, FinancialTitleError } from "./financial-title.types.js";
 import type {
   CreateFinancialTitleForSourceInput,
@@ -237,6 +238,11 @@ export function buildFinancialTitleListInput(actor: FinancialTitleActorContext, 
   };
 }
 
+/** Marca a conta a pagar lida pelo Financeiro geral; a receber e os outros perfis seguem como estão. */
+function asReadBy<T extends FinancialTitle>(actor: FinancialTitleActorContext, title: T): T | (T & TitleAsRead) {
+  return title.direction === "payable" && actor.roles.includes("finance") ? { ...title, showsPayeeName: true as const } : title;
+}
+
 export class FinancialTitleService {
   constructor(
     private readonly repository: FinancialTitleRepository,
@@ -262,13 +268,14 @@ export class FinancialTitleService {
     const input = { ...buildFinancialTitleListInput(actor, query), ...financialYardSlice(await this.actorScope(actor)) }; // recorte titulos
     // SEM vista, a lista responde exatamente como antes (B-LEG-M04-03a, §5.1).
     if (input.view === undefined) {
-      return this.repository.list(input);
+      const plain = await this.repository.list(input);
+      return { ...plain, items: plain.items.map((title) => asReadBy(actor, title)) };
     }
     // B-LEG-M04-03a (R8) — linhas e totais saem do MESMO predicado: o aggregate recebe a entrada INTEIRA,
     // com o recorte de lado. Aplicar o recorte só nas linhas mudaria o total (M9).
     const [page, aggregate] = await Promise.all([this.repository.list(input), this.aggregateOf(input)]);
     // No Prisma, a página vazia não traz o COUNT da janela. A contagem do recorte filtrado vem do agregado.
-    return { ...page, ...(input.sourceTypes !== undefined ? { total: aggregate.count } : {}), aggregate };
+    return { ...page, items: page.items.map((title) => asReadBy(actor, title)), ...(input.sourceTypes !== undefined ? { total: aggregate.count } : {}), aggregate };
   }
 
   // B-LEG-M04-03a (R8) — os totais do recorte. Falha FECHADO se o repositório não os calcula: uma lista
@@ -317,9 +324,10 @@ export class FinancialTitleService {
         await this.recordLaunched(ctx, actor, created);
         return created;
       });
-      return { title, replayed: false };
+      return { title: asReadBy(actor, title), replayed: false };
     }
-    return this.createWithClientAction(actor, body, clientActionId);
+    const launched = await this.createWithClientAction(actor, body, clientActionId);
+    return { ...launched, title: asReadBy(actor, launched.title) };
   }
 
   // B-LEG-M04-01 — VÍNCULO determinístico: party_id informado tem de existir no tenant como o party_type
@@ -879,7 +887,7 @@ export class FinancialTitleService {
     // B-LEG-M04-02a (§3.1) — o 404 de outra organização vem SEMPRE antes do 403 de lado.
     assertTitleScreen(actor, title.direction);
     assertTitleDirection(actor, "read", title.direction);
-    return title;
+    return asReadBy(actor, title);
   }
 
   /**
@@ -949,7 +957,7 @@ export class FinancialTitleService {
     });
   }
   async update(actor: FinancialTitleActorContext, financialTitleId: string, body: RawRecord): Promise<FinancialTitle> {
-    return (await this.updateInternal(actor, financialTitleId, body)).title;
+    return asReadBy(actor, (await this.updateInternal(actor, financialTitleId, body)).title);
   }
 
   async updateWithParty(

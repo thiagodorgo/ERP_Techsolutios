@@ -47,6 +47,8 @@ async function mount(role = "tenant_admin", manageable = true, failPost?: { stat
         row("patios.processes", "Liberações", { default: "open", result: "open" }),
         row("patios.cash", "Caixa do pátio"),
         row("patios.payouts", "Repasses", { adjustment: "disabled", adjustmentId: "g1" }),
+        row("patios.audit", "Auditoria"),
+        row("finance.audit", "Auditoria", { moduleLabel: "Financeiro" }),
         row("patios.map", "Mapa", { adjustable: false, default: "open", result: "open" }),
       ].map((screen) => manageable ? screen : { ...screen, canGrantView: false, canGrantUse: false, canBlock: false, canRestore: false }) } });
     }
@@ -139,7 +141,17 @@ test("Acessos por tela · liberar exige motivo, validade e confirmação, e envi
     assert.equal(body.reason, "Cobertura de férias");
     assert.ok(body.expiresAt.startsWith("2099-0"));
     assert.equal(page.reads(), 2);
-    assert.match(page.content(), /entrar de novo/);
+    assert.match(page.content(), /Tela Caixa do pátio liberada até 31\/01\/2099\. A pessoa precisa entrar de novo\./);
+  } finally { await page.unmount(); }
+});
+
+test("Acessos por tela · nome repetido leva o módulo ao lado; nome único fica como está", async () => {
+  const page = await mount();
+  try {
+    await page.click("Acessos por tela");
+    assert.match(page.content(), /Auditoria · Pátios/);
+    assert.match(page.content(), /Auditoria · Financeiro/);
+    assert.doesNotMatch(page.content(), /Caixa do pátio · Pátios/);
   } finally { await page.unmount(); }
 });
 
@@ -153,6 +165,7 @@ test("Acessos por tela · voltar ao padrão apaga o ajuste com o motivo", async 
     await page.click("Confirmar");
     assert.deepEqual(page.deletes, [{ url: "/users/operador/permission-grants/g1", body: { reason: "Voltou à função" } }]);
     assert.deepEqual(page.posts, []);
+    assert.match(page.content(), /Tela Repasses de volta ao padrão do perfil\./);
   } finally { await page.unmount(); }
 });
 

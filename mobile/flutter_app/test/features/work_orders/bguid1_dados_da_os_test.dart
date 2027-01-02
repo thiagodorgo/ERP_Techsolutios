@@ -272,6 +272,15 @@ void main() {
       },
     );
 
+    test('o checklistId da lista chega à OS (ou null)', () async {
+      final porId = await _ler([
+        _item('i', {'checklistId': 'tpl-1'}),
+        _item('j', {'checklistId': null}),
+      ]);
+      expect(porId['i']!.checklistId, 'tpl-1');
+      expect(porId['j']!.checklistId, isNull);
+    });
+
     test(
       'servidor antigo (chaves ausentes): null nos 7, sem exceção',
       () async {
@@ -497,7 +506,10 @@ void main() {
           expect(find.byKey(const Key('plate-input')), findsOneWidget);
           final dica = find.byKey(const Key('plate-masked-hint'));
           expect(dica, findsOneWidget);
-          expect(t.widget<Text>(dica).data, isNot(contains('ZQ')));
+          // A placa à vista; só os 2 finais, a digitar, são asteriscos.
+          expect(t.widget<Text>(dica).data, 'ABC1D');
+          expect(find.text('**'), findsOneWidget);
+          expect(find.textContaining('•'), findsNothing);
           semFim('diálogo');
 
           await t.enterText(find.byKey(const Key('plate-input')), 'ZQ');

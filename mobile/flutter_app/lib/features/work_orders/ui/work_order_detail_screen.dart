@@ -65,9 +65,17 @@ class WorkOrderDetailScreen extends StatelessWidget {
   final String workOrderId;
   final DateTime Function()? clock;
   @override
-  Widget build(BuildContext context) => FieldDispatchExecutionGate(
-    workOrderId: workOrderId,
-    child: _WorkOrderDetailContent(workOrderId: workOrderId, clock: clock),
+  Widget build(BuildContext context) => PopScope(
+    // D-26 — sem tela embaixo, o voltar do aparelho vai para a lista, como a
+    // seta.
+    canPop: Navigator.canPop(context),
+    onPopInvokedWithResult: (left, _) {
+      if (!left) context.canPop() ? context.pop() : context.go('/work-orders');
+    },
+    child: FieldDispatchExecutionGate(
+      workOrderId: workOrderId,
+      child: _WorkOrderDetailContent(workOrderId: workOrderId, clock: clock),
+    ),
   );
 }
 

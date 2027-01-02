@@ -55,22 +55,24 @@ const _schema = MobileChecklistSchema(
   fields: [],
 );
 
-WorkOrder _towOrder({WorkOrderServiceType type = WorkOrderServiceType.tow}) =>
-    WorkOrder(
-      localId: _wo,
-      serverId: _wo,
-      tenantId: _tenant,
-      code: 'OS-2891',
-      title: 'Reboque leve',
-      customerName: 'Indústria Alfa',
-      serviceAddress: 'Av. Afonso Pena, 2000',
-      status: WorkOrderStatus.inService,
-      priority: WorkOrderPriority.normal,
-      syncStatus: SyncStatus.synced,
-      createdAt: DateTime.utc(2026, 11, 11),
-      checklistId: _cl,
-      serviceType: type,
-    );
+WorkOrder _towOrder({
+  WorkOrderServiceType type = WorkOrderServiceType.tow,
+  String? checklistId = _cl,
+}) => WorkOrder(
+  localId: _wo,
+  serverId: _wo,
+  tenantId: _tenant,
+  code: 'OS-2891',
+  title: 'Reboque leve',
+  customerName: 'Indústria Alfa',
+  serviceAddress: 'Av. Afonso Pena, 2000',
+  status: WorkOrderStatus.inService,
+  priority: WorkOrderPriority.normal,
+  syncStatus: SyncStatus.synced,
+  createdAt: DateTime.utc(2026, 11, 11),
+  checklistId: checklistId,
+  serviceType: type,
+);
 
 class _FakeRemoteApi implements ChecklistRemoteApi {
   _FakeRemoteApi({this.runs = const [], this.offline = false});
@@ -453,6 +455,41 @@ void main() {
         findsOneWidget,
       );
     });
+
+    testWidgets(
+      'coleta concluída fora deste aparelho: a entrega abre; quando o '
+      'servidor deixa de mandar a vistoria, "Concluir OS" libera',
+      (t) async {
+        ChecklistRepository repo() => _checklists(
+          InMemoryChecklistLocalStore(schemas: [_schema]),
+          _FakeRemoteApi(
+            runs: [
+              _remote(
+                'srv-c',
+                MobileChecklistRunKind.collection,
+                status: 'completed',
+              ),
+              _remote('srv-e', MobileChecklistRunKind.delivery),
+            ],
+          ),
+        );
+        await _pump(t, _towOrder(), repo());
+        expect(_concluir(t).onPressed, isNull);
+        await t.tap(_inDeliveryCard('Abrir vistoria de entrega'));
+        await t.pumpAndSettle();
+        expect(
+          find.text(
+            'Vistoria /checklists/$_cl/run?workOrderId=$_wo&kind=delivery',
+          ),
+          findsOneWidget,
+        );
+
+        await t.pumpWidget(const SizedBox());
+        await _pump(t, _towOrder(checklistId: null), repo());
+        expect(find.text('Vistorias'), findsNothing);
+        expect(_concluir(t).onPressed, isNotNull);
+      },
+    );
 
     testWidgets('depois de reiniciar offline (repositório novo sobre o mesmo '
         'store) a trava segue fechada', (t) async {

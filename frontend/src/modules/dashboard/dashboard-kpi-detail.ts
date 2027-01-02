@@ -113,7 +113,7 @@ export function buildDashboardKpiDetail(
         source: timeseries.source,
         body: {
           kind: "explain",
-          text: "Concluídas no total. A série diária fica indisponível enquanto os dados não vêm do servidor.",
+          text: "Concluídas no total. O gráfico por dia não está disponível agora.",
         },
         cta: workOrdersCta,
       };
@@ -150,7 +150,7 @@ export function buildDashboardKpiDetail(
         source: timeseries.source,
         body: {
           kind: "explain",
-          text: "Aberturas de hoje. A série diária fica indisponível enquanto os dados não vêm do servidor.",
+          text: "Aberturas de hoje. O gráfico por dia não está disponível agora.",
         },
         cta: workOrdersCta,
       };

@@ -31,7 +31,7 @@ const aparelhos = [
 
 const ponto = (capturedAt: string, accuracyM: number | null, lat: number) => ({ capturedAt, accuracyM, lat, lng: -46.633308 });
 const trajeto = [
-  ponto("2026-07-31T12:00:00.000Z", 5, -23.55052),
+  ponto("2026-07-31T12:00:00.000Z", 5.073999404907227, -23.55052),
   ponto("2026-07-31T13:00:00.000Z", 8, -23.5511),
   ponto("2026-08-01T12:00:00.000Z", 40, -23.5522),
   ponto("2026-08-01T13:00:00.000Z", null, -23.5533),
@@ -67,8 +67,8 @@ async function montar(qual: Qual, cenario: {
       if (resposta.espera) await resposta.espera;
       return resposta.status ? json({ error: { message: "falhou" } }, resposta.status) : json({ data: resposta.items });
     }
-    // Renovação de sessão indisponível (não é recusa): o 401 chega à tela com a sessão ainda guardada.
-    if (url.startsWith("/api/v1/auth/")) return json({ error: { message: "indisponível" } }, 503);
+    // O 401 só encerra a sessão quando a renovação também é recusada; renovação fora do ar mantém a sessão.
+    if (url.startsWith("/api/v1/auth/")) return json({ error: { message: "sessão encerrada" } }, 401);
     return json({ error: { message: "rota não prevista" } }, 404);
   }) as unknown as typeof fetch;
 
@@ -315,6 +315,7 @@ test("rastreamento: cartões e barra do dia filtram; nenhuma coordenada na tela"
   const tela = await montar("rastreamento");
   assert.deepEqual(["Pontos no período", "Menos precisos que a média", "Sem precisão informada"].map(tela.cardValue), ["4", "1", "1"]);
   assert.match(tela.card("Pontos no período").textContent, /precisão média 18 m/);
+  assert.doesNotMatch(document.body.textContent ?? "", /\d[.,]\d{3,} m/, "a precisão aparece em metros inteiros");
   assert.equal(tela.card("Pontos no período").getAttribute("aria-pressed"), "true");
   await tela.clicar(tela.card("Menos precisos que a média"));
   assert.equal(tela.card("Menos precisos que a média").getAttribute("aria-pressed"), "true");

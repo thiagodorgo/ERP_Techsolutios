@@ -6,19 +6,19 @@ import { DetailProp, StatePanel, StatePanelAction } from "../../../../components
 import { Skeleton } from "../../../../components/ui";
 import { downloadAttachment, revokeAttachmentUrl } from "../../../attachments/attachments.service";
 import { formatMoney } from "../../charges/charges.adapter";
-import { cashDay, cashTime, isOtherDay } from "../../release/cash/yard-cash-session.adapter";
+import { CASH_OUT_LABELS, cashDay, cashTime, isOtherDay } from "../../release/cash/yard-cash-session.adapter";
 import type { YardCashLine } from "../../release/cash/yard-cash-session.types";
 import type { ReleaseApiContext } from "../../release/release.types";
 import { approveCashOut, rejectCashOut } from "../cash-page.service";
 import { isSamePerson } from "../cash-page.adapter";
-import type { CashOutAnswer, CashOutKind, CashSource, PendingCashOut, PendingCashOuts } from "../cash-page.types";
+import type { CashOutAnswer, CashSource, PendingCashOut, PendingCashOuts } from "../cash-page.types";
 import { useCashAct } from "../useCashOut";
 import { CaixaJanela, Fato, JanelaDecisao } from "./CaixaJanela";
 
 // B-CAIXA-SAIDAS F3 — "Esperando autorização", só para quem autoriza. Linha de uma altura que abre o detalhe; os botões
 // ficam no detalhe, e cada decisão confirma numa janela.
 
-export const CASH_OUT_LABELS: Readonly<Record<CashOutKind, string>> = { expense: "Despesa", withdrawal: "Retirada" };
+export { CASH_OUT_LABELS };
 
 type Janela = { readonly name: "autorizar" | "recusar" | "foto"; readonly item: PendingCashOut };
 
@@ -144,7 +144,7 @@ function Decisao({ name, item, drawer, context, onDecided, onRetry, onClose }: {
   );
 }
 
-function Comprovante({ context, receiptId, onClose }: { readonly context: ReleaseApiContext; readonly receiptId: string; readonly onClose: () => void }) {
+export function Comprovante({ context, receiptId, onClose }: { readonly context: ReleaseApiContext; readonly receiptId: string; readonly onClose: () => void }) {
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);

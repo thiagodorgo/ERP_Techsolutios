@@ -159,6 +159,7 @@
   "GET /vehicle-identities/:identityId",
   "GET /vehicle-types",
   "GET /vehicle-types/:vehicleTypeId",
+  "GET /work-orders/options/services",
   "GET /work-orders/vehicle-options",
   "GET /yard-groups",
   "PATCH /authority-units/:unitId",

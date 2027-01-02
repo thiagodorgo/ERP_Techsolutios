@@ -72,7 +72,10 @@ class ErpScaffold extends StatelessWidget {
     MobileScreenAccess access, {
     bool showMap = false,
   }) {
-    final location = GoRouterState.of(context).uri.path;
+    // Tela aberta por cima de outra não está nas rotas do app: fica sem a barra
+    // de baixo, e só se sai dela pelo voltar.
+    final onRoute = ModalRoute.of(context)?.settings is Page<Object?>;
+    final location = onRoute ? GoRouterState.of(context).uri.path : '';
     final showExpenses =
         permissions?.contains('expense_report:read') == true ||
         permissions?.contains('expense_report:read_own') == true;
@@ -96,17 +99,19 @@ class ErpScaffold extends StatelessWidget {
               )
             : null,
         floatingActionButton: floatingActionButton,
-        body: body,
-        bottomNavigationBar: MobileBottomNav(
-          currentIndex: _selectedIndex(location),
-          showHome: access.allowedHome == MobileScreen.workOrders,
-          showWorkOrders:
-              access.allows(MobileScreen.workOrders) &&
-              permissions?.contains('work_orders:read') == true,
-          showExpenses: showExpenses,
-          showMap: showMap,
-          onTap: (index) => context.go(_pathForIndex(index)),
-        ),
+        body: onRoute ? body : SafeArea(top: false, child: body),
+        bottomNavigationBar: !onRoute
+            ? null
+            : MobileBottomNav(
+                currentIndex: _selectedIndex(location),
+                showHome: access.allowedHome == MobileScreen.workOrders,
+                showWorkOrders:
+                    access.allows(MobileScreen.workOrders) &&
+                    permissions?.contains('work_orders:read') == true,
+                showExpenses: showExpenses,
+                showMap: showMap,
+                onTap: (index) => context.go(_pathForIndex(index)),
+              ),
       ),
     );
   }

@@ -178,6 +178,38 @@ test("audit-events exige audit.read (papel sem a permissão → 403)", async () 
   });
 });
 
+test("audit-events entrega só o processo do evento, e só a quem lê processos", async () => {
+  await withApi(async ({ baseUrl, store, seed }) => {
+    const processId = "0b9f3b1e-6f0d-4a53-9a0e-2f1f3c9d7a11";
+    const unknownId = "0b9f3b1e-6f0d-4a53-9a0e-2f1f3c9d7a12";
+    const { getMemoryImpoundRepositoryForTests } = await import("../src/modules/impound/impound.service.js");
+    getMemoryImpoundRepositoryForTests().seedProcessForTests({
+      id: processId, tenantId: seed.tenantA.id, vehicleUnidentified: false, profileId: unknownId, status: "ACTIVE_CUSTODY",
+      originAuthority: "Autoridade Municipal", custodySeqHead: 0, createdAt: new Date(), updatedAt: new Date(),
+    });
+    const event = (id: string, metadata: Record<string, unknown>) =>
+      saveEvent(store, { id, action: "impound.updated", actor_user_id: seed.adminA.id, tenant_id: seed.tenantA.id, timestamp: new Date(Date.UTC(2026, 0, 1)), metadata });
+    event("aud_process", { resourceType: "impound_process", resourceId: processId, ipAddress: "203.0.113.5" });
+    event("aud_other_resource", { resourceType: "charge", resourceId: processId });
+    event("aud_out_of_reach", { resourceType: "impound_process", resourceId: unknownId });
+    event("aud_not_uuid", { resourceType: "impound_process", resourceId: "storage/privado" });
+
+    const headers = authHeaders(seed.tenantA, seed.adminA, TENANT_A_ADMIN);
+    const byId = (body: { data: Array<Record<string, unknown> & { id: string }> }) => new Map(body.data.map((item) => [item.id, item]));
+    const reader = byId((await get(baseUrl, "/api/v1/audit-events", headers)).body);
+    assert.equal(reader.get("aud_process")?.processId, processId);
+    assert.deepEqual(Object.keys(reader.get("aud_process")!).filter((key) => key !== "actorName").sort(), ["action", "actor_user_id", "id", "processId", "tenant_id", "timestamp"]);
+    assert.equal("processId" in reader.get("aud_other_resource")!, false);
+    assert.equal("processId" in reader.get("aud_out_of_reach")!, false, "processo que a pessoa não abre não sai");
+    assert.equal("processId" in reader.get("aud_not_uuid")!, false);
+
+    // O cabeçalho só retira permissão do perfil: o mesmo administrador, sem a leitura de processos.
+    const withoutImpound = await get(baseUrl, "/api/v1/audit-events", { ...headers, "x-permissions": "audit.read" });
+    assert.equal(withoutImpound.status, 200);
+    assert.equal(JSON.stringify(withoutImpound.body).includes(processId), false);
+  });
+});
+
 type SeedData = {
   readonly tenantA: Tenant;
   readonly tenantB: Tenant;

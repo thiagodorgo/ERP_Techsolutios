@@ -112,7 +112,8 @@ export function PaymentMethodSettlementBlocks({
   return (
     <div className="pat-os-tabs" role="group" aria-label="Liquidado por meio de pagamento — clique para filtrar o extrato" style={{ flexWrap: "wrap" }}>
       {settled.map((item) => {
-        const net = formatBRL(item.net);
+        const inflow = formatBRL(item.inflow);
+        const outflow = formatBRL(item.outflow);
         const label = item.paymentMethod === SETTLED_PAYMENT_METHOD_OTHER ? "Outro" : paymentMethodLabel(item.paymentMethod);
         const pressed = activeMethod === item.paymentMethod;
         return (
@@ -121,11 +122,13 @@ export function PaymentMethodSettlementBlocks({
             type="button"
             className={pressed ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"}
             aria-pressed={pressed}
-            aria-label={`${label}: líquido ${net} em ${item.entryCount} lançamentos — filtrar o extrato por este meio`}
+            aria-label={`${label}: entradas ${inflow}, saídas ${outflow}, ${item.entryCount} ${item.entryCount === 1 ? "lançamento" : "lançamentos"} — filtrar o extrato por este meio`}
             onClick={() => onPick(item.paymentMethod)}
           >
             {label}
-            <b style={{ marginLeft: 6 }}>{net}</b>
+            <span style={{ marginLeft: 6 }}>
+              Entradas <b>{inflow}</b> · Saídas <b>{outflow}</b>
+            </span>
           </button>
         );
       })}

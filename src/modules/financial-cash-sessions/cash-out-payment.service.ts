@@ -11,6 +11,8 @@ export type CashOutResult = {
   readonly counterEntryId?: string;
   readonly requestedBy?: string;
   readonly cashSessionId?: string;
+  /** Só no pedido que acabou de ficar em espera: o limite do dia e o que as outras saídas do pátio já usaram dele. */
+  readonly limit?: { readonly limitCents: number; readonly usedCents: bigint };
 };
 
 export type CashOutReplay = CashOutResult & { readonly kind: string };
@@ -156,7 +158,7 @@ export class CashOutPaymentService {
       const needsApproval = BigInt(input.amountCents) + sameDestDayCents > BigInt(limitCents);
       assertCashOutDayUnchanged(now);
       const request = await ctx.createCashOut(actor.tenantId, session, actor.userId, input, needsApproval ? "pending" : "registered", now);
-      if (needsApproval) return request;
+      if (needsApproval) return { ...request, limit: { limitCents, usedCents: sameDestDayCents } };
       const entryId = await ctx.createCashOutEntry(actor.tenantId, session, actor.userId, input, request.id, now);
       return ctx.markCashOutPaid(actor.tenantId, request.id, entryId);
     });

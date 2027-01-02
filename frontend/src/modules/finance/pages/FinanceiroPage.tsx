@@ -4,7 +4,7 @@ import { useLocation, useNavigate, useOutletContext } from "react-router-dom";
 import { StatePanel } from "../../../components/patterns";
 import { Alert, Modal } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
-import { YARD_CASH_PATH, canAccessMoneyReports, canAccessYardCash } from "../../../layouts/appSidebarNav";
+import { YARD_CASH_PATH, canAccessFinancialClassifications, canAccessMoneyReports, canAccessYardCash } from "../../../layouts/appSidebarNav";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { canAccessGovernedMenuPath, type ReportNavigationOutletContext } from "../../navigation/report-navigation.access";
@@ -304,6 +304,7 @@ function FinanceiroTabs() {
   const [reconcileOp, setReconcileOp] = useState<{ readonly entry: FinancialEntry; readonly done: (() => void) | null; readonly inline: boolean } | null>(null);
   const [newAccountOpen, setNewAccountOpen] = useState(false);
   const [newPayableOpen, setNewPayableOpen] = useState(false);
+  const [newPayableNotice, setNewPayableNotice] = useState(false);
   const [newEntryOpen, setNewEntryOpen] = useState(false);
   const [entryBusyId, setEntryBusyId] = useState<string | null>(null);
   const [entryMessage, setEntryMessage] = useState<FinanceiroEntryMessage | null>(null);
@@ -345,7 +346,17 @@ function FinanceiroTabs() {
   );
   useAutoRefresh(refreshAll, { enabled: access.readEntries });
 
-  const onState = (next: FinanceState) => navigate({ search: financeStateSearch(next) });
+  const onState = (next: FinanceState) => {
+    setNewPayableNotice(false);
+    navigate({ search: financeStateSearch(next) });
+  };
+
+  /** Conta a pagar gravada com certeza: a aba A pagar abre sem filtro e o aviso confirma. Envio incerto não passa aqui. */
+  function newPayableCreated() {
+    if (readPayables) onState({ tab: "pag", accountId: null, target: null });
+    setNewPayableNotice(true);
+    void Promise.all([refreshPayables(true), refreshSummary(true)]);
+  }
 
   async function unreconcile(entry: FinancialEntry) {
     if (!access.reconcile || !policy.canUnreconcile) return;
@@ -457,6 +468,8 @@ function FinanceiroTabs() {
       canCancelCheque={access.cancelCheque}
       actions={paymentActions}
       history={historyCategories}
+      accountsLoading={accounts.loading}
+      classificationsPath={canAccessFinancialClassifications(permissions) ? "/cadastros/classificacoes-financeiras" : null}
       onDone={() => void refreshAll(true)}
       onClose={closePay}
     />
@@ -533,7 +546,7 @@ function FinanceiroTabs() {
   ];
   const showNewPayable = canCreatePayable && access.readAccounts;
   const showShortcuts = showNewPayable || canOpenSettlementBatch || cashBoard.enabled || shortcutLinks.length > 0;
-  const atalhos = showShortcuts ? <FinanceiroAtalhos board={cashBoard} onCash={openCash} links={shortcutLinks} onNewPayable={showNewPayable ? () => setNewPayableOpen(true) : undefined} onBatch={canOpenSettlementBatch ? () => setBatchOpen(true) : undefined} /> : null;
+  const atalhos = showShortcuts ? <FinanceiroAtalhos board={cashBoard} onCash={openCash} links={shortcutLinks} onNewPayable={showNewPayable ? () => { setNewPayableNotice(false); setNewPayableOpen(true); } : undefined} onBatch={canOpenSettlementBatch ? () => setBatchOpen(true) : undefined} /> : null;
   // B-LEG-M13-01 (01c) — o atalho do relatório só existe nas abas de títulos que o perfil lê.
   const reportTab = viewState.tab === "rec" && access.readReceivables ? ("rec" as const) : viewState.tab === "pag" && access.readPayables ? ("pag" as const) : null;
 
@@ -628,6 +641,11 @@ function FinanceiroTabs() {
           </Alert>
         </div>
       ) : null}
+      {newPayableNotice ? (
+        <div role="status">
+          <Alert title="Conta a pagar lançada">{readPayables ? "Ela está na lista A pagar, pelo vencimento." : "O lançamento foi gravado."}</Alert>
+        </div>
+      ) : null}
       <FinanceiroViewA {...model} readStatement={readStatement} readReconciliation={readReconciliation} />
 
       {batchOpen ? (
@@ -679,8 +697,8 @@ function FinanceiroTabs() {
           accounts={accounts.items}
           options={classificationOptions}
           history={historyCategories.items}
-          access={{ readSuppliers: can("suppliers:read"), createSuppliers: can("suppliers:read") && can("suppliers:create"), manageWorkshop: can("suppliers:workshop"), readYards: can("yard:read") }}
-          onCreated={() => void Promise.all([refreshPayables(true), refreshSummary(true)])}
+          access={{ readSuppliers: can("suppliers:read") || can("financial_titles:create"), createSuppliers: can("suppliers:read") && can("suppliers:create"), manageWorkshop: can("suppliers:workshop"), readYards: can("yard:read") || can("financial_titles:create") }}
+          onCreated={newPayableCreated}
           onUncertain={() => void Promise.all([refreshPayables(true), refreshSummary(true)])}
           onClose={() => setNewPayableOpen(false)}
         />

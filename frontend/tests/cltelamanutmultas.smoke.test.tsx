@@ -63,6 +63,8 @@ async function montar(screen: Screen, cenario: Cenario = {}) {
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? "GET";
+    // O 401 só encerra a sessão quando a renovação também é recusada; renovação fora do ar mantém a sessão.
+    if (url.includes("/auth/refresh")) return json({ error: { message: "sessão encerrada" } }, 401);
     if (method !== "GET") {
       if (server.mode === "withdrawn") return json({ error: { code: "MAINTENANCE_CONFLICT", reason: "expense_withdrawn", message: "Recusado." } }, 409);
       const id = url.split("/").pop()!;

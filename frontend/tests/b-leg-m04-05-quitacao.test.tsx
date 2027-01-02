@@ -261,7 +261,7 @@ test("T-B-04: pop-up paisagem mostra valor somente leitura, conta, meio, data e 
     assert.deepEqual(field(view.container, "meio").map(el => propsOf(el).value), [
       "pix", "card", "counter_received", "transfer", "boleto", "cash",
     ]);
-    assert.match(said(view.container), /Recebido no balc\u00e3o/);
+    assert.match(said(view.container), /Outra forma, no balc\u00e3o/);
     const fields = elements(window_, (el) => ["input", "textarea", "select"].includes(el.localName));
     assert.deepEqual([...new Set(fields.map((el) => propsOf(el).name))], ["meio", "data", "observacao"], "nem valor nem conta se digitam");
     for (const el of fields) assert.ok(el.closest("label") && text(el.closest("label")!).trim() !== "", `${String(propsOf(el).name)} tem rótulo`);

@@ -67,7 +67,7 @@ export class InMemoryOperatorProfileRepository implements OperatorProfileReposit
       .filter((profile) => !allowed || allowed.has(profile.userId))
       .filter((profile) => input.isActive === undefined || profile.isActive === input.isActive)
       .filter((profile) => input.hasConsent === undefined || profile.trackingConsent === input.hasConsent)
-      .filter((profile) => matchesSearch(profile, input.search));
+      .filter((profile) => matchesSearch(profile, input.search, input.searchNameOnly));
 
     return {
       items: filtered.slice(input.offset, input.offset + input.limit),
@@ -155,10 +155,10 @@ export class InMemoryOperatorProfileRepository implements OperatorProfileReposit
   }
 }
 
-function matchesSearch(profile: OperatorProfile, search: string | undefined): boolean {
+function matchesSearch(profile: OperatorProfile, search: string | undefined, nameOnly = false): boolean {
   if (!search) return true;
   const normalized = search.toLowerCase();
-  return [profile.fullName, profile.cnhNumber]
+  return [profile.fullName, nameOnly ? undefined : profile.cnhNumber]
     .filter(Boolean)
     .some((value) => String(value).toLowerCase().includes(normalized));
 }

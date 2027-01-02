@@ -50,6 +50,7 @@ import type { AuditRequestContext } from "../core-saas/audit/audit-request-conte
 import { resolveUsersReach } from "../core-saas/access-scope/user-target-reach.js";
 import { canReadUserTarget, isSamePerson, canAccessRequiredYard } from "../core-saas/access-scope/user-access-scope.js";
 import { fieldServiceKindOf, type FieldServiceKind } from "./work-order.field-kind.js";
+import { actorInspectsInApp, appInspectionChecklistId, type WorkOrderInspectionRun } from "./work-order-app-inspection.js";
 import { canonicalTowIntakeHash, parseTowIntakeV1, TOW_INTAKE_VERSION, type TowIntakePayload } from "./work-order.tow-intake.js";
 import type {
   ActiveDispatchAtSiteResolver,
@@ -309,6 +310,11 @@ export type WorkOrderReferenceResolvers = {
     actor: WorkOrderActorContext,
     workOrderId: string,
   ) => Promise<readonly { readonly role: string | null; readonly status: string }[]>;
+  // As vistorias das OS da página, numa consulta só, para o `checklistId` da lista. AUSENTE = nenhuma OS leva o id.
+  readonly listChecklistRunPhasesForList?: (
+    actor: WorkOrderActorContext,
+    workOrderIds: readonly string[],
+  ) => Promise<readonly WorkOrderInspectionRun[]>;
 };
 
 export type WorkOrderYardOption = { readonly id: string; readonly name: string };
@@ -922,7 +928,7 @@ export class WorkOrderService {
       eventType: "work_order_created",
       toStatus: workOrder.status,
       actorUserId: actor.userId,
-      message: "Ordem de servico criada.",
+      message: "Ordem de serviço criada.",
       metadata: {
         code: workOrder.code,
         priority: workOrder.priority,
@@ -1345,6 +1351,36 @@ export class WorkOrderService {
     return result;
   }
 
+  /**
+   * O `checklistId` de cada OS da página, só onde a vistoria tem caminho que termina no app (work-order-app-inspection.ts).
+   * Quem não vistoria no app não gera consulta. Sem `catch`: uma lista sem o id por falha de leitura apagaria a vistoria
+   * do aparelho; com a lista em erro, o app mantém o que já tem.
+   */
+  async describeChecklistIdForList(
+    actor: WorkOrderActorContext,
+    items: readonly WorkOrder[],
+    serviceKindByWorkOrder: ReadonlyMap<string, FieldServiceKind>,
+  ): Promise<ReadonlyMap<string, string>> {
+    const result = new Map<string, string>();
+    const resolver = this.references.listChecklistRunPhasesForList;
+    const linked = items.filter((item) => item.checklistId);
+    if (!resolver || linked.length === 0 || !actorInspectsInApp(actor)) return result;
+
+    const runsByWorkOrder = new Map<string, WorkOrderInspectionRun[]>();
+    for (const run of await resolver(actor, linked.map((item) => item.id))) {
+      runsByWorkOrder.set(run.workOrderId, [...(runsByWorkOrder.get(run.workOrderId) ?? []), run]);
+    }
+    for (const item of linked) {
+      const id = appInspectionChecklistId(
+        item,
+        runsByWorkOrder.get(item.id) ?? [],
+        serviceKindByWorkOrder.get(item.id) ?? "unknown",
+      );
+      if (id) result.set(item.id, id);
+    }
+    return result;
+  }
+
   /** B-SAN3-15b (P7) — o mesmo tipo, para uma OS só (o detalhe), pela MESMA regra da lista. */
   async describeServiceKind(actor: WorkOrderActorContext, workOrder: WorkOrder): Promise<FieldServiceKind> {
     return this.serviceKindOf(actor, workOrder, new Map());
@@ -1655,7 +1691,7 @@ export class WorkOrderService {
       workOrderId: updated.id,
       eventType: "work_order_updated",
       actorUserId: actor.userId,
-      message: "Ordem de servico atualizada.",
+      message: "Ordem de serviço atualizada.",
       metadata: {
         code: updated.code,
         changedFields: Object.keys(body).filter((key) => body[key] !== undefined),
@@ -2061,7 +2097,7 @@ export class WorkOrderService {
       workOrderId: updated.id,
       eventType: "work_order_mileage_updated",
       actorUserId: actor.userId,
-      message: "Quilometragem da ordem de servico atualizada.",
+      message: "Quilometragem da ordem de serviço atualizada.",
       // Metadata CURADA (§2.8): origem + km efetivos. Sem tenant_id, sem segredo/PII.
       metadata: {
         source,
@@ -2741,7 +2777,7 @@ export class WorkOrderService {
         eventType: "work_order_created",
         toStatus: created.status,
         actorUserId: actor.userId,
-        message: "Ordem de servico duplicada.",
+        message: "Ordem de serviço duplicada.",
         // Metadata curada (§2.8): rastreia a origem da cópia. Sem tenant_id, sem service_details.
         metadata: {
           code: created.code,
@@ -2839,7 +2875,7 @@ export class WorkOrderService {
     await this.assertTechnicianChangeAllowed(actor, current, { userId, operatorId });
 
     // B-SAN3-26 (C1-A1) — a atribuição também é transição: o cliente não escreve a marca da base.
-    const message = withoutReservedOfficeMark(optionalString(body.message)) ?? "Ordem de servico atribuida.";
+    const message = withoutReservedOfficeMark(optionalString(body.message)) ?? "Ordem de serviço atribuída.";
     const input: AssignWorkOrderInput = {
       tenantId: actor.tenantId,
       workOrderId: current.id,
@@ -3421,6 +3457,10 @@ function createDefaultReferenceResolvers(): WorkOrderReferenceResolvers {
 
       return runs.map((run) => ({ role: run.role ?? null, status: run.status }));
     },
+    listChecklistRunPhasesForList: async (actor, workOrderIds) => {
+      const { createDefaultChecklistService } = await import("../checklists/checklist.service.js");
+      return (await createDefaultChecklistService()).listRunPhasesForWorkOrders(actor, workOrderIds);
+    },
     // §10.2.9 — `isApplicabilityRuleCustomerScoped` fica DESLIGADO nesta fatia, e não por esquecimento: sem
     // rota que crie regra, nenhuma linha pode nascer `resolved`, logo nenhuma linha tem `rule_id` e não há o
     // que perguntar. A trava e o carimbo `ruleCustomerScoped` já existem no serviço e são exercitados na suíte
@@ -3791,16 +3831,16 @@ function isTransientCancelFailure(error: unknown): boolean {
 
 function defaultStatusMessage(status: WorkOrderStatus): string {
   const labels: Record<WorkOrderStatus, string> = {
-    open: "Ordem de servico aberta.",
-    assigned: "Ordem de servico atribuida.",
-    accepted: "Ordem de servico aceita.",
+    open: "Ordem de serviço aberta.",
+    assigned: "Ordem de serviço atribuída.",
+    accepted: "Ordem de serviço aceita.",
     on_route: "Operador em deslocamento.",
     on_site: "Operador chegou ao local.",
     in_progress: "Atendimento iniciado.",
     paused: "Atendimento pausado.",
-    completed: "Ordem de servico concluida.",
-    cancelled: "Ordem de servico cancelada.",
-    rejected: "Ordem de servico recusada.",
+    completed: "Ordem de serviço concluída.",
+    cancelled: "Ordem de serviço cancelada.",
+    rejected: "Ordem de serviço recusada.",
   };
 
   return labels[status];

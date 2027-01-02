@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChoiceField } from "../../../../components/patterns/ChoiceField";
 import { DetailProp } from "../../../../components/patterns/DetailProp";
 import { Alert, Button, Input, Modal, Skeleton } from "../../../../components/ui";
+import { listWorkOrderServiceOptions, usesServiceOptions } from "../../../work-orders/service-options.service";
 import { useServiceVehicleDeclaration } from "../../../work-orders/useServiceVehicleDeclaration";
 import { useWorkOrderYardOptions } from "../../../work-orders/useWorkOrderYardOptions";
 import { resolveIsVehicle, VEHICLE_OPTIONS, VEHICLE_PLATE_INVALID, VEHICLE_QUESTION, vehicleFormError, vehiclePayload, type VehicleAnswer } from "../../../work-orders/work-order-vehicle";
@@ -37,7 +38,17 @@ const REASON_ID = "quote-reject-reason";
 
 
 
-/** Nome do serviço para as janelas do orçamento: o que a tela já sabe ou o do cadastro. Falha não trava a janela. */
+async function readServiceName(context: ServiceQuotesApiContext, serviceId: string): Promise<string | null> {
+  if (usesServiceOptions(context)) {
+    const { items } = await listWorkOrderServiceOptions(context);
+    const option = items.find((item) => item.id === serviceId);
+    if (option) return option.name;
+  }
+  // Serviço desativado não está nas opções: só o cadastro responde por ele.
+  return (await getServiceItem(context, serviceId))?.name ?? null;
+}
+
+/** Nome do serviço para as janelas do orçamento: o que a tela já sabe, o das opções ou o do cadastro. Falha não trava a janela. */
 export function useQuoteServiceName(context: ServiceQuotesApiContext, serviceId: string | null, known?: string): string {
   const [read, setRead] = useState<{ readonly serviceId: string; readonly name: string | null } | null>(null);
   const contextRef = useRef(context);
@@ -45,9 +56,9 @@ export function useQuoteServiceName(context: ServiceQuotesApiContext, serviceId:
   useEffect(() => {
     if (known || !serviceId) return;
     let active = true;
-    getServiceItem(contextRef.current, serviceId).then(
-      (item) => {
-        if (active) setRead({ serviceId, name: item?.name ?? null });
+    readServiceName(contextRef.current, serviceId).then(
+      (name) => {
+        if (active) setRead({ serviceId, name });
       },
       () => {
         if (active) setRead({ serviceId, name: null });

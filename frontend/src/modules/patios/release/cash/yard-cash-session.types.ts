@@ -38,6 +38,9 @@ export type YardCashLine = {
   readonly others: readonly YardCashOther[];
 };
 
+/** Despesa ou retirada da gaveta, como a tela a chama. */
+export type YardCashOutName = { readonly kind: "expense" | "withdrawal"; readonly destination: string; readonly description: string | null };
+
 export type YardCashReceipt = {
   /** Negativo é estorno/outra saída. */
   readonly amount: string;
@@ -47,6 +50,10 @@ export type YardCashReceipt = {
   readonly origin: "settlement" | "other" | "other_out";
   /** Entrou depois de o caixa ser fechado: não faz parte da conta do fechamento. */
   readonly postClosure: boolean;
+  /** A despesa ou a retirada desta linha; ausente nas outras saídas. */
+  readonly cashOut?: YardCashOutName;
+  /** Esta linha é o estorno daquela despesa ou retirada. */
+  readonly cashOutReversalOf?: YardCashOutName;
 };
 
 export type YardCashDetail = {

@@ -5,7 +5,7 @@ import { DenseTable, type DenseColumn } from "../../../../components/dense-list"
 import { DetailProp, StaleDataBanner, StatePanel, StatePanelAction, StatusPill, TablePager } from "../../../../components/patterns";
 import { Modal, Skeleton } from "../../../../components/ui";
 import { formatMoney } from "../../charges/charges.adapter";
-import { cashTime } from "../../release/cash/yard-cash-session.adapter";
+import { cashOutLabel, cashTime } from "../../release/cash/yard-cash-session.adapter";
 import type { ReleaseApiContext } from "../../release/release.types";
 import { cashToday, differenceLabel, isSamePerson } from "../cash-page.adapter";
 import { CASH_PAGE_SIZES } from "../cash-page.service";
@@ -238,7 +238,7 @@ function ClosedCashMovements({ row, context, onClose }: { readonly row: CashHist
               <li key={index}>
                 <span>{dateTime(receipt.occurredAt)}</span>
                 <span className="caixa-patio__quem">
-                  {receipt.origin === "other_out" ? "Outra saída" : receipt.origin === "other" ? "Outra entrada" : "Quitação"}
+                  {cashOutLabel(receipt) ?? (receipt.origin === "other_out" ? "Outra saída" : receipt.origin === "other" ? "Outra entrada" : "Quitação")}
                   {receipt.receivedBy ? ` · ${receipt.receivedBy}` : ""}
                   {receipt.postClosure ? " · Depois do fechamento" : ""}
                 </span>

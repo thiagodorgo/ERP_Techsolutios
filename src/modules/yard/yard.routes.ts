@@ -30,10 +30,10 @@ export function createYardRouter(
   router.use(createPersistentRbacContextMiddleware());
 
   // Pátios
-  // Quem cria pedido de compra ou cotação escolhe o pátio aqui, no próprio alcance, sem receber as telas de Pátios (`yard:read`).
+  // Quem cria pedido de compra, cotação ou conta a pagar escolhe o pátio aqui, no próprio alcance, sem receber as telas de Pátios (`yard:read`).
   router.get(
     "/yards",
-    requireAnyPermission([YARD_PERMISSIONS.read, "purchase_orders:create", "purchase_quotes:create"]),
+    requireAnyPermission([YARD_PERMISSIONS.read, "purchase_orders:create", "purchase_quotes:create", "financial_titles:create"]),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.list(request));
     }),

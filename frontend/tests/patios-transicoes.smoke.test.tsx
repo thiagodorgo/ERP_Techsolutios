@@ -105,8 +105,17 @@ test("T-E16 transição recusada mostra a frase de negócio", () => {
 
 test("acesso-negado: sem impound:transition o painel fica somente-leitura (sem botões de escrita)", () => {
   const readonly = renderPanel({ status: "ACTIVE_CUSTODY", inspectionComplete: true, canTransition: false });
-  assert.match(readonly, /Somente leitura/);
-  assert.doesNotMatch(readonly, /Registrar bloqueio judicial/);
+  assert.match(readonly, /Sem permissão/);
+  assert.match(readonly, /Você não pode mudar a situação do veículo/);
+  assert.doesNotMatch(readonly, /Nada a fazer aqui agora|Siga pela vistoria|Registrar bloqueio judicial/);
+});
+
+test("sem próximo passo, a tela diz isso com ou sem permissão", () => {
+  for (const canTransition of [true, false]) {
+    const released = renderPanel({ status: "RELEASED", inspectionComplete: true, canTransition });
+    assert.match(released, /A situação atual do veículo não tem um próximo passo por aqui/);
+    assert.doesNotMatch(released, /Siga pela vistoria|Você não pode/);
+  }
 });
 
 test("white-label: sem termo técnico 'tenant' nem 'polícia'", () => {

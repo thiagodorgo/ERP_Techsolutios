@@ -171,6 +171,9 @@ function Desfecho({ phase, kind, live, onClose }: { readonly live: boolean; read
   return (
     <>
       <p className={done ? "quitacao__registrada" : "quitacao__registrada cx-janela__espera"} role="status"><Icon size={18} aria-hidden="true" /> {text}</p>
+      {answer.status === "pending" && answer.limit ? (
+        <p className="quitacao__ajuda">{`O limite do pátio é de ${formatMoney(answer.limit.value)} por dia. Antes deste pedido, o pátio já tinha usado ${formatMoney(answer.limit.used)} hoje. Pedido que espera o gestor também conta.`}</p>
+      ) : null}
       {doubt ? (
         <Aviso notice={{ tone: "warning", title: "Confira o valor na página", text: "Um envio anterior desta janela tinha ficado sem resposta e pode ser o que valeu, com os dados de antes." }} />
       ) : (

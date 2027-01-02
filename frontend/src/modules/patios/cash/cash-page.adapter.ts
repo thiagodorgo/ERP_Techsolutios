@@ -1,6 +1,6 @@
 import { formatMoney } from "../charges/charges.adapter";
-import { YardCashContractError } from "../release/cash/yard-cash-session.adapter";
-import { CASH_METHODS, type CashDayReport, type CashHistory, type CashHistoryItem, type CashInDetail, type CashMethod, type CashMovement, type CashMovementKind, type CashOutAnswer, type CashOutKind, type CashOutStatus, type CashReview, type CashToReview, type PendingCashOuts } from "./cash-page.types";
+import { adaptCashOutReversalOf, YardCashContractError } from "../release/cash/yard-cash-session.adapter";
+import { CASH_METHODS, type CashDayReport, type CashHistory, type CashHistoryItem, type CashInDetail, type CashMethod, type CashMovement, type CashMovementKind, type CashOutAnswer, type CashOutKind, type CashOutStatus, type CashReview, type CashToReview, type MyCashOut, type PendingCashOuts } from "./cash-page.types";
 
 // Resposta fora do contrato nunca vira zero nem lista vazia: a tela diz que não sabe.
 
@@ -82,7 +82,31 @@ export function adaptCashDay(payload: unknown): CashDayReport {
     },
     total: count(data.total),
     items: data.items.map(adaptMovement),
+    ...(data.myCashOuts === undefined ? {} : { myCashOuts: adaptMyCashOuts(data.myCashOuts) }),
   };
+}
+
+function adaptMyCashOuts(value: unknown): readonly MyCashOut[] {
+  if (!Array.isArray(value)) throw new YardCashContractError();
+  return value.map((raw) => {
+    const item = record(raw);
+    return {
+      id: text(item.id),
+      yardId: text(item.yardId),
+      kind: oneOf(item.kind, OUT_KINDS),
+      amount: money(item.amount),
+      destination: text(item.destination),
+      description: nullable(item.description, text),
+      status: oneOf(item.status, ["pending", "rejected"] as const),
+      requestedAt: instant(item.requestedAt),
+      rejectReason: nullable(item.rejectReason, text),
+    };
+  });
+}
+
+/** Campo que o servidor só manda quando existe: ausente, a tela simplesmente não o mostra. */
+function optional<K extends string>(key: K, value: unknown): { readonly [P in K]?: string } {
+  return (value == null ? {} : { [key]: text(value) }) as { readonly [P in K]?: string };
 }
 
 function adaptCashIn(value: unknown): CashInDetail {
@@ -107,6 +131,11 @@ function adaptMovement(value: unknown): CashMovement {
     kind: oneOf(item.cashOutKind, OUT_KINDS),
     destination: text(item.destination),
     registeredBy: item.registeredBy == null ? null : text(item.registeredBy),
+    ...optional("description", item.cashOutDescription),
+    ...optional("responsible", item.cashOutResponsible),
+    ...optional("approvedBy", item.cashOutApprovedBy),
+    ...optional("receiptId", item.cashOutReceiptId),
+    ...(item.cashOutReversed === true ? { reversed: true } : {}),
   };
   return {
     id: text(item.id),
@@ -126,6 +155,7 @@ function adaptMovement(value: unknown): CashMovement {
       return { plate: text(vehicle.plate), model: nullable(vehicle.model, text) };
     }),
     cashOut,
+    ...adaptCashOutReversalOf(item.cashOutReversalOf),
     cashIn: item.cashIn == null ? null : adaptCashIn(item.cashIn),
   };
 }
@@ -188,7 +218,8 @@ export function adaptCashOutAnswer(payload: unknown): CashOutAnswer {
   const entryId = data.entry == null ? null : text(record(data.entry).id);
   // Pago sem o lançamento não prova que o dinheiro saiu.
   if (status === "paid" && entryId === null) throw new YardCashContractError();
-  return { status, entryId };
+  const limit = status !== "pending" || data.limit_cents == null || data.used_today_cents == null ? {} : { limit: { value: centsText(data.limit_cents), used: centsText(data.used_today_cents) } };
+  return { status, entryId, ...limit };
 }
 
 export function adaptPendingCashOuts(payload: unknown): PendingCashOuts {
@@ -216,7 +247,8 @@ export function adaptPendingCashOuts(payload: unknown): PendingCashOuts {
 }
 
 /** Centavos do servidor em texto com duas casas: só troca de lugar da vírgula, sem conta. */
-export function adaptCashOutLimit(payload: unknown): string {
-  const digits = String(count(record(record(payload).data).limit_cents)).padStart(3, "0");
+function centsText(value: unknown): string {
+  const digits = String(count(value)).padStart(3, "0");
   return `${digits.slice(0, -2)}.${digits.slice(-2)}`;
 }
+export const adaptCashOutLimit = (payload: unknown): string => centsText(record(record(payload).data).limit_cents);

@@ -744,7 +744,7 @@ export function ExitProcessModal({
     ) : kind !== "other" || visibleBalance === null ? null : (
       <div className="pat-banner" data-outro-debito="">
         <Info size={15} aria-hidden="true" />
-        <span><b>Débito apurado: {debtText}</b> Recebido do servidor; a tela não soma nem quita.</span>
+        <span><b>Débito apurado: {debtText}</b> O valor fica registrado e não é quitado por aqui.</span>
       </div>
     );
 
@@ -762,7 +762,7 @@ export function ExitProcessModal({
     <ul className="pat-ab-detail-note" style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 4 }} aria-label="O que vai acontecer">
       <li>A vaga fica livre no registro. As diárias são apuradas até o registro, se ainda não foram encerradas. Uma data anterior não apaga as diárias já apuradas.</li>
       <li>O documento, o número e quem mandou ficam gravados no ato da saída.</li>
-      <li>Se houver valor a pagar, o servidor avisa e a saída não acontece.</li>
+      <li>Se houver valor a pagar, o sistema avisa e a saída não acontece.</li>
       <li>Não dá para desfazer pela tela.</li>
     </ul>
   );

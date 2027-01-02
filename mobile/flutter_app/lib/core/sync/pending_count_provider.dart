@@ -1,13 +1,14 @@
 // B-APP-ORG (70), Emenda 1 §A3.4 — as pendências da tela de troca.
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../features/checklists/data/yard_entry_photo_upload.dart';
 import '../auth/auth_notifier.dart';
 import 'sync_providers.dart';
 import 'sync_queue_repository.dart';
 import 'sync_user_scope.dart';
 
-/// Quantas ações ainda não saíram da fila na organização ATUAL, só da pessoa
-/// da sessão. A fila guarda o `user_id` da pessoa naquela organização, e a
+/// Quantas ações e fotos da chegada ainda não saíram do aparelho na organização
+/// ATUAL, só da pessoa da sessão. A fila guarda o `user_id` da pessoa naquela organização, e a
 /// mesma pessoa tem um `user_id` diferente em cada organização: o app só
 /// conhece o da organização atual. Por isso as outras organizações não têm
 /// contagem. Sem sessão autenticada, 0.
@@ -25,6 +26,11 @@ final pendingCountForActiveSessionProvider = FutureProvider<int>((ref) async {
     final changes = observable.changes.listen((_) => ref.invalidateSelf());
     ref.onDispose(changes.cancel);
   }
-  final pending = await queue.pendingForTenant(session.user.tenantId);
-  return partitionByUser(pending, userId).mine.length;
+  final tenantId = session.user.tenantId;
+  // Sem a leitura das fotos, as ações continuam contadas.
+  final photos = ref
+      .watch(pendingEntryPhotosProvider(tenantId).future)
+      .catchError((_) => 0);
+  final pending = await queue.pendingForTenant(tenantId);
+  return partitionByUser(pending, userId).mine.length + await photos;
 });

@@ -176,6 +176,9 @@ export const YARD_AREAS: readonly YardArea[] = [
   // Os pátios em que a pessoa pode abrir OS: a mesma conta da criação, só id e nome.
   { method: "GET", pattern: "/work-orders/options/yards", area: "patios-da-os", class: "SEPARA",
     owner: null, reach: ["work_orders:create", "service_quotes:approve", "service_quotes:create", "service_quotes:update"], evidence: "tests/b-requisitos-os-patio-opcoes-db.test.ts" },
+  // O catálogo de serviços é da organização inteira: a lista da OS não separa por pátio.
+  { method: "GET", pattern: "/work-orders/options/services", area: "servicos-da-os", class: "DA_ORGANIZACAO",
+    owner: null, reach: ["service_catalog:read", "work_orders:create"], evidence: null },
   { method: "POST", pattern: "/work-orders/field-vehicle/resolve-qr", area: "ordens-de-servico", class: "SEPARA",
     owner: null, reach: ["work_orders:read", "mobile:tow:access"], evidence: "tests/b-patio-etiqueta-qr-field-db.test.ts" },
   // Fotos do pedido da autoridade para o guincheiro: só a OS atribuída a quem lê.
@@ -421,7 +424,7 @@ export const YARD_AREAS: readonly YardArea[] = [
   // A tela de compras recebe só a lista de escolha (nome e situação), com o mesmo recorte.
   ...area({
     area: "patios", class: "SEPARA", owner: null,
-    reach: ["purchase_orders:create", "purchase_quotes:create", "yard:read"],
+    reach: ["financial_titles:create", "purchase_orders:create", "purchase_quotes:create", "yard:read"],
     evidence: "tests/B-LEG-M11-07-yard-404.test.ts",
   }, [
     "GET /yards",
@@ -1037,7 +1040,7 @@ export const YARD_AREAS: readonly YardArea[] = [
   // A tela de compras recebe só a lista de escolha (nome e situação).
   ...area({
     area: "prestadores", class: "SEPARA", owner: null,
-    reach: ["purchase_orders:create", "purchase_quotes:create", "suppliers:read"],
+    reach: ["financial_titles:create", "purchase_orders:create", "purchase_quotes:create", "suppliers:read"],
     evidence: "tests/leg-m09-03-supplier-access-db.test.ts",
   }, [
     "GET /suppliers",
@@ -2309,6 +2312,14 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /expense-reports/:reportId/rejection",
     "POST /expense-reports/:reportId/return",
   ]),
+  // Quem liquida a remuneração recebe só a lista de escolha (nome e situação).
+  ...area({
+    area: "outras-pessoas", class: "ABERTA", owner: "B-SEG-USUARIO-ALVO (B)",
+    reach: ["commissions:settle", "operator_profiles:read"],
+    evidence: null,
+  }, [
+    "GET /operator-profiles",
+  ]),
   ...area({
     area: "outras-pessoas", class: "ABERTA", owner: "B-SEG-USUARIO-ALVO (B)",
     reach: [
@@ -2317,7 +2328,6 @@ export const YARD_AREAS: readonly YardArea[] = [
     ],
     evidence: null,
   }, [
-    "GET /operator-profiles",
     "POST /operator-profiles",
     "GET /operator-profiles/:profileId",
     "PATCH /operator-profiles/:profileId",

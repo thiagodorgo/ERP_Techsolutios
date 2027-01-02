@@ -1,5 +1,6 @@
 import { Banknote, CheckCircle2, Copy } from "lucide-react";
 import { useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
 
 import { ApiError } from "../../../../services/api/client";
 import type { FinancialAccount } from "../../accounts/financial-accounts.types";
@@ -63,6 +64,8 @@ export function BaixaForm({
   canCancelCheque,
   actions,
   history,
+  accountsLoading = false,
+  classificationsPath = null,
   onDone,
   onClose,
 }: {
@@ -81,6 +84,10 @@ export function BaixaForm({
     readonly error: string | null;
     readonly forbidden: boolean;
   };
+  /** As contas ainda não chegaram: a tela não diz que faltam nem deixa enviar. */
+  readonly accountsLoading?: boolean;
+  /** Onde cadastrar o histórico; `null` para quem não abre essa tela. */
+  readonly classificationsPath?: string | null;
   readonly onDone: (title: FinancialTitle) => void;
   readonly onClose: () => void;
 }) {
@@ -164,7 +171,7 @@ export function BaixaForm({
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (phase !== "form") return;
+    if (phase !== "form" || accountsLoading) return;
     if (needsYard && !yardId) {
       setMessage("Escolha o pátio da baixa.");
       return;
@@ -356,7 +363,7 @@ export function BaixaForm({
         <label className="ui-field">
           <span>Valor (R$)</span>
           <input className="ui-input" name="valor" inputMode="decimal" value={amountText} disabled={locked} onChange={(event) => { setAmountTyped(true); setAmountText(event.target.value); }} />
-          <small style={{ color: "var(--tela-texto-3)", fontWeight: "normal" }}>{withAbatement && !amountTyped ? "Ajustado: o saldo em aberto menos o abatimento." : "Padrão: o saldo em aberto. Para receber só uma parte, informe um valor menor."}</small>
+          <small style={{ color: "var(--tela-texto-3)", fontWeight: "normal" }}>{withAbatement && !amountTyped ? "Ajustado: o saldo em aberto menos o abatimento." : `Padrão: o saldo em aberto. Para ${receivable ? "receber" : "pagar"} só uma parte, informe um valor menor.`}</small>
         </label>
         <label className="ui-field">
           <span>{receivable ? "Data do recebimento" : "Data do pagamento"}</span>
@@ -376,7 +383,10 @@ export function BaixaForm({
           {history.forbidden ? <small>Seu perfil não pode consultar os históricos.</small> : null}
           {history.error ? <small>{history.error}</small> : null}
           {!history.loading && !history.forbidden && !history.error && history.items.length === 0 ? (
-            <small>Nenhum histórico ativo disponível.</small>
+            <small>
+              Nenhum histórico cadastrado. Cadastre em{" "}
+              {classificationsPath ? <Link to={classificationsPath}>Classificações do financeiro</Link> : "Classificações do financeiro"}.
+            </small>
           ) : null}
         </label>
         <label className="ui-field">
@@ -385,7 +395,7 @@ export function BaixaForm({
             setAccountId(event.target.value);
             setYardId("");
           }}>
-            <option value="">Escolha a conta</option>
+            <option value="">{accountsLoading ? "Carregando contas…" : "Escolha a conta"}</option>
             {activeAccounts.map((account) => (
               <option key={account.id} value={account.id}>
                 {account.name}
@@ -469,12 +479,12 @@ export function BaixaForm({
           ) : null}
         </div>
       ) : null}
-      {activeAccounts.length === 0 ? <p style={{ fontSize: 12, color: "var(--tela-aviso)", margin: 0 }}>Nenhuma conta ativa: cadastre uma conta antes de registrar a baixa.</p> : null}
+      {activeAccounts.length === 0 && !accountsLoading ? <p style={{ fontSize: 12, color: "var(--tela-aviso)", margin: 0 }}>Nenhuma conta ativa: cadastre uma conta antes de registrar a baixa.</p> : null}
       <div className="pat-ab-detail-actions" style={{ justifyContent: "flex-end" }}>
         <button type="button" className="pat-btn" onClick={onClose} disabled={phase === "sending"}>
           Cancelar
         </button>
-        <button type="submit" className="pat-btn pat-btn--primary" disabled={locked}>
+        <button type="submit" className="pat-btn pat-btn--primary" disabled={locked || accountsLoading}>
           {phase === "sending" ? "Registrando…" : receivable ? "Registrar recebimento" : "Registrar pagamento"}
         </button>
       </div>

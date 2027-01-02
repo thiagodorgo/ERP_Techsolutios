@@ -110,7 +110,10 @@ export function createCashOutRouter(resolveService: CashOutServiceResolver = def
         throw new FinancialCashSessionError(400, "invalid_cash_session_id", "Caixa inválido.");
       }
       const result = await (await resolveService()).register(requireTenantContext(request), sessionId, (request.body ?? {}) as Record<string, unknown>);
-      response.status(result.status === "pending" ? 202 : 201).json({ data: { id: result.id, status: result.status, entry: result.entryId ? { id: result.entryId } : null } });
+      response.status(result.status === "pending" ? 202 : 201).json({ data: {
+        id: result.id, status: result.status, entry: result.entryId ? { id: result.entryId } : null,
+        ...(result.limit ? { limit_cents: result.limit.limitCents, used_today_cents: Number(result.limit.usedCents) } : {}),
+      } });
     }),
   );
   return router;
