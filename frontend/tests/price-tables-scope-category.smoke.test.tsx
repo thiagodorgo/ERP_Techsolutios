@@ -92,7 +92,8 @@ test("modal de tabela de valores renderiza os 2 Selects (Escopo/Categoria) com o
 
   // Escopo público/privado — mesmo enum do perfil normativo, rótulo PT-BR de negócio.
   assert.match(html, /Escopo/);
-  assert.match(html, /Todos \(público e privado\)/);
+  assert.match(html, /Escolha o escopo/);
+  assert.doesNotMatch(html, /Todos \(público e privado\)/, "tabela nova nasce com escopo escolhido");
   assert.match(html, /Convênio público/);
   assert.match(html, /Contrato privado/);
   // Categoria de veículo — Select curado; "Todas" = NULL curinga.
