@@ -516,6 +516,7 @@ export function dueLabel(item: Pick<ToNotifyItem, "overdue" | "daysToDue">): str
     const days = Math.abs(item.daysToDue);
     return days === 0 ? "Venceu hoje" : days === 1 ? "Vencida há 1 dia" : `Vencida há ${days} dias`;
   }
+  if (item.daysToDue === 0) return "Vence hoje";
   return item.daysToDue === 1 ? "Vence em 1 dia" : `Vence em ${item.daysToDue} dias`;
 }
 

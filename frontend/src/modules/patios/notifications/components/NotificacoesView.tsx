@@ -101,9 +101,9 @@ function QueueReturn({ item }: { readonly item: ToNotifyItem }) {
 }
 
 function ShortDue({ item }: { readonly item: ToNotifyItem }) {
-  const tone = item.daysToDue <= 0 ? "nt-due--late" : item.daysToDue <= 7 ? "nt-due--soon" : "nt-due--later";
+  const tone = item.overdue ? "nt-due--late" : item.daysToDue <= 7 ? "nt-due--soon" : "nt-due--later";
   const amount = Math.abs(item.daysToDue);
-  const relative = item.daysToDue === 0 ? "venceu hoje" : item.daysToDue < 0 ? `há ${amount} ${amount === 1 ? "dia" : "dias"}` : `em ${amount} ${amount === 1 ? "dia" : "dias"}`;
+  const relative = item.daysToDue === 0 ? (item.overdue ? "venceu hoje" : "vence hoje") : item.daysToDue < 0 ? `há ${amount} ${amount === 1 ? "dia" : "dias"}` : `em ${amount} ${amount === 1 ? "dia" : "dias"}`;
   return <span className="nt-due"><span className="nt-data">{formatInstantDate(item.dueAt)}</span> · <strong className={tone}>{relative}</strong></span>;
 }
 

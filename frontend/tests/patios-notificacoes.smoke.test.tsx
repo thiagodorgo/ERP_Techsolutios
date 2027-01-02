@@ -139,6 +139,7 @@ test("textos: prazo, dia de negócio e prazo de resposta do ofício", () => {
   assert.equal(dueLabel({ overdue: true, daysToDue: -2 }), "Vencida há 2 dias");
   assert.equal(dueLabel({ overdue: false, daysToDue: 1 }), "Vence em 1 dia");
   assert.equal(dueLabel({ overdue: true, daysToDue: 0 }), "Venceu hoje");
+  assert.equal(dueLabel({ overdue: false, daysToDue: 0 }), "Vence hoje");
   assert.equal(queueSituationLabel({ notificationStatusLabel: null, overdue: true }), "Prazo vencido · entra para registro em até 1 hora");
   assert.equal(queueAvailabilityMessage({ notificationId: null, overdue: true }), "O prazo venceu. A notificação entra para registro na próxima atualização automática da fila, em até 1 hora.");
   assert.equal(/varredura/i.test(queueSituationLabel({ notificationStatusLabel: null, overdue: true })), false);
@@ -281,6 +282,16 @@ test("T12-4 · a fila junta prazos e cartas e separa pelo próximo passo, na ord
   assert.ok(positions.every((position) => position >= 0), `todos os grupos e linhas: ${positions.join(",")}`);
   assert.deepEqual([...positions].sort((a, b) => a - b), positions, "na ordem do que exige ação primeiro");
   assert.equal((body.match(/data-row-key="b"/g) ?? []).length, 1, "a carta que está nas duas leituras entra uma vez");
+});
+
+test("C-54 · no dia do prazo, a linha diz \"vence hoje\" antes da hora e \"venceu hoje\" só depois", () => {
+  const today = (overdue: boolean) => render(model({ queue: adaptToNotifyResponse({
+    items: [{ processId: "p-1", plate: "TST0H00", processStatus: "ACTIVE_CUSTODY", kind: "OWNER_INITIAL", dueAt: "2026-12-11T18:00:00.000Z", overdue, daysToDue: 0 }], total: 1,
+  }) }));
+  const before = today(false);
+  assert.match(before, /nt-due--soon">vence hoje/);
+  assert.doesNotMatch(before, /venceu hoje|Notificar agora · prazo vencido/i);
+  assert.match(today(true), /nt-due--late">venceu hoje/);
 });
 
 test("rodapé: uma página mostra o intervalo; com mais páginas, a fila junta diz a página e o limite por lista", () => {

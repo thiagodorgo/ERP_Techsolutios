@@ -1,3 +1,4 @@
+import { deriveBusinessDate } from "../../config/business-time.js";
 import { DELIVERY_FILTERS, type DeliveryCounts, type DeliveryFilter } from "./impound.notification-dispatch.js";
 import { computeNotificationSchedule } from "./impound.notifications.js";
 import {
@@ -18,7 +19,8 @@ import {
 // (`computeNotificationSchedule`), nunca um número escrito aqui.
 
 const MS_PER_DAY = 86_400_000;
-// "Vencem em breve" = os próximos 7 dias corridos (tempo absoluto, como o motor de prazos).
+// "Vencem em breve" = até 7 dias no calendário, o mesmo número que a linha mostra. Só organiza a fila: quem diz se o
+// prazo venceu continua sendo o instante gravado (`overdue`).
 export const DUE_SOON_WINDOW_DAYS = 7;
 export const QUEUE_MAX_PAGE_SIZE = 100;
 export const QUEUE_DEFAULT_PAGE_SIZE = 25;
@@ -60,7 +62,8 @@ export type ToNotifyItem = {
   readonly kind: NotificationKind;
   readonly dueAt: Date;
   readonly overdue: boolean;
-  // Dias inteiros até o prazo (negativo = vencida há N dias). Calculado em tempo absoluto.
+  // Dias de calendário (São Paulo) de hoje até o dia do prazo; negativo = vencida há N dias. Zero é hoje, e pode ser
+  // antes ou depois da hora: quem separa os dois é `overdue`.
   readonly daysToDue: number;
   // Quando a varredura já materializou o marco (DUE ou FAILED), a linha carrega a notificação para as ações.
   readonly notificationId?: string;
@@ -160,7 +163,7 @@ export function buildToNotifyItems(snapshot: ToNotifySnapshot, now: Date): reado
         kind: mark.kind,
         dueAt,
         overdue: deltaMs <= 0,
-        daysToDue: deltaMs <= 0 ? -Math.floor(-deltaMs / MS_PER_DAY) : Math.ceil(deltaMs / MS_PER_DAY),
+        daysToDue: calendarDaysBetween(now, dueAt),
         notificationId: existing?.id,
         notificationStatus: existing?.status,
         notificationReason: existing?.reason,
@@ -171,9 +174,13 @@ export function buildToNotifyItems(snapshot: ToNotifySnapshot, now: Date): reado
   return items.sort((left, right) => left.dueAt.getTime() - right.dueAt.getTime() || compareText(left.vehicle.plate, right.vehicle.plate));
 }
 
-export function isDueSoon(item: ToNotifyItem, now: Date): boolean {
-  if (item.overdue) return false;
-  return item.dueAt.getTime() - now.getTime() <= DUE_SOON_WINDOW_DAYS * MS_PER_DAY;
+function calendarDaysBetween(from: Date, to: Date): number {
+  const day = (instant: Date) => Date.parse(`${deriveBusinessDate(instant)}T00:00:00Z`);
+  return Math.round((day(to) - day(from)) / MS_PER_DAY);
+}
+
+export function isDueSoon(item: ToNotifyItem): boolean {
+  return !item.overdue && item.daysToDue <= DUE_SOON_WINDOW_DAYS;
 }
 
 export function queryToNotify(snapshot: ToNotifySnapshot, query: ToNotifyQuery, now: Date): ToNotifyResult {
@@ -182,7 +189,7 @@ export function queryToNotify(snapshot: ToNotifySnapshot, query: ToNotifyQuery, 
   const scoped = all.filter((item) => (query.kind ? item.kind === query.kind : true) && plateMatches(item.vehicle.plate, plate));
   const counts = {
     overdue: scoped.filter((item) => item.overdue).length,
-    dueSoon: scoped.filter((item) => isDueSoon(item, now)).length,
+    dueSoon: scoped.filter(isDueSoon).length,
     due8To14: scoped.filter((item) => item.daysToDue >= 8 && item.daysToDue <= 14).length,
     due15To21: scoped.filter((item) => item.daysToDue >= 15 && item.daysToDue <= 21).length,
     dueAfter21: scoped.filter((item) => item.daysToDue > 21).length,
@@ -191,7 +198,7 @@ export function queryToNotify(snapshot: ToNotifySnapshot, query: ToNotifyQuery, 
   const filtered = query.window === "overdue"
     ? scoped.filter((item) => item.overdue)
     : query.window === "due_soon"
-      ? scoped.filter((item) => isDueSoon(item, now))
+      ? scoped.filter(isDueSoon)
       : query.window === "due_8_14"
         ? scoped.filter((item) => item.daysToDue >= 8 && item.daysToDue <= 14)
         : query.window === "due_15_21"
