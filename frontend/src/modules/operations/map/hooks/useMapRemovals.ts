@@ -36,7 +36,7 @@ export async function listAllMapRemovals(context: OperationsMapApiContext, signa
   }
 }
 
-export function useMapRemovals(context: OperationsMapApiContext, enabled = true) {
+export function useMapRemovals(context: OperationsMapApiContext, enabled = true, managed = false) {
   const allowed = enabled && canReadMapRemovals(context);
   const empty: MapRemovalsState = { items: [], status: allowed ? "loading" : "disabled", stale: false };
   const [snapshot, setSnapshot] = useState<{ context: OperationsMapApiContext; state: MapRemovalsState }>();
@@ -64,10 +64,10 @@ export function useMapRemovals(context: OperationsMapApiContext, enabled = true)
   }, [allowed, context]);
 
   useEffect(() => {
-    void refresh();
-    const timer = allowed ? setInterval(() => { if (!inFlight.current) void refresh(); }, 30_000) : undefined;
+    if (!managed) void refresh();
+    const timer = allowed && !managed ? setInterval(() => { if (!inFlight.current) void refresh(); }, 30_000) : undefined;
     return () => { inFlight.current?.abort(); clearInterval(timer); };
-  }, [allowed, refresh]);
+  }, [allowed, managed, refresh]);
 
   return { ...(allowed && snapshot?.context === context ? snapshot.state : empty), refresh };
 }

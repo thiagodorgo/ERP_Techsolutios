@@ -5,6 +5,8 @@ import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { getLatestFieldLocations, subscribeOperationsMapEvents } from "./operations-map.service";
+import { useMapRemovals } from "./hooks/useMapRemovals";
+import { buildMapCalls, groupMapCalls } from "./map-calls.logic";
 import { getOperationalVehiclePositions, type VehiclePositionLayer } from "./vehicle-assignments.service";
 import type { OperationsMapData, OperationsMapRealtimeState, OperationsMapRealtimeStatus } from "./operations-map.types";
 
@@ -158,6 +160,8 @@ export function useOperationsMapSnapshot(context: OperationsMapApiContext, enabl
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const vehiclePositions = useVehiclePositions(context);
+  const removals = useMapRemovals(context, enabled, true);
+  const refreshRemovals = removals.refresh;
   const currentContextRef = useRef(context);
   currentContextRef.current = context;
   const refresh = useCallback(async (background = false) => {
@@ -182,7 +186,7 @@ export function useOperationsMapSnapshot(context: OperationsMapApiContext, enabl
 
     let data: OperationsMapData;
     try {
-      data = await getLatestFieldLocations(context);
+      [data] = await Promise.all([getLatestFieldLocations(context), refreshRemovals()]);
     } catch {
       data = { locations: [], source: "fallback", fallbackReason: "Não foi possível atualizar o mapa.", workOrdersKnown: false, dispatchesKnown: false };
     }
@@ -210,7 +214,7 @@ export function useOperationsMapSnapshot(context: OperationsMapApiContext, enabl
       pendingRefreshRef.current = undefined;
       await refreshRef.current(true);
     }
-  }, [enabled, context, initialData]);
+  }, [enabled, context, initialData, refreshRemovals]);
   refreshRef.current = refresh;
 
   useEffect(() => {
@@ -314,8 +318,12 @@ export function useOperationsMapSnapshot(context: OperationsMapApiContext, enabl
     };
   }, [enabled, context, reconnectAttempt, refresh]);
 
+  const calls = buildMapCalls(state.scope === context ? state : initialData, removals.items);
   return {
     ...(state.scope === context ? state : { ...initialData, loading: !isMockMode(), isRefreshing: false, realtime: createRealtimeState("unavailable") }),
+    removals,
+    calls,
+    callGroups: groupMapCalls(calls),
     vehiclePositions,
     refresh,
     autoRefresh,
