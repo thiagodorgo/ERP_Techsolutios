@@ -1,7 +1,7 @@
 // Caixa móvel: cabeçalho arrasta (ponteiro), alça move pelo teclado, minimiza e fecha. O corpo não arrasta.
 
 import { GripVertical, Maximize2, Minus, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 
 import { bottomGap, STAGE_LIMIT } from "./floating-boxes.geometry";
 import type { FloatingBoxesApi } from "./useFloatingBoxes";
@@ -23,7 +23,7 @@ export function isHeaderTarget(target: unknown): boolean {
   return Boolean(element?.closest?.(".opmap-box__head")) && !element?.closest?.(".opmap-box__ic");
 }
 
-export function FloatingBox({ id, title, api, count, countLabel, countClassName, headerExtra, children }: {
+export function FloatingBox({ id, title, api, count, countLabel, countClassName, headerExtra, onContentHeight, children }: {
   readonly id: string;
   readonly title: string;
   readonly api: FloatingBoxesApi;
@@ -32,6 +32,8 @@ export function FloatingBox({ id, title, api, count, countLabel, countClassName,
   readonly countClassName?: string;
   readonly headerExtra?: ReactNode;
   readonly children: ReactNode;
+  /** Altura que a caixa teria sem teto (0 quando fechada), para a tela repartir a coluna. */
+  readonly onContentHeight?: (height: number) => void;
 }) {
   const box = api.boxes[id];
   const drag = useRef<{ x: number; y: number; left: number; top: number; moved: boolean } | null>(null);
@@ -41,19 +43,37 @@ export function FloatingBox({ id, title, api, count, countLabel, countClassName,
   apiRef.current = api;
   const observer = useRef<ResizeObserver | null>(null);
 
+  const section = useRef<HTMLElement | null>(null);
+  const body = useRef<HTMLDivElement | null>(null);
+  const contentHeight = useRef(onContentHeight);
+  contentHeight.current = onContentHeight;
+  const reportContent = useCallback(() => {
+    const element = section.current;
+    if (!element) return contentHeight.current?.(0);
+    if (!(element.offsetHeight > 0)) return;
+    const hidden = !body.current || body.current.hidden;
+    contentHeight.current?.(hidden ? element.offsetHeight : element.offsetHeight - body.current!.clientHeight + body.current!.scrollHeight);
+  }, []);
+  useLayoutEffect(reportContent);
+
   const measureRef = useCallback((element: HTMLElement | null) => {
     observer.current?.disconnect();
     observer.current = null;
-    if (!element) return apiRef.current.measure(id, null);
+    section.current = element;
+    if (!element) {
+      reportContent();
+      return apiRef.current.measure(id, null);
+    }
     const read = () => {
       if (element.offsetWidth > 0 && element.offsetHeight > 0) apiRef.current.measure(id, { width: element.offsetWidth, height: element.offsetHeight });
+      reportContent();
     };
     read();
     if (typeof ResizeObserver !== "undefined") {
       observer.current = new ResizeObserver(read);
       observer.current.observe(element);
     }
-  }, [id]);
+  }, [id, reportContent]);
 
   // Esc durante o arrasto desfaz o arrasto, antes de qualquer outro atalho da tela.
   useEffect(() => {
@@ -165,7 +185,7 @@ export function FloatingBox({ id, title, api, count, countLabel, countClassName,
           </button>
         </span>
       </header>
-      <div className="opmap-box__body" hidden={box.min}>{children}</div>
+      <div ref={body} className="opmap-box__body" hidden={box.min}>{children}</div>
       <span className="opmap-sr-only" role="status">{announcement}</span>
     </section>
   );

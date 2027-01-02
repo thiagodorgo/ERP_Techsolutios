@@ -36,6 +36,7 @@ function hour(value: string | null | undefined): string | null {
 
 export function formatElapsed(minutes: number): string {
   const total = Math.max(0, Math.round(minutes));
+  if (total === 0) return "agora";
   return total < 60 ? `há ${total} min` : `há ${Math.floor(total / 60)} h ${String(total % 60).padStart(2, "0")}`;
 }
 

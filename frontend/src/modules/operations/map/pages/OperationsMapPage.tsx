@@ -83,17 +83,33 @@ export const MAP_BOX_IDS = ["recebidas", "atendimento", "tecnicos", "veiculos", 
 /** O despacho só abre com um chamado escolhido: nasce sempre fechado. */
 const MAP_TRANSIENT_BOXES = ["despacho"] as const;
 /** Abrir o despacho recolhe o que ele cobriria. */
-const MAP_BOX_FOLDS = { despacho: ["veiculos", "tecnicos"] } as const;
+const DISPATCH_BOX = { width: 652, height: 352 } as const;
+/** Altura que sobra para Técnicos acima da caixa Despacho. Com pouca, a caixa é recolhida. */
+const techniciansRoom = (stage: Size) => stage.height - MAP_CONTROLS_RESERVE.height - DISPATCH_BOX.height - 12 - 8;
+const MIN_TECHNICIANS_ROOM = 160;
 
-export function mapBoxDefaults(stage: Size): Record<(typeof MAP_BOX_IDS)[number], BoxDefault> {
-  const calls = Math.floor((stage.height - 24 - 8) * 0.54);
+/** Alturas que o conteúdo pede (0 = fechada); sem medida vale o desenho inicial. */
+export type MapBoxContent = { readonly atendimento?: number; readonly tecnicos?: number; readonly veiculos?: number };
+
+export function mapBoxDefaults(stage: Size, content: MapBoxContent = {}, dispatching = false): Record<(typeof MAP_BOX_IDS)[number], BoxDefault> {
+  // Esquerda: quem tem pouco em Atendimento deixa o resto para Recebidas.
+  const left = stage.height - 24 - 8;
+  const attending = left - Math.floor(left * 0.54);
+  const calls = left - Math.min(content.atendimento ?? attending, attending);
+  // Direita: Técnicos cresce com o conteúdo e Veículos vem logo abaixo, sem chegar nos controles do mapa.
+  const right = stage.height - 12 - 8 - MAP_CONTROLS_RESERVE.height;
+  const share = Math.floor(right * 0.38);
+  const fitted = Math.min(content.tecnicos ?? 208, right - Math.min(content.veiculos ?? share, share));
+  // Com o Despacho aberto, Técnicos encurta (e rola) para continuar à vista, em vez de recolher.
+  const room = techniciansRoom(stage);
+  const technicians = dispatching && room >= MIN_TECHNICIANS_ROOM ? Math.min(fitted, room) : fitted;
   const base = { x: 12, y: 12, width: 320, aberta: true, min: false } as const;
   return {
     recebidas: { ...base, ax: "l", ay: "t", height: calls, z: 4 },
-    atendimento: { ...base, ax: "l", ay: "b", height: stage.height - 24 - 8 - calls, z: 3 },
-    tecnicos: { ...base, ax: "r", ay: "t", height: 208, z: 2 },
-    veiculos: { ...base, ax: "r", ay: "t", y: 12 + 208 + 8, height: Math.min(250, stage.height - 228 - MAP_CONTROLS_RESERVE.height), z: 1 },
-    despacho: { ...base, ax: "r", ay: "b", y: MAP_CONTROLS_RESERVE.height, width: 652, height: 352, aberta: false, z: 5 },
+    atendimento: { ...base, ax: "l", ay: "b", height: attending, z: 3 },
+    tecnicos: { ...base, ax: "r", ay: "t", height: technicians, z: 2 },
+    veiculos: { ...base, ax: "r", ay: "t", y: technicians ? 12 + technicians + 8 : 12, height: right - technicians, z: 1 },
+    despacho: { ...base, ax: "r", ay: "b", y: MAP_CONTROLS_RESERVE.height, ...DISPATCH_BOX, aberta: false, z: 5 },
   };
 }
 const DRIVER_FOCUS_MINIMUM_ZOOM = 14;
@@ -139,15 +155,29 @@ export function OperationsMapPage() {
 
   // Caixas móveis: posição e estado são preferência da pessoa naquela organização.
   const [stageRef, stageSize] = useStageSize();
+  const [boxContent, setBoxContent] = useState<MapBoxContent>({});
+  const contentOf = useMemo(() => {
+    const report = (id: keyof MapBoxContent) => (height: number) =>
+      setBoxContent((current) => (current[id] === height ? current : { ...current, [id]: height }));
+    return { atendimento: report("atendimento"), tecnicos: report("tecnicos"), veiculos: report("veiculos") };
+  }, []);
+  const [dispatching, setDispatching] = useState(false);
+  const boxDefaults = useCallback((stage: Size) => mapBoxDefaults(stage, boxContent, dispatching), [boxContent, dispatching]);
+  const boxFolds = useMemo(
+    () => ({ despacho: techniciansRoom(stageSize) >= MIN_TECHNICIANS_ROOM ? ["veiculos"] : ["veiculos", "tecnicos"] }),
+    [stageSize],
+  );
   const boxes = useFloatingBoxes({
     storageKey: boxesStorageKey(activeContext?.tenantId, session?.user?.id),
     ids: MAP_BOX_IDS,
-    defaults: mapBoxDefaults,
+    defaults: boxDefaults,
     stage: stageSize,
     transient: MAP_TRANSIENT_BOXES,
-    foldTargets: MAP_BOX_FOLDS,
+    foldTargets: boxFolds,
     reserved: MAP_CONTROLS_RESERVE,
   });
+  const dispatchShown = boxes.boxes.despacho.aberta && !boxes.boxes.despacho.min;
+  useEffect(() => setDispatching(dispatchShown), [dispatchShown]);
 
   const workOrderContextId = searchParams.get("workOrderId")?.trim() || undefined;
   const canReadWorkOrders = can("work_orders:read");
@@ -562,39 +592,38 @@ export function OperationsMapPage() {
         <FloatingBoxBar api={boxes} items={barItems} label="Caixas do mapa" />
       </div>
 
-      {/* M-5 — região viva do alerta de OS nova (intacta): role=status → aria-live=polite; nunca
-          rouba o foco. LGPD §12: SÓ código + prioridade — NUNCA coordenada. */}
-      <div
-        className="operations-map-toasts"
-        role="status"
-        aria-live="polite"
-        aria-atomic="false"
-        aria-label="Avisos de novos chamados"
-      >
-        {newCallToasts.map((toast) => (
-          <div
-            key={toast.key}
-            className="operations-map-toast"
-            data-priority={toast.priority}
-            style={{ "--call-priority": getWorkOrderPriorityColor(toast.priority) } as CSSProperties}
-          >
-            <BellRing size={16} aria-hidden="true" className="operations-map-toast__icon" />
-            <span className="operations-map-toast__text">
-              Novo chamado: <strong>{toast.code}</strong> — {getWorkOrderPriorityLabel(toast.priority)}
-            </span>
-            <button
-              type="button"
-              className="operations-map-toast__dismiss"
-              onClick={() => dismissToast(toast.key)}
-              aria-label={`Dispensar aviso do chamado ${toast.code}`}
-            >
-              <X size={14} aria-hidden="true" />
-            </button>
-          </div>
-        ))}
-      </div>
-
       <main ref={stageRef} className="opmap-stage" aria-label="Mapa operacional em tempo real">
+        {/* M-5 — região viva do alerta de OS nova (intacta): role=status → aria-live=polite; nunca
+            rouba o foco. LGPD §12: SÓ código + prioridade — NUNCA coordenada. */}
+        <div
+          className="operations-map-toasts"
+          role="status"
+          aria-live="polite"
+          aria-atomic="false"
+          aria-label="Avisos de novos chamados"
+        >
+          {newCallToasts.map((toast) => (
+            <div
+              key={toast.key}
+              className="operations-map-toast"
+              data-priority={toast.priority}
+              style={{ "--call-priority": getWorkOrderPriorityColor(toast.priority) } as CSSProperties}
+            >
+              <BellRing size={16} aria-hidden="true" className="operations-map-toast__icon" />
+              <span className="operations-map-toast__text">
+                Novo chamado: <strong>{toast.code}</strong> — {getWorkOrderPriorityLabel(toast.priority)}
+              </span>
+              <button
+                type="button"
+                className="operations-map-toast__dismiss"
+                onClick={() => dismissToast(toast.key)}
+                aria-label={`Dispensar aviso do chamado ${toast.code}`}
+              >
+                <X size={14} aria-hidden="true" />
+              </button>
+            </div>
+          ))}
+        </div>
         <div className="opmap-stage__map">
           <OperationsMapCanvas
             vehiclePositions={vehiclePositions.enabled ? vehiclePositions.items : []}
@@ -713,7 +742,7 @@ export function OperationsMapPage() {
                 </>
               )}
             </FloatingBox>
-            <FloatingBox id="atendimento" title="Atendimento" api={boxes} count={callGroups.inService.length}>
+            <FloatingBox id="atendimento" title="Atendimento" api={boxes} onContentHeight={contentOf.atendimento} count={callGroups.inService.length}>
               {loading && !calls.length ? <Skeleton lines={2} /> : (
                 <>
                   {callsWarning(callGroups.inService.length)}
@@ -725,7 +754,7 @@ export function OperationsMapPage() {
             </FloatingBox>
           </>
         ) : null}
-        <FloatingBox id="tecnicos" title="Técnicos" api={boxes} count={namedLocations.length}>
+        <FloatingBox id="tecnicos" title="Técnicos" api={boxes} onContentHeight={contentOf.tecnicos} count={namedLocations.length}>
           {panelSkeleton ? (
             <Skeleton lines={4} />
           ) : failed && !namedLocations.length ? (
@@ -753,7 +782,7 @@ export function OperationsMapPage() {
           )}
         </FloatingBox>
         {canListVehicles ? (
-          <FloatingBox id="veiculos" title="Veículos" api={boxes} count={vehicles.items.length}>
+          <FloatingBox id="veiculos" title="Veículos" api={boxes} onContentHeight={contentOf.veiculos} count={vehicles.items.length}>
             <OperationsVehiclesList state={vehicles} positionsError={vehiclePositions.error} onOpen={setVehicleWindowId} />
           </FloatingBox>
         ) : null}

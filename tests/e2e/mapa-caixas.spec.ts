@@ -3,6 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { authSessionStorageKey } from "../../frontend/src/modules/auth/auth.storage.js";
 import { mockSession } from "../../frontend/src/mocks/auth/context.js";
 import { getMockNavigationMenu } from "../../frontend/src/modules/navigation/navigation.mock.js";
+import { MAP_VIEW_MEMORY_KEY_PREFIX } from "../../frontend/src/modules/operations/map/hooks/useMapViewMemory.js";
 
 // B-MAPA-DESPACHO (T-27 e T-28) — as cinco caixas do mapa com a API simulada. Sem chave de mapa na CI: o mapa é o
 // esquemático, então a imobilidade conferida é a do palco, não a dos blocos do mapa.
@@ -46,7 +47,41 @@ const vehicles = [
   { id: "car-3", plate: "CCC3C33", model: "Plataforma", type: null, holder: null },
 ];
 
+// Estilo de ruas dublado: sem chave de verdade nem serviço externo. Só é pedido quando há chave de mapa no build
+// (capturas locais); na CI o mapa segue o esquemático.
+const road = (coordinates: number[][]) => ({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates } });
+const streets = Array.from({ length: 25 }, (_, i) => (i - 12) * 0.004).flatMap((step) => [
+  road([[-52.0, -23.43 + step], [-51.87, -23.43 + step]]),
+  road([[-51.93 + step, -23.49], [-51.93 + step, -23.37]]),
+]);
+const area = (kind: string, [w, s, e, n]: number[]) =>
+  ({ type: "Feature", properties: { kind }, geometry: { type: "Polygon", coordinates: [[[w, s], [e, s], [e, n], [w, n], [w, s]]] } });
+const stubStyle = {
+  version: 8,
+  sources: {
+    areas: { type: "geojson", data: { type: "FeatureCollection", features: [
+      area("park", [-51.958, -23.432, -51.944, -23.42]), area("park", [-51.918, -23.458, -51.902, -23.449]),
+      area("water", [-52.0, -23.468, -51.87, -23.462]),
+    ] } },
+    ruas: { type: "geojson", data: { type: "FeatureCollection", features: streets } },
+    avenidas: { type: "geojson", data: { type: "FeatureCollection", features: [
+      road([[-52.0, -23.47], [-51.95, -23.44], [-51.93, -23.425], [-51.87, -23.39]]),
+      road([[-52.0, -23.414], [-51.87, -23.436]]),
+    ] } },
+  },
+  layers: [
+    { id: "background", type: "background", paint: { "background-color": "#000000" } },
+    { id: "park", type: "fill", source: "areas", filter: ["==", ["get", "kind"], "park"], paint: { "fill-color": "#000000" } },
+    { id: "water", type: "fill", source: "areas", filter: ["==", ["get", "kind"], "water"], paint: { "fill-color": "#000000" } },
+    { id: "road-casing", type: "line", source: "ruas", paint: { "line-color": "#d9d3c4", "line-width": 4 } },
+    { id: "road-street", type: "line", source: "ruas", paint: { "line-color": "#000000", "line-width": 2 } },
+    { id: "road-primary", type: "line", source: "avenidas", paint: { "line-color": "#000000", "line-width": 6 } },
+  ],
+};
+
 async function prepareMap(page: Page) {
+  await page.route("https://maps.geo.*.amazonaws.com/**", (route) =>
+    route.fulfill({ headers: { "access-control-allow-origin": "*" }, json: stubStyle }));
   const context = {
     tenantId: "org-e2e", tenantName: "Organização de teste", tenantStatus: "active", branchId: "filial-e2e", branchName: "Matriz",
     role: "manager", permissions, enabledModules: ["operations", "patios"], scope: "tenant",
@@ -57,10 +92,12 @@ async function prepareMap(page: Page) {
     user: { ...mockSession.user, roles: ["Gestor Operacional"], permissions },
     contexts: [context],
   };
-  await page.addInitScript(({ sessionKey, session, context }) => {
+  await page.addInitScript(({ sessionKey, viewKey, session, context }) => {
     localStorage.setItem(sessionKey, JSON.stringify(session));
     localStorage.setItem("erp-techsolutions.active-context", JSON.stringify(context));
-  }, { sessionKey: authSessionStorageKey, session, context });
+    // A visão salva do mapa já na cidade dos dados (sem ela o mapa abre no país inteiro).
+    localStorage.setItem(`${viewKey}.${context.tenantId}`, JSON.stringify({ lat: -23.43, lng: -51.93, z: 13 }));
+  }, { sessionKey: authSessionStorageKey, viewKey: MAP_VIEW_MEMORY_KEY_PREFIX, session, context });
   const writes: string[] = [];
   await page.route("**/api/v1/**", async (route) => {
     const request = route.request();
@@ -116,12 +153,40 @@ function overlaps(a: { x: number; y: number; width: number; height: number }, b:
   return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 }
 
+// Cada caixa de lista mostra tudo o que o contador diz: nenhuma linha fica escondida quando sobra altura.
+async function expectCountedRowsReachable(page: Page) {
+  for (const id of ["recebidas", "atendimento", "tecnicos", "veiculos"]) {
+    const count = Number(await box(page, id).locator(".opmap-box__head .opmap-cnt").innerText());
+    const rows = box(page, id).locator(".opmap-box__body li");
+    await expect(rows).toHaveCount(count);
+    const body = box(page, id).locator(".opmap-box__body");
+    for (let index = 0; index < count; index += 1) await expect(rows.nth(index)).toBeInViewport({ ratio: 0.9 });
+    expect(await body.evaluate((element) => element.scrollHeight - element.clientHeight), id).toBeLessThanOrEqual(1);
+  }
+}
+
+// O aviso de chamado novo não cobre botão de caixa, da janela Despacho nem o zoom.
+async function expectToastsClear(page: Page) {
+  const toasts = page.locator(".operations-map-toast");
+  await expect(toasts.first()).toBeVisible();
+  const covered = await page.evaluate(() => {
+    const rects = [...document.querySelectorAll(".operations-map-toast")].map((element) => element.getBoundingClientRect());
+    return [...document.querySelectorAll('[data-box] button, .opmap-zoom button')].filter((button) => {
+      const b = button.getBoundingClientRect();
+      return b.width > 0 && rects.some((a) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom);
+    }).map((button) => button.getAttribute("aria-label") ?? button.textContent);
+  });
+  expect(covered).toEqual([]);
+}
+
 test("caixas do mapa: arrastar, recarregar e mapa parado", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const writes = await prepareMap(page);
   await page.goto("/operations/map");
   await expect(box(page, "recebidas").getByRole("button", { name: /OS-00014/ })).toBeVisible({ timeout: 25_000 });
   await expect(box(page, "tecnicos").getByText("Técnico Um")).toBeVisible();
+  await expect(page.getByText("Carregando mapa operacional…")).toBeHidden({ timeout: 15_000 });
+  await page.waitForTimeout(SHOTS ? 1_000 : 0);
   await shot(page, "01-mapa");
 
   const stage = page.locator(".opmap-stage__map");
@@ -156,8 +221,11 @@ test("janelas do mapa em paisagem, 1366×768 e 1440×900", async ({ page }) => {
     await page.setViewportSize(viewport);
     await page.goto("/operations/map");
 
-    await box(page, "recebidas").getByRole("button", { name: /OS-00014/ }).click({ timeout: 25_000 });
+    await expect(box(page, "veiculos").getByRole("button", { name: /CCC3C33/ })).toBeVisible({ timeout: 25_000 });
+    await expectCountedRowsReachable(page);
+    await box(page, "recebidas").getByRole("button", { name: /OS-00014/ }).click();
     await expect(box(page, "despacho").getByRole("button", { name: /^Despachar$/ })).toBeVisible();
+    await expectToastsClear(page);
     await shot(page, "03-despacho");
 
     const landscape = async (name: string) => {

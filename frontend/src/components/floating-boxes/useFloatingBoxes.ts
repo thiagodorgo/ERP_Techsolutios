@@ -82,16 +82,19 @@ export function unfoldAll<B extends Boxes>(boxes: B): B {
 type Override = Partial<Box>;
 type Overrides = Readonly<Record<string, Override>>;
 
+/** Caixa que a pessoa não moveu segue o padrão da tela, que pode mudar com o conteúdo das vizinhas. */
+const positionOf = (box: Box) => (box.movida ? { ax: box.ax, ay: box.ay, x: box.x, y: box.y } : {});
+
 function toStored(boxes: Boxes): StoredBoxes {
   return Object.fromEntries(Object.entries(boxes).map(([id, box]) => [id, {
-    ax: box.ax, ay: box.ay, x: box.x, y: box.y, aberta: box.aberta,
+    ...positionOf(box), aberta: box.aberta,
     min: box.collapsedByOpening ? false : box.min, z: box.z, movida: box.movida,
   }]));
 }
 
 const toOverrides = (boxes: Boxes): Overrides =>
   Object.fromEntries(Object.entries(boxes).map(([id, box]) => [id, {
-    ax: box.ax, ay: box.ay, x: box.x, y: box.y, aberta: box.aberta, min: box.min, z: box.z, movida: box.movida,
+    ...positionOf(box), aberta: box.aberta, min: box.min, z: box.z, movida: box.movida,
     collapsedByOpening: box.collapsedByOpening,
   }]));
 

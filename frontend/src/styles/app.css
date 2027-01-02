@@ -6639,6 +6639,7 @@ a.pat-cell-main:focus-visible { outline: 2px solid var(--tela-info); outline-off
   gap: 6px;
   padding: var(--space-8);
   scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
 }
 
 .opmap-box__body[hidden] { display: none; }
@@ -7150,8 +7151,8 @@ button.opmap-os--atd {
 .opmap-box .opmap-filters { padding: 2px 8px 0; min-height: 36px; gap: 3px; flex-wrap: wrap; row-gap: 4px; }
 .opmap-box .opmap-fchip { padding: 3px 6px; font-size: 10.5px; }
 .opmap-box .opmap-sort { max-width: 100%; }
-/* O aviso de chamado novo fica acima do zoom, que continua clicável. */
-.opmap-page .operations-map-toasts { bottom: 96px; }
+/* O aviso de chamado novo fica no alto, entre as colunas de caixas: não cobre botão de caixa nem o zoom. */
+.opmap-page .operations-map-toasts { position: absolute; top: 12px; bottom: auto; right: auto; left: 50%; transform: translateX(-50%); width: min(340px, max(240px, calc(100% - 688px))); }
 .opmap-filter-active { display: flex; flex: none; padding: 4px 8px 0; }
 .opmap-box__warn { margin: 6px 10px 0; font-size: 11.5px; font-weight: 700; color: var(--color-status-warning); }
 
@@ -14432,7 +14433,7 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .opmap-dsp-error { margin: 0; font-size: 12px; font-weight: 700; color: var(--color-status-danger); }
 .opmap-dsp-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .opmap-dsp-window { display: grid; gap: var(--space-16); min-width: 0; }
-.dispatch-action-fields > .opmap-dsp-window { grid-column: 1 / -1; }
+.dispatch-action-fields > .opmap-dsp-window { grid-column: 1 / -1; padding-bottom: var(--space-12); }
 .ui-modal.ui-modal--landscape:has(.opmap-dsp-window) { width: min(760px, 90vw); }
 .ui-modal.ui-modal--landscape:has(.opmap-dsp-ficha) { width: min(880px, 90vw); }
 .ui-modal:has(.opmap-dsp-window--cancel) .dispatch-action-dialog__footer .ui-button:last-child { border-color: var(--color-status-danger); background: var(--color-status-danger); }
