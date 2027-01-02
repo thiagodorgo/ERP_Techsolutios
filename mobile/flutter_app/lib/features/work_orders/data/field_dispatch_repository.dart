@@ -42,8 +42,10 @@ String fieldDispatchConflictText(String? code) => switch (code) {
   fieldDispatchAssignmentChangedCode =>
     'Esta OS passou para outra pessoa antes de a sua resposta chegar à central. '
         'A resposta fica guardada para a central revisar.',
-  'not_assigned_to_actor' || 'dispatch_not_found' =>
-    'Esta OS não está mais com você. A central não aplicou a resposta.',
+  'not_assigned_to_actor' =>
+    'Este envio não está disponível para você. Confira a OS na lista.',
+  'dispatch_not_found' =>
+    'A central não encontrou este envio. Confira a OS na lista.',
   fieldDispatchSessionForbiddenErrorCode =>
     'O servidor não aceitou a resposta. Entre de novo no app ou fale com o '
         'administrador da sua organização.',

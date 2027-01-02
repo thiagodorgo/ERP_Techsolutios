@@ -307,6 +307,37 @@ Future<void> _markQueued(_Arnes a, SyncStatus status, {String? code}) async {
 }
 
 void main() {
+  for (final status in ['cancelled', 'failed']) {
+    testWidgets(
+      'aceite3 G2 tela direta $status não afirma que a OS mudou de pessoa',
+      (t) async {
+        final a = _Arnes(
+          remote: _Remote(one: _summary(status: status)),
+        );
+        await a.open(t);
+        expect(find.text('Esta OS não está mais com você'), findsNothing);
+        expect(find.text('Este envio foi encerrado'), findsOneWidget);
+        expect(find.text('Voltar para as OS'), findsOneWidget);
+        await t.pumpWidget(const SizedBox());
+      },
+    );
+  }
+  for (final code in ['dispatch_not_found', 'not_assigned_to_actor']) {
+    test(
+      'aceite3 G2 resposta $code fala do envio sem inferir titularidade da OS',
+      () {
+        expect(
+          fieldDispatchConflictText(code),
+          isNot(contains('Esta OS não está mais com você')),
+        );
+        expect(
+          fieldDispatchConflictText(code),
+          contains('Confira a OS na lista.'),
+        );
+      },
+    );
+  }
+
   testWidgets(
     'aceite3 legado sem retrato não usa relógio local para liberar reatribuição',
     (t) async {
@@ -929,12 +960,12 @@ void main() {
     });
 
     testWidgets(
-      'sumiu: a OS não está mais com o técnico e nada estava na fila',
+      'leitura sem envio: confira a OS na lista sem inferir outra pessoa',
       (t) async {
         final a = _Arnes(remote: _Remote(one: null));
         await a.open(t);
         expect(find.byKey(const Key('dispatch-state-gone')), findsOneWidget);
-        expect(find.text('Esta OS não está mais com você'), findsOneWidget);
+        expect(find.text('Confira a OS na lista'), findsOneWidget);
         expect(find.byKey(const Key('dispatch-accept')), findsNothing);
         expect(find.text('Voltar para as OS'), findsOneWidget);
       },
