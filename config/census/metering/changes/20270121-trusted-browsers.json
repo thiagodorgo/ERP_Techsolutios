@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "20270121-trusted-browsers",
+  "reason": "Confiança de navegador na segunda etapa de acesso: tabela com organização obrigatória e RLS forçada.",
+  "decisionRef": "prisma/migrations/20270121100000_trusted_browsers/migration.sql",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "trusted_browsers"
+    }
+  ]
+}

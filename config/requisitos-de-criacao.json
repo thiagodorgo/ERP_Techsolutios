@@ -1495,6 +1495,25 @@
       "falta": null,
       "motivo": "Troca os códigos de reserva do próprio usuário, com a senha atual e o código do aplicativo; não cria cadastro."
     },
+    "trustedBrowser": {
+      "classe": "INTERNO",
+      "exige": [
+        "challengeToken",
+        "code",
+        "trustBrowser"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/auth/services/account-security.service.ts",
+        "funcao": "verifyLoginChallenge"
+      },
+      "tela": "frontend/src/pages/login/SecondFactorStep.tsx",
+      "teste": "tests/b-mfa-confiar-30-db.test.ts",
+      "rotas": [
+        "POST /api/v1/auth/mfa/verify"
+      ],
+      "falta": null,
+      "motivo": "Confiança de um navegador por 30 dias: nasce quando a própria pessoa marca a caixa e acerta o código do aplicativo; não cria cadastro."
+    },
     "vehicle_operator_assignments": {
       "classe": "INTERNO",
       "exige": [],

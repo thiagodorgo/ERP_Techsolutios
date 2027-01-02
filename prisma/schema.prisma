@@ -38,6 +38,7 @@ model Tenant {
   password_recovery_challenges PasswordRecoveryChallenge[]
   mfa_enrollments               MfaEnrollment[]
   mfa_login_challenges          MfaLoginChallenge[]
+  trusted_browsers              TrustedBrowser[]
   mfa_recovery_codes            MfaRecoveryCode[]
   branches                      Branch[]
   user_access_scopes            UserAccessScope[]
@@ -564,6 +565,7 @@ model User {
   password_recovery_challenges     PasswordRecoveryChallenge[]
   mfa_enrollments                  MfaEnrollment[]
   mfa_login_challenges             MfaLoginChallenge[]
+  trusted_browsers                 TrustedBrowser[]
   mfa_recovery_codes               MfaRecoveryCode[]
   user_email_changes               UserEmailChange[]
   branch                           Branch?                    @relation(fields: [branch_id], references: [id], onDelete: SetNull)
@@ -726,6 +728,7 @@ model MfaEnrollment {
   tenant           Tenant            @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   user             User              @relation(fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Cascade)
   recovery_codes   MfaRecoveryCode[]
+  trusted_browsers TrustedBrowser[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, user_id])
@@ -755,6 +758,25 @@ model MfaLoginChallenge {
   @@index([tenant_id, user_id])
   @@index([tenant_id, expires_at])
   @@map("mfa_login_challenges")
+}
+
+// B-MFA-CONFIAR-30 — a confiança de um navegador: por até 30 dias ele entra só com a senha. Só o SHA-256 do segredo do
+// cookie fica no banco. O índice parcial das abertas (`trusted_browsers_open_by_user_idx`) e o limite de prazo moram na migração.
+model TrustedBrowser {
+  id             String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id      String        @db.Uuid
+  user_id        String        @db.Uuid
+  token_hash     String        @unique @db.Char(64)
+  created_at     DateTime      @default(now()) @db.Timestamptz(6)
+  expires_at     DateTime      @db.Timestamptz(6)
+  last_used_at   DateTime?     @db.Timestamptz(6)
+  revoked_at     DateTime?     @db.Timestamptz(6)
+  revoked_reason String?
+  tenant         Tenant        @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  user           User          @relation(fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Cascade)
+  enrollment     MfaEnrollment @relation(fields: [tenant_id, user_id], references: [tenant_id, user_id], onDelete: Cascade, map: "trusted_browsers_enrollment_fkey")
+
+  @@map("trusted_browsers")
 }
 
 // B-USUARIO-TROCA-EMAIL — pedidos de troca administrada de e-mail: só o resumo do token (token_hash),
