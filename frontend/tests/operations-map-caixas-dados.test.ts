@@ -250,6 +250,58 @@ const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { useOperationsMapSnapshot } = await import("../src/modules/operations/map/useOperationsMap");
 const { useMapRemovals } = await import("../src/modules/operations/map/hooks/useMapRemovals");
+test("T-22 integração: autoridades acompanham refresh e evento real sem polling duplicado", async () => {
+  let latest!: ReturnType<typeof useOperationsMapSnapshot>;
+  let stream!: ReadableStreamDefaultController<Uint8Array>;
+  let reads = 0;
+  let failed = false;
+  const eventRead = deferred<void>();
+  const ctx = { ...context, permissions: [...context.permissions!, "field_location:read"] };
+  function Probe() { latest = useOperationsMapSnapshot(ctx); return null; }
+  const intervalStart = dom.intervals.length;
+  const originalSetInterval = globalThis.setInterval;
+  const originalClearInterval = globalThis.clearInterval;
+  await withFetch((path, init) => {
+    if (path.includes("/operations/field-events/stream")) return new Response(new ReadableStream<Uint8Array>({
+      start(controller) { stream = controller; init?.signal?.addEventListener("abort", () => controller.close()); },
+    }));
+    if (path.includes("/authority-removals?")) {
+      reads++;
+      if (reads === 3) eventRead.resolve();
+      return failed ? json({}, 503) : json({ data: [removal(`r${reads}`, null)], pagination: { total: 1 } });
+    }
+    return path.includes("/field-locations/latest") ? json({ data: [] }) : json({ items: [], pagination: { total: 0 } });
+  }, async () => {
+    globalThis.setInterval = dom.win.setInterval as unknown as typeof setInterval;
+    globalThis.clearInterval = dom.win.clearInterval as unknown as typeof clearInterval;
+    const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+    const root = createRoot(container as unknown as Element);
+    try {
+      await React.act(async () => root.render(React.createElement(Probe)));
+      assert.equal(reads, 1, "uma carga inicial da fila, coordenada pelo mapa");
+      assert.equal(latest.removals.items[0]?.id, "r1");
+      await React.act(async () => { await latest.refresh(); });
+      assert.equal(reads, 2, "refresh após gravação também relê autoridades");
+      assert.equal(latest.removals.items[0]?.id, "r2");
+      await React.act(async () => {
+        stream.enqueue(new TextEncoder().encode('event: field_ops_event\ndata: {"id":"ev","name":"changed"}\n\n'));
+        await eventRead.promise;
+      });
+      assert.equal(latest.removals.items[0]?.id, "r3");
+      assert.equal(dom.intervals.slice(intervalStart).filter((timer) => timer.fn && timer.ms === 30_000).length, 2,
+        "só polling do mapa e camada de veículos; fila usa o relógio do mapa");
+      failed = true;
+      await React.act(async () => { await latest.refresh(); });
+      assert.equal(latest.removals.status, "error");
+      assert.equal(latest.removals.items[0]?.id, "r3");
+      assert.equal(latest.workOrdersKnown, true, "falha da autoridade não derruba ordens");
+    } finally {
+      await React.act(async () => root.unmount()); dom.doc.body.removeChild(container);
+      globalThis.setInterval = originalSetInterval;
+      globalThis.clearInterval = originalClearInterval;
+    }
+  });
+});
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((done) => { resolve = done; });
