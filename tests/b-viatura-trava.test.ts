@@ -224,6 +224,17 @@ test("B-VIATURA-TRAVA servidor", async t => {
       assert.equal(await fd.previousAttemptVehicleIn(list([failed, { ...cancelled, operatorAssignedAt: first }]), org.id, f.order), carB.id, "id DESC desempata datas iguais");
       assert.equal(await fd.previousAttemptVehicleIn(list([{ ...failed, operatorAssignedAt: null, createdAt: later }, { ...cancelled, operatorAssignedAt: null, createdAt: first }]), org.id, f.order), carA.id, "createdAt substitui atribuição ausente");
     });
+    await t.test("G-1 referência prefere atendimento sem carimbo a tentativa posterior sem chegada", async () => {
+      const f = await create();
+      const first = new Date("2027-01-01T10:00:00Z"), later = new Date("2027-01-01T11:00:00Z");
+      for (const status of ["arrived", "in_service"] as const) {
+        const atSite = { ...f.dispatch, id: "at-site", status, arrivedAt: undefined, operatorAssignedAt: first };
+        const newer = { ...f.dispatch, id: "newer", status: "failed" as const, towVehicleId: carB.id, arrivedAt: undefined, operatorAssignedAt: later };
+        const history = { list: async () => ({ items: [newer, atSite], total: 2, limit: 100, offset: 0 }) };
+        assert.equal(await fd.hasVehicleDispatchAtSiteIn(history, org.id, f.order.id), true);
+        assert.equal(await fd.previousAttemptVehicleIn(history, org.id, f.order), carA.id);
+      }
+    });
     await t.test("sem tentativa anterior vale a viatura da OS", async () => {
       const f = await create();
       const empty = { list: async () => ({ items: [], total: 0, limit: 100, offset: 0 }) };

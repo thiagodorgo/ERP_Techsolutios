@@ -4058,7 +4058,8 @@ Publicação bloqueada até a Entrega 2: as duas entregas entram na mesma libera
   o mesmo código e status, motivo `previous_vehicle_required` e mensagem “Atendimento iniciado. Use a viatura da
   tentativa anterior.” Na criação, viatura omitida herda essa referência após o início do atendimento.
 - A referência exclui rascunhos e o próprio despacho em criação/ativação e inclui falhos e cancelados. Ordena por
-  chegada mais recente (sem chegada por último), depois atribuição do técnico ou criação, e id, em ordem decrescente.
+  tentativa com chegada ou em atendimento primeiro, depois chegada mais recente (sem carimbo por último),
+  atribuição do técnico ou criação, e id, em ordem decrescente.
   Sem tentativa anterior, usa a viatura prevista na OS. O carro fixo atual do técnico não substitui a referência.
 - As recusas preservam despacho, eventos e OS, inclusive quando o atendimento começa durante a operação.
   Permissão e alcance são conferidos antes da nova recusa. Atribuir viatura pela OS e pela fila do aplicativo

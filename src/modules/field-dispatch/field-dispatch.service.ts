@@ -1813,10 +1813,15 @@ export async function previousAttemptVehicleIn(
     attempts.push(...page.items.filter(candidate => candidate.status !== "draft" && candidate.id !== excludeDispatchId)); // VIATURA-TRAVA:anterior
     if (offset + page.items.length >= page.total || page.items.length === 0) break;
   }
-  attempts.sort((a, b) => (b.arrivedAt?.getTime() ?? -Infinity) - (a.arrivedAt?.getTime() ?? -Infinity)
+  attempts.sort((a, b) => Number(hasVehicleArrival(b)) - Number(hasVehicleArrival(a))
+    || (b.arrivedAt?.getTime() ?? -Infinity) - (a.arrivedAt?.getTime() ?? -Infinity)
     || (b.operatorAssignedAt ?? b.createdAt).getTime() - (a.operatorAssignedAt ?? a.createdAt).getTime()
     || b.id.localeCompare(a.id));
   return attempts[0] ? attempts[0].towVehicleId : workOrder.vehicleId ?? null;
+}
+
+function hasVehicleArrival(dispatch: FieldDispatch): boolean {
+  return dispatch.arrivedAt != null || DISPATCH_SERVICE_STARTED.has(dispatch.status);
 }
 
 // Só a viatura consulta a chegada histórica: encerrar ou reatribuir não desfaz a chegada.
@@ -1827,7 +1832,7 @@ export async function hasVehicleDispatchAtSiteIn(
 ): Promise<boolean> {
   for (let offset = 0;; offset += 100) {
     const page = await repository.list({ tenantId, workOrderId, offset, limit: 100 });
-    if (page.items.some(dispatch => dispatch.status !== "draft" && (dispatch.arrivedAt != null || DISPATCH_SERVICE_STARTED.has(dispatch.status)))) return true; // VIATURA-TRAVA:historico
+    if (page.items.some(dispatch => dispatch.status !== "draft" && hasVehicleArrival(dispatch))) return true; // VIATURA-TRAVA:historico
     if (offset + page.items.length >= page.total || page.items.length === 0) return false; // VIATURA-TRAVA:paginas
   }
 }
