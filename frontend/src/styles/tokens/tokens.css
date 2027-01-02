@@ -187,7 +187,6 @@
   --ps-sb-ativo-texto: #1A1A1A;
   --ps-sb-ativo-barra: transparent;
   --ps-sb-foco: #FDC300;
-  --ps-sb-marca: #FDC300;
   --ps-sb-avatar-fundo: #FDC300;
   --ps-sb-avatar-texto: #1A1A1A;
   /* a moldura (o fundo do shell) e o anel do ponto do avatar */
@@ -228,7 +227,6 @@
   --ps-sb-ok: #1F8A3B;
   --ps-sb-ativo-barra: #232626;
   --ps-sb-foco: #232626;
-  --ps-sb-marca: #3A3E3E;
   --ps-sb-fundo-shell: linear-gradient(155deg, #ECECE8 0%, #E6E6E1 45%, #DDDDD7 100%);
   --ps-sb-anel-ponto: #FFFFFF;
   --ps-sb-brasa: radial-gradient(42% 60% at 6% 100%, rgba(253, 195, 0, .18), rgba(253, 195, 0, 0) 70%);
@@ -957,7 +955,6 @@
     --ps-sb-ativo-fundo: #FFD500;
     --ps-sb-ativo-texto: #000000;
     --ps-sb-foco: #FFD500;
-    --ps-sb-marca: #FFD500;
     --ps-sb-avatar-fundo: #FFD500;
     --ps-sb-avatar-texto: #000000;
     --ps-sb-anel-ponto: #000000;

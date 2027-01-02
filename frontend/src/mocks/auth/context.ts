@@ -16,7 +16,7 @@ export const mockSession: AuthSession = {
   user: {
     id: "usr-ops-01",
     name: "Marina Costa",
-    email: "marina.costa@techsolutions.example",
+    email: "marina.costa@patiosul.example",
     cognitoSubject: "cognito|usr-ops-01",
     roles: ["Super Admin", "Administrador", "Gestor Operacional", "Operador Logistico", "Auditor"],
     permissions: [

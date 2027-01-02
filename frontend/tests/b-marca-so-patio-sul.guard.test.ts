@@ -6,19 +6,17 @@ import { fileURLToPath } from "node:url";
 
 // B-MARCA-SO-PATIO-SUL (F2, web) — D-DONO-1612-SO-PATIO-SUL-NO-SHELL: o que a pessoa vê na web diz só "Pátio Sul".
 //   T-06  o nome antigo ("TechSolutions", "Tech Solutions") só existe numa LISTA FECHADA, com contagem exata, no código sem
-//         comentários: chaves internas do navegador (renomear derrubaria as sessões), o e-mail de exemplo do modo
-//         demonstração e as 3 ocorrências da Minha Assinatura (falam de quem cobra a assinatura, que é outra empresa).
+//         comentários: as chaves internas do navegador (renomear derrubaria as sessões).
 //         Entrada nova acusa; entrada da lista que sumir também acusa.
+//   T-07  o nome antigo não existe nos portais, na página da web nem no nome de arquivo de imagem do app (dono, 2027-01-01:
+//         "Não tem nada de Techsolution aqui. É Pátio Sul.").
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SRC = resolve(HERE, "../src");
 
 // Caminho relativo a `frontend/src` -> quantas vezes o nome antigo aparece no código (sem comentários).
 const LISTA_FECHADA: Readonly<Record<string, number>> = {
-  "mocks/auth/context.ts": 1, // e-mail de exemplo do modo demonstração
   "modules/auth/auth.storage.ts": 4, // chaves internas `erp-techsolutions.*`
   "providers/TenantProvider.tsx": 1, // chave interna `erp-techsolutions.active-context`
-  "pages/LoginPage.tsx": 1, // e-mail de exemplo do modo demonstração
-  "modules/settings/subscription/components/my-subscription.shared.tsx": 3, // Minha Assinatura: quem cobra
 };
 
 function files(dir: string, acc: string[] = []): string[] {
@@ -46,4 +44,20 @@ test("B-MARCA-SO-PATIO-SUL T-06: a marca antiga só existe na lista fechada", ()
     if (matches) achados[relative(SRC, file).replace(/\\/g, "/")] = matches.length;
   }
   assert.deepEqual(achados, LISTA_FECHADA);
+});
+
+test("B-MARCA-SO-PATIO-SUL T-07: a marca antiga não existe nos portais, na página da web nem nas imagens do app", () => {
+  const ROOT = resolve(HERE, "../..");
+  const textos = [
+    resolve(HERE, "../index.html"),
+    ...["owner-portal", "authority-portal"].flatMap((portal) => [
+      join(ROOT, "portals", portal, "index.html"),
+      join(ROOT, "portals", portal, "public/manifest.webmanifest"),
+      join(ROOT, "portals", portal, "public/sw.js"),
+      ...files(join(ROOT, "portals", portal, "src")),
+    ]),
+  ];
+  for (const file of textos) assert.doesNotMatch(semComentarios(readFileSync(file, "utf8")), /tech ?solutions?/i, relative(ROOT, file));
+  const imagens = readdirSync(join(ROOT, "mobile/flutter_app/assets"), { recursive: true }).map(String);
+  assert.deepEqual(imagens.filter((name) => /tech ?solutions?|logo-tema/i.test(name)), []);
 });

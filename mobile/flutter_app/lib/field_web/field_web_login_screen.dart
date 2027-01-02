@@ -6,9 +6,8 @@ import 'package:flutter/services.dart';
 import '../core/auth/auth_repository.dart';
 import '../core/network/api_error.dart';
 import '../features/auth/auth_models.dart';
-import '../shared/brand/patiosul_brand.dart';
+import '../shared/brand/patiosul_logo.dart';
 import '../shared/theme/ps_cores.dart';
-import '../shared/theme/ps_letra.dart';
 import 'field_web_session.dart';
 
 String fieldWebLoginMessage(Object error) => switch (error) {
@@ -114,25 +113,10 @@ class _FieldWebLoginScreenState extends State<FieldWebLoginScreen> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Row(
-                    children: [
-                      Image.asset(
-                        patiosulIconeAsset,
-                        width: 44,
-                        height: 44,
-                        excludeFromSemantics: true,
-                      ),
-                      const SizedBox(width: 12),
-                      const Expanded(
-                        child: Text(
-                          patiosulNome,
-                          style: TextStyle(
-                            fontWeight: FontWeight.w800,
-                            fontSize: PsLetra.tituloCartao,
-                          ),
-                        ),
-                      ),
-                    ],
+                  Center(
+                    child: PatiosulLogo(
+                      fundo: Theme.of(context).scaffoldBackgroundColor,
+                    ),
                   ),
                   const SizedBox(height: 20),
                   Container(

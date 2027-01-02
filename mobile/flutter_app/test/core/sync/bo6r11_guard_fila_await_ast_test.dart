@@ -100,6 +100,8 @@ const _uiPorHerancaDeclarada = <String>{
   'lib/field_web/field_web_yard_destination.dart',
   'lib/field_web/guincho/field_tow_web_home_screen.dart',
   'lib/field_web/guincho/field_tow_web_inspection_screen.dart',
+  // Logo da marca: só imagem; não grava na fila local.
+  'lib/shared/brand/patiosul_logo.dart',
   // Acabamento visual: só desenho e movimento.
   'lib/shared/theme/ps_acabamento.dart',
 };

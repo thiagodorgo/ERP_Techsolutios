@@ -21,7 +21,8 @@ const shellFiles = [
   "canvaskit/canvaskit.wasm",
   "assets/AssetManifest.bin.json",
   "assets/FontManifest.json",
-  "assets/assets/brand/patiosul-icone.png",
+  "assets/assets/brand/patiosul-logo.png",
+  "assets/assets/brand/patiosul-logo-escuro.png",
 ];
 
 async function checkCompilerInputs() {
