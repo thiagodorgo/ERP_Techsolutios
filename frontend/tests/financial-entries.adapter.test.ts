@@ -117,11 +117,11 @@ function contractScreenReasons(): Set<string> {
   return out;
 }
 
-test("F4: a lista do código é IGUAL, como conjunto, à lista da tela de API_CONTRACTS.md — e tem 40", () => {
+test("F4: a lista do código é IGUAL, como conjunto, à lista da tela de API_CONTRACTS.md — e tem 41", () => {
   const fromContract = contractScreenReasons();
   const fromCode = new Set<string>(FINANCE_UI_ERROR_REASONS);
-  assert.equal(FINANCE_UI_ERROR_REASONS.length, 40);
-  assert.equal(fromCode.size, 40, "sem repetição");
+  assert.equal(FINANCE_UI_ERROR_REASONS.length, 41);
+  assert.equal(fromCode.size, 41, "sem repetição");
   assert.deepEqual([...fromCode].filter((r) => !fromContract.has(r)).sort(), [], "razão no código que o contrato não lista");
   assert.deepEqual([...fromContract].filter((r) => !fromCode.has(r)).sort(), [], "razão do contrato sem mensagem na tela");
 });
@@ -131,7 +131,7 @@ test("F4: cada razão tem mensagem PT-BR distinta; desconhecida → genérica ho
   const messages = FINANCE_UI_ERROR_REASONS.map((reason) =>
     financeErrorMessage(new ApiError(reason === "not_found" ? 404 : reason === "forbidden" ? 403 : 422, "x", "C", reason === "not_found" || reason === "forbidden" ? undefined : reason)),
   );
-  assert.equal(new Set(messages).size, 40, "mensagens distintas");
+  assert.equal(new Set(messages).size, 41, "mensagens distintas");
   for (const message of messages) assert.notEqual(message, generic);
   assert.match(generic, /Não foi possível concluir/);
   for (const message of [...messages, generic]) assert.doesNotMatch(message, /tenant|role|reconciled|\/api\//i);
