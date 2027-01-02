@@ -40,6 +40,13 @@ const PICKER_READ = "users.read";
 const CONSOLE = [...READ, "dashboard:read", "field_location:read"];
 type Mode = "ok" | "hang" | number;
 
+function associatedForm(button: MiniDomElement): MiniDomElement {
+  const owner = button.getAttribute("form");
+  const form = button.closest("form") ?? elements(button.ownerDocument!, el => el.localName === "form" && el.getAttribute("id") === owner)[0];
+  assert.ok(form, "o botão está associado ao formulário");
+  return form;
+}
+
 async function montar(cenario: { page?: "despachos" | "console"; permissions?: readonly string[]; peopleStatus?: number; mode?: Mode; url?: string; items?: typeof DISPATCHES } = {}) {
   const server = {
     mode: cenario.mode ?? ("ok" as Mode),
@@ -172,7 +179,7 @@ async function montar(cenario: { page?: "despachos" | "console"; permissions?: r
     assert.ok(alvo, "o alvo do clique existe");
     await act(async () => {
       if (alvo.getAttribute("type") === "submit") {
-        const submit = propsOf(alvo.closest("form")!).onSubmit as (event: { preventDefault(): void }) => void;
+        const submit = propsOf(associatedForm(alvo)).onSubmit as (event: { preventDefault(): void }) => void;
         if (!propsOf(alvo).disabled) submit({ preventDefault() {} });
       } else {
         alvo.click();
@@ -198,7 +205,7 @@ async function montar(cenario: { page?: "despachos" | "console"; permissions?: r
   const cliqueDuplo = async (alvo: MiniDomElement) => {
     assert.equal(propsOf(alvo).disabled, false);
     await act(async () => {
-      const enviar = propsOf(alvo.closest("form")!).onSubmit as (event: { preventDefault(): void }) => void;
+      const enviar = propsOf(associatedForm(alvo)).onSubmit as (event: { preventDefault(): void }) => void;
       enviar({ preventDefault() {} });
       enviar({ preventDefault() {} });
     });
@@ -325,7 +332,9 @@ test("despachos: cada ação aparece com a permissão dela e some sem ela", asyn
       const cancelar = elements(form, (el) => el.localName === "option" && el.getAttribute("value") === "cancelled").length;
       assert.equal(cancelar, caso.extra[0] === "field_dispatch:cancel" ? 1 : 0, `cancelar: ${caso.extra}`);
       const atribuir = elements(form, (el) => el.localName === "option" && el.getAttribute("value") === "assigned").length;
-      assert.equal(atribuir, caso.extra[0] === "field_dispatch:update" ? 1 : 0, `atribuir: ${caso.extra}`);
+      assert.equal(atribuir, 0, "despacho atribuído não oferece a própria situação");
+      const deslocar = elements(form, el => el.localName === "option" && el.getAttribute("value") === "on_route").length;
+      assert.equal(deslocar, caso.extra[0] === "field_dispatch:update" ? 1 : 0, `deslocar: ${caso.extra}`);
     }
     await tela.fechar();
   }
@@ -474,7 +483,7 @@ test("despachos: após revalidar a sessão, uma recusa invalida o operador antes
     await change("Escolher ordem de serviço", "wo-1");
     assert.match(container.textContent, /Seu perfil não tem permissão para consultar pessoas/);
     assert.equal(propsOf(submit()).disabled, true);
-    const handle = propsOf(submit().closest("form")!).onSubmit as (event: { preventDefault(): void }) => void;
+    const handle = propsOf(associatedForm(submit())).onSubmit as (event: { preventDefault(): void }) => void;
     await act(async () => { handle({ preventDefault() {} }); });
     assert.deepEqual(writes, []);
   } finally {
