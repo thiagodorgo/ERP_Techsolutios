@@ -153,6 +153,9 @@ void main() {
     expect(backend.previews, 1);
     expect(find.byType(Image), findsOneWidget);
     expect(find.text('Enviada'), findsOneWidget);
+    // A5 — com a foto gravada, o botão não pede de novo a obrigatória.
+    expect(find.text('Frente\nEnviada · trocar'), findsOneWidget);
+    expect(find.textContaining('obrigatória'), findsNothing);
   });
   test(
     'T-42 foto guardada é baixada pelo cliente autenticado e por endereço interno',

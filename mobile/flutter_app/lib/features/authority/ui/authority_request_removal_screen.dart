@@ -262,7 +262,7 @@ class _AuthorityRequestRemovalScreenState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const PsSectionTitle('Fotos (se quiser)'),
+        const PsSectionTitle('Fotos (opcional)'),
         if (_photos.isEmpty)
           Text('0 de $_maxPhotos fotos', style: muted)
         else

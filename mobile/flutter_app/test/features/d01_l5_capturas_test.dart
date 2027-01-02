@@ -10,6 +10,10 @@ import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_queue_repository.dart';
 import 'package:erp_techsolutions_mobile/core/evidence/evidence_blob_store.dart';
 import 'package:erp_techsolutions_mobile/core/theme/theme_mode_store.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_local_store.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_repository.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/data/yard_entry_photo_store.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/data/yard_entry_photo_upload.dart';
 import 'package:erp_techsolutions_mobile/features/repair_photos/data/repair_photos_repository.dart';
 import 'package:erp_techsolutions_mobile/features/repair_photos/data/repair_photos_api.dart';
 import 'package:go_router/go_router.dart';
@@ -79,6 +83,12 @@ void main() {
                   ),
                   evidenceBlobStoreProvider.overrideWithValue(
                     InMemoryEvidenceBlobStore(),
+                  ),
+                  checklistLocalStoreProvider.overrideWithValue(
+                    InMemoryChecklistLocalStore(),
+                  ),
+                  yardEntryPhotoStoreProvider.overrideWithValue(
+                    InMemoryYardEntryPhotoStore(),
                   ),
                 ],
                 child: RepaintBoundary(

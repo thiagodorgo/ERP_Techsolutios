@@ -27,7 +27,7 @@ class FieldDispatchExecutionGate extends ConsumerStatefulWidget {
 }
 
 class _GateState extends ConsumerState<FieldDispatchExecutionGate> {
-  Future<String?>? _check;
+  Future<FieldDispatchOrderBlock?>? _check;
   Object? _scope;
   bool _waitingForAcceptance = false;
   StreamSubscription<void>? _changes;
@@ -38,7 +38,7 @@ class _GateState extends ConsumerState<FieldDispatchExecutionGate> {
     super.dispose();
   }
 
-  Future<String?> _load(
+  Future<FieldDispatchOrderBlock?> _load(
     WorkOrderRepository orders,
     FieldDispatchRepository dispatches,
   ) async {
@@ -46,7 +46,7 @@ class _GateState extends ConsumerState<FieldDispatchExecutionGate> {
     final order = orders.findById(widget.workOrderId);
     final serverId = order?.serverId;
     if (serverId == null || order!.status.isFinal) return null;
-    return dispatches.blockingDispatchForOrder(serverId);
+    return dispatches.blockForOrder(serverId);
   }
 
   @override
@@ -72,7 +72,7 @@ class _GateState extends ConsumerState<FieldDispatchExecutionGate> {
       }
     }
     _check ??= _load(orders, dispatches);
-    return FutureBuilder<String?>(
+    return FutureBuilder<FieldDispatchOrderBlock?>(
       future: _check,
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
@@ -81,40 +81,56 @@ class _GateState extends ConsumerState<FieldDispatchExecutionGate> {
           );
         }
         if (snapshot.hasError) {
-          return Scaffold(
-            appBar: AppBar(
-              leading: BackButton(
-                onPressed: () {
-                  if (context.canPop()) {
-                    context.pop();
-                  } else {
-                    context.go('/work-orders');
-                  }
-                },
-              ),
-            ),
-            body: SafeArea(
-              child: EmptyState(
-                icon: Icons.sync_problem,
-                title: 'Não foi possível conferir o aceite',
-                message: 'Atualize para continuar.',
-                action: OutlinedButton(
-                  onPressed: () => setState(() {
-                    _check = _load(orders, dispatches);
-                  }),
-                  child: const Text('Atualizar'),
-                ),
-              ),
-            ),
+          return _blocked(
+            icon: Icons.sync_problem,
+            title: 'Não foi possível conferir o aceite',
+            message: 'Atualize para continuar.',
           );
         }
-        final dispatchId = snapshot.data;
-        _waitingForAcceptance = dispatchId != null;
+        final block = snapshot.data;
+        final dispatchId = block?.awaitingId;
+        _waitingForAcceptance = block != null;
         if (dispatchId != null) {
           return FieldDispatchDecisionScreen(dispatchId: dispatchId);
+        }
+        if (block != null) {
+          return _blocked(
+            icon: Icons.block_outlined,
+            title: 'Você não tem despacho ativo nesta OS',
+            message: 'Fale com a central.',
+          );
         }
         return widget.child;
       },
     );
   }
+
+  Widget _blocked({
+    required IconData icon,
+    required String title,
+    required String message,
+  }) => Scaffold(
+    appBar: AppBar(
+      leading: BackButton(
+        onPressed: () {
+          if (context.canPop()) {
+            context.pop();
+          } else {
+            context.go('/work-orders');
+          }
+        },
+      ),
+    ),
+    body: SafeArea(
+      child: EmptyState(
+        icon: icon,
+        title: title,
+        message: message,
+        action: OutlinedButton(
+          onPressed: () => setState(() => _check = null),
+          child: const Text('Atualizar'),
+        ),
+      ),
+    ),
+  );
 }
