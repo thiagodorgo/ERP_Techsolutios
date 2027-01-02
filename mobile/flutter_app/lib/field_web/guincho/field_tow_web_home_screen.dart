@@ -193,8 +193,10 @@ class _TowHomeState extends State<_TowHome> with PendingWorkState<_TowHome> {
     String? tail;
     if (next == WorkOrderStatus.arrived &&
         order.checkinMode != CheckinMode.exempt) {
+      // A placa fica à vista; só os 2 finais são asteriscos.
+      final plate = order.attendedVehiclePlateMasked;
       tail = await _ask(
-        'Confirmar chegada',
+        plate == null ? 'Confirmar chegada' : 'Confirmar chegada · $plate',
         'Dois últimos caracteres da placa',
         maxLength: 2,
       );
