@@ -304,6 +304,7 @@ test("T-20 saída recusada: com projectionBlockedBy diz o cadastro a completar; 
     const props = { process: { ...PROCESS, status: "RELEASE_IN_PROGRESS" }, statement: loaded, context: {}, onDone: () => undefined };
     const unmount = await mount(h(LiberacaoPanel as unknown as React.FC<Json>, props), ["impound:read", "impound:transition", "release:process", "release:approve", "charging:read", "screen:impound_charges", "parties:read_personal"]);
     await click("Concluir liberação");
+    await click("Confirmar saída");
     says(phrase);
     await unmount();
   }

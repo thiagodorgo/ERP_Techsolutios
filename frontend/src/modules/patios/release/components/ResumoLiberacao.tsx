@@ -7,7 +7,7 @@ import { isGatePending, pendingGateCount } from "../release.adapter";
 import type { ReleaseGatePrecondition, ReleaseSection } from "../release.types";
 
 // B-LEG-M01-06b — cartões do topo. Só leem o resultado de `deriveReleaseGate`: nenhum decide por conta própria, então
-// cartão e lista nunca se contradizem. A forma de saída não trava a conclusão, mas sem ela o cartão não diz "Completo". Clicar leva ao que resolver; "Pendências" filtra a lista.
+// cartão e lista nunca se contradizem. A forma de saída não trava a conclusão, mas é pendência como as outras. Clicar leva ao que resolver; "Pendências" filtra a lista.
 const OK = { iconBg: "var(--ps-ok-fundo)", iconColor: "var(--ps-ok)" } as const;
 const HIDDEN = { iconBg: "var(--surface-panel-muted)", iconColor: "var(--text-strong)" } as const;
 const PENDING = { iconBg: "var(--ps-aviso-fundo)", iconColor: "var(--ps-aviso)" } as const;
@@ -19,7 +19,6 @@ function status(text: string) {
 export function ResumoLiberacao({
   preconditions,
   forRepair = false,
-  transportInformed,
   onlyPending,
   onTogglePending,
   onGoTo,
@@ -27,7 +26,6 @@ export function ResumoLiberacao({
   readonly preconditions: readonly ReleaseGatePrecondition[];
   /** Saída para reparo: não há lista de conclusão nem quitação, só autoridade e quem transporta. */
   readonly forRepair?: boolean;
-  readonly transportInformed: boolean;
   readonly onlyPending: boolean;
   readonly onTogglePending: () => void;
   readonly onGoTo: (section: ReleaseSection) => void;
@@ -38,9 +36,8 @@ export function ResumoLiberacao({
   const amountsHidden = preconditions.some((item) => item.section === "quitacao" && item.hidden);
   const authority = pendingIn("autoridade");
   const exit = pendingIn("quem-retira", "transporte");
-  const missing = (items: readonly ReleaseGatePrecondition[], ...others: readonly string[]) =>
-    `falta: ${[...items.map((item) => item.label.toLocaleLowerCase("pt-BR")), ...others].join("; ")}`;
-  const exitComplete = exit.length === 0 && transportInformed;
+  const missing = (items: readonly ReleaseGatePrecondition[]) => `falta: ${items.map((item) => item.label.toLocaleLowerCase("pt-BR")).join("; ")}`;
+  const exitComplete = exit.length === 0;
   const debtsText = amountsHidden ? "Sem acesso" : debts.length === 0 ? "Quitados" : "Pendentes";
 
   return (
@@ -83,9 +80,9 @@ export function ResumoLiberacao({
         {...(exitComplete ? OK : PENDING)}
         value={status(exitComplete ? "Completo" : "Incompleto")}
         label="Quem retira e como sai"
-        hint={exitComplete ? "nada faltando" : missing(exit, ...(transportInformed ? [] : ["forma de saída"]))}
+        hint={exitComplete ? "nada faltando" : missing(exit)}
         ariaLabel={`Quem retira e como sai: ${exitComplete ? "completo" : "incompleto"}. Ir para os dados`}
-        onClick={() => onGoTo(exit[0]?.section ?? (transportInformed ? "quem-retira" : "transporte"))}
+        onClick={() => onGoTo(exit[0]?.section ?? "quem-retira")}
       />
     </div>
   );

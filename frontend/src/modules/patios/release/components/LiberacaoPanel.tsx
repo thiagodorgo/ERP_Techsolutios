@@ -1,7 +1,7 @@
 import { StatePanel } from "../../../../components/patterns";
 import { FileText, Unlock } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Alert, Badge, Button, Card, Chip, Modal, Skeleton } from "../../../../components/ui";
 import { StaleDataBanner } from "../../../../components/patterns";
@@ -19,7 +19,7 @@ import { ConferenciaPeriodoAviso } from "../../legacy-billing/ConferenciaPeriodo
 import { activeRestrictions } from "../../processes/components/aparencias/processoDossie.shared";
 import { formatDateTime } from "../../processes/processes.adapter";
 import type { ProcessAuctionLink, ProcessDetail } from "../../processes/processes.types";
-import { CARRIER_DENIAL_MESSAGES, dailyUnpostableMessage, deriveReleaseGate, isCarrierDenial, isLegacyBilledPeriodOpen, normalizeCarrierPlate, releaseAuctionNotice, releaseStaleMessage, resolveReleaseStage, SERVER_BUSY_REASON, settlementReversalPlace } from "../release.adapter";
+import { CARRIER_DENIAL_MESSAGES, dailyUnpostableMessage, deriveReleaseGate, isCarrierDenial, isConsumeEnabled, isLegacyBilledPeriodOpen, normalizeCarrierPlate, releaseAuctionNotice, releaseStaleMessage, resolveReleaseStage, SERVER_BUSY_REASON, settlementReversalPlace, transportModePending } from "../release.adapter";
 import {
   approveRelease,
   consumeRelease,
@@ -260,6 +260,10 @@ function ProcessReleasePanel({
   const [revertError, setRevertError] = useState<string | null>(null);
   const [settleResult, setSettleResult] = useState<RegisteredSettlement | null>(null);
   const [settleOpen, setSettleOpen] = useState(false);
+  // Concluir é ato final: pede confirmação com a placa e quem retira, e o aviso de sucesso recebe o foco.
+  const [consumeOpen, setConsumeOpen] = useState(false);
+  const [releasedNow, setReleasedNow] = useState(false);
+  const releasedRef = useRef<HTMLDivElement>(null);
   const [recipientOpen, setRecipientOpen] = useState(false);
   // A recusa do último envio da janela de quem retira, para ela apontar o campo.
   const refusalRef = useRef<RetiradorFailure | null>(null);
@@ -278,6 +282,13 @@ function ProcessReleasePanel({
   const [automaticCodes, setAutomaticCodes] = useState<ReadonlySet<string>>(() => new Set());
 
   const stage = resolveReleaseStage(process.status, release);
+  const showReleased = releasedNow && stage === "completed";
+  useEffect(() => {
+    if (!showReleased) return;
+    releasedRef.current?.scrollIntoView?.({ block: "center" });
+    releasedRef.current?.focus({ preventScroll: true });
+  }, [showReleased]);
+  const vehicleLabel = [process.vehiclePlate ?? "Sem placa", process.vehicleBrand, process.vehicleModel].filter(Boolean).join(" · ");
   // Vínculo com leilão, do detalhe: vale nas etapas em que o servidor recusa (abrir a liberação, preparar e sair para reparo).
   const auctionNotice = releaseAuctionNotice(stage, process.activeAuctionEvent);
   // Aviso antes de tentar: quem recusa é o servidor. Só nas etapas em que a liberação ainda pode andar.
@@ -302,6 +313,7 @@ function ProcessReleasePanel({
           ? [{ key: "renajud_active", section: "restricoes", label: "Sem Renajud ativo", detail: "Há Renajud ativo neste veículo. Encerre a restrição em Restrições legais, na ficha, para liberar.", satisfied: false } as const]
           : []),
         ...deriveReleaseGate(release, checks, statement, savedCarrier.state, !amountsVisible),
+        ...transportModePending(release),
         ...(stage === "standard" && !legacyBilledOpen
           ? [{ key: "legacy_billed_period", section: "conferencia", label: "Conferência do sistema antigo", detail: legacyCheckText, satisfied: false } as const]
           : []),
@@ -455,7 +467,10 @@ function ProcessReleasePanel({
     undoRefused: actionError?.scope === "desfazer" && isFinalUndoRefusal(actionError.reason ?? null),
     onUndoOpen: () => setActionError(null),
   };
-  const handleConsume = () => void run("conclusao", () => consumeRelease(context, process.id, release?.version ?? ""));
+  const handleConsume = () => {
+    setConsumeOpen(false);
+    void run("conclusao", () => consumeRelease(context, process.id, release?.version ?? "")).then(({ saved }) => setReleasedNow(saved));
+  };
   // A recusa da revogação aparece NO cartão de revogação (não no topo do painel); o sucesso relê a liberação (404 →
   // sem liberação ativa) e avisa o pai, que relê o processo (de volta à custódia ativa).
   async function revert(input: RevertInput): Promise<void> {
@@ -595,7 +610,7 @@ function ProcessReleasePanel({
 
         {stage === "start" && !auctionNotice ? (
           <>
-            <p className="ondas-liberacaopanel-1" >Inicie a restituição definitiva (congela o total para quitação) ou prepare a saída para reparo (art. 271 §2º).</p>
+            <p className="ondas-liberacaopanel-1" >Inicie a restituição definitiva (o total a pagar fica fechado para a quitação) ou prepare a saída para reparo (art. 271 §2º).</p>
             {canTransition && legacyBilledOpen ? (
               <div style={{ display: "flex", justifyContent: "flex-start" }}>
                 <Button type="button" onClick={() => setRecipientOpen(true)} disabled={busy || outcomeUnknown || renajudActive} aria-label="Iniciar liberação">
@@ -629,6 +644,13 @@ function ProcessReleasePanel({
 
         {stage === "completed" ? (
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            {showReleased ? (
+              <div ref={releasedRef} role="status" tabIndex={-1}>
+                <Alert title="Liberação concluída" tone="info">
+                  {`O veículo ${vehicleLabel} foi liberado${release?.recipientName ? ` para ${release.recipientName}` : ""}.`}
+                </Alert>
+              </div>
+            ) : null}
             <p className="ondas-liberacaopanel-1" >Restituição definitiva concluída{release?.releasedAt ? ` em ${formatDateTime(release.releasedAt)}` : ""}.</p>
             {canSeeAmounts && release?.settledTotal != null ? (
               <p style={{ fontSize: 13, color: "var(--tela-ok-forte)", margin: 0 }}>Total quitado: {formatMoney(release.settledTotal, statement?.currency ?? "BRL")}.</p>
@@ -682,7 +704,7 @@ function ProcessReleasePanel({
 
       {(stage === "standard" || stage === "for_repair_prep") && release ? (
         <>
-          <ResumoLiberacao preconditions={preconditions} forRepair={stage === "for_repair_prep"} transportInformed={Boolean(release.transportMode)} onlyPending={onlyPending} onTogglePending={togglePending} onGoTo={goToSection} />
+          <ResumoLiberacao preconditions={preconditions} forRepair={stage === "for_repair_prep"} onlyPending={onlyPending} onTogglePending={togglePending} onGoTo={goToSection} />
           {stage === "standard" ? (
             <div data-liberacao-secao="pre-condicoes">
               <GateLiberacaoChecklist
@@ -691,7 +713,7 @@ function ProcessReleasePanel({
                 busy={busy || checksSaving || outcomeUnknown}
                 consuming={consuming}
                 error={errorIn("conclusao")}
-                onConsume={handleConsume}
+                onConsume={() => setConsumeOpen(true)}
                 onlyPending={onlyPending}
                 onClearFilter={() => setOnlyPending(false)}
                 onGoTo={goToSection}
@@ -791,6 +813,28 @@ function ProcessReleasePanel({
           }
           onClose={() => setRecipientOpen(false)}
         />
+      ) : null}
+
+      {consumeOpen && stage === "standard" && release ? (
+        <Modal title="Concluir liberação" open size="lg" onClose={() => setConsumeOpen(false)}>
+          <dl className="ondas-liberacaopanel-4">
+            {([["Veículo", vehicleLabel], ["Quem retira", release.recipientName]] as const).map(([label, value]) => (
+              <div key={label} style={{ minWidth: 0 }}>
+                <dt style={{ fontSize: "var(--text-xs)", fontWeight: 700, color: "var(--text-secondary)" }}>{label}</dt>
+                <dd style={{ margin: 0, fontSize: "var(--text-sm)", overflowWrap: "anywhere" }}>{value || "Não informado"}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="ondas-liberacaopanel-1">Confira a placa e a pessoa. Depois de confirmar, a saída do veículo fica registrada.</p>
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" }}>
+            <Button type="button" variant="secondary" onClick={() => setConsumeOpen(false)}>
+              Voltar
+            </Button>
+            <Button type="button" onClick={handleConsume} disabled={busy || checksSaving || outcomeUnknown || !isConsumeEnabled(preconditions)}>
+              Confirmar saída
+            </Button>
+          </div>
+        </Modal>
       ) : null}
 
       {settleOpen && canSettle ? (

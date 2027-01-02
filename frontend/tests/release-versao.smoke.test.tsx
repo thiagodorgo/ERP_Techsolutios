@@ -451,11 +451,13 @@ test("concluir manda a versão lida: se mudou, diz o que mudou, relê e só conc
   const view = await mount(OPERATOR);
   server.other({ recipient_phone: "(81) 98888-8888" });
   await press(view, "Concluir liberação");
+  await press(view, "Confirmar saída");
   assert.equal(server.release.status, "IN_PROGRESS", "não concluiu com dado que a pessoa não viu");
   assert.match(text(section(view.container, "pre-condicoes")), /Esta liberação foi alterada depois que você abriu a tela \(Telefone\)/);
   assert.equal(shown(view, "recipientPhone"), "(81) 98888-8888", "a tela releu");
   assert.equal(button(view.container, OVERWRITE), undefined, "concluir não tem gravar por cima");
   await press(view, "Concluir liberação");
+  await press(view, "Confirmar saída");
   assert.equal(server.release.status, "COMPLETED");
   assert.deepEqual(server.sentTo("/consume"), [{ expected_version: `${RID}:1` }, { expected_version: `${RID}:2` }]);
   await view.unmount();
