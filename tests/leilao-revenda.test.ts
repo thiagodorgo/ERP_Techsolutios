@@ -257,7 +257,7 @@ test("RV24 · rodada deserta não pode ser reavaliada durante a revenda; a rodad
       avaliacao1: "appraisal_round_has_result",
       edital1: "12000.00/6000.00 DESIGNATED",
       avaliacao3: "appraisal_round_has_result",
-      edital1Registro: "aceita", // Reentrega do edital original é idempotente na custódia ativa.
+      edital1Registro: "resale_round_not_new",
       avaliacao4: "aceita",
       edital4: "9000.00/4500.00 DESIGNATED",
     },
