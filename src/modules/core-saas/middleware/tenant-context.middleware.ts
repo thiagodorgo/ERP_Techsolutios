@@ -68,7 +68,7 @@ function resolveEffectivePermissions(
   requestedPermissions: readonly Permission[],
   explicitPermissions: boolean,
 ): Permission[] {
-  const rolePermissions = resolvePermissionsForRoles(roles);
+  const rolePermissions = permissionsOfRoles(roles);
 
   if (!explicitPermissions) {
     return rolePermissions;
@@ -79,6 +79,24 @@ function resolveEffectivePermissions(
   return uniquePermissions(
     rolePermissions.filter((permission) => requestedPermissionSet.has(permission)),
   );
+}
+
+// Conta pura sobre o catálogo em código, refeita dezenas de vezes por pedido. Cada chamada recebe a sua cópia. O teto só
+// existe para lista de papéis repetida ou embaralhada não crescer sem fim.
+const permissionsByRoles = new Map<string, readonly Permission[]>();
+const PERMISSIONS_BY_ROLES_MAX = 500;
+
+function permissionsOfRoles(roles: readonly Role[]): Permission[] {
+  const key = roles.join(",");
+  let permissions = permissionsByRoles.get(key);
+
+  if (!permissions) {
+    permissions = resolvePermissionsForRoles(roles);
+    if (permissionsByRoles.size >= PERMISSIONS_BY_ROLES_MAX) permissionsByRoles.clear();
+    permissionsByRoles.set(key, permissions);
+  }
+
+  return [...permissions];
 }
 
 function parseRoles(values: readonly string[]): Role[] {
