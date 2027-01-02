@@ -217,6 +217,23 @@ if (!connectionString) {
     });
   }
 
+  test("T7 — a troca de senha pelo gancho da identidade: quem grava a senha não cancela nada, o gancho cancela", async () => {
+    const h = await harness();
+    const { LocalAuthCredentialRepository, LocalAuthCredentialService } = await import("../src/modules/auth/index.js");
+    const who = await person(h, "t7g");
+    const { cookie } = await h.trust(who);
+    const credentials = new LocalAuthCredentialService(new LocalAuthCredentialRepository(h.admin), {
+      findByIdForTenant: (userId: string, tenantId: string) =>
+        h.admin.user.findFirst({ where: { id: userId, tenant_id: tenantId }, select: { id: true, tenant_id: true, email: true } }),
+    });
+    const password = newPassword();
+    await credentials.changePasswordWithIdentityHook(jwtFixtureActor(who.tenantId, who.userId, ["viewer"]), password, h.identityLinks);
+    const [row] = await h.trustedRows(who);
+    assert.ok(row!.revoked_at, "a linha tem de ficar revogada");
+    assert.equal(row!.revoked_reason, "credential_changed");
+    assertAsksCode(await h.login(who, { cookie, password }));
+  });
+
   test("T7 — a recusa do gestor não mexe em confiança nenhuma; substituir no mesmo navegador cancela a anterior", async () => {
     const h = await harness();
     const { SessionAdminService } = await import("../src/modules/auth/services/session-admin.service.js");
@@ -253,8 +270,16 @@ if (!connectionString) {
     await h.admin.mfaEnrollment.updateMany({ where: enrolledLater.pair, data: { verified_at: later(enrolledLater.row) } });
     assertAsksCode(await h.login(enrolledLater.who, { cookie: enrolledLater.cookie }), "cadastro refeito depois da confiança");
 
+    // Tudo no passado: com a troca no futuro, quem recusaria seria a defesa irmã (a senha conferida neste pedido).
     const changedLater = await fresh("t8b");
-    await h.admin.localAuthCredential.updateMany({ where: changedLater.pair, data: { password_updated_at: later(changedLater.row) } });
+    const ago = (hours: number) => new Date(Date.now() - hours * 60 * 60 * 1000);
+    await h.admin.mfaEnrollment.updateMany({ where: changedLater.pair, data: { verified_at: ago(4) } });
+    await h.admin.trustedBrowser.updateMany({
+      where: changedLater.pair, data: { created_at: ago(2), expires_at: new Date(ago(2).getTime() + 30 * DAY) },
+    });
+    await h.admin.localAuthCredential.updateMany({ where: changedLater.pair, data: { password_updated_at: ago(3) } });
+    assertEntered(await h.login(changedLater.who, { cookie: changedLater.cookie }), "senha anterior à confiança");
+    await h.admin.localAuthCredential.updateMany({ where: changedLater.pair, data: { password_updated_at: ago(1) } });
     assertAsksCode(await h.login(changedLater.who, { cookie: changedLater.cookie }), "senha trocada depois da confiança");
 
     const locked = await fresh("t8c");
@@ -345,6 +370,33 @@ if (!connectionString) {
       assert.match(output, /"errorClass":"Error"/);
       assert.equal(output.includes(marker), false, "a mensagem do erro não vai ao log");
       assertEntered(await h.login(who, { cookie }), "passado o erro, a confiança volta a valer");
+    }
+  });
+
+  test("T10 — o próprio banco recusa a consulta da confiança: a senha certa segue para o código, e o código abre a sessão", async () => {
+    const h = await harness();
+    const { PrismaAccountSecurityRepository } = await import("../src/modules/auth/repositories/account-security.repository.js");
+    const { withTenantRls } = await import("../src/database/rls.js");
+    const proto = PrismaAccountSecurityRepository.prototype;
+    const who = await person(h, "t10b");
+    const { cookie } = await h.trust(who);
+    await h.endAllSessions(who);
+    const original = proto.useTrustedBrowser;
+    // Erro REAL do PostgreSQL (42P01) dentro da transação da confiança, que fica abortada.
+    proto.useTrustedBrowser = async function (this: unknown, tenantId: string) {
+      await withTenantRls((this as { client: typeof h.client }).client, tenantId, (tx) => tx.$queryRaw`SELECT 1 FROM tabela_ausente_mfa_30`);
+      return assert.fail("o banco tinha de recusar");
+    };
+    try {
+      const reply = await h.login(who, { cookie });
+      assertAsksCode(reply, "erro do banco não recusa a senha certa nem dispensa o código");
+      assert.deepEqual(reply.setCookie, []);
+      assert.equal((await h.liveSessions(who)).length, 0);
+      const finished = await h.verify(await h.challenge(who), await h.freshCode(who));
+      assert.equal(finished.status, 200, finished.text);
+      assert.equal((await h.liveSessions(who)).length, 1);
+    } finally {
+      proto.useTrustedBrowser = original;
     }
   });
 

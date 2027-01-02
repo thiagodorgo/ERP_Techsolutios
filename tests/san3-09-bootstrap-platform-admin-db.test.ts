@@ -618,13 +618,17 @@ if (!connectionString) {
           });
 
           await bootstrapPlatformAdmin(drillClient!, readBootstrapInput(
-            { PLATFORM_ADMIN_EMAIL: ADMIN_EMAIL, PLATFORM_ADMIN_PASSWORD: "OutraSenhaReset-2026!" },
+            { PLATFORM_ADMIN_EMAIL: ADMIN_EMAIL, PLATFORM_ADMIN_PASSWORD: "NovaSenhaReset-2026!" },
             { dryRun: false, passwordStdin: false, resetPassword: true },
           ));
 
           const after = await drillClient!.trustedBrowser.findUniqueOrThrow({ where: { id: trusted.id } });
           assert.ok(after.revoked_at, "a confiança deve ser cancelada no reset");
           assert.equal(after.revoked_reason, "credential_changed");
+
+          // Devolve o que o T2.8 espera: a senha do T2.6 (a mesma acima) e nenhum segundo fator cadastrado.
+          await drillClient!.trustedBrowser.delete({ where: { id: trusted.id } });
+          await drillClient!.mfaEnrollment.deleteMany({ where: { tenant_id: firstTenantId!, user_id: admin.id } });
         });
 
         // T2.7 — papel efêmero NOSUPERUSER NOBYPASSRLS ─────────────────────────────────────────────────

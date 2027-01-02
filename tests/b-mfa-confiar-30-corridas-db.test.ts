@@ -153,6 +153,41 @@ if (!connectionString) {
     }
   }
 
+  // A reautenticação do desvínculo já espera a família da senha e esconderia a trava da pessoa: aqui a criação começa DEPOIS dela.
+  test("T12 — criar entre a senha conferida e a escrita do desvínculo: a revogação espera e alcança a confiança nova", async () => {
+    const h = await harness();
+    const { IdentityLinkService } = await import("../src/modules/auth/services/identity-link.service.js");
+    const revoker = REVOKERS.find((candidate) => candidate.name === "desvínculo pedido pela pessoa")!;
+    const scene = await revoker.scene(h);
+    const op = await operation(h, scene, "criar");
+    const run = await revoker.prepare(h, scene, { sessionsOpen: true });
+    h.logs.length = 0;
+    const checked = barrier();
+    const stop = barrier();
+    const proto = IdentityLinkService.prototype as any;
+    const original = proto.reauthenticate;
+    proto.reauthenticate = async function (...args: unknown[]) {
+      await original.apply(this, args);
+      await checked.hold();
+    };
+    try {
+      const unlinking = run(h.client);
+      await Promise.race([checked.reached, unlinking.then(() => assert.fail("o desvínculo terminou antes da barreira"))]);
+      const { held, second, waited } = await pausing("createTrustedBrowser", "after", stop, () => race(h, stop, op.fire, () => {
+        checked.release();
+        return unlinking;
+      }));
+      noDeadlock(h, [held, second]);
+      assertEntered((held as PromiseFulfilledResult<Reply>).value);
+      assert.equal((await aliveTrust(h, scene.target)).length, 0, "a confiança recém-criada também cai");
+      assert.equal((await h.liveSessions(scene.target)).length, 0, "e a sessão dela");
+      assert.equal(waited, true, "o desvínculo tem de esperar a criação");
+    } finally {
+      checked.release();
+      proto.reauthenticate = original;
+    }
+  });
+
   for (const act of ["pedir", "cancelar"] as const) {
     const emailScene = async (h: TrustedBrowserHarness, stop: ReturnType<typeof barrier> | undefined) => {
       await allowEmailRequester();
