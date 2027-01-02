@@ -17,7 +17,7 @@ process.env.MOBILE_NAVIGATION_CAP_GLOBAL_DAY = "10";
 const { env, envSchema } = await import("../src/config/env.js");
 const { NavigationSettingsService, MemoryNavigationSettingsStore, createDefaultNavigationSettings } = await import("../src/modules/mobile-navigation/navigation-settings.js");
 const { NavigationService } = await import("../src/modules/mobile-navigation/navigation.service.js");
-const { createNavigationProvider } = await import("../src/modules/mobile-navigation/navigation-providers.js");
+const { createNavigationProvider, normalizeAwsRoute } = await import("../src/modules/mobile-navigation/navigation-providers.js");
 const { consumeNavigationAllowance } = await import("../src/modules/mobile-navigation/navigation-limits.js");
 const { createDefaultGeoRoutingService, GeoRoutingService } = await import("../src/modules/geo-routing/geo-routing.service.js");
 const { sanitizeForLog } = await import("../src/infra/logging/log-sanitizer.js");
@@ -254,4 +254,36 @@ test("NAV-SRV-11: produção ligada e incompleta recusa subir, sem escrever chav
     assert.deepEqual(issues.map(issue => issue.path.join(".")), ["MOBILE_NAVIGATION_AWS_ENABLED"], name);
     for (const key of [ROUTE_KEY, MAP_KEY]) assert.equal(JSON.stringify(issues).includes(key), false, name);
   }
+});
+
+// Resposta no formato publicado da AWS (RouteVehicleTravelStep e RouteRoundaboutPassStepDetails: lado, ângulo e
+// intensidade, sem número de saída). É montada da documentação: nenhuma chamada à AWS foi feita para gravá-la.
+const roundaboutAnswer = (details: Record<string, unknown> | undefined, extra: Record<string, unknown> = {}) => ({
+  Routes: [{ Summary: { Distance: 200, Duration: 20 }, Legs: [{
+    Geometry: { LineString: [[-46, -23], [-46.05, -23.05], [-46.1, -23.1]] },
+    VehicleLegDetails: { TravelSteps: [
+      { Type: "Depart", Distance: 100, Duration: 10, GeometryOffset: 0 },
+      { Type: "RoundaboutPass", Distance: 100, Duration: 10, GeometryOffset: 1, NextRoad: { RoadName: [{ Language: "pt-BR", Value: "Avenida B" }] }, ...(details ? { RoundaboutPassStepDetails: { Intersection: [], ...details } } : {}), ...extra },
+      { Type: "Arrive", Distance: 0, Duration: 0, GeometryOffset: 2 },
+    ] },
+  }] }],
+});
+
+test("NAV-SRV-12: rotatória em que se passa reto chega ao app como rotatória, com o lado, e nunca como manobra desconhecida", () => {
+  const cases: [Record<string, unknown> | undefined, string | null][] = [
+    [{ SteeringDirection: "Straight", TurnAngle: 0, TurnIntensity: "Typical" }, "straight"],
+    [{ SteeringDirection: "Right", TurnAngle: 85, TurnIntensity: "Typical" }, "right"],
+    [{ SteeringDirection: "Left", TurnAngle: -30, TurnIntensity: "Slight" }, "slight_left"],
+    [{}, null],
+    [undefined, null],
+  ];
+  for (const [details, modifier] of cases) {
+    const step = normalizeAwsRoute(roundaboutAnswer(details)).steps[1]!;
+    assert.deepEqual([step.type, step.modifier, step.exit_number, step.road_name], ["roundabout_enter", modifier, null, "Avenida B"]);
+  }
+});
+
+test("NAV-SRV-13: na rotatória, só o número relativo vira saída; a placa da rodovia não", () => {
+  assert.equal(normalizeAwsRoute(roundaboutAnswer({ RelativeExit: 2 })).steps[1]!.exit_number, 2);
+  assert.equal(normalizeAwsRoute(roundaboutAnswer({}, { ExitNumber: [{ Value: "42" }] })).steps[1]!.exit_number, null);
 });

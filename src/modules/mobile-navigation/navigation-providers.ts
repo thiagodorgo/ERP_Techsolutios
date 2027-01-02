@@ -21,7 +21,9 @@ function offset(value: unknown, length: number): number {
   return n;
 }
 function name(value: unknown): string | null { return typeof value === "string" ? value.slice(0, 250) : null; }
-const awsTypes: Record<string, NavStepType> = { Depart: "depart", Arrive: "arrive", Continue: "continue", ContinueHighway: "continue", Turn: "turn", Keep: "keep", Ramp: "ramp", EnterHighway: "enter_highway", Exit: "exit_highway", RoundaboutEnter: "roundabout_enter", RoundaboutExit: "roundabout_exit", UTurn: "u_turn" };
+// RoundaboutPass é a rotatória atravessada num passo só. Vira `roundabout_enter`, que o app instalado já fala ("Entre na
+// rotatória"). Não vira `turn`: "Vire à esquerda" mandaria contra o sentido da rotatória.
+const awsTypes: Record<string, NavStepType> = { Depart: "depart", Arrive: "arrive", Continue: "continue", ContinueHighway: "continue", Turn: "turn", Keep: "keep", Ramp: "ramp", EnterHighway: "enter_highway", Exit: "exit_highway", RoundaboutEnter: "roundabout_enter", RoundaboutExit: "roundabout_exit", RoundaboutPass: "roundabout_enter", UTurn: "u_turn" };
 function awsModifier(details: unknown): NavModifier | null {
   if (!details || typeof details !== "object") return null;
   const d = obj(details);
@@ -50,8 +52,9 @@ export function normalizeAwsRoute(raw: unknown): NavigationRoute {
       const type = typeof step.Type === "string" ? step.Type : "Other";
       const maneuver = step[`${type}StepDetails`];
       const nextRoad = step.NextRoad ? obj(step.NextRoad) : null;
-      const exit = localized(step.ExitNumber);
-      const relativeExit = type === "RoundaboutExit" && maneuver ? obj(maneuver).RelativeExit : null;
+      // `ExitNumber` é a placa da saída da rodovia; na rotatória atravessada só o número relativo serve.
+      const exit = type === "RoundaboutPass" ? null : localized(step.ExitNumber);
+      const relativeExit = (type === "RoundaboutExit" || type === "RoundaboutPass") && maneuver ? obj(maneuver).RelativeExit : null;
       steps.push({ index: steps.length, type: awsTypes[type] ?? "other", modifier: awsModifier(maneuver),
         road_name: nextRoad ? localized(nextRoad.RoadName) : null,
         exit_number: typeof relativeExit === "number" && Number.isInteger(relativeExit) && relativeExit > 0 ? relativeExit : exit && /^\d+$/.test(exit) ? Number(exit) : null,

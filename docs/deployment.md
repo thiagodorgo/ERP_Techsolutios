@@ -1151,6 +1151,10 @@ Em produção, ligada, o servidor recusa subir sem uma das duas chaves, com regi
    organização, de ao menos um pátio ativo (sem pátio, o teto é zero e a resposta é 429).
 8. Provar o isolamento: outra organização recebe `navigation.mode = off` e `map_style_url = null`, e a rota responde 409.
 
+**Rotatória e instalador.** Nada aqui exige instalador novo. A rotatória atravessada num passo só chega ao aplicativo já
+instalado como "Entre na rotatória", com a via seguinte na voz e a seta do lado. A AWS não manda o número da saída nesse
+tipo de passo, então ele não é falado. Falar também o lado dependeria de instalador novo.
+
 **Voltar atrás**, do mais rápido ao mais amplo:
 1. Painel: "Desligado" no grupo. A próxima rota já responde 409. Quem está navegando termina com a rota carregada, e o
    mapa para quando o app é reaberto.
