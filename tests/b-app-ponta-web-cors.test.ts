@@ -75,7 +75,9 @@ test("API e portal aceitam só a origem listada", async (context) => {
       });
 
       assert.equal(response.headers.get("access-control-allow-origin"), origin === LISTED ? LISTED : null, label);
-      assert.equal(response.headers.get("access-control-allow-credentials"), null, label);
+      // MFA-30: a entrada da web guarda o cookie da confiança; o portal da autoridade segue sem credenciais.
+      const trusts = route.url === `${api}/api/v1/auth/login`;
+      assert.equal(response.headers.get("access-control-allow-credentials"), trusts ? "true" : null, label);
       if (origin === LISTED) {
         assert.equal(response.status, 204, label);
         assert.ok(headerValues(response, "access-control-allow-methods").includes(route.method), label);

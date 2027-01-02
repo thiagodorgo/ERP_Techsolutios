@@ -591,6 +591,42 @@ if (!connectionString) {
           assert.equal(auditDepois, auditAntes + 1, "auditoria deve crescer +1 no reset");
         });
 
+        await t.test("T2.6b --reset-password cancela o navegador de confiança do administrador (MFA-30)", async () => {
+          const admin = await drillClient!.user.findFirstOrThrow({ where: { tenant_id: firstTenantId! }, select: { id: true } });
+          await drillClient!.mfaEnrollment.create({
+            data: {
+              tenant_id: firstTenantId!,
+              user_id: admin.id,
+              encrypted_secret: "ficticio",
+              secret_iv: "ficticio",
+              secret_auth_tag: "ficticio",
+              status: "active",
+              verified_at: new Date(),
+              created_by: admin.id,
+              updated_by: admin.id,
+            },
+          });
+          const createdAt = new Date();
+          const trusted = await drillClient!.trustedBrowser.create({
+            data: {
+              tenant_id: firstTenantId!,
+              user_id: admin.id,
+              token_hash: "a".repeat(64),
+              created_at: createdAt,
+              expires_at: new Date(createdAt.getTime() + 30 * 24 * 60 * 60 * 1000),
+            },
+          });
+
+          await bootstrapPlatformAdmin(drillClient!, readBootstrapInput(
+            { PLATFORM_ADMIN_EMAIL: ADMIN_EMAIL, PLATFORM_ADMIN_PASSWORD: "OutraSenhaReset-2026!" },
+            { dryRun: false, passwordStdin: false, resetPassword: true },
+          ));
+
+          const after = await drillClient!.trustedBrowser.findUniqueOrThrow({ where: { id: trusted.id } });
+          assert.ok(after.revoked_at, "a confiança deve ser cancelada no reset");
+          assert.equal(after.revoked_reason, "credential_changed");
+        });
+
         // T2.7 — papel efêmero NOSUPERUSER NOBYPASSRLS ─────────────────────────────────────────────────
 
         await t.test("T2.7 papel efêmero NOSUPERUSER NOBYPASSRLS: criação + idempotência + RLS morde sem GUC", async () => {

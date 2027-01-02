@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "mfa-confiar-30-t13",
+  "reason": "Registra o helper que cancela a confiança do navegador dentro da transação de cada ato que encerra o acesso.",
+  "decisionRef": "MFA-30 · plano seção 4 · 2027-01-02",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auth/repositories/trusted-browser-revocation.ts\t-.lockPersonForAccessEnd\ttx\tRAW-SQL($queryRaw)\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "Trava a linha da pessoa, filtrada por tenant_id e id, no tx com contexto de organização do chamador; não devolve dado e serializa o encerramento com a criação e o uso da confiança."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auth/repositories/trusted-browser-revocation.ts\t-.revokeTrustedBrowsers\ttx\tRAW-SQL($queryRaw)\ttrusted_browsers\tPARAMETRO(tx)\t×2",
+      "reason": "Lê e trava, em ordem de id, as confianças abertas, filtradas por tenant_id (e user_id, salvo na suspensão da organização), no tx com contexto do chamador."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auth/repositories/trusted-browser-revocation.ts\t-.revokeTrustedBrowsers\ttx.auditLog\tauditLog.create\taudit_logs\tPARAMETRO(tx)\t×1",
+      "reason": "Registra o cancelamento na auditoria da mesma organização, na transação do ato; sem segredo nem hash."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auth/repositories/trusted-browser-revocation.ts\t-.revokeTrustedBrowsers\ttx.trustedBrowser\ttrustedBrowser.updateMany\ttrusted_browsers\tPARAMETRO(tx)\t×1",
+      "reason": "Cancela as confianças abertas filtrando tenant_id no tx com contexto do chamador; só grava o cancelamento e o motivo."
+    }
+  ]
+}
