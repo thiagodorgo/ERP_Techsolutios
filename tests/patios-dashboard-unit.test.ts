@@ -91,6 +91,7 @@ test("toPatiosDashboardSummaryDto: allowlist §2.8 — nenhum tenantId/campo int
   const dto = toPatiosDashboardSummaryDto({
     occupancy: [{ yardId: "y1", yardName: "Pátio 1", totalSpots: 10, occupiedSpots: 4, freeSpots: 6, blockedSpots: 0 }],
     totalProcesses: 4,
+    activeProcesses: 3,
     processesByPhase: { RECEPTION: 1, CUSTODY: 1, RELEASE: 0, AUCTION: 1, CLOSED: 1 },
     overdueNotifications: 2,
     releaseQueueDepth: 0,
@@ -104,6 +105,7 @@ test("toPatiosDashboardSummaryDto: allowlist §2.8 — nenhum tenantId/campo int
   const allowedTopLevel = new Set([
     "occupancy",
     "totalProcesses",
+    "activeProcesses",
     "processesByPhase",
     "overdueNotifications",
     "releaseQueueDepth",

@@ -21,6 +21,7 @@ import {
 } from "./patios-dashboard.analytics.js";
 import {
   buildStatisticIndicators,
+  countActiveProcesses,
   emptyProcessesByPhase,
   monthKeyOf,
   PHASE_BUCKET_BY_STATUS,
@@ -134,6 +135,7 @@ export class InMemoryPatiosDashboardRepository implements PatiosDashboardReposit
     return {
       occupancy,
       totalProcesses: processes.length,
+      activeProcesses: countActiveProcesses(processesByPhase),
       processesByPhase,
       overdueNotifications,
       releaseQueueDepth,

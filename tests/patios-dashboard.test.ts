@@ -44,6 +44,7 @@ if (!connectionString) {
       assert.equal(summary.processesByPhase.RECEPTION, 1, "1 processo RECEPTION");
       assert.equal(summary.processesByPhase.AUCTION, 1, "1 processo LOTTED");
       assert.equal(summary.processesByPhase.CLOSED, 1, "1 processo AUCTION_CLOSED");
+      assert.equal(summary.activeProcesses, 3, "encerrado não conta como ativo");
       assert.equal(summary.openLots, 1, "1 processo LOTTED conta como lote aberto");
     } finally {
       await teardown(client, ctx.tenantId);

@@ -85,9 +85,13 @@ export function adaptPatiosDashboardSummary(response: unknown): PatiosDashboardS
     .map((item) => adaptDeadlineAlert(item))
     .filter((item): item is DeadlineAlert => item !== null);
 
+  const totalProcesses = readNumber(record, ["totalProcesses", "total_processes"]) ?? 0;
+
   return {
     occupancy,
-    totalProcesses: readNumber(record, ["totalProcesses", "total_processes"]) ?? 0,
+    totalProcesses,
+    // Servidor anterior ao campo: o mesmo cálculo, com a fase que ele já manda.
+    activeProcesses: readNumber(record, ["activeProcesses", "active_processes"]) ?? Math.max(0, totalProcesses - processesByPhase.CLOSED),
     processesByPhase,
     overdueNotifications: readNumber(record, ["overdueNotifications", "overdue_notifications"]) ?? 0,
     releaseQueueDepth: readNumber(record, ["releaseQueueDepth", "release_queue_depth"]) ?? 0,
