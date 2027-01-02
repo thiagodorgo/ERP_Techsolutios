@@ -87,6 +87,7 @@ export function toChargeStatementDto(statement: ChargeStatement, authorNames: Re
       authorName: authorNames.get(statement.exemption.actorUserId) ?? "Operador registrado",
       registeredAt: statement.exemption.registeredAt,
     } } : {}),
+    ...(statement.dailyPending ? { dailyPending: { code: statement.dailyPending.code, message: statement.dailyPending.message, count: statement.dailyPending.count } } : {}),
     legacyRemovalState: statement.legacyRemovalState,
     currency: statement.currency,
     lines: statement.lines.map((charge) => ({
