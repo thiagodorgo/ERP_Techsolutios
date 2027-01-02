@@ -565,6 +565,7 @@ void main() {
       );
       tester.view.physicalSize = const Size(390, 1200);
       await tester.pumpAndSettle();
+      expect(find.text('Fotos (opcional)'), findsOneWidget);
       final botao = find.widgetWithText(PsPrimaryButton, 'Pedir remoção');
       await tester.ensureVisible(botao);
       final ponto = tester.getCenter(botao);
