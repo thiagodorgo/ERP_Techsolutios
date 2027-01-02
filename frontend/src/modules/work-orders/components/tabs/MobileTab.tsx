@@ -16,7 +16,7 @@ type LoadState =
 // Ω3F-7b — aba "Mobile" do Hub da OS. Reúne o que veio do app de campo:
 //  1) Timeline das etapas do despacho vinculado à OS (enviado→aceito→iniciado→origem→destino) com data-hora;
 //  2) Mapa de posição por etapa — DIFERIDO para a Junta de Mapas (marcador abaixo);
-//  3) Preview do checklist congelado (checklistSnapshot) preenchido no app.
+//  3) Modelo da vistoria guardado no despacho (checklistSnapshot): os campos, não as respostas.
 // Estados §7: loading/erro/vazio honesto. PT-BR acentuado; sem UUID/termo técnico cru na UI (§11).
 
 
@@ -30,7 +30,7 @@ const STAGE_DEFS: readonly { readonly label: string; readonly pick: (d: Dispatch
   { label: "Concluído no destino", pick: (d) => d.completedAt },
 ];
 
-// --- Preview defensivo do checklist congelado (JSON opaco) ---
+// --- Modelo da vistoria guardado no despacho (JSON opaco) ---
 type ChecklistRow = { readonly label: string; readonly value: string };
 
 function coerceValue(value: unknown): string {
@@ -56,34 +56,25 @@ function readFirstString(record: Record<string, unknown>, keys: readonly string[
 function rowFromItem(item: unknown, index: number): ChecklistRow {
   if (item && typeof item === "object" && !Array.isArray(item)) {
     const record = item as Record<string, unknown>;
-    const label = readFirstString(record, ["label", "title", "name", "question", "text", "key", "item"]) ?? `Item ${index + 1}`;
+    const label = readFirstString(record, ["label", "title", "name", "question", "text"]) ?? `Item ${index + 1}`;
     for (const key of ["value", "answer", "response", "checked", "status", "result", "note", "notes", "observation"]) {
       if (key in record) return { label, value: coerceValue(record[key]) };
     }
-    return { label, value: "—" };
+    return { label, value: record.required === true ? "Obrigatório" : "Opcional" };
   }
   return { label: `Item ${index + 1}`, value: coerceValue(item) };
 }
 
+/** O retrato traz nome e itens dentro de `template`; o formato antigo, na raiz. Sem itens, nada é mostrado: chave interna nunca vira texto. */
 function parseChecklistSnapshot(snapshot: unknown): { readonly title: string | null; readonly rows: readonly ChecklistRow[] } | null {
-  if (snapshot === null || snapshot === undefined) return null;
-
-  if (Array.isArray(snapshot)) {
-    return { title: null, rows: snapshot.map(rowFromItem) };
-  }
-  if (typeof snapshot === "object") {
-    const record = snapshot as Record<string, unknown>;
-    const title = readFirstString(record, ["name", "title", "templateName", "template_name"]);
-    const items = record.items ?? record.fields ?? record.questions ?? record.answers;
-    if (Array.isArray(items)) {
-      return { title, rows: items.map(rowFromItem) };
-    }
-    const rows = Object.entries(record)
-      .filter(([key]) => !["name", "title", "templateName", "template_name", "id"].includes(key))
-      .map(([key, value]) => ({ label: key, value: coerceValue(value) }));
-    return { title, rows };
-  }
-  return { title: null, rows: [{ label: "Checklist", value: coerceValue(snapshot) }] };
+  if (Array.isArray(snapshot)) return { title: null, rows: snapshot.map(rowFromItem) };
+  if (!snapshot || typeof snapshot !== "object") return null;
+  const root = snapshot as Record<string, unknown>;
+  const template = root.template;
+  const record = template && typeof template === "object" && !Array.isArray(template) ? (template as Record<string, unknown>) : root;
+  const items = record.items ?? record.fields ?? record.questions ?? record.answers;
+  if (!Array.isArray(items)) return null;
+  return { title: readFirstString(record, ["name", "title", "templateName", "template_name"]), rows: items.map(rowFromItem) };
 }
 
 export function MobileTab({
@@ -150,22 +141,22 @@ export function MobileTab({
           andaime "em breve" na tela (§11.2) — a seção simplesmente não existe até haver o que mostrar. Ver
           P-Ω3F7B-MAPA-ETAPA. */}
 
-      {/* --- Preview do checklist congelado --- */}
+      {/* --- Modelo da vistoria --- */}
       <div className="ondas-mobiletab-1" >
         <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
           <ListChecks size={18} aria-hidden style={{ color: "var(--tela-info)" }} />
-          <div className="ondas-mobiletab-2" >Checklist do atendimento</div>
+          <div className="ondas-mobiletab-2" >Modelo da vistoria</div>
         </div>
-        <div className="ondas-mobiletab-3" >Molde preenchido pelo técnico no app, congelado no momento do atendimento.</div>
+        <div className="ondas-mobiletab-3" >Campos que o técnico preenche no aplicativo, como estavam quando a OS foi despachada.</div>
 
         {!checklist || checklist.rows.length === 0 ? (
           <div style={{ marginTop: 16, padding: "24px 20px", textAlign: "center", border: "1px dashed var(--tela-fio)", borderRadius: 12 }}>
-            <div style={{ fontSize: 13, color: "var(--tela-texto-4)" }}>Nenhum checklist preenchido no app.</div>
+            <div style={{ fontSize: 13, color: "var(--tela-texto-4)" }}>O modelo da vistoria aparece aqui depois do despacho.</div>
           </div>
         ) : (
           <div style={{ marginTop: 14 }}>
             {checklist.title ? <div style={{ fontSize: 13, fontWeight: 700, color: "var(--tela-texto)", marginBottom: 8 }}>{checklist.title}</div> : null}
-            <div style={{ border: "1px solid var(--tela-neutro-fundo)", borderRadius: 12, overflow: "hidden" }}>
+            <div role="region" aria-label="Campos do modelo da vistoria" tabIndex={0} style={{ border: "1px solid var(--tela-neutro-fundo)", borderRadius: 12, maxHeight: 420, overflowY: "auto" }}>
               {checklist.rows.map((row, index) => (
                 <div key={`${row.label}-${index}`} style={{ display: "flex", justifyContent: "space-between", gap: 12, padding: "10px 14px", borderTop: index === 0 ? "none" : "1px solid var(--tela-neutro-fundo)", background: index % 2 === 0 ? "var(--surface-panel)" : "var(--surface-panel-muted)" }}>
                   <span style={{ fontSize: 12.5, color: "var(--tela-texto-3)", fontWeight: 600 }}>{row.label}</span>

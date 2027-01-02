@@ -5,6 +5,19 @@ import {
   type ListFieldDispatchesResult,
 } from "./field-dispatch.types.js";
 
+/** A hora de cada etapa do despacho; `null` = ainda não aconteceu. Igual no detalhe e na lista, que o site lê. */
+function stageTimesDto(dispatch: FieldDispatch) {
+  return {
+    acceptedAt: dispatch.acceptedAt?.toISOString() ?? null,
+    onRouteAt: dispatch.onRouteAt?.toISOString() ?? null,
+    arrivedAt: dispatch.arrivedAt?.toISOString() ?? null,
+    inServiceAt: dispatch.inServiceAt?.toISOString() ?? null,
+    completedAt: dispatch.completedAt?.toISOString() ?? null,
+    cancelledAt: dispatch.cancelledAt?.toISOString() ?? null,
+    failedAt: dispatch.failedAt?.toISOString() ?? null,
+  };
+}
+
 export function toFieldDispatchDto(dispatch: FieldDispatch) {
   return {
     id: dispatch.id,
@@ -16,13 +29,7 @@ export function toFieldDispatchDto(dispatch: FieldDispatch) {
     status: dispatch.status,
     observation: dispatch.observation,
     reason: dispatch.reason,
-    acceptedAt: dispatch.acceptedAt?.toISOString() ?? null,
-    onRouteAt: dispatch.onRouteAt?.toISOString() ?? null,
-    arrivedAt: dispatch.arrivedAt?.toISOString() ?? null,
-    inServiceAt: dispatch.inServiceAt?.toISOString() ?? null,
-    completedAt: dispatch.completedAt?.toISOString() ?? null,
-    cancelledAt: dispatch.cancelledAt?.toISOString() ?? null,
-    failedAt: dispatch.failedAt?.toISOString() ?? null,
+    ...stageTimesDto(dispatch),
     createdBy: dispatch.createdBy,
     updatedBy: dispatch.updatedBy,
     createdAt: dispatch.createdAt.toISOString(),
@@ -49,6 +56,7 @@ export function toFieldDispatchListDto(result: ListFieldDispatchesResult, names?
       status: dispatch.status,
       observation: dispatch.observation ?? null,
       reason: dispatch.reason ?? null,
+      ...stageTimesDto(dispatch),
       createdAt: dispatch.createdAt.toISOString(),
       updatedAt: dispatch.updatedAt.toISOString(),
     })),
