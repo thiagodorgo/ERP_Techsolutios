@@ -285,7 +285,7 @@ for (const superseded of [false, true]) {
       async () => undefined, async () => true, async () => true, undefined,
       { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" as const }] },
       undefined, undefined, undefined, undefined, differences);
-    const result = await service.importResults({ tenantId: f.tenantId, userId: f.actorId }, f.eventId, {
+    const result = await service.importResults({ tenantId: f.tenantId, userId: f.actorId, roles: ["manager"], permissions: ["auction:record_result", "impound:transition"] }, f.eventId, {
       content: `outcome,round_number,sold_amount,process_id\nSOLD,1,150.00,${row.processId}\n`,
     });
     assert.equal(result.status, "PARTIAL");
@@ -330,7 +330,7 @@ test("T-C-notas · venda encerrada na planilha recebe mensagem em português", a
     async () => undefined, async () => false, async () => ({ examined: true, accrued: 0, errors: 0 }),
     async () => undefined, async () => true, async () => true, undefined,
     { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" as const }] });
-  const result = await service.importResults({ tenantId: f.tenantId, userId: f.actorId }, f.eventId, {
+  const result = await service.importResults({ tenantId: f.tenantId, userId: f.actorId, roles: ["manager"], permissions: ["auction:record_result", "impound:transition"] }, f.eventId, {
     content: `outcome,round_number,process_id\nNO_PAYMENT,2,${vehicle.id}\n`,
   });
   assert.equal(result.status, "PARTIAL");
