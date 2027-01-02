@@ -8,6 +8,8 @@ import {
   PasswordChangeError,
   postAccountLink,
   refreshWithJwt,
+  SESSION_RENEWAL_TIMEOUT_MS,
+  SessionRenewalUnavailableError,
   startForcedEnrollment,
   verifySecondFactorWithJwt,
   type PasswordChangeInput,
@@ -17,6 +19,7 @@ import {
   getStoredAuthSession,
   getStoredRefreshToken,
   getStoredToken,
+  rememberReplacedCredential,
   setStoredAuthSession,
   storeEntrySession,
   updateStoredAuthTokens,
@@ -122,19 +125,69 @@ export function getCurrentAuthState(): AuthSession | null {
   return getStoredAuthSession();
 }
 
-async function refreshStoredSession(): Promise<AuthSession> {
-  const refreshToken = getStoredRefreshToken();
+const SESSION_RENEWAL_LOCK = "renovacao-da-sessao";
+// Maior que o prazo de uma renovação: se a aba da vez ficar sem resposta, ela solta a vez e a próxima ainda tenta.
+const SESSION_RENEWAL_WAIT_MS = SESSION_RENEWAL_TIMEOUT_MS + 5_000;
 
-  if (!refreshToken) {
+/** A sessão é uma só para todas as abas, e a renovação também: uma aba por vez fala com o servidor. */
+async function refreshStoredSession(): Promise<AuthSession> {
+  const requested = getStoredAuthSession();
+  const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+
+  // Navegador sem esse recurso: cada aba renova a sua, como antes.
+  if (!requested || !locks) return renewSession(requested);
+
+  const waiting = new AbortController();
+  const timer = setTimeout(() => waiting.abort(), SESSION_RENEWAL_WAIT_MS);
+
+  try {
+    return await locks.request(SESSION_RENEWAL_LOCK, { signal: waiting.signal }, () => {
+      clearTimeout(timer);
+      return renewSession(requested);
+    });
+  } catch (error) {
+    // Com a vez, o cronômetro já foi desligado: só chega aqui abortado quem cansou de esperar.
+    throw waiting.signal.aborted ? new SessionRenewalUnavailableError() : error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function isSameLogin(session: AuthSession | null, requested: AuthSession): session is AuthSession {
+  return session !== null &&
+    session.user.id === requested.user.id &&
+    session.tenant?.id === requested.tenant?.id &&
+    session.sessionId === requested.sessionId;
+}
+
+/** `requested` é a sessão de quando a renovação foi pedida; a guardada agora pode ser outra, ou nenhuma. */
+async function renewSession(requested: AuthSession | null): Promise<AuthSession> {
+  const current = getStoredAuthSession();
+
+  // Saiu, entrou de novo ou trocou de organização durante a espera: não usa nem apaga a sessão que está lá.
+  if (requested && !isSameLogin(current, requested)) {
+    throw new Error("Resposta de renovação obsoleta.");
+  }
+
+  const refreshToken = current?.refreshToken;
+
+  if (!current || !refreshToken) {
     clearStoredAuthSession();
     throw new Error("Sessão expirada. Faça login novamente.");
+  }
+
+  // Outra aba renovou durante a espera: aproveita, sem chamar o servidor.
+  if (requested && refreshToken !== requested.refreshToken) {
+    rememberReplacedCredential(requested);
+    return current;
   }
 
   const result = await refreshWithJwt(refreshToken).then(
     (tokens) => ({ tokens }),
     (error: unknown) => ({ error }),
   );
-  if (getStoredRefreshToken() !== refreshToken) {
+  const stored = getStoredAuthSession();
+  if (stored?.refreshToken !== refreshToken || !isSameLogin(stored, current)) {
     throw new Error("Resposta de renovação obsoleta.");
   }
 
@@ -150,7 +203,8 @@ async function refreshStoredSession(): Promise<AuthSession> {
 
     return session;
   } catch (error) {
-    clearStoredAuthSession();
+    // Só a recusa do servidor encerra a sessão; ocupado, rede ou prazo não dizem nada sobre ela.
+    if (!(error instanceof SessionRenewalUnavailableError)) clearStoredAuthSession();
     throw error;
   }
 }

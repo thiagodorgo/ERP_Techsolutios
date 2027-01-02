@@ -80,6 +80,8 @@ async function montar(rota: Rota, cenario: Cenario = {}) {
   const estado = { responder: cenario.responder ?? ((): Resposta | undefined => undefined) };
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const pedido = { metodo: init?.method ?? "GET", url: String(input), corpo: String(init?.body ?? "") };
+    // O 401 só encerra a sessão quando a renovação também é recusada; renovação fora do ar mantém a sessão.
+    if (pedido.url.includes("/auth/refresh")) return json({ error: { message: "sessão encerrada" } }, 401);
     pedidos.push(pedido);
     const resposta = estado.responder(pedido) ?? padrao(pedido);
     if (resposta.espera) await resposta.espera;

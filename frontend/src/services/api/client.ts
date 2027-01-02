@@ -1,5 +1,6 @@
 import { isMockMode, readFrontendEnv } from "../../config/env";
 import { clearStoredAuthSession, getPreviousRefreshOwner, getStoredAuthSession, personalDataRestrictedEvent } from "../../modules/auth/auth.storage";
+import { SessionRenewalUnavailableError } from "../../modules/auth/auth.adapter";
 import { refreshSession } from "../../modules/auth/auth.service";
 import { screenOrganization } from "./screen-organization";
 import { currentPage, reportScreenRefusal } from "./screen-refusal";
@@ -506,11 +507,15 @@ async function fetchWithAuthRetry(
   if (currentSession.accessToken === sentToken) {
     try {
       await refreshSession();
-    } catch {
+    } catch (error) {
       options.signal?.throwIfAborted();
       // A renovação pode limpar a sessão original ao falhar ou preservar uma que entrou no meio.
       const storedSession = getStoredAuthSession();
       if (storedSession && !matchesOwner(storedSession)) throw sessionChanged();
+      // Servidor ocupado, rede ou prazo: a sessão continua valendo, então a tela não pode receber o 401 deste pedido.
+      if (error instanceof SessionRenewalUnavailableError && storedSession?.accessToken === sentToken) {
+        throw new ApiError(503, error.message, "SERVICE_UNAVAILABLE", "session_renewal_unavailable");
+      }
       if (!scopedOwner || !storedSession || storedSession.accessToken === sentToken) return response;
     }
   }

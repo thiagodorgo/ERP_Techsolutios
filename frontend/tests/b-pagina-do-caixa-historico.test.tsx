@@ -147,6 +147,8 @@ test("J2-1/J2-2 · CA-06/07: após recusa, o resumo só volta com uma leitura be
           return ok({ total: 0, items: [], people: [], toReview: toReviewAntigo });
         },
         [movementsPath]: () => ok(todayReport()),
+        // O 401 só encerra a sessão quando a renovação também é recusada; renovação fora do ar mantém a sessão.
+        "POST /auth/refresh": () => refusal(401, "unauthorized"),
       } });
       unmount = view.unmount;
       assert.match(plain(view.container), /Faltou R\$ 999,00/);

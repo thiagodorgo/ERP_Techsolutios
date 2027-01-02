@@ -67,6 +67,8 @@ async function mount(permissions: readonly string[] = ALL) {
     const url = new URL(String(input), "http://localhost");
     const call: Call = { path: url.pathname.replace("/api/v1", ""), method: init?.method ?? "GET", query: url.searchParams, body: typeof init?.body === "string" ? JSON.parse(init.body) : init?.body };
     calls.push(call);
+    // O 401 só encerra a sessão quando a renovação também é recusada; renovação fora do ar mantém a sessão.
+    if (call.path === "/auth/refresh") return json(401, { error: { code: "UNAUTHORIZED" } });
     if (call.path === "/impound-presentations") {
       if (listFailure) return listFailure();
       return json(200, call.query.get("page_size") === "1" ? { items: [], total: 7 } : { items: listItems, total: listItems.length });
