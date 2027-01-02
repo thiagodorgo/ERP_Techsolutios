@@ -26,19 +26,20 @@ function auditoria(nextOffset?: number) {
   return montar({ page: AuditTenantPage, route: "/audit", permissions: ["audit.read"] });
 }
 
-// Nomes com o mesmo formato que não são ação da trilha: tipo de aviso do sino, ação de linha e símbolo interno.
+// Nomes com o mesmo formato que não são ação da trilha: tipo de aviso do sino, ação de linha, coluna de banco e símbolo interno.
 const NOT_AUDIT = new Set([
   "impound.repair_overdue", "impound.payment_review", "release.same_person_approval", "release.approval_undone",
   "release.removal_adjusted", "impound.details", "impound.inspection",
+  "payout_charges.id", "payout_hold_releases.rule_snapshot",
 ]);
 
-test("auditoria: toda ação de pátio, liberação, cobrança e caixa emitida no servidor tem rótulo próprio", () => {
+test("auditoria: toda ação de pátio, liberação, cobrança, caixa, financeiro, repasse e planilha emitida no servidor tem rótulo próprio", () => {
   const source = new URL("../../src/", import.meta.url);
   const emitted = new Set<string>(["permission.denied"]);
   for (const entry of readdirSync(source, { recursive: true, encoding: "utf8" })) {
     if (!entry.endsWith(".ts")) continue;
     const code = readFileSync(new URL(entry.replaceAll("\\", "/"), source), "utf8");
-    for (const match of code.matchAll(/["'`]((?:impound|release|charging|cash_in|cash_out|financial_cash_session)\.[a-z_.]+)(?:["'`]|(\$\{))/g)) {
+    for (const match of code.matchAll(/["'`]((?:impound|release|charging|cash_in|cash_out|financial_[a-z_]+|payout_[a-z_]+|yard_price_sheet(?:_item)?)\.[a-z_.]+)(?:["'`]|(\$\{))/g)) {
       if (match[2]) {
         assert.equal(match[1], "impound.yard_transfer.", `ação montada em partes sem rótulo conferido: ${match[1]}`);
         for (const phase of ["started", "received", "cancelled"]) emitted.add(`impound.yard_transfer.${phase}`);
