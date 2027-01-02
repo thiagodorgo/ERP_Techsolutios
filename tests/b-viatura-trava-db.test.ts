@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after, before } from "node:test";
-import { PrismaClient } from "@prisma/client";
-import { PrismaPg } from "@prisma/adapter-pg";
+import type { PrismaClient } from "@prisma/client";
+import { createPrismaClient } from "../src/database/pg-connection.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { buildApplicationName, waitForOwnBlockedStatement, withApplicationName } from "./helpers/pg-barrier.js";
 import { garantirPatioDaOs, gravarAlcance } from "./helpers/work-order-yard.js";
@@ -14,14 +14,14 @@ const APP = buildApplicationName("b-viatura-trava");
 if (!base) {
   test("B-VIATURA-TRAVA exige DATABASE_URL", { skip: "backend-postgres fornece o banco de testes" });
 } else {
-  const admin = new PrismaClient({ adapter: new PrismaPg({ connectionString: base }) });
+  const admin = createPrismaClient(base);
   let role: EphemeralRole;
   let fd: typeof import("../src/modules/field-dispatch/field-dispatch.service.js");
   let wo: typeof import("../src/modules/work-orders/work-order.service.js");
   let permissions: typeof import("../src/modules/core-saas/permissions/catalog.js");
 
   before(async () => {
-    role = await createEphemeralRole(admin, base, url => new PrismaClient({ adapter: new PrismaPg({ connectionString: withApplicationName(url, APP) }) }), { sweepOrphans: false });
+    role = await createEphemeralRole(admin, base, url => createPrismaClient(withApplicationName(url, APP)), { sweepOrphans: false });
     const flags = await admin.$queryRaw<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>`SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = ${role.roleName}`;
     assert.deepEqual(flags, [{ rolsuper: false, rolbypassrls: false }]);
     (globalThis as unknown as { prisma: PrismaClient }).prisma = role.client;
@@ -113,6 +113,40 @@ if (!base) {
   test("corrida ao criar", { timeout: 60_000 }, () => simultaneousStart("criar"));
   test("corrida ao ativar", { timeout: 60_000 }, () => simultaneousStart("ativar"));
   test("corrida ao reatribuir", { timeout: 60_000 }, () => simultaneousStart("reatribuir"));
+
+  test("G-1 chegada pelo produto persiste depois de falha/cancelamento em todas as vias", { timeout: 120_000 }, async t => {
+    for (const status of ["failed", "cancelled"] as const) {
+      for (const via of ["B", "null", "rascunho B", "omitida", "OS B"] as const) {
+        await t.test(`${status} / ${via}`, async () => {
+          const f = await fixture();
+          await f.dispatches.changeStatus(f.actor, f.dispatch.id, { status: "on_route" });
+          await f.dispatches.changeStatus(f.actor, f.dispatch.id, { status: "arrived" });
+          await f.dispatches.changeStatus(f.actor, f.dispatch.id, { status, reason: "Tentativa encerrada" });
+          const historical = await admin.fieldDispatch.findUniqueOrThrow({ where: { id: f.dispatch.id } });
+          assert.ok(historical.arrived_at);
+          assert.equal((await admin.workOrder.findUniqueOrThrow({ where: { id: f.order.id } })).status, "assigned");
+          await admin.workOrder.update({ where: { id: f.order.id }, data: { vehicle_id: f.carB.id } });
+          const before = await snapshot(f);
+          const action = () => via === "OS B"
+            ? f.orders.assign(f.actor, f.order.id, { userId: f.a.id, vehicleId: f.carB.id })
+            : f.dispatches.create(f.actor, { workOrderId: f.order.id, operatorUserId: f.a.id,
+              ...(via === "omitida" ? {} : { towVehicleId: via === "null" ? null : f.carB.id }),
+              ...(via === "rascunho B" ? { status: "draft" } : {}) });
+          if (via === "omitida") {
+            assert.equal((await action() as { towVehicleId: string | null }).towVehicleId, f.carA.id);
+          } else {
+            await assert.rejects(action(), { statusCode: 409, reason: "previous_vehicle_required" });
+            assert.deepEqual(await snapshot(f), before);
+          }
+        });
+      }
+      await t.test(`${status} sem chegada permite B`, async () => {
+        const f = await fixture();
+        await f.dispatches.changeStatus(f.actor, f.dispatch.id, { status, reason: "Sem chegada" });
+        assert.equal((await f.dispatches.create(f.actor, { workOrderId: f.order.id, operatorUserId: f.a.id, towVehicleId: f.carB.id })).towVehicleId, f.carB.id);
+      });
+    }
+  });
 
   test("operador de outro pátio e outra organização recebem 404", { timeout: 60_000 }, async () => {
     const f = await fixture();

@@ -4049,7 +4049,9 @@ Publicação bloqueada até a Entrega 2: as duas entregas entram na mesma libera
 
 - A troca de viatura por `PATCH /operations/dispatches/:dispatchId/vehicle` e a reatribuição com outra viatura
   respondem 409, código `WORK_ORDER_VEHICLE_CHANGE_NOT_ALLOWED`, motivo `vehicle_change_after_arrival`, quando
-  a OS está em `on_site`, `in_progress` ou `paused`, ou há despacho em `arrived` ou `in_service`.
+  a OS está em `on_site`, `in_progress` ou `paused`, ou qualquer despacho não rascunho tem chegada registrada
+  (`arrived_at`) ou está em `arrived` ou `in_service`. A chegada continua valendo após falha, cancelamento ou
+  reatribuição; a viatura consulta todas as páginas do histórico, antes e dentro da transação do despacho.
   Mensagem: “Atendimento iniciado. Não é possível trocar a viatura.” Remover a viatura com `null` também é troca;
   conservar a mesma viatura não grava evento, e a primeira seleção continua permitida.
 - Criar outro despacho, criar rascunho ou ativar rascunho com viatura diferente da tentativa anterior responde
@@ -4061,3 +4063,6 @@ Publicação bloqueada até a Entrega 2: as duas entregas entram na mesma libera
 - As recusas preservam despacho, eventos e OS, inclusive quando o atendimento começa durante a operação.
   Permissão e alcance são conferidos antes da nova recusa. Atribuir viatura pela OS e pela fila do aplicativo
   continua recusado com `vehicle_managed_by_dispatch` quando a viatura é gerida por despacho.
+  Sem despacho aberto, atribuir pela OS ou pela fila outra viatura após chegada também responde 409
+  `previous_vehicle_required`, sem gravar OS, atribuição ou evento. Falha/cancelamento sem chegada não trava
+  a viatura. O predicado histórico é exclusivo da viatura; a trava do técnico não muda nesta entrega.

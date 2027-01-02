@@ -46,6 +46,12 @@ test("B-VIATURA-TRAVA servidor", async t => {
     events: await Promise.all((await repository.list({ tenantId: org.id, workOrderId: orderId, limit: 1000, offset: 0 })).items.map(row => repository.listTimeline(org.id, row.id))),
   });
   const refused = (reason = "vehicle_change_after_arrival") => ({ statusCode: 409, code: "WORK_ORDER_VEHICLE_CHANGE_NOT_ALLOWED", reason });
+  const arrive = async (dispatch: FieldDispatch) => {
+    await dispatches.changeStatus(actor, dispatch.id, { status: "on_route" });
+    return dispatches.changeStatus(actor, dispatch.id, { status: "arrived" });
+  };
+  const close = (dispatch: FieldDispatch, status: "failed" | "cancelled") =>
+    dispatches.changeStatus(actor, dispatch.id, { status, reason: "Tentativa encerrada" });
   try {
     await t.test("viatura travada nos 5 estados de atendimento, sem gravar nada", async () => {
       for (const status of ["on_site", "in_progress", "paused", "arrived", "in_service"] as const) {
@@ -97,8 +103,8 @@ test("B-VIATURA-TRAVA servidor", async t => {
     });
     await t.test("despacho novo com outra viatura ou null é recusado", async () => {
       for (const status of ["failed", "cancelled"] as const) {
-        const f = await create(); const arrived = await setDispatch(f.dispatch, "arrived");
-        await setDispatch(arrived, status); setOrder(f.order.id, { status: "on_site" });
+        const f = await create(); const arrived = await arrive(f.dispatch);
+        await close(arrived, status);
         const before = await snapshot(f.order.id);
         for (const towVehicleId of [carB.id, null]) {
           await assert.rejects(dispatches.create(actor, { workOrderId: f.order.id, operatorUserId: a.id, towVehicleId }), refused("previous_vehicle_required"));
@@ -110,16 +116,16 @@ test("B-VIATURA-TRAVA servidor", async t => {
       const assignments = await getVehicleAssignmentRepository();
       await assignments.fix(actor, { vehicleId: carB.id, operatorUserId: a.id, replace: true }, async () => {});
       for (const explicit of [true, false]) {
-        const f = await create(); const arrived = await setDispatch(f.dispatch, "arrived");
-        await setDispatch(arrived, "failed");
-        setOrder(f.order.id, { status: "on_site", vehicleId: carB.id });
+        const f = await create(); const arrived = await arrive(f.dispatch);
+        await close(arrived, "failed");
+        setOrder(f.order.id, { vehicleId: carB.id });
         const result = await dispatches.create(actor, { workOrderId: f.order.id, operatorUserId: a.id, ...(explicit ? { towVehicleId: carA.id } : {}) });
         assert.equal(result.towVehicleId, carA.id);
       }
     });
     await t.test("rascunho novo com outra viatura é recusado", async () => {
-      const f = await create(); const arrived = await setDispatch(f.dispatch, "arrived");
-      await setDispatch(arrived, "cancelled"); setOrder(f.order.id, { status: "on_site" });
+      const f = await create(); const arrived = await arrive(f.dispatch);
+      await close(arrived, "cancelled");
       const before = await snapshot(f.order.id);
       await assert.rejects(dispatches.create(actor, { workOrderId: f.order.id, operatorUserId: a.id, towVehicleId: carB.id, status: "draft" }), refused("previous_vehicle_required"));
       assert.deepEqual(await snapshot(f.order.id), before);
@@ -127,12 +133,81 @@ test("B-VIATURA-TRAVA servidor", async t => {
     await t.test("rascunho criado antes da chegada não ativa com outra viatura", async () => {
       const f = await create(carB.id, "draft");
       const active = await dispatches.create(actor, { workOrderId: f.order.id, operatorUserId: a.id, towVehicleId: carA.id });
-      const arrived = await setDispatch(active, "arrived"); await setDispatch(arrived, "failed");
-      setOrder(f.order.id, { status: "on_site" });
+      const arrived = await arrive(active); await close(arrived, "failed");
       const before = await snapshot(f.order.id);
       await assert.rejects(dispatches.changeStatus(actor, f.dispatch.id, { status: "assigned" }), refused("previous_vehicle_required"));
       assert.deepEqual(await snapshot(f.order.id), before);
       assert.equal((await repository.findById(org.id, f.dispatch.id))!.status, "draft");
+    });
+    await t.test("G-1 atribuição pela OS e fila conserva a viatura da chegada encerrada", async () => {
+      for (const status of ["failed", "cancelled"] as const) {
+        const f = await create(); await close(await arrive(f.dispatch), status);
+        const operatorId = randomUUID();
+        setOrder(f.order.id, { assignedUserId: undefined, assignedOperatorId: operatorId });
+        const before = await snapshot(f.order.id);
+        await assert.rejects(orders.assign(actor, f.order.id, { operatorId, vehicleId: carB.id }), refused("previous_vehicle_required"));
+        assert.deepEqual(await snapshot(f.order.id), before);
+        const { syncMobileWorkOrderActions } = await import("../src/modules/mobile/mobile-work-order-sync.js");
+        const result = await syncMobileWorkOrderActions({ ...actor, explicitPermissions: true }, {
+          actions: [{ client_action_id: randomUUID(), type: "work_order.assign", payload: { work_order_id: f.order.id, operator_id: operatorId, vehicle_id: carB.id, expected_technician_id: operatorId } }],
+        }, async () => orders);
+        assert.equal(result.accepted.length, 0);
+        assert.equal(result.conflicts[0]?.error?.reason, "previous_vehicle_required");
+        assert.deepEqual(await snapshot(f.order.id), before);
+        assert.equal((await orders.assign(actor, f.order.id, { operatorId, vehicleId: carA.id })).vehicleId, carA.id);
+      }
+    });
+    await t.test("G-1 chegada em página posterior mantém a referência histórica", async () => {
+      const f = await create(); await close(await arrive(f.dispatch), "failed");
+      for (let i = 0; i < 101; i++) {
+        const attempt = await dispatches.create(actor, { workOrderId: f.order.id, operatorUserId: a.id, towVehicleId: carA.id });
+        await close(attempt, "failed");
+      }
+      const first = await repository.list({ tenantId: org.id, workOrderId: f.order.id, offset: 0, limit: 100 });
+      assert.equal(first.items.length, 100);
+      assert.ok(first.items.every(row => !row.arrivedAt));
+      const before = await snapshot(f.order.id);
+      await assert.rejects(dispatches.create(actor, { workOrderId: f.order.id, operatorUserId: a.id, towVehicleId: carB.id }), refused("previous_vehicle_required"));
+      assert.deepEqual(await snapshot(f.order.id), before);
+    });
+    await t.test("G-1 falha e cancelamento sem chegada permitem outra viatura", async () => {
+      for (const status of ["failed", "cancelled"] as const) {
+        const f = await create(); await close(f.dispatch, status);
+        assert.equal((await dispatches.create(actor, { workOrderId: f.order.id, operatorUserId: a.id, towVehicleId: carB.id })).towVehicleId, carB.id);
+      }
+    });
+    await t.test("G-1 OS on_site continua travada após encerrar e ao ativar rascunho", async () => {
+      for (const status of ["failed", "cancelled"] as const) {
+        const f = await create(); await close(await arrive(f.dispatch), status);
+        setOrder(f.order.id, { status: "on_site", vehicleId: carB.id });
+        const before = await snapshot(f.order.id);
+        for (const towVehicleId of [carB.id, null]) {
+          await assert.rejects(dispatches.create(actor, { workOrderId: f.order.id, operatorUserId: a.id, towVehicleId }), refused("previous_vehicle_required"));
+        }
+        await assert.rejects(dispatches.create(actor, { workOrderId: f.order.id, operatorUserId: a.id, towVehicleId: carB.id, status: "draft" }), refused("previous_vehicle_required"));
+        assert.deepEqual(await snapshot(f.order.id), before);
+        assert.equal((await dispatches.create(actor, { workOrderId: f.order.id, operatorUserId: a.id })).towVehicleId, carA.id);
+      }
+      const f = await create(carB.id, "draft");
+      const active = await dispatches.create(actor, { workOrderId: f.order.id, operatorUserId: a.id, towVehicleId: carA.id });
+      await close(await arrive(active), "failed");
+      setOrder(f.order.id, { status: "on_site" });
+      const before = await snapshot(f.order.id);
+      await assert.rejects(dispatches.changeStatus(actor, f.dispatch.id, { status: "assigned" }), refused("previous_vehicle_required"));
+      assert.deepEqual(await snapshot(f.order.id), before);
+    });
+    await t.test("G-1 reatribuir mantém arrivedAt e a trava após encerrar", async () => {
+      const f = await create(); await arrive(f.dispatch);
+      const arrivedAt = (await repository.findById(org.id, f.dispatch.id))!.arrivedAt;
+      setOrder(f.order.id, { assignedUserId: b.id, assignedOperatorId: b.id });
+      const reassigned = await dispatches.reassign(actor, f.dispatch.id, { operatorUserId: b.id, towVehicleId: carA.id });
+      assert.deepEqual(reassigned.arrivedAt, arrivedAt);
+      const before = await snapshot(f.order.id);
+      await assert.rejects(dispatches.changeVehicle(actor, f.dispatch.id, { towVehicleId: carB.id }), refused());
+      await assert.rejects(dispatches.reassign(actor, f.dispatch.id, { operatorUserId: a.id, towVehicleId: carB.id }), refused());
+      assert.deepEqual(await snapshot(f.order.id), before);
+      await close(reassigned, "failed");
+      await assert.rejects(dispatches.create(actor, { workOrderId: f.order.id, operatorUserId: a.id, towVehicleId: carB.id }), refused("previous_vehicle_required"));
     });
     await t.test("a referência ignora rascunho e o próprio despacho e conta falho e cancelado", async () => {
       const f = await create();

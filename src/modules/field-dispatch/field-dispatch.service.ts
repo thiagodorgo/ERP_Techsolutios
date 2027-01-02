@@ -361,7 +361,7 @@ export class FieldDispatchService {
       });
     }
 
-    const requestedTowVehicleId = explicitTowVehicleId === undefined ? (await this.workOrderService.isServiceStarted(workOrder) ? await previousAttemptVehicleIn(this.repository, actor.tenantId, workOrder) : workOrder.vehicleId) : explicitTowVehicleId; // VIATURA-TRAVA:omitida
+    const requestedTowVehicleId = explicitTowVehicleId === undefined ? (await this.workOrderService.isVehicleServiceStarted(workOrder, (tenantId, workOrderId) => hasVehicleDispatchAtSiteIn(this.repository, tenantId, workOrderId)) ? await previousAttemptVehicleIn(this.repository, actor.tenantId, workOrder) : workOrder.vehicleId) : explicitTowVehicleId; // VIATURA-TRAVA:omitida
     await this.assertPreviousVehicleKept(actor, workOrder, requestedTowVehicleId ?? null); // VIATURA-TRAVA:criar-pre
     const towVehicle = await this.resolveDispatchVehicle(actor, operatorUserId, requestedTowVehicleId);
     const towVehicleId = towVehicle.id;
@@ -1598,9 +1598,8 @@ export class FieldDispatchService {
         ? (tx.scope.workOrders ? await tx.scope.workOrders.findById(actor.tenantId, workOrder.id) : await this.workOrderService.get(actor, workOrder.id))
         : workOrder;
       if (!reread) throw dispatchWorkOrderNotFoundError();
-      await this.workOrderService.assertVehicleChangeAllowed(actor, reread, change, tx
-        ? async (tenantId, workOrderId) => (tx.previousStatus !== undefined && DISPATCH_SERVICE_STARTED.has(tx.previousStatus)) || await hasActiveDispatchAtSiteIn(tx.scope.dispatches, tenantId, workOrderId)
-        : undefined);
+      await this.workOrderService.assertVehicleChangeAllowed(actor, reread, change,
+        async (tenantId, workOrderId) => (tx?.previousStatus !== undefined && DISPATCH_SERVICE_STARTED.has(tx.previousStatus)) || await hasVehicleDispatchAtSiteIn(tx?.scope.dispatches ?? this.repository, tenantId, workOrderId));
     } catch (error) {
       if (error instanceof WorkOrderError) throw new FieldDispatchError(error.statusCode, error.code, error.reason, error.message);
       throw error;
@@ -1818,6 +1817,29 @@ export async function previousAttemptVehicleIn(
     || (b.operatorAssignedAt ?? b.createdAt).getTime() - (a.operatorAssignedAt ?? a.createdAt).getTime()
     || b.id.localeCompare(a.id));
   return attempts[0] ? attempts[0].towVehicleId : workOrder.vehicleId ?? null;
+}
+
+// Só a viatura consulta a chegada histórica: encerrar ou reatribuir não desfaz a chegada.
+export async function hasVehicleDispatchAtSiteIn(
+  repository: Pick<FieldDispatchRepository, "list">,
+  tenantId: string,
+  workOrderId: string,
+): Promise<boolean> {
+  for (let offset = 0;; offset += 100) {
+    const page = await repository.list({ tenantId, workOrderId, offset, limit: 100 });
+    if (page.items.some(dispatch => dispatch.status !== "draft" && (dispatch.arrivedAt != null || DISPATCH_SERVICE_STARTED.has(dispatch.status)))) return true; // VIATURA-TRAVA:historico
+    if (offset + page.items.length >= page.total || page.items.length === 0) return false; // VIATURA-TRAVA:paginas
+  }
+}
+
+export async function vehicleArrivalHistory(tenantId: string, workOrder: Pick<WorkOrder, "id" | "vehicleId">): Promise<{ started: boolean; vehicleId: string | null }> {
+  const repository: FieldDispatchRepository = env.CORE_SAAS_PERSISTENCE === "prisma"
+    ? await (await import("./field-dispatch-prisma.repository.js")).createPrismaFieldDispatchRepository()
+    : memoryRepository;
+  return {
+    started: await hasVehicleDispatchAtSiteIn(repository, tenantId, workOrder.id),
+    vehicleId: await previousAttemptVehicleIn(repository, tenantId, workOrder),
+  };
 }
 
 // B-O6R-09 · Emenda 4 — o predicado "No local" num ponto só, sobre um repositório dado: o padrão (acima) ou o da
