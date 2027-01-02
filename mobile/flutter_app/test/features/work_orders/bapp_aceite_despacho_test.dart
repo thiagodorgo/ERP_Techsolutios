@@ -470,7 +470,6 @@ void main() {
       'in_service',
       'completed',
       'cancelled',
-      'failed',
     ]) {
       testWidgets('G2 $status próprio não significa outra pessoa', (t) async {
         final a = _Arnes(
@@ -553,6 +552,80 @@ void main() {
       expect(find.text('execução liberada'), findsOneWidget);
       await t.pumpWidget(const SizedBox());
     });
+  });
+
+  group('D-46 — OS recusada', () {
+    const bloqueio = 'Você não tem despacho ativo nesta OS';
+    const outro = '7d000000-0000-4000-8000-0000000000b7';
+    Widget gate() => const FieldDispatchExecutionGate(
+      workOrderId: 'wo-local-aceite',
+      child: Text('execução liberada'),
+    );
+
+    testWidgets('não deixa iniciar o atendimento', (t) async {
+      final a = _Arnes(
+        remote: _Remote(one: _summary(status: 'failed')),
+      );
+      await t.pumpWidget(
+        a.app(const WorkOrderExecuteScreen(workOrderId: 'wo-local-aceite')),
+      );
+      await t.pumpAndSettle();
+      expect(find.text('Iniciar atendimento'), findsNothing);
+      expect(find.text(bloqueio), findsOneWidget);
+      expect(find.text('Fale com a central.'), findsOneWidget);
+      expect(await a.queue.actionsForTenant(_tenant), isEmpty);
+      await t.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('despacho novo reabre ao atualizar', (t) async {
+      final a = _Arnes(
+        remote: _Remote(one: _summary(status: 'failed')),
+      );
+      await t.pumpWidget(a.app(gate()));
+      await t.pumpAndSettle();
+      expect(find.text(bloqueio), findsOneWidget);
+      a.remote.one = _summary(id: outro);
+      a.remote.mine = [_summary(status: 'failed'), a.remote.one!];
+      await t.tap(find.text('Atualizar'));
+      await t.pumpAndSettle();
+      expect(find.text('Aceitar OS'), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('outro despacho ativo libera', (t) async {
+      final a = _Arnes(
+        remote: _Remote(
+          mine: [
+            _summary(status: 'failed', updatedAt: DateTime.utc(2027, 1, 3)),
+            _summary(id: outro, status: 'accepted'),
+          ],
+        ),
+      );
+      await t.pumpWidget(a.app(gate()));
+      await t.pumpAndSettle();
+      expect(find.text('execução liberada'), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+    });
+
+    for (final status in [SyncStatus.pending, SyncStatus.synced]) {
+      testWidgets('sem internet, a recusa guardada ($status) trava', (t) async {
+        final a = _Arnes(offline: true);
+        final action = await a.repo.decide(
+          dispatch: _summary(),
+          decision: FieldDispatchDecision.decline,
+          reasonText: 'Guincho quebrado',
+        );
+        final saved = action.copyWith(status: status);
+        await a.queue.update(saved);
+        a.remote.fail = true;
+        await t.pumpWidget(a.app(gate()));
+        await t.pumpAndSettle();
+        expect(find.text('execução liberada'), findsNothing);
+        expect(find.text(bloqueio), findsOneWidget);
+        expect((await a.queued()).status, status);
+        await t.pumpWidget(const SizedBox());
+      });
+    }
   });
 
   testWidgets(
