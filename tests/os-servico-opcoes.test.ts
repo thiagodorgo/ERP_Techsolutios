@@ -22,7 +22,6 @@ const app = express();
 app.use(createServiceCatalogRouter(async () => new ServiceCatalogService(repository)));
 const server = app.listen(0, "127.0.0.1");
 await new Promise<void>((resolve) => server.once("listening", resolve));
-test.after(() => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))));
 
 async function get(path: string, role: string, tenant = tenantId) {
   const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`, {
@@ -38,6 +37,7 @@ const comPreco = {
 const reboque = await repository.create({ ...comPreco, name: "Reboque" });
 await repository.create({ ...comPreco, name: "Desativado", isActive: false });
 await repository.create({ ...comPreco, tenantId: outraOrganizacao, name: "Da outra organização" });
+test.after(() => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))));
 
 test("papel a papel: abre só para quem lê o catálogo e cria OS, sem abrir o cadastro", async () => {
   for (const [role, permissions] of Object.entries(ROLE_PERMISSIONS)) {
