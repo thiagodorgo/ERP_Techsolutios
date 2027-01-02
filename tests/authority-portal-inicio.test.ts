@@ -418,3 +418,8 @@ test("T-MAP-02 a falha do mapa não leva a chave nem o endereço, e o mapa só �
   assert.match(main, /import\("\.\/map\.js"\)/);
   assert.doesNotMatch(main.replace(/import type [^;]+;/g, ""), /from "\.\/map(?:-style)?\.js"/);
 });
+
+test("T-MAP-03 o mapa ocupa o quadro: a folha da biblioteca não o deixa com altura zero", () => {
+  // `.maplibregl-map { position: relative }` chega depois da nossa folha: só um seletor mais específico segura o `absolute`.
+  assert.match(portal("src/styles.css"), /\.ini-view > \.ini-map \{\s*position: absolute;\s*inset: 0;/);
+});

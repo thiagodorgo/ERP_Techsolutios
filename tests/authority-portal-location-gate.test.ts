@@ -329,7 +329,7 @@ test("T-LG-04: rejeição não grava — versão errada 409 · corpo 400 · sem 
 });
 
 // ── T-LG-05 ──────────────────────────────────────────────────────────────────────────────────────────────────
-test("T-LG-05: censo das 33 rotas de negócio = 403 sem aceite vigente · régua 401/401/401/pass", async () => {
+test("T-LG-05: censo das 35 rotas de negócio = 403 sem aceite vigente · régua 401/401/401/pass", async () => {
   const { repo, service } = buildHarness();
   const id = await seedCredential(repo, { username: "censo.notice", password: "senha-ok-1234" });
 
@@ -343,7 +343,7 @@ test("T-LG-05: censo das 33 rotas de negócio = 403 sem aceite vigente · régua
       .filter(([method, on]) => on && method !== "_all")
       .map(([method]) => ({ method: method.toUpperCase(), path: layer.route!.path }));
   });
-  assert.equal(business.length, 33, "33 rotas de negócio reordenadas DEPOIS do gate");
+  assert.equal(business.length, 35, "35 rotas de negócio reordenadas DEPOIS do gate");
   for (const path of [
     "/yards",
     "/reports/monthly-information",
@@ -354,11 +354,14 @@ test("T-LG-05: censo das 33 rotas de negócio = 403 sem aceite vigente · régua
   }
   assert.ok(business.some(({ method, path }) => method === "GET" && path === "/removals"));
   assert.ok(business.some(({ method, path }) => method === "POST" && path === "/removals/:callId/arrival-confirmation"));
+  for (const path of ["/location/address", "/removals/:photoTargetRef/photos"]) {
+    assert.ok(business.some((route) => route.method === "POST" && route.path === path), `POST ${path} no censo`);
+  }
 
   await withApp(service, async (baseUrl) => {
     const token = await signAuthoritySession({ credentialId: id }, { secret: AUTHORITY_SECRET });
 
-    // censo das 33 rotas: ACTIVE sem aceite vigente → 403 em TODAS as rotas de negócio (gate ANTES do handler; corpo irrelevante)
+    // censo das 35 rotas: ACTIVE sem aceite vigente → 403 em TODAS as rotas de negócio (gate ANTES do handler; corpo irrelevante)
     for (const { method, path } of business) {
       const concrete = path
         .replace(":processId", randomUUID())
