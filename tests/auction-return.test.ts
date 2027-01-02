@@ -154,36 +154,63 @@ test("retorno: repetir o lançamento ou a conferência não duplica nada", async
   assert.deepEqual([sold.status, sold.reason], [409, "return_item_sold"]);
 });
 
-// A barreira é o próprio laço de eventos: as duas chamadas começam antes de qualquer uma terminar.
+// As duas chamadas chegam à barreira de findEvent; cada ordem de vitória é exercitada sem depender do escalonador.
 test("retorno: dois lançamentos ao mesmo tempo: o idêntico repete o gravado; o diferente é recusado", async (t) => {
   const s = await scenario(t);
   const scope = { organizationWide: true } as never;
   const launch = (itemId: string, clientActionId: string, saleAmount: string) => s.returns.launch(
     { tenantId: s.tenantId, eventId: s.eventId, itemId, clientActionId, saleAmount, actorId: s.people.ana, scope });
-  const race = async (second: { key?: string; amount?: string }) => {
+  const race = async (second: { key?: string; amount?: string }, winner: number) => {
     const { itemId } = await s.lot("1", "ABC1D23");
     const key = randomUUID();
     const inputs = [{ key, amount: "1500.00" }, { key: second.key ?? key, amount: second.amount ?? "1500.00" }];
-    const results = await Promise.allSettled(inputs.map((input) => launch(itemId, input.key, input.amount)));
+    const findEvent = s.returns.findEvent.bind(s.returns);
+    let arrived = 0;
+    let bothReady!: () => void;
+    const ready = new Promise<void>((resolve) => { bothReady = resolve; });
+    const release: Array<() => void> = [];
+    s.returns.findEvent = async (...args: Parameters<typeof findEvent>) => {
+      const gate = new Promise<void>((resolve) => { release.push(resolve); });
+      if (++arrived === 2) bothReady();
+      await gate;
+      return findEvent(...args);
+    };
+    const calls = inputs.map((input) => launch(itemId, input.key, input.amount));
+    const settled = Promise.allSettled(calls);
+    try {
+      await Promise.race([ready, ...calls.map((call) => call.then(
+        () => { throw new Error("lançamento terminou antes da barreira"); },
+        (error: unknown) => { throw error; },
+      ))]);
+      release[winner]!();
+      await calls[winner];
+    } finally {
+      for (const unblock of release) unblock();
+      s.returns.findEvent = findEvent;
+    }
+    const results = await settled;
     const pending = (await s.returns.listItems(s.tenantId, s.eventId)).find((item) => item.itemId === itemId)!;
     return { results, inputs, entry: pending.entry! };
   };
 
-  const same = await race({});
-  assert.deepEqual(same.results.map((row) => row.status === "fulfilled" && row.value)
-    .sort((a, b) => Number(a && a.created) - Number(b && b.created)), [
-    { entryId: same.entry.id, created: false }, { entryId: same.entry.id, created: true },
-  ]);
-  assert.equal(same.entry.clientActionId, same.inputs[0]!.key);
-  assert.equal(same.entry.saleAmount, same.inputs[0]!.amount);
-  for (const [second, reason] of [[{ amount: "1600.00" }, "idempotency_conflict"], [{ key: randomUUID() }, "return_entry_pending"]] as const) {
-    const { results, inputs, entry } = await race(second);
-    assert.deepEqual(results.map((row) => (row.status === "fulfilled" ? "ok" : (row.reason as { reason: string }).reason)).sort(), ["ok", reason].sort());
-    const winner = results.findIndex((row) => row.status === "fulfilled");
-    const saved = results[winner]! as PromiseFulfilledResult<{ entryId: string; created: boolean }>;
-    assert.deepEqual(saved.value, { entryId: entry.id, created: true });
-    assert.equal(entry.clientActionId, inputs[winner]!.key);
-    assert.equal(entry.saleAmount, inputs[winner]!.amount);
+  for (const expectedWinner of [0, 1]) {
+    const same = await race({}, expectedWinner);
+    assert.deepEqual(same.results.map((row) => row.status === "fulfilled" && row.value)
+      .sort((a, b) => Number(a && a.created) - Number(b && b.created)), [
+      { entryId: same.entry.id, created: false }, { entryId: same.entry.id, created: true },
+    ]);
+    assert.equal(same.entry.clientActionId, same.inputs[0]!.key);
+    assert.equal(same.entry.saleAmount, same.inputs[0]!.amount);
+    for (const [second, reason] of [[{ amount: "1600.00" }, "idempotency_conflict"], [{ key: randomUUID() }, "return_entry_pending"]] as const) {
+      const { results, inputs, entry } = await race(second, expectedWinner);
+      assert.deepEqual(results.map((row) => (row.status === "fulfilled" ? "ok" : (row.reason as { reason: string }).reason)).sort(), ["ok", reason].sort());
+      const winner = results.findIndex((row) => row.status === "fulfilled");
+      assert.equal(winner, expectedWinner);
+      const saved = results[winner]! as PromiseFulfilledResult<{ entryId: string; created: boolean }>;
+      assert.deepEqual(saved.value, { entryId: entry.id, created: true });
+      assert.equal(entry.clientActionId, inputs[winner]!.key);
+      assert.equal(entry.saleAmount, inputs[winner]!.amount);
+    }
   }
 });
 
