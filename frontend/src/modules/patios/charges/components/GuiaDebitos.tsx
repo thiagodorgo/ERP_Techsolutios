@@ -198,7 +198,7 @@ function EmptyGuide() {
     <StatePanel
       tone="empty"
       title="Nenhum encargo registrado"
-      detail="Os encargos aparecem aqui conforme o motor de diárias acumula e os lançamentos manuais são registrados."
+      detail="Os encargos aparecem aqui conforme as diárias vencem e os lançamentos manuais são registrados."
       embedded
     />
   );
@@ -306,7 +306,7 @@ function GuideBody({
       {stale ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={onRetry} /> : null}
       {pending ? (
         <Alert title="Reconciliação pendente" tone="warning">
-          {`${statement.overAccruedDailies} ${statement.overAccruedDailies === 1 ? "diária acumulada" : "diárias acumuladas"} além do congelamento — o estorno é feito na liberação. Valor exibido apenas para conferência.`}
+          {`${statement.overAccruedDailies} ${statement.overAccruedDailies === 1 ? "diária lançada" : "diárias lançadas"} depois do início da liberação. O estorno é feito na liberação. Valor exibido apenas para conferência.`}
         </Alert>
       ) : null}
 
@@ -425,7 +425,7 @@ function GuideBody({
 }
 
 function asOfSourceLabel(source: ChargeStatementView["asOfSource"]): string {
-  if (source === "frozen") return "valores congelados";
+  if (source === "frozen") return "valores fixados no início da liberação";
   if (source === "requested") return "data pedida";
   return "agora";
 }

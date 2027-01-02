@@ -65,7 +65,7 @@ test("subtotais por kind + total + painel do teto + selo âmbar 'Teto atingido';
 test("banner de reconciliação pendente (read-only, PR-10) quando reconciliationPending/overAccruedDailies", () => {
   const html = renderGuia();
   assert.match(html, /Reconciliação pendente/);
-  assert.match(html, /2 diárias acumuladas além do congelamento/);
+  assert.match(html, /2 diárias lançadas depois do início da liberação/);
   // sem pendência → sem banner E o total volta a "Total devido" (B2).
   const clean = renderGuia({ statement: { ...STATEMENT, reconciliationPending: false, overAccruedDailies: 0 } });
   assert.doesNotMatch(clean, /Reconciliação pendente/);

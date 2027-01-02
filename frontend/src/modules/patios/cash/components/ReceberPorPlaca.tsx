@@ -117,7 +117,7 @@ export function ReceberPorPlaca({ context, yardId, yardNames, onRegistered, onCl
                 {found.length === MAX_FOUND ? <p className="quitacao__ajuda">Há mais veículos parecidos. Digite a placa inteira.</p> : null}
               </>
             ) : (
-              <p className="quitacao__ajuda">O valor a receber vem do servidor. Dinheiro pede o caixa aberto; Pix, cartão, transferência e boleto, não.</p>
+              <p className="quitacao__ajuda">O valor a receber já vem calculado. Dinheiro pede o caixa aberto; Pix, cartão, transferência e boleto, não.</p>
             )}
           </section>
         </div>
