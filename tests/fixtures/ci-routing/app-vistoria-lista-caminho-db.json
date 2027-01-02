@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/app-vistoria-lista-caminho-db.test.ts",
+  "destination": "postgres",
+  "reason": "checklistId da lista de OS: leitura das vistorias da página sob RLS, com sessão real, e vistoria de outra organização fora da conta."
+}

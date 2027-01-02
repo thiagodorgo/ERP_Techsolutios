@@ -39,6 +39,27 @@ test("toWorkOrderListDto NÃO carrega checklistSnapshot (payload de lista enxuto
   assert.equal("checklistSnapshot" in result.items[0]!, false);
 });
 
+// O `checklistId` da lista quer dizer "há vistoria que esta pessoa termina no app", decidido pelo serviço; o vínculo da
+// OS é o do detalhe. Mandar o vínculo cru trava o "Concluir OS" do app (tests/app-vistoria-lista-caminho.test.ts).
+test("toWorkOrderListDto: o checklistId vem da decisão do serviço, nunca do vínculo cru, e nada do snapshot", () => {
+  const checklistId = randomUUID();
+  const order = workOrder({ checklistId, checklistSnapshot: SNAPSHOT });
+  const result = { items: [order], total: 1, limit: 20, offset: 0 };
+  const [com] = toWorkOrderListDto(result, undefined, undefined, undefined, new Map([[order.id, checklistId]])).items;
+  const [sem] = toWorkOrderListDto(result).items;
+  assert.equal(com!.checklistId, checklistId);
+  assert.equal(sem!.checklistId, null);
+  assert.equal(toWorkOrderDto(order).checklistId, checklistId);
+  assert.equal("checklistSnapshot" in com!, false);
+  assert.equal("checklists" in com!, false);
+});
+
+test("toWorkOrderListDto emite checklistId null quando a OS não tem vistoria", () => {
+  const [item] = toWorkOrderListDto({ items: [workOrder()], total: 1, limit: 20, offset: 0 }).items;
+  assert.equal("checklistId" in item!, true);
+  assert.equal((item as Record<string, unknown>).checklistId, null);
+});
+
 test("buildChecklistSnapshot remove tenant_id e produz o envelope congelado", async () => {
   const { buildChecklistSnapshot } = await import("../src/modules/checklists/checklist.dto.js");
   const template = {

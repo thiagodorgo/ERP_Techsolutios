@@ -195,7 +195,7 @@ const CHAVES_DE_HOJE = [
   "checkinPlateTail",
   "serviceKind",
 ];
-const CHAVES_NOVAS = ["billingStatus", "destinationAddress", "destinationLatitude", "destinationLongitude", "attendedVehicle", "yardId", "yardName", "vehicle"];
+const CHAVES_NOVAS = ["billingStatus", "destinationAddress", "destinationLatitude", "destinationLongitude", "attendedVehicle", "yardId", "yardName", "vehicle", "checklistId"];
 
 const OS_COMPLETA = {
   customerName: "Cliente GUI-D1",

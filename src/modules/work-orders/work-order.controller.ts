@@ -31,12 +31,14 @@ export class WorkOrderController {
     const checkin = await service.describeCheckinForList(actor, result.items);
     // B-SAN3-15b (P7) — guincho ou prestador, decidido pelo servidor (o app não deduz o tipo).
     const serviceKind = await service.describeServiceKindForList(actor, result.items);
+    // A vistoria no app: o id só vai quando o técnico tem como terminá-la (senão o "Concluir OS" do app travaria).
+    const checklistIds = await service.describeChecklistIdForList(actor, result.items, serviceKind);
     // B-LEG-M04-07 07e — faturado ou não, decidido pelo servidor (a tela não deduz). `undefined` sem a
     // leitura financeira da tela irmã → a chave `billingStatus` não aparece (sem permissão, não aparece).
     const billingStatus = await service.describeBillingStatusForList(actor, result.items);
 
     return {
-      body: toWorkOrderListDto(result, checkin, serviceKind, billingStatus),
+      body: toWorkOrderListDto(result, checkin, serviceKind, billingStatus, checklistIds),
     };
   }
 
