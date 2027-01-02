@@ -201,9 +201,16 @@ class WorkOrderExecuteScreen extends StatelessWidget {
   final String workOrderId;
 
   @override
-  Widget build(BuildContext context) => FieldDispatchExecutionGate(
-    workOrderId: workOrderId,
-    child: _WorkOrderExecuteContent(workOrderId: workOrderId),
+  Widget build(BuildContext context) => PopScope(
+    // D-26 — o voltar do aparelho vai para onde vai a seta.
+    canPop: false,
+    onPopInvokedWithResult: (left, _) {
+      if (!left) context.go('/work-orders/$workOrderId');
+    },
+    child: FieldDispatchExecutionGate(
+      workOrderId: workOrderId,
+      child: _WorkOrderExecuteContent(workOrderId: workOrderId),
+    ),
   );
 }
 
