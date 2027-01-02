@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 // B-GRV-PATIO-CONTA-ALHEIA (-db, job `backend-postgres`) — o dinheiro do balcão cai na conta cadastrada no pátio; quem
 // edita o pátio só liga conta que pode ligar. Rota real no PostgreSQL, sob papel efêmero NOSUPERUSER NOBYPASSRLS.
 //
@@ -577,6 +578,7 @@ async function purgeTenants(admin: any, tenantIds: readonly string[]): Promise<v
         AND table_name IN (SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE')`,
   )) as Array<{ table_name: string }>;
   await admin.$transaction(async (tx: any) => {
+    await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
     await tx.$executeRawUnsafe(`SET LOCAL session_replication_role = 'replica'`);
     for (const { table_name } of tables) {
       await tx.$executeRawUnsafe(`DELETE FROM "${table_name}" WHERE tenant_id = ANY($1::uuid[])`, tenantIds);

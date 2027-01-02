@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createPrismaClient } from "../src/database/pg-connection.js";
@@ -207,6 +208,7 @@ test("T-C2/T-C3/T-C7 rota classifica no pátio permitido e reverte falha de hist
 
 async function cleanupTenant(tenant: string): Promise<void> {
   await admin.$transaction(async (tx) => {
+    await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
     await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
     await tx.$executeRaw`DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id = ${tenant}::uuid)`;
     for (const table of [

@@ -123,7 +123,7 @@ test("segregacao: aviso e botao desligado para quem arrematou", async () => {
   try {
     const seen = text(mine.container);
     assert.equal(propsOf(button(mine.container, "Consumar leilão")!).disabled, true, "consumar desligado");
-    assert.equal(button(mine.container, "Registrar inadimplência do arrematante"), undefined, "retorno do leilão pausado");
+    assert.ok(button(mine.container, "Volta ao pátio"), "o autor pode declarar falta de pagamento, sem confirmar a própria venda");
     assert.ok(seen.includes(NOTICE), "o motivo aparece");
     assert.doesNotMatch(seen, /self_|forbidden|closeBlocked|tenant/i, "sem código interno");
     assert.ok(!seen.includes(AUTHOR_ID), "sem identificador de quem registrou");
@@ -162,12 +162,17 @@ test("segregacao: a recusa do servidor vira a mesma frase, e a de arremate sem a
   assert.doesNotMatch(orphan, /sale_|autor_|409/);
 });
 
-test("segregacao: com o retorno pausado a tela não oferece a inadimplencia e nada é enviado", async () => {
+test("P01-UI-1 · volta ao pátio confirma o efeito e envia rodada e leitura do servidor", async () => {
   const mounted = await mount(auctionedView("self_confirmation_forbidden"), OPERATOR);
   try {
-    assert.equal(button(mounted.container, "Registrar inadimplência do arrematante"), undefined);
-    assert.doesNotMatch(text(mounted.container), /inadimplência do arrematante \(art\. 42\)/);
+    const open = button(mounted.container, "Volta ao pátio"); assert.ok(open);
+    await act(async () => open.click());
+    assert.match(text(mounted.container), /volta.*custódia.*diárias voltam a contar/i);
     assert.deepEqual(mounted.sent, []);
+    const confirm = button(mounted.container, "Confirmar volta ao pátio"); assert.ok(confirm);
+    await act(async () => confirm.click());
+    assert.equal(mounted.sent.length, 1);
+    assert.deepEqual(mounted.sent[0].body, { round_number: 2, custody_seq: 9 });
   } finally {
     await mounted.unmount();
   }
@@ -180,4 +185,8 @@ test("segregacao: a recusa da retirada por quem registrou o arremate diz o que f
     auctionActionErrorMessage("self_pickup_forbidden", 403),
     "Você registrou este arremate. A retirada do veículo precisa ser registrada por outra pessoa com acesso ao leilão.",
   );
+});
+
+test("P01-UI-3 · dinheiro recebido explica por que a volta foi recusada", () => {
+  assert.match(auctionActionErrorMessage("auction_money_received", 409), /Já houve recebimento.*volta ao pátio/i);
 });

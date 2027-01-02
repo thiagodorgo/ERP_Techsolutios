@@ -331,7 +331,7 @@ test("consumação: AUCTIONED→AUCTION_CLOSED exige pagamento confirmado; sem c
 });
 
 // ── inadimplência AUCTIONED→LOTTED (sem congelamento no arremate; frozen_at segue intocado) ──────────────────────
-test("inadimplência (art. 42): AUCTIONED→LOTTED registra NO_PAYMENT sem criar frozen_at no arremate", async () => {
+test("inadimplência (art. 42): AUCTIONED→ACTIVE_CUSTODY registra NO_PAYMENT e retoma diárias", async () => {
   const tenantId = await reset();
   const ctx = await makeEligibleProcess(tenantId);
   const auction = createMemoryAuctionService();
@@ -341,14 +341,14 @@ test("inadimplência (art. 42): AUCTIONED→LOTTED registra NO_PAYMENT sem criar
   const frozenAfterSale = (await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, ctx.processId))?.frozenAt;
   assert.ok(frozenAfterSale, "o arremate preenche frozen_at (B-LEG-M06-04 §2.2: congelamento no instante do arremate)");
 
-  const result = await auction.defaultAuction(who, ctx.processId, { round_number: 2 });
-  assert.equal(result.status, "LOTTED");
+  const result = await auction.defaultAuction(who, ctx.processId, { custody_seq: (await auction.get(who, ctx.processId)).custodySeq, round_number: 2 });
+  assert.equal(result.status, "ACTIVE_CUSTODY");
   assert.equal(result.attempt.outcome, "NO_PAYMENT");
   // MÉDIO-3: a NO_PAYMENT amarra-se à SOLD superada (round 1) → I7 base determinístico p/ o PR-14.
   assert.equal(result.attempt.defaultedSaleRound, 1, "NO_PAYMENT.defaultedSaleRound aponta a rodada SOLD superada");
 
   const process = await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, ctx.processId);
-  assert.equal(process?.status, "LOTTED", "reintegra o lote");
+  assert.equal(process?.status, "ACTIVE_CUSTODY", "reintegra a custódia");
   assert.equal(process?.frozenAt, undefined, "inadimplência descongela (clearLegacyFreeze): frozen_at volta a undefined após NO_PAYMENT");
   // A linha SOLD original permanece imutável (append-only I2): coexiste com a NO_PAYMENT.
   await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: who.tenantId, userId: who.userId, actorUserId: who.userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] }); // B-LEG-M06-05a: o GET aplica o alcance (G-01)
@@ -369,7 +369,7 @@ test("inadimplência sem arremate registrado → 409 default_sale_missing", asyn
     setEnteredAt: false, setFrozenAt: true,
     event: { type: "AUCTION_SOLD", payload: { event: "auction_sold", round: 1, soldAmount: "0.00", noteRef: null, attemptId: randomUUID() }, occurredAt: new Date(), actorId: undefined },
   });
-  await assert.rejects(() => auction.defaultAuction(who, ctx.processId, { round_number: 2 }), is409("default_sale_missing"));
+  await assert.rejects(async () => auction.defaultAuction(who, ctx.processId, { custody_seq: (await auction.get(who, ctx.processId)).custodySeq, round_number: 2 }), is409("default_sale_missing"));
 });
 
 // ── reclamado LOTTED→ACTIVE_CUSTODY (reabre a liberação; nunca congelou) ────────────────────────────────────────
@@ -395,7 +395,7 @@ test("reclamado (art. 26 §1º): LOTTED→ACTIVE_CUSTODY exige reason e reabre a
 });
 
 // ── reclamar APÓS o arremate = ILEGAL pela FSM (invalid_transition) ─────────────────────────────────────────────
-test("reclamar APÓS o arremate (AUCTIONED) é ILEGAL pela FSM → 409 invalid_transition (não há aresta AUCTIONED→ACTIVE_CUSTODY)", async () => {
+test("reclamar APÓS o arremate recusa o gesto sem a guarda de inadimplência", async () => {
   const tenantId = await reset();
   const ctx = await makeEligibleProcess(tenantId);
   const auction = createMemoryAuctionService();
@@ -404,10 +404,10 @@ test("reclamar APÓS o arremate (AUCTIONED) é ILEGAL pela FSM → 409 invalid_t
   await auction.recordSale(who, ctx.processId, { round_number: 1, winner_ref: "Arrematante 001", sold_amount: "9500.00", auction_on: localDateStr(new Date(), "America/Sao_Paulo"), sale_note_reference: "NOTA-2026/77" });
   const custodySeq = (await getMemoryAuctionRepositoryForTests().getState(ctx.tenantId, ctx.processId))?.custodySeqHead;
 
-  // Já AUCTIONED: reclaim → AUCTIONED→ACTIVE_CUSTODY não existe em IMPOUND_TRANSITIONS → invalid_transition (mesmo com reason).
+  // AUCTIONED só volta por inadimplência: reclaim não fornece a guarda auctionDefault.
   await assert.rejects(
     () => auction.reclaim(who, ctx.processId, { reason: "tentativa de reclamar tarde demais", custody_seq: custodySeq }),
-    (error: unknown) => (error as { statusCode?: number }).statusCode === 409 && (error as { reason?: string }).reason === "invalid_transition",
+    (error: unknown) => (error as { statusCode?: number }).statusCode === 409 && (error as { reason?: string }).reason === "auction_gate_unresolved",
   );
 });
 

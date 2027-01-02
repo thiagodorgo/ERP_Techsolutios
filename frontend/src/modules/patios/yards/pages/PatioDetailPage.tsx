@@ -24,6 +24,7 @@ import { YardFormModal } from "../components/YardFormModal";
 import { YardPriceSheetPanel } from "../components/YardPriceSheetPanel";
 import { YardSpotFormModal } from "../components/YardSpotFormModal";
 import { timezoneLabel } from "../components/aparencias/patiosAparencias.shared";
+import { stampRequest, useAnnounceOpenYard, type ReadStamp } from "../openYard";
 import { payoutRuleAccess } from "../usePayoutRules";
 import { linkLabel, useYardLinkOptions } from "../useYardLinkOptions";
 import { formatDocumentBr, formatPhoneBr, formatZipCodeBr, getYardActiveLabel, getYardActiveTone } from "../yards.adapter";
@@ -158,6 +159,9 @@ export function PatioDetailPage() {
   const [spotsError, setSpotsError] = useState<string | null>(null);
   const [spotsAreaId, setSpotsAreaId] = useState<string | null>(null);
   const spotsRequestRef = useRef(0);
+  // B-SIDEBAR-NOME-PATIO — o menu lateral mostra o nome do pátio aberto.
+  const [yardRead, setYardRead] = useState<ReadStamp | null>(null);
+  useAnnounceOpenYard(yardRead, yard);
 
   const [yardModalOpen, setYardModalOpen] = useState(false);
   const [areaModal, setAreaModal] = useState<{ open: boolean; area: YardAreaItem | null }>({ open: false, area: null });
@@ -200,6 +204,7 @@ export function PatioDetailPage() {
     setLoading(true);
     setError(null);
     setNotFound(false);
+    const read = activeContext.tenantId ? { tenantId: activeContext.tenantId, seq: stampRequest() } : null;
     try {
       const [yardData, areaData, occ, processes] = await Promise.all([
         getYard(context, yardId),
@@ -208,6 +213,7 @@ export function PatioDetailPage() {
         listProcessesByYard(context, yardId).catch(() => [] as ProcessListItem[]),
       ]);
       setYard(yardData);
+      setYardRead(read);
       setNotFound(!yardData);
       setAreas(areaData);
       setOccupancy(occ);

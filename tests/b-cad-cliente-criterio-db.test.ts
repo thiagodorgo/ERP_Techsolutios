@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -57,6 +58,7 @@ if (!connectionString) {
     for (const server of servers) server.close();
     if (!admin) return;
     await admin.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
       await tx.$executeRaw`SET LOCAL session_replication_role = 'replica'`;
       const tables = await tx.$queryRaw<{ table_name: string }[]>`
         SELECT c.table_name FROM information_schema.columns c

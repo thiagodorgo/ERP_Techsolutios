@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -27,6 +28,7 @@ if (!connectionString) {
     const rollback = Symbol("rollback");
     try {
       await assert.rejects(db.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
         assert.match(sql(), /^BEGIN;/m);
         assert.match(sql(), /^COMMIT;/m);
         assert.deepEqual([...sql().split("COMMIT;")[0]!.matchAll(/\('fiscal_documents:(refresh|archive_rejected)'/g)].map((match) => match[1]).sort(),

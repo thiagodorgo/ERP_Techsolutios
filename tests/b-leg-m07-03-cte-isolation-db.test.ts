@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 // B-LEG-M07-03 · A9 — 3 tenants, RLS sob papel NOSUPERUSER NOBYPASSRLS, escopo por pátio,
 // cross-tenant/cross-pátio 404: três organizações, cada uma só lê o seu CT-e.
 // A leitura exercita o PRODUTO (FiscalDocumentService.listCteForProcess — a mesma superfície da
@@ -276,6 +277,7 @@ test("A9 PostgreSQL | três organizações, cada uma só lê o seu CT-e, sob pap
         // Perfil e conferência do CT-e só recebem linha nova: a limpeza da organização sintética desliga os gatilhos na transação.
         for (const tenant of tenants) {
           await db.$transaction(async (tx) => {
+            await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
             await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
             await sweepTenant(tx, tenant, []);
           }, { timeout: 120_000 });

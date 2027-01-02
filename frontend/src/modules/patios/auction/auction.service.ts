@@ -243,9 +243,9 @@ export async function closeAuction(context: AuctionApiContext, processId: string
 }
 
 // POST .../auction/default (impound:transition, art. 42) — AUCTIONED→LOTTED (inadimplência; reintegra o lote).
-export async function defaultAuction(context: AuctionApiContext, processId: string, roundNumber: number): Promise<void> {
+export async function defaultAuction(context: AuctionApiContext, processId: string, roundNumber: number, custodySeq: number): Promise<void> {
   try {
-    await apiRequest<unknown>(auctionPath(processId, "/default"), { ...context, method: "POST", body: { round_number: roundNumber } });
+    await apiRequest<unknown>(auctionPath(processId, "/default"), { ...context, method: "POST", body: { round_number: roundNumber, custody_seq: custodySeq } });
   } catch (error) {
     rethrow(error);
   }
@@ -313,7 +313,7 @@ export async function withdrawAuctionLot(context: AuctionApiContext, eventId: st
 // responde 207 com uma linha por resultado: linha com `code` NÃO foi gravada, mesmo com a chamada respondendo bem.
 export async function recordEventLotResult(context: AuctionApiContext, eventId: string, input: EventLotResultInput): Promise<void> {
   try {
-    const result: Record<string, unknown> = { lot_id: input.lotId, round_number: input.roundNumber, outcome: input.outcome };
+    const result: Record<string, unknown> = { lot_id: input.lotId, round_number: input.roundNumber, outcome: input.outcome, custody_seq: input.custodySeq, client_action_id: input.clientActionId };
     if (input.outcome === "SOLD") {
       result.winner_ref = input.winnerRef;
       result.sold_amount = input.soldAmount;

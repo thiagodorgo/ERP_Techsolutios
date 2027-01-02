@@ -237,7 +237,8 @@ if (!connectionString) {
 
   // ────────────────────────────── T-R2 — suspensão contínua na revenda (R-1849 F2 / A-R2) ──────────────────────────────
 
-  test("T-R2 · prep→arremate→inadimplência→relote→re-venda→encerramento: no máximo um período aberto; ZERO diária entre o arremate e a saída final; frozen_at zerado no default; trilha AUCTION…LEGACY_FREEZE sem dois abertos", async () => {
+  test("T-R2 · prep→arremate→inadimplência→relote→re-venda→encerramento: no máximo um período aberto; ZERO diária na pausa; retomada na volta; frozen_at zerado no default; trilha AUCTION…LEGACY_FREEZE sem dois abertos", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date("2027-01-01T12:00:00.000Z") });
     const ctx = await seed("T-R2", { status: "AUCTION_ELIGIBLE" });
     const auction = await createDefaultAuctionService();
     const charge = await createDefaultChargeService();
@@ -264,32 +265,36 @@ if (!connectionString) {
     assert.ok(saleFrozenAt, "o processo ficou congelado no arremate");
     assert.equal(new Date(saleRows[0].ended_at).getTime(), new Date(saleFrozenAt).getTime(), "AUCTION fecha exatamente no instante do arremate (T_stop)");
 
-    // Inadimplência (rodada 2) converte o congelamento em LEGACY_FREEZE ABERTO (sem fim) e zera frozen_at.
-    await auction.defaultAuction(actor(ctx), ctx.processId, { round_number: 2 });
+    // Inadimplência (rodada 2) converte o congelamento em LEGACY_FREEZE fechado na volta e zera frozen_at.
+    t.mock.timers.setTime(new Date("2027-01-05T12:00:00.000Z").getTime());
+    await auction.defaultAuction(actor(ctx), ctx.processId, { custody_seq: (await auction.get(actor(ctx), ctx.processId)).custodySeq, round_number: 2 });
     const defaultRows = await suspensions(ctx);
     const afterDefault = { frozen: (await row(ctx)).frozen_at !== null, estado: (await row(ctx)).status, ...trailShape(defaultRows) };
-    assert.deepEqual(afterDefault, { frozen: false, estado: "LOTTED", abertos: 1, trilha: ["AUCTION:fechado", "LEGACY_FREEZE:aberto"] });
+    assert.deepEqual(afterDefault, { frozen: false, estado: "ACTIVE_CUSTODY", abertos: 0, trilha: ["AUCTION:fechado", "LEGACY_FREEZE:fechado"] });
     assert.ok(defaultRows[1] && defaultRows[1].started_at, "o período LEGACY_FREEZE nasceu na inadimplência");
     assert.equal(new Date(defaultRows[1].started_at).getTime(), new Date(saleRows[0].ended_at).getTime(), "LEGACY_FREEZE continua o AUCTION a partir do arremate (sem janela)");
 
-    // A varredura "5 dias depois" NÃO acumula nada: a janela entre arremate e saída é coberta pelo LEGACY_FREEZE aberto.
-    const swept = await charge.accrueProcess(ctx.tenantId, ctx.processId, new Date(Date.now() + 5 * MS_PER_DAY));
+    // Cinco dias depois da volta: cobra só o período retomado.
+    t.mock.timers.setTime(new Date("2027-01-10T12:00:00.000Z").getTime());
+    const swept = await charge.accrueProcess(ctx.tenantId, ctx.processId, new Date());
     const afterSweep = { accrued: swept.accrued, diarias: await countDailies(ctx), ...trailShape(await suspensions(ctx)) };
-    assert.deepEqual(afterSweep, { accrued: 0, diarias: 90, abertos: 1, trilha: ["AUCTION:fechado", "LEGACY_FREEZE:aberto"] });
+    assert.deepEqual(afterSweep, { accrued: 5, diarias: 95, abertos: 0, trilha: ["AUCTION:fechado", "LEGACY_FREEZE:fechado"] });
 
-    // Relote (rodada 3) preserva a suspensão aberta — não abre segundo período.
+    // Nova elegibilidade, preparo e lote não reabrem a pausa já encerrada.
     await resaleEdictAndAppraisal(ctx, 3);
-    const reading = await auction.get(actor(ctx), ctx.processId);
-    await auction.relotForResale(actor(ctx), ctx.processId, { round_number: 3, custody_seq: reading.custodySeq });
-    assert.deepEqual(trailShape(await suspensions(ctx)), { abertos: 1, trilha: ["AUCTION:fechado", "LEGACY_FREEZE:aberto"] });
+    // Arranjo da elegibilidade: este caso mede a pausa e as cobranças da nova disputa.
+    await withTenantRls(client, ctx.tenantId, tx => tx.impoundProcess.update({ where: { id: ctx.processId }, data: { status: "AUCTION_ELIGIBLE" } }));
+    await auction.prepareForAuction(actor(ctx), ctx.processId, { round_number: 3 });
+    await auction.lotForAuction(actor(ctx), ctx.processId, { round_number: 3 });
+    assert.deepEqual(trailShape(await suspensions(ctx)), { abertos: 0, trilha: ["AUCTION:fechado", "LEGACY_FREEZE:fechado"] });
 
     // Re-venda (rodada 3) fecha o LEGACY_FREEZE na saída; encerramento reusa o congelamento.
     await auction.recordSale(actor(ctx), ctx.processId, saleBody("8000.00", 3));
     const afterResale = { ...trailShape(await suspensions(ctx)), diarias: await countDailies(ctx) };
-    assert.deepEqual(afterResale, { abertos: 0, trilha: ["AUCTION:fechado", "LEGACY_FREEZE:fechado"], diarias: 90 });
+    assert.deepEqual(afterResale, { abertos: 0, trilha: ["AUCTION:fechado", "LEGACY_FREEZE:fechado"], diarias: 95 });
 
     await auction.closeAuction(await closer(ctx), ctx.processId, { round_number: 3, payment_confirmed: true });
-    assert.deepEqual({ ...trailShape(await suspensions(ctx)), diarias: await countDailies(ctx) }, { abertos: 0, trilha: ["AUCTION:fechado", "LEGACY_FREEZE:fechado"], diarias: 90 });
+    assert.deepEqual({ ...trailShape(await suspensions(ctx)), diarias: await countDailies(ctx) }, { abertos: 0, trilha: ["AUCTION:fechado", "LEGACY_FREEZE:fechado"], diarias: 95 });
   });
 
   // ────────────────────────────── T-R3 — teto de 180/30 inviolável no caminho de leilão (E-DONO-180 / A-R3) ──────────────────────────────
@@ -311,10 +316,12 @@ if (!connectionString) {
     const atFirstSale = await chargeState(ctx);
     const originals = { primeiroArremate: (await row(ctx)).entered_at, diarias: await countDailies(ctx), nAccrue: atFirstSale.nAccrueAtFreeze };
 
-    await auction.defaultAuction(actor(ctx), ctx.processId, { round_number: 2 });
+    await auction.defaultAuction(actor(ctx), ctx.processId, { custody_seq: (await auction.get(actor(ctx), ctx.processId)).custodySeq, round_number: 2 });
     await resaleEdictAndAppraisal(ctx, 3);
-    const reading = await auction.get(actor(ctx), ctx.processId);
-    await auction.relotForResale(actor(ctx), ctx.processId, { round_number: 3, custody_seq: reading.custodySeq });
+    // Arranjo da elegibilidade: este caso mede a pausa e as cobranças da nova disputa.
+    await withTenantRls(client, ctx.tenantId, tx => tx.impoundProcess.update({ where: { id: ctx.processId }, data: { status: "AUCTION_ELIGIBLE" } }));
+    await auction.prepareForAuction(actor(ctx), ctx.processId, { round_number: 3 });
+    await auction.lotForAuction(actor(ctx), ctx.processId, { round_number: 3 });
 
     await auction.recordSale(actor(ctx), ctx.processId, saleBody("8000.00", 3));
     const atResale = await chargeState(ctx);

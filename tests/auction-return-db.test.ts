@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 // B-LEG-M06-07 — retorno do leilão em PostgreSQL real: a lista em SQL, a venda e a conferência na mesma transação,
 // a corrida entre dois cliques e o isolamento por organização (RLS FORCE, papel sem privilégio de contornar).
 import "dotenv/config";
@@ -34,6 +35,7 @@ if (!connectionString) {
   afterEach(async () => {
     for (const tenantId of created.splice(0)) {
       await client.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
         await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
         await sweepTenant(tx, tenantId, []);
       }, { timeout: 120_000 });

@@ -314,10 +314,13 @@ if (!connectionString) {
     await toLotted(ctx, 1);
     const auction = await createDefaultAuctionService();
     await auction.recordSale(actor(ctx), ctx.processId, sale(1));
-    await auction.defaultAuction(actor(ctx), ctx.processId, { round_number: 2 });
+    await auction.defaultAuction(actor(ctx), ctx.processId, { custody_seq: (await auction.get(actor(ctx), ctx.processId)).custodySeq, round_number: 2 });
     await auction.registerEdict(actor(ctx), ctx.processId, edictBody(3));
     await auction.setAppraisal(actor(ctx), ctx.processId, { round_number: 3, appraisal_amount: "10000.00", min_bid_amount: "5000.00" });
-    await auction.relotForResale(actor(ctx), ctx.processId, { round_number: 3, custody_seq: (await auction.get(actor(ctx), ctx.processId)).custodySeq });
+    // Arranjo da elegibilidade: este caso verifica a segregação da venda vigente.
+    await withTenantRls(client, ctx.tenantId, tx => tx.impoundProcess.update({ where: { id: ctx.processId }, data: { status: "AUCTION_ELIGIBLE" } }));
+    await auction.prepareForAuction(actor(ctx), ctx.processId, { round_number: 3 });
+    await auction.lotForAuction(actor(ctx), ctx.processId, { round_number: 3 });
     await auction.recordSale(actor(ctx, second), ctx.processId, sale(3));
     const before = await snapshot(ctx);
     for (const round of [1, 3]) {
@@ -370,10 +373,13 @@ if (!connectionString) {
     const before = await snapshot(ctx);
     assert.equal(await outcome(() => auction.closeAuction(actor(ctx, second), ctx.processId, confirm())), "409 sale_author_unknown");
     assert.deepEqual(await snapshot(ctx), before);
-    await auction.defaultAuction(actor(ctx), ctx.processId, { round_number: 2 });
+    await auction.defaultAuction(actor(ctx), ctx.processId, { custody_seq: (await auction.get(actor(ctx), ctx.processId)).custodySeq, round_number: 2 });
     await auction.registerEdict(actor(ctx), ctx.processId, edictBody(3));
     await auction.setAppraisal(actor(ctx), ctx.processId, { round_number: 3, appraisal_amount: "10000.00", min_bid_amount: "5000.00" });
-    await auction.relotForResale(actor(ctx), ctx.processId, { round_number: 3, custody_seq: (await auction.get(actor(ctx), ctx.processId)).custodySeq });
+    // Arranjo da elegibilidade: este caso verifica a segregação da venda vigente.
+    await withTenantRls(client, ctx.tenantId, tx => tx.impoundProcess.update({ where: { id: ctx.processId }, data: { status: "AUCTION_ELIGIBLE" } }));
+    await auction.prepareForAuction(actor(ctx), ctx.processId, { round_number: 3 });
+    await auction.lotForAuction(actor(ctx), ctx.processId, { round_number: 3 });
     await auction.recordSale(actor(ctx), ctx.processId, sale(3));
     assert.equal((await auction.closeAuction(actor(ctx, second), ctx.processId, confirm(3))).status, "AUCTION_CLOSED");
   });

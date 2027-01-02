@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 // clseguro-2812 · B-FROTA-INTERLIGADA F4-SEGURO (D-DONO-3012-SEGURO-PARCELAS) — variante PostgreSQL.
 // RODA SÓ NO GITHUB (CI com DATABASE_URL); local sem Postgres o arquivo pula inteiro, sem falhar.
 // O que só o banco real prova:
@@ -67,6 +68,7 @@ if (!databaseUrl) {
       await drainCloudUsageBestEffortForTests();
       for (const tenantId of tenants) {
         await admin.$transaction(async (tx) => {
+          await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
           await tx.$executeRaw`SET LOCAL session_replication_role = 'replica'`;
           await sweepTenant(tx, tenantId, []);
         }, { timeout: 60_000 });

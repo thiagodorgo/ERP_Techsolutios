@@ -71,6 +71,8 @@ export type AuctionView = {
   readonly strikesRemaining: number;
   readonly status: ImpoundStatus;
   readonly resalePending: boolean;
+  readonly nextRoundNumber?: number;
+  readonly nextEdictRoundNumber?: number;
   readonly custodySeq: number;
   // Por que quem está lendo não pode confirmar o pagamento (hoje, só por ter registrado o arremate). null = pode.
   readonly closeBlockedReason: string | null;
@@ -234,6 +236,7 @@ export type AuctionEventDetail = AuctionEventListItem & {
 
 // Linha do lote do leilão (GET /auction-events/:id/lots → items[]). process ausente/restrito → sem placa (recorte).
 export type AuctionLotRow = {
+  readonly custodySeq?: number | null;
   readonly conduct?: string | null;
   readonly id: string;
   readonly processId: string;
@@ -255,8 +258,9 @@ export type AuctionLotRow = {
 
 // Um resultado registrado pela tela do leilão (POST /auction-events/:eventId/results).
 export type EventLotResultInput = {
+  readonly custodySeq?: number | null;
   readonly lotId: string;
-  readonly roundNumber: number;
+  readonly roundNumber?: number;
   readonly outcome: AuctionOutcome;
   readonly winnerRef?: string;
   readonly soldAmount?: string;

@@ -1001,15 +1001,15 @@ test("V1 · (E8.3) resgate de processo em lote congelado há 5 dias: frozen_at n
   );
 });
 
-test("V3 · (E8.3) inadimplência de processo arrematado e congelado há 5 dias: volta ao lote com frozen_at nulo e período LEGACY_FREEZE aberto", async () => {
+test("V3 · (E8.3) inadimplência de processo arrematado e congelado há 5 dias: volta à custódia com frozen_at nulo e período LEGACY_FREEZE fechado", async () => {
   const ctx = await scenario({ days: 10 });
   pushAttempt(ctx, 1, "SOLD");
   await legacyFrozen(ctx, "AUCTIONED");
-  const result = await createMemoryAuctionService().defaultAuction(who(ctx), ctx.processId, { round_number: 2 });
+  const result = await createMemoryAuctionService().defaultAuction(who(ctx), ctx.processId, { round_number: 2, custody_seq: (await processOf(ctx)).custodySeqHead });
   const periodos = await suspensionsOf(ctx);
   assert.deepEqual(
     { resposta: result.status, criado: result.created, estado: (await processOf(ctx)).status, congelado: (await processOf(ctx)).frozenAt !== undefined, periodosAbertos: periodos.filter((suspensao) => suspensao.to === undefined).length },
-    { resposta: "LOTTED", criado: true, estado: "LOTTED", congelado: false, periodosAbertos: 1 },
+    { resposta: "ACTIVE_CUSTODY", criado: true, estado: "ACTIVE_CUSTODY", congelado: false, periodosAbertos: 0 },
   );
 });
 
@@ -1087,23 +1087,107 @@ test("S1 · preparo e lote contam até a venda, 95 diárias e crédito 3950.00",
   );
 });
 
-test("S5 · inadimplência preserva só a pausa do arremate, 95 diárias", async () => {
-  const { enteredAt, auctionOn, asOf } = auctionSaleFixture(95);
+test("P01-T1 · sem pagamento volta à custódia e retoma as diárias", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2027-01-01T12:00:00.000Z") });
+  const { enteredAt, auctionOn } = auctionSaleFixture(95);
+  const ctx = await scenario({ status: "AUCTION_ELIGIBLE", enteredAt });
+  await backdateToAuction(ctx, new Date(enteredAt.getTime() + 90 * MS_PER_DAY), new Date(enteredAt.getTime() + 92 * MS_PER_DAY));
+  const auction = createMemoryAuctionService();
+  await auction.recordSale(who(ctx), ctx.processId, saleBody(undefined, undefined, auctionOn));
+  assert.equal(await dailyCount(ctx), 95);
+  await auction.defaultAuction(who(ctx), ctx.processId, { round_number: 2, custody_seq: (await processOf(ctx)).custodySeqHead });
+  await createMemoryChargeService().accrueProcess(ctx.tenantId, ctx.processId, new Date("2027-01-04T12:00:00.000Z"), ctx.userId);
+  const actual = {
+    status: (await processOf(ctx)).status,
+    suspensoesAbertas: (await suspensionsOf(ctx)).filter((period) => period.to === undefined).length,
+    diarias: await dailyCount(ctx),
+  };
+  t.diagnostic(JSON.stringify(actual));
+  assert.deepEqual(actual, { status: "ACTIVE_CUSTODY", suspensoesAbertas: 0, diarias: 98 });
+});
+
+test("P01-T3 · não pagamento exige leitura atual, inclusive em reentrega e no atômico", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2027-01-05T12:00:00.000Z") });
+  const { enteredAt, auctionOn } = auctionSaleFixture(95);
+  const ctx = await scenario({ status: "AUCTION_ELIGIBLE", enteredAt });
+  const auction = createMemoryAuctionService();
+  const repo = getMemoryAuctionRepositoryForTests();
+  await backdateToAuction(ctx, new Date(enteredAt.getTime() + 90 * MS_PER_DAY), new Date(enteredAt.getTime() + 92 * MS_PER_DAY));
+  await auction.recordSale(who(ctx), ctx.processId, saleBody(undefined, undefined, auctionOn));
+  const seq = (await processOf(ctx)).custodySeqHead;
+  assert.equal(await outcome(auction.defaultAuction(who(ctx), ctx.processId, {})), "409 auction_reading_stale");
+  assert.equal(await outcome(auction.defaultAuction(who(ctx), ctx.processId, { round_number: 2 })), "422 custody_seq_required");
+  assert.equal(await outcome(auction.defaultAuction(who(ctx), ctx.processId, { round_number: 2, custody_seq: seq - 1 })), "409 auction_reading_stale");
+  assert.equal(await outcome(repo.defaultAuctionAtomic({ tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "AUCTIONED", expectedCustodySeq: seq - 1, roundNumber: 2, occurredAt: new Date() })), "409 auction_reading_stale");
+  assert.equal((await repo.getState(ctx.tenantId, ctx.processId))?.attempts.length, 1);
+  assert.equal((await processOf(ctx)).custodySeqHead, seq);
+  const first = await auction.defaultAuction(who(ctx), ctx.processId, { round_number: 2, custody_seq: seq });
+  assert.equal(first.created, true);
+  assert.equal(first.status, "ACTIVE_CUSTODY");
+  assert.equal((await auction.defaultAuction(who(ctx), ctx.processId, { round_number: 2, custody_seq: seq })).created, false);
+  const freshSeq = (await processOf(ctx)).custodySeqHead;
+  assert.equal((await auction.defaultAuction(who(ctx), ctx.processId, { round_number: 2, custody_seq: freshSeq })).created, false);
+  assert.equal((await auction.defaultAuction(who(ctx), ctx.processId, { custody_seq: freshSeq })).created, false);
+  assert.equal((await processOf(ctx)).custodySeqHead, freshSeq);
+  assert.equal((await repo.getState(ctx.tenantId, ctx.processId))?.attempts.length, 2);
+});
+
+test("P01-T2 · próxima disputa prepara, loteia e vende na rodada 3 calculada pelo servidor", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2027-01-05T12:00:00.000Z") });
+  const { enteredAt, auctionOn } = auctionSaleFixture(95, new Date("2027-01-01T12:00:00.000Z"));
+  const ctx = await scenario({ status: "AUCTION_ELIGIBLE", enteredAt });
+  const auction = createMemoryAuctionService();
+  await backdateToAuction(ctx, new Date(enteredAt.getTime() + 90 * MS_PER_DAY), new Date(enteredAt.getTime() + 92 * MS_PER_DAY));
+  await auction.recordSale(who(ctx), ctx.processId, saleBody(undefined, undefined, auctionOn));
+  await auction.defaultAuction(who(ctx), ctx.processId, { round_number: 2, custody_seq: (await processOf(ctx)).custodySeqHead });
+  assert.equal((await processOf(ctx)).status, "ACTIVE_CUSTODY");
+  await auction.markEligible(who(ctx), ctx.processId);
+  assert.equal((await auction.get(who(ctx), ctx.processId)).nextRoundNumber, 3);
+  const edict = await auction.registerEdict(who(ctx), ctx.processId, { classification: "CONSERVED", edict_reference: "EDITAL-3/2027", published_at: "2026-12-01T12:00:00.000Z", business_days: 15 });
+  assert.equal(edict.edict.roundNumber, 3);
+  await auction.setAppraisal(who(ctx), ctx.processId, { appraisal_amount: "10000.00", min_bid_amount: "5000.00" });
+  const prepared = await auction.prepareForAuction(who(ctx), ctx.processId, {});
+  assert.equal(prepared.status, "AUCTION_PREP");
+  await auction.lotForAuction(who(ctx), ctx.processId, {});
+  assert.equal((await processOf(ctx)).status, "LOTTED");
+  const { round_number: _round, ...nextSale } = saleBody(undefined, undefined, "2027-01-05");
+  const resold = await auction.recordSale(who(ctx), ctx.processId, nextSale);
+  assert.equal(resold.attempt.roundNumber, 3);
+  assert.equal(resold.status, "AUCTIONED");
+  const replay = await auction.recordSale(who(ctx), ctx.processId, nextSale);
+  assert.equal(replay.created, false);
+  assert.equal(replay.attempt.roundNumber, 3);
+  assert.deepEqual((await getMemoryAuctionRepositoryForTests().getState(ctx.tenantId, ctx.processId))?.attempts.map(({ roundNumber, outcome }) => [roundNumber, outcome]), [[1, "SOLD"], [2, "NO_PAYMENT"], [3, "SOLD"]]);
+});
+
+test("S5 · volta retoma diárias, preserva a pausa sem duplicar e respeita 180", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2027-01-05T12:00:00.000Z") });
+  const { enteredAt, auctionOn } = auctionSaleFixture(95, new Date("2027-01-01T12:00:00.000Z"));
   const ctx = await scenario({ status: "AUCTION_ELIGIBLE", enteredAt });
   const charge = createMemoryChargeService();
   await charge.accrueProcess(ctx.tenantId, ctx.processId, new Date(enteredAt.getTime() + 90 * MS_PER_DAY), ctx.userId);
-  const prepAt = new Date(enteredAt.getTime() + 90 * MS_PER_DAY);
-  await backdateToAuction(ctx, prepAt, new Date(enteredAt.getTime() + 92 * MS_PER_DAY));
+  await backdateToAuction(ctx, new Date(enteredAt.getTime() + 90 * MS_PER_DAY), new Date(enteredAt.getTime() + 92 * MS_PER_DAY));
   const auction = createMemoryAuctionService();
   await auction.recordSale(who(ctx), ctx.processId, saleBody(undefined, undefined, auctionOn));
   const frozenAtSale = (await processOf(ctx)).frozenAt;
-  await auction.defaultAuction(who(ctx), ctx.processId, { round_number: 2 });
-  const sweep = await charge.accrueProcess(ctx.tenantId, ctx.processId, asOf, ctx.userId);
+  await auction.defaultAuction(who(ctx), ctx.processId, { round_number: 2, custody_seq: (await processOf(ctx)).custodySeqHead });
+  const returned = await processOf(ctx);
   const periodos = await suspensionsOf(ctx);
-  assert.deepEqual(
-    { lancadas: sweep.accrued, diarias: await dailyCount(ctx), congelado: (await processOf(ctx)).frozenAt !== undefined, periodos: periodos.map((suspensao) => ({ from: suspensao.from.getTime(), aberto: suspensao.to === undefined })) },
-    { lancadas: 0, diarias: 95, congelado: false, periodos: [{ from: frozenAtSale?.getTime(), aberto: true }] },
-  );
+  assert.equal(returned.status, "ACTIVE_CUSTODY");
+  assert.equal(returned.frozenAt, undefined);
+  assert.deepEqual(periodos.map((period) => ({ from: period.from.toISOString(), to: period.to?.toISOString() })), [
+    { from: frozenAtSale!.toISOString(), to: "2027-01-05T12:00:00.000Z" },
+  ]);
+  const asOf = new Date("2027-01-08T12:00:00.000Z");
+  const sweep = await charge.accrueProcess(ctx.tenantId, ctx.processId, asOf, ctx.userId);
+  assert.equal(sweep.accrued, 3);
+  assert.equal(await dailyCount(ctx), 98);
+  const repeat = await charge.accrueProcess(ctx.tenantId, ctx.processId, asOf, ctx.userId);
+  assert.equal(repeat.accrued, 0);
+  assert.equal(await dailyCount(ctx), 98);
+  await charge.accrueProcess(ctx.tenantId, ctx.processId, new Date("2027-10-01T12:00:00.000Z"), ctx.userId);
+  assert.equal(await dailyCount(ctx), 180);
+  assert.deepEqual(await dailySeqs(ctx), Array.from({ length: 180 }, (_, index) => index + 1));
 });
 
 test("S8 · retirada após o preparo mantém as 96 diárias", async () => {

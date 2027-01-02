@@ -5,7 +5,6 @@ import type { CSSProperties } from "react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { AUCTION_RETURN_PAUSED } from "../auction-return-paused";
 import { StaleDataBanner } from "../../../../components/patterns";
 import { Alert, Button, Card, Modal, Select, Skeleton } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
@@ -107,14 +106,7 @@ export function AuctionPanel({
     close();
   };
   const stage = resolveAuctionStage(process.status);
-  const defaultRound = useMemo(() => {
-    if (!auction) return 1;
-    if (auction.resalePending) {
-      const designated = auction.edicts.filter((edict) => edict.status === "DESIGNATED" && isNewAuctionRound(auction, edict.roundNumber)).at(-1);
-      return designated?.roundNumber ?? Math.max(0, ...auction.attempts.map((attempt) => attempt.roundNumber), ...auction.edicts.map((edict) => edict.roundNumber)) + 1;
-    }
-    return defaultRoundForStage(auction, stage);
-  }, [auction, stage]);
+  const defaultRound = auction ? defaultRoundForStage(auction, stage) : 1;
   const actionRound = roundOverride ?? defaultRound;
   const roundChoices = useMemo(
     () =>
@@ -177,7 +169,7 @@ export function AuctionPanel({
   const handleClose = () => void run(() => closeAuction(context, process.id, actionRound));
   // A inadimplência é uma rodada NOVA: na rodada do próprio arremate, que já tem resultado, o servidor recusa.
   const handleDefault = () =>
-    void run(() => defaultAuction(context, process.id, Math.max(0, ...(auction?.attempts ?? []).map((attempt) => attempt.roundNumber)) + 1));
+    void run(() => defaultAuction(context, process.id, auction?.nextRoundNumber ?? 0, auction?.custodySeq ?? process.custodySeqHead));
   const handleReclaim = () => void run(async () => {
     await reclaimBeforeSale(context, process.id, reclaimReason, auction?.custodySeq ?? process.custodySeqHead);
     setReclaimOpen(false);
@@ -227,7 +219,7 @@ export function AuctionPanel({
   // Só avisa: o Renajud não impede o leilão. Fora das etapas do leilão o aviso não se aplica.
   const showRenajudWarning = stage !== "recycling" && stage !== "unavailable"
     && activeRestrictions(process, new Date()).some((restriction) => restriction.type === "RENAJUD");
-  const showDesertedAfterLot = !AUCTION_RETURN_PAUSED && shouldShowDesertedAfterLot(stage, canRecordResult && canReclaim, auction);
+  const showDesertedAfterLot = shouldShowDesertedAfterLot(stage, canRecordResult && canReclaim, auction);
 
   const roundSelector = roundChoices.length > 1 ? (
     <Select label="Rodada" value={String(actionRound)} onChange={(event) => setRoundOverride(Number(event.target.value))}>
@@ -425,7 +417,7 @@ export function AuctionPanel({
               {pageError}
             </Alert>
           ) : null}
-          <p className="ondas-auctionpanel-1" >Veículo arrematado. Consume a venda quando o pagamento e a nota estiverem confirmados{AUCTION_RETURN_PAUSED ? "." : ", ou registre a inadimplência do arrematante (art. 42)."}</p>
+          <p className="ondas-auctionpanel-1" >Veículo arrematado. Consume a venda quando o pagamento e a nota estiverem confirmados, ou registre a falta de pagamento.</p>
           {canRecordResult && auction.closeBlockedReason ? (
             <Alert title="Outra pessoa precisa confirmar o pagamento" tone="info">
               {auctionActionErrorMessage(auction.closeBlockedReason)}
@@ -436,11 +428,9 @@ export function AuctionPanel({
               <Button type="button" onClick={() => setConfirmClose(true)} disabled={closeDisabled} aria-label="Consumar leilão">
                 <PackageCheck size={15} aria-hidden /> Consumar (pagamento confirmado)
               </Button>
-              {AUCTION_RETURN_PAUSED ? null : (
-                <Button type="button" variant="danger" onClick={() => setConfirmDefault(true)} disabled={busy} aria-label="Registrar inadimplência do arrematante">
-                  <XCircle size={15} aria-hidden /> Inadimplência do arrematante
+                <Button type="button" variant="danger" onClick={() => setConfirmDefault(true)} disabled={busy || !auction.nextRoundNumber} aria-label="Volta ao pátio">
+                  <XCircle size={15} aria-hidden /> Volta ao pátio
                 </Button>
-              )}
             </div>
           ) : (
             <StatePanel tone="empty" title="Somente leitura" detail="Você não tem permissão para consumar a venda deste processo." />
@@ -508,7 +498,7 @@ export function AuctionPanel({
 
       {editalOpen ? (
         <EditalModal
-          defaultRound={defaultRound}
+          defaultRound={auction.nextEdictRoundNumber ?? defaultRound}
           usedRounds={auction.edicts.map((edict) => edict.roundNumber)}
           busy={busy}
           error={actionError}
@@ -603,15 +593,15 @@ export function AuctionPanel({
 
       {confirmDefault ? (
         <div className="ui-overlay ui-overlay--center" role="presentation">
-          <section className="ui-modal" role="dialog" aria-modal="true" aria-label="Inadimplência do arrematante">
+          <section className="ui-modal" role="dialog" aria-modal="true" aria-label="Volta ao pátio">
             <header>
-              <h2>Inadimplência do arrematante</h2>
+              <h2>Volta ao pátio</h2>
               <button type="button" onClick={() => setConfirmDefault(false)} aria-label="Fechar">
                 ×
               </button>
             </header>
             <p style={{ fontSize: 14, color: "var(--tela-texto)" }}>
-              Confirma a inadimplência do arrematante (art. 42)? O veículo é reintegrado ao lote para nova arrematação.
+              O veículo volta à custódia e as diárias voltam a contar a partir da volta, até o teto de 180. Confirma a falta de pagamento?
             </p>
             <footer className="ondas-auctionpanel-3" >
               <Button type="button" variant="ghost" onClick={() => setConfirmDefault(false)} disabled={busy}>
@@ -626,7 +616,7 @@ export function AuctionPanel({
                   handleDefault();
                 }}
               >
-                {busy ? "Processando…" : "Confirmar inadimplência"}
+                {busy ? "Processando…" : "Confirmar volta ao pátio"}
               </Button>
             </footer>
           </section>
@@ -635,12 +625,12 @@ export function AuctionPanel({
 
       {desertedAfterLotInput ? (
         <div className="ui-overlay ui-overlay--center" role="presentation">
-          <section className="ui-modal" role="dialog" aria-modal="true" aria-label="Leilão sem lance">
+          <section className="ui-modal" role="dialog" aria-modal="true" aria-label="Volta ao pátio sem lance">
             <header>
               <h2>Leilão sem lance</h2>
               <button type="button" onClick={() => setDesertedAfterLotInput(null)} aria-label="Fechar">×</button>
             </header>
-            <p style={{ fontSize: 14, color: "var(--tela-texto)" }}>Confirma que a rodada em lote terminou sem lance? O veículo volta ao pátio e a diária volta a ser cobrada.</p>
+            <p style={{ fontSize: 14, color: "var(--tela-texto)" }}>O veículo volta à custódia e as diárias voltam a contar a partir da volta, até o teto de 180. Confirma que não houve lance?</p>
             <footer className="ondas-auctionpanel-3" >
               <Button type="button" variant="ghost" onClick={() => setDesertedAfterLotInput(null)} disabled={busy}>Cancelar</Button>
               <Button type="button" variant="danger" onClick={handleDesertedAfterLot} disabled={busy}>{busy ? "Processando…" : "Confirmar leilão sem lance"}</Button>

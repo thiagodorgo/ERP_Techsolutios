@@ -69,6 +69,7 @@ export function toAuctionLotWithProcessDto(
       vehicle_label: process.vehicleLabel,
       vehicle_type_name: process.vehicleTypeName,
       entered_at: process.enteredAt ? process.enteredAt.toISOString() : null,
+      custody_seq: process.custodySeq ?? null,
       restriction_alerts: process.restrictionAlerts,
       // B-LEG-M06-04 — estado FSM e congelamento das diárias (allowlist: sem tenant/PII; null quando ausente).
       status: process.status ?? null,
@@ -169,6 +170,8 @@ export function toAuctionViewDto(view: AuctionView, canAppraise = false, directR
       maxAttempts: view.maxAttempts,
       status: view.status,
       resalePending: view.resalePending,
+      nextRoundNumber: view.nextRoundNumber ?? Math.max(0, ...view.attempts.map((attempt) => attempt.roundNumber)) + 1,
+      nextEdictRoundNumber: Math.max(0, ...view.attempts.map((attempt) => attempt.roundNumber), ...view.edicts.map((edict) => edict.roundNumber)) + 1,
       custodySeq: view.custodySeq ?? null,
       closeBlockedReason: view.closeBlockedReason ?? null,
       ...(view.saleWinner ? { saleWinner: { blockedForReader: view.saleWinner.blockedForReader } } : {}),

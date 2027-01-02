@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { AddressInfo, Server } from "node:net";
@@ -121,7 +122,8 @@ if (!process.env.DATABASE_URL) {
       ]);
     } finally {
       if (server) await new Promise<void>((resolve, reject) => server!.close((error) => error ? reject(error) : resolve()));
-      try { await db.$transaction(async (tx) => { await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'"); await sweepTenant(tx, tenant.id, roleIds); }, { timeout: 120_000 }); }
+      try { await db.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL); await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'"); await sweepTenant(tx, tenant.id, roleIds); }, { timeout: 120_000 }); }
       finally { await db.$disconnect(); }
     }
   });

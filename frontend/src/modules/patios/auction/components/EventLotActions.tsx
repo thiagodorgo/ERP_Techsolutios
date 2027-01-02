@@ -5,7 +5,6 @@ import { Alert, Button, Input } from "../../../../components/ui";
 import { AuctionActionError, recordEventLotResult, withdrawAuctionLot } from "../auction.service";
 import type { AuctionApiContext, AuctionLotRow, AuctionOutcome, EventLotResultInput } from "../auction.types";
 import { SaleForm } from "./SaleForm";
-import { AUCTION_RETURN_PAUSED } from "../auction-return-paused";
 
 export type EventLotAccess = {
   readonly context: AuctionApiContext;
@@ -21,15 +20,14 @@ const MODE_LABEL: Record<Mode, string> = { SOLD: "Arrematado", DESERTED: "Desert
 
 const DONE: Record<Mode, string> = {
   SOLD: "Arremate registrado. As diárias deste veículo pararam de contar no arremate.",
-  DESERTED: "Resultado registrado: leilão deserto para este veículo.",
-  NO_PAYMENT: "Resultado registrado: arrematante sem pagamento.",
+  DESERTED: "Veículo de volta ao pátio. As diárias voltam a contar.",
+  NO_PAYMENT: "Veículo de volta ao pátio por falta de pagamento. As diárias voltam a contar.",
   withdraw: "Veículo retirado do leilão.",
 };
 
 /** Atos sobre UM veículo do leilão: registrar o resultado ou retirar o lote. Quem decide se cabe é o servidor. */
 export function EventLotActions({ eventId, lot, access, onDone }: { readonly eventId: string; readonly lot: AuctionLotRow; readonly access: EventLotAccess; readonly onDone: (message: string) => void }) {
   const [mode, setMode] = useState<Mode | null>(null);
-  const [round, setRound] = useState("1");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -62,12 +60,10 @@ export function EventLotActions({ eventId, lot, access, onDone }: { readonly eve
   }
 
   const record = (outcome: AuctionOutcome, input: Omit<EventLotResultInput, "lotId" | "outcome" | "clientActionId">) =>
-    void run(outcome, () => recordEventLotResult(access.context, eventId, { ...input, lotId: lot.id, outcome, clientActionId: actionId.current }));
+    void run(outcome, () => recordEventLotResult(access.context, eventId, { ...input, roundNumber: undefined, custodySeq: lot.custodySeq, lotId: lot.id, outcome, clientActionId: actionId.current }));
 
   function submitSimple(outcome: "DESERTED" | "NO_PAYMENT") {
-    const roundNumber = Number(round);
-    if (!Number.isInteger(roundNumber) || roundNumber < 1) { setError("Informe uma rodada válida (número inteiro a partir de 1)."); return; }
-    record(outcome, { roundNumber });
+    record(outcome, {});
   }
 
   function submitWithdraw() {
@@ -75,8 +71,8 @@ export function EventLotActions({ eventId, lot, access, onDone }: { readonly eve
     void run("withdraw", () => withdrawAuctionLot(access.context, eventId, lot.id, reason.trim()));
   }
 
-  // "Deserto" e "Sem pagamento" devolvem o veículo (o servidor reintegra): ficam fora enquanto o retorno estiver pausado.
-  const results: readonly Mode[] = AUCTION_RETURN_PAUSED ? ["SOLD"] : ["SOLD", "DESERTED", "NO_PAYMENT"];
+  // A volta exige as mesmas permissões das rotas; o servidor escolhe a rodada.
+  const results: readonly Mode[] = ["SOLD", ...((access.context.permissions ?? []).includes("auction:reclaim") ? ["DESERTED" as const] : []), "NO_PAYMENT"];
   const modes: Mode[] = [...(access.canRecordResult ? results.filter((result) => result !== "SOLD" || lot.conduct === "INTERNAL") : []), ...(access.canWithdraw ? (["withdraw"] as const) : [])];
 
   return (
@@ -89,7 +85,7 @@ export function EventLotActions({ eventId, lot, access, onDone }: { readonly eve
         ))}
       </div>
       {mode === "SOLD" ? (
-        <SaleForm defaultRound={Number(round)} busy={busy} error={error} onSubmit={(input) => record("SOLD", input)} />
+        <SaleForm defaultRound={0} busy={busy} error={error} onSubmit={(input) => record("SOLD", input)} />
       ) : null}
       {mode && mode !== "SOLD" ? (
         <>
@@ -97,11 +93,11 @@ export function EventLotActions({ eventId, lot, access, onDone }: { readonly eve
           {mode === "withdraw" ? (
             <Input label="Motivo da retirada *" value={reason} onChange={(event) => setReason(event.target.value)} maxLength={500} />
           ) : (
-            <Input label="Rodada *" value={round} onChange={(event) => setRound(event.target.value)} inputMode="numeric" />
+            <p>O veículo volta à custódia e as diárias voltam a contar a partir da volta, até o teto de 180. Confirma a volta ao pátio?</p>
           )}
           <div className="pat-ab-detail-actions">
             <Button size="sm" variant={mode === "withdraw" ? "danger" : "primary"} disabled={busy} onClick={() => (mode === "withdraw" ? submitWithdraw() : submitSimple(mode))}>
-              {busy ? "Enviando…" : mode === "withdraw" ? "Confirmar retirada" : "Registrar resultado"}
+              {busy ? "Enviando…" : mode === "withdraw" ? "Confirmar retirada" : "Confirmar volta ao pátio"}
             </Button>
           </div>
         </>

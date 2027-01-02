@@ -50,7 +50,7 @@ test("edital: sem classificação, referência, publicação e prazo de 15 dias 
   assert.match(seen, /Informe a data de publicação do edital/);
   assert.match(seen, /pelo menos 15 dias úteis/);
 
-  await change(round!, "1");
+  assert.equal(propsOf(round!).readOnly, true, "rodada do servidor não pode ser digitada");
   await change(reference!, "Edital 12/2026");
   await change(published!, "2026-12-01");
   await change(days!, "15");
@@ -61,17 +61,21 @@ test("edital: sem classificação, referência, publicação e prazo de 15 dias 
 });
 
 test("edital: rodada que já tem edital não é reenviada, e a recusa do servidor aparece no campo", async () => {
-  const screen = await mount(modal({ usedRounds: [1, 2], error: auctionActionErrorMessage("edict_period_too_short", 422), errorReason: "edict_period_too_short" }));
+  const screen = await mount(modal({ defaultRound: 3, usedRounds: [1, 2], error: auctionActionErrorMessage("edict_period_too_short", 422), errorReason: "edict_period_too_short" }));
   const [round] = inputsOf(screen.container);
   assert.equal(propsOf(round!).value, "3", "a tela já pede a próxima rodada");
   const days = inputsOf(screen.container)[3]!;
   assert.equal(propsOf(days)["aria-invalid"], true);
   assert.match(text(screen.container), /pelo menos 15 dias úteis/);
   assert.doesNotMatch(text(screen.container), /Não foi possível registrar|edict|business_days/);
-  await change(round!, "2");
-  await submit(screen.container);
-  assert.match(text(screen.container), /2ª rodada já tem edital registrado/);
+  assert.equal(propsOf(round!).readOnly, true);
   await screen.unmount();
+  const sent: EdictInput[] = [];
+  const stale = await mount(modal({ defaultRound: 2, usedRounds: [1, 2] }, sent));
+  await submit(stale.container);
+  assert.match(text(stale.container), /2ª rodada já tem edital registrado/);
+  assert.deepEqual(sent, []);
+  await stale.unmount();
 });
 
 const baseEdict = {

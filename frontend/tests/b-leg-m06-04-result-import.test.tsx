@@ -96,13 +96,15 @@ test("T-04B-IMPORT-02: prévia não grava; confirmação envia os mesmos bytes e
   assert.equal(view.changed(), 1);
 });
 
-test("T-04B-IMPORT-03: resultado com retorno pausado fica sem envio e sem ação de confirmar", async (t) => {
+test("T-04B-IMPORT-03: volta ao pátio por arquivo exige conferência antes de enviar", async (t) => {
   const calls: unknown[] = []; t.mock.method(globalThis, "fetch", async (...args: unknown[]) => { calls.push(args); return answer(receipt); });
   const view = await mount(t); await view.click("Importar resultados");
   await view.upload(csv.replace("SOLD", "NO_PAYMENT"));
-  assert.match(text(view.container), /Retorno à custódia pausado/);
-  assert.equal(view.button("Confirmar importação"), undefined);
+  assert.match(text(view.container), /volta.*custódia.*diárias voltam a contar/i);
+  assert.ok(view.button("Confirmar importação"));
   assert.equal(calls.length, 0);
+  await view.confirm(); await view.click("Confirmar importação");
+  assert.equal(calls.length, 1);
 });
 
 test("T-04B-IMPORT-04: permissão retirada esconde entrada; resposta antiga não confirma na nova organização", async (t) => {
@@ -277,8 +279,8 @@ test("T-04B-BATCH-02: prepara dois resultados sem gravar e só envia uma vez ap�
   assert.equal(writes.length, 1);
   assert.ok(writes[0]!.path.endsWith("/auction-events/evento-ficticio/results"));
   assert.deepEqual(writes[0]!.body.results, [
-    { lot_id: "lot-a", outcome: "SOLD", round_number: 1, winner_ref: "Arrematante fictício", sold_amount: "120.50", sale_note_reference: "Nota fictícia" },
-    { lot_id: "lot-b", outcome: "SOLD", round_number: 1, winner_ref: "Arrematante fictício", sold_amount: "250.00", sale_note_reference: "Nota fictícia" },
+    { lot_id: "lot-a", outcome: "SOLD", winner_ref: "Arrematante fictício", sold_amount: "120.50", sale_note_reference: "Nota fictícia" },
+    { lot_id: "lot-b", outcome: "SOLD", winner_ref: "Arrematante fictício", sold_amount: "250.00", sale_note_reference: "Nota fictícia" },
   ]);
   await act(async () => finish(answer({ applied_count: 1, failed_count: 1, rows: [{ row: 1, created: true }, { row: 2, code: "LOT_NOT_IN_EVENT", reason: "private server detail" }] }, 207)));
   assert.match(text(view.container), /1 confirmado.*1 recusado/);
@@ -331,4 +333,11 @@ test("T-04B-TIMEOUT-01: limite do pedido libera a tela e preserva a seleção se
   assert.equal(calls, 1); assert.equal(view.changed(), 0);
   assert.match(text(view.container), /Confira os resultados antes de reenviar/);
   assert.ok(view.button("Confirmar resultados da seleção"));
+});
+
+test("C3-UI-ARQUIVO · recibo explica em português que o veículo já voltou", () => {
+  const result = adaptResultImportReceipt({ data: { row_count: 1, applied_count: 0, replayed_count: 0, rejected_count: 1,
+    rows: [{ row: 2, status: "REJECTED", code: "auction_already_returned", reason: "technical internal message" }] } });
+  assert.match(result.rows[0].message ?? "", /veículo já voltou ao pátio/i);
+  assert.doesNotMatch(result.rows[0].message ?? "", /technical|internal/);
 });

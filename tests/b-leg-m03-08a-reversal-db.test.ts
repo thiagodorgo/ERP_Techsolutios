@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 // B-LEG-M03-08a — ESTORNO da quitação de balcão no PostgreSQL real, pela ROTA e sob papel NOSUPERUSER NOBYPASSRLS.
 //   T-01 dinheiro e título voltam juntos · T-02 reabre exatamente as cobranças do ato e trava a saída · T-03 falha no
 //   meio não grava nada · T-04 repetição e disputa dão um estorno só (estorno × estorno, × saída, × nova quitação) ·
@@ -1375,6 +1376,7 @@ if (!connectionString) {
 
   async function purge(tenantId: string): Promise<void> {
     await admin.$transaction(async (tx: any) => {
+      await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
       await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
       await tx.$executeRawUnsafe(`DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id = $1::uuid)`, tenantId);
       for (const table of [

@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 // B-SEG-FINANCEIRO-CARIMBO (F1, servidor) — o carimbo de pátio do dinheiro legado, no PostgreSQL, pela rota HTTP,
 // sob papel NOSUPERUSER NOBYPASSRLS. Recorte: só a organização inteira marca (403 aos demais); lote de outra
 // organização é 404 igual a inexistente. TC's: T-CB-01..08 e T-CB-11 (a tela — T-CB-10 — é da F2).
@@ -82,6 +83,7 @@ if (!connectionString) {
        WHERE c.table_schema = 'public' AND c.column_name = 'tenant_id' AND c.data_type = 'uuid'`;
     await admin.$transaction(
       async (tx) => {
+        await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
         await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
         await tx.$executeRawUnsafe("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id = ANY($1::uuid[]))", tenants);
         for (const { name } of tables) await tx.$executeRawUnsafe(`DELETE FROM "${name}" WHERE tenant_id = ANY($1::uuid[])`, tenants);

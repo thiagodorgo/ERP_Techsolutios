@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 // B-FECHA-PATIO-RENAJUD (F1) — a trava do Renajud no PostgreSQL. A regra mora no banco (dois gatilhos, em
 // `impound_processes` e em `yard_spots`): vale para rota, função ou SQL cru. Tudo roda com papel efêmero
 // NOSUPERUSER NOBYPASSRLS, em organizações novas, e sem depender de semente (banco só migrado basta).
@@ -63,6 +64,7 @@ if (!baseUrl) {
   // Limpeza escopada às organizações desta suíte. `replica` só para apagar os livros imutáveis (cadeia, saídas).
   async function dropOrganization(tenantId: string): Promise<void> {
     await admin.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
       await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
       for (const table of [
         "release_requirement_checks", "impound_releases", "process_charges", "process_exits", "impound_void_actions", "impound_holds",

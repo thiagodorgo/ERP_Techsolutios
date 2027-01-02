@@ -35,7 +35,7 @@ export const IMPOUND_TRANSITIONS: Readonly<Record<ImpoundStatus, readonly Impoun
   AUCTION_ELIGIBLE: ["AUCTION_PREP", "DIRECT_RECYCLING"], // CTB §§16-18 (reciclagem direta)
   AUCTION_PREP: ["LOTTED"],
   LOTTED: ["AUCTIONED", "ACTIVE_CUSTODY"], // reclamado antes da consumação — art. 26 §1º
-  AUCTIONED: ["AUCTION_CLOSED", "LOTTED"], // inadimplência do arrematante → reintegra o lote (art. 42)
+  AUCTIONED: ["AUCTION_CLOSED", "LOTTED", "ACTIVE_CUSTODY"], // volta sem pagamento à custódia; LOTTED preservado para o legado
   // B-LEG-M06-05a — a única saída do vendido consumado é a retirada pelo arrematante (ato do leilão, gated).
   AUCTION_CLOSED: ["TRANSFERRED_OUT"],
   DIRECT_RECYCLING: ["CLOSED"],
@@ -95,7 +95,7 @@ export type TransitionInputs = {
   readonly auctionLot?: AuctionLotGateInput;        // AUCTION_PREP→LOTTED (edital completo da rodada + min_bid)
   readonly auctionSale?: AuctionSaleGateInput;      // LOTTED→AUCTIONED (arremate: winner + sold>=min_bid + nota)
   readonly auctionClose?: AuctionCloseGateInput;    // AUCTIONED→AUCTION_CLOSED (consumação: pagamento + nota)
-  readonly auctionDefault?: AuctionDefaultGateInput; // AUCTIONED→LOTTED (inadimplência art. 42; reintegração)
+  readonly auctionDefault?: AuctionDefaultGateInput; // AUCTIONED→ACTIVE_CUSTODY (inadimplência art. 42; reintegração)
   readonly auctionReclaim?: AuctionReclaimGateInput; // LOTTED→ACTIVE_CUSTODY (reclamado art. 26 §1º)
   readonly auctionPickup?: AuctionPickupGateInput;   // AUCTION_CLOSED→TRANSFERRED_OUT (retirada pelo arrematante)
 };
@@ -231,7 +231,7 @@ export type AuctionCloseGateInput = {
   readonly paymentUnconfirmed: boolean;
 };
 
-// Ω5P PR-13b — INADIMPLÊNCIA (AUCTIONED→LOTTED, art. 42). Limpa o congelamento legado antes da reintegração e volta ao lote. saleMissing =
+// Ω5P PR-13b — INADIMPLÊNCIA (AUCTIONED→ACTIVE_CUSTODY, art. 42). Limpa o congelamento legado antes da reintegração e volta à custódia. saleMissing =
 // não há arremate (SOLD) para inadimplir (belt-and-suspenders; a legalidade FSM já garante from=AUCTIONED). Reason DISTINTO.
 export type AuctionDefaultGateInput = {
   readonly saleMissing: boolean;
@@ -700,8 +700,9 @@ const GUARDS: Readonly<Record<string, GuardSpec>> = {
   [edgeKey("LOTTED", "AUCTIONED")]: { kind: "enabled", setFrozenAt: false, guard: guardAuctionSale },
   // CONSUMAÇÃO (pagamento + nota): congela no instante do ato (setFrozenAt=true).
   [edgeKey("AUCTIONED", "AUCTION_CLOSED")]: { kind: "enabled", setFrozenAt: true, guard: guardAuctionClose },
-  // INADIMPLÊNCIA (art. 42 → reintegra o lote): setFrozenAt=false; o fluxo limpa congelamento legado antes de voltar ao lote.
+  // Compatibilidade da reintegração do legado (art. 42); o serviço atual volta à custódia e fecha a pausa.
   [edgeKey("AUCTIONED", "LOTTED")]: { kind: "enabled", setFrozenAt: false, guard: guardAuctionDefault },
+  [edgeKey("AUCTIONED", "ACTIVE_CUSTODY")]: { kind: "enabled", setFrozenAt: false, guard: guardAuctionDefault },
   // RECLAMADO antes da venda (art. 26 §1º → reabre a liberação PR-10): setFrozenAt=false EXPLÍCITO (nunca congelou).
   [edgeKey("LOTTED", "ACTIVE_CUSTODY")]: { kind: "enabled", setFrozenAt: false, guard: guardAuctionReclaim },
   // B-LEG-M06-05a — RETIRADA pelo arrematante: não recongela (o frozen_at do arremate fica); o efeito (pickup + exit +
@@ -770,7 +771,7 @@ export const ENABLED_EDGES: readonly (readonly [ImpoundStatus, ImpoundStatus])[]
   ["AUCTION_ELIGIBLE", "DIRECT_RECYCLING"],
   ["ACTIVE_CUSTODY", "DIRECT_RECYCLING"],
   // Ω5P PR-13b — a máquina de VENDA habilitada (GATED pelo auction.service): PREPARO → LOTE → ARREMATE → CONSUMAÇÃO,
-  // + INADIMPLÊNCIA (AUCTIONED→LOTTED, art. 42) e RECLAMADO (LOTTED→ACTIVE_CUSTODY, art. 26 §1º). DIRECT_RECYCLING→
+  // + INADIMPLÊNCIA (AUCTIONED→ACTIVE_CUSTODY, art. 42) e RECLAMADO (LOTTED→ACTIVE_CUSTODY, art. 26 §1º). DIRECT_RECYCLING→
   // CLOSED e a distribuição do §6º (I7) seguem em PR-14/encerramento.
   ["AUCTION_ELIGIBLE", "AUCTION_PREP"],
   ["AUCTION_PREP", "LOTTED"],

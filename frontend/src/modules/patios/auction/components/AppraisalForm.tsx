@@ -30,7 +30,7 @@ export function AppraisalForm({
   /** Dentro de uma janela: sem o cartão, que já tem título. */
   readonly bare?: boolean;
 }) {
-  const [round, setRound] = useState(String(defaultRound > 0 ? defaultRound : 1));
+  const round = String(defaultRound > 0 ? defaultRound : 1);
   const [appraisal, setAppraisal] = useState("");
   const [minBid, setMinBid] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
@@ -82,7 +82,7 @@ export function AppraisalForm({
 
       <form onSubmit={handleSubmit} noValidate>
         <div className="ondas-appraisalform-1" >
-          <Input label="Rodada *" value={round} onChange={(event) => setRound(event.target.value)} inputMode="numeric" required />
+          <Input label="Rodada" value={round} readOnly />
           <Input label="Avaliação (R$)" value={appraisal} onChange={(event) => setAppraisal(event.target.value)} inputMode="decimal" placeholder="0,00" />
           <Input label="Lance mínimo (R$)" value={minBid} onChange={(event) => setMinBid(event.target.value)} inputMode="decimal" placeholder="0,00" />
         </div>

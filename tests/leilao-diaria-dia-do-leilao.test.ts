@@ -248,7 +248,7 @@ test("T-E01 pausa histórica da venda tardia e inadimplência não se sobrepõem
   assert.equal(result.attempt.debtSnapshotAmount, "4000.00");
 
   const { getMemoryAuctionRepositoryForTests } = await import("../src/modules/auction/auction.service.js");
-  await getMemoryAuctionRepositoryForTests().defaultAuctionAtomic({
+  await getMemoryAuctionRepositoryForTests().defaultAuctionAtomic({ expectedCustodySeq: (await getMemoryAuctionRepositoryForTests().getState(ctx.ids.tenantId, ctx.ids.processId))?.custodySeqHead ?? -1,
     ...ctx.ids, actorId: ctx.actor.userId, expectedFrom: "AUCTIONED", roundNumber: 2, occurredAt: atDay(141),
   });
   const charges = createMemoryChargeService();
@@ -287,7 +287,7 @@ test("G3 São Paulo: venda com diária posterior paga em dia de 25 ou 23 horas n
   }
 });
 
-test("G5 resgate no dia do arremate cancela a pausa futura e volta a lançar até 180 diárias", async () => {
+test("G5 volta sem pagamento no dia do arremate cancela a pausa futura e volta a lançar até 180 diárias", async () => {
   const ctx = await scenario();
   assert.equal((await ctx.accrue(170)).accrued, 170);
   const { getMemoryAuctionRepositoryForTests } = await import("../src/modules/auction/auction.service.js");
@@ -296,18 +296,11 @@ test("G5 resgate no dia do arremate cancela a pausa futura e volta a lançar at�
   await ctx.impound.openDailySuspension(ctx.ids.tenantId, ctx.ids.processId, atDay(170), "AUCTION");
   await ctx.record({ auction_on: saleDay });
   const reclaimedAt = new Date(atDay(170).getTime() + 3_600_000);
-  await repository.defaultAuctionAtomic({
+  await repository.defaultAuctionAtomic({ expectedCustodySeq: (await repository.getState(ctx.ids.tenantId, ctx.ids.processId))?.custodySeqHead ?? -1,
     ...ctx.ids, expectedFrom: "AUCTIONED", roundNumber: 2, occurredAt: reclaimedAt,
   });
   const before = await ctx.impound.findProcessById(ctx.ids.tenantId, ctx.ids.processId);
-  assert.equal(before?.status, "LOTTED");
-  assert.deepEqual((await ctx.impound.listDailySuspensions(ctx.ids.tenantId, ctx.ids.processId)).at(-1), {
-    from: auctionDailyStop({ auctionOn: saleDay, timezone }), to: undefined,
-  });
-  const reclaimed = await repository.reclaimAtomic({
-    ...ctx.ids, expectedFrom: "LOTTED", expectedCustodySeq: before!.custodySeqHead, occurredAt: reclaimedAt,
-  });
-  assert.equal(reclaimed.status, "ACTIVE_CUSTODY");
+  assert.equal(before?.status, "ACTIVE_CUSTODY");
   const periods = await ctx.impound.listDailySuspensions(ctx.ids.tenantId, ctx.ids.processId);
   assert.deepEqual(periods, [
     { from: atDay(170), to: reclaimedAt },

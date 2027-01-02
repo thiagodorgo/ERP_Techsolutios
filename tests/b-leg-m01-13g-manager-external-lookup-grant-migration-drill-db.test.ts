@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -81,6 +82,7 @@ if (BANCO_SEMEADO) test("T-13G-06 falha entre o INSERT e o COMMIT desfaz a conce
   try {
     await assert.rejects(
       db.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
         await tx.$executeRawUnsafe(
           `DELETE FROM role_permissions
             WHERE role_id = (SELECT id FROM roles WHERE key = 'manager' AND tenant_id IS NULL)

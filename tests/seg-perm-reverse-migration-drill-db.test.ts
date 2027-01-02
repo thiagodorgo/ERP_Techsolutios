@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -73,6 +74,7 @@ if (!connectionString) {
       // apaga um par entre a inserção e a captura.
       const userId = randomUUID();
       const { scenarioBefore, captured } = await db.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
         await tx.$executeRawUnsafe(`INSERT INTO tenants (id,name,slug) VALUES ('${tenantId}','SEG-PERM drill','segperm-drill-${tenantId}')`);
         await tx.$executeRawUnsafe(
           `INSERT INTO users (id,tenant_id,name,email) VALUES ('${userId}','${tenantId}','SEG-PERM drill','segperm-drill-${tenantId}@example.invalid')`,

@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -59,6 +60,7 @@ if (!databaseUrl) {
       await drainCloudUsageBestEffortForTests();
       for (const tenantId of tenants) {
         await admin.$transaction(async (tx) => {
+          await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
           await tx.$executeRaw`SET LOCAL session_replication_role = 'replica'`;
           await sweepTenant(tx, tenantId, []);
         }, { timeout: 60_000 });

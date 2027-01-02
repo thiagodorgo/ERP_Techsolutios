@@ -631,6 +631,7 @@
    ========================================================================================================== */
 .ps-sr,
 .ps-sb[data-estado="recolhida"] .ps-sb__texto,
+.ps-sb[data-estado="recolhida"] .ps-sb__nome,
 .ps-sb[data-estado="recolhida"] .ps-sb__busca-texto,
 .ps-sb[data-estado="recolhida"] .ps-sb__info {
   position: absolute;
@@ -686,14 +687,18 @@
 .ps-sb[data-estado="recolhida"] .ps-sb__chev-e { display: none; }
 .ps-sb[data-estado="recolhida"] .ps-sb__chev-d { display: block; }
 
-/* topo: o logo completo, centralizado no cartão; com o sino, centralizado no espaço que sobra (os dois sem encostar na borda) */
-.ps-sb__topo { display: flex; align-items: center; gap: 10px; padding: 16px 24px 12px; }
-.ps-sb__topo:has(.ps-sb__sino) { padding: 16px 38px 12px 14px; }
+/* topo: a caminhonete e o nome (organização ou pátio) à esquerda; o sino à direita, sem encostar na borda */
+.ps-sb__topo { display: flex; align-items: center; gap: 8px; min-height: 60px; padding: 16px 24px 12px 14px; }
+.ps-sb__topo:has(.ps-sb__sino) { padding: 16px 20px 12px 14px; }
 .ps-sb[data-estado="recolhida"] .ps-sb__topo { flex-direction: column; gap: 8px; padding: 14px 0 6px; }
-.ps-sb__marca { display: block; flex: 1; min-width: 0; background: transparent; border: 0; }
-.ps-sb__marca .ps-logo { width: 100%; }
+.ps-sb__marca { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; background: transparent; border: 0; }
+.ps-sb__caminhonete { flex-shrink: 0; width: 52px; height: auto; }
+.ps-sb__nome {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; min-width: 0; overflow: hidden; overflow-wrap: anywhere;
+  font-size: 13px; font-weight: 800; line-height: 1.2; color: var(--ps-sb-texto-forte);
+}
 /* recolhida: a largura do trilho, abaixo do botão da borda */
-.ps-sb[data-estado="recolhida"] .ps-sb__marca { flex: none; width: 60px; margin-top: 38px; }
+.ps-sb[data-estado="recolhida"] .ps-sb__marca { flex: none; justify-content: center; width: 60px; margin-top: 38px; }
 .ps-sb__org {
   display: block; margin-top: 2px; font-size: 11px; font-weight: 600; color: var(--ps-sb-texto-forte);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;

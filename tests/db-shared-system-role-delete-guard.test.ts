@@ -83,6 +83,7 @@ const ESCRITAS_CONGELADAS: ReadonlyMap<string, { readonly count: number; readonl
   ["san3-05-leituras-de-plataforma-db.test.ts", { count: 1, reason: PAPEL_DE_ORGANIZACAO_PELO_ID }],
   ["san3-04a-menu-com-permissoes-do-banco-db.test.ts", { count: 1, reason: PAPEL_DE_ORGANIZACAO_PELO_ID }],
   ["checklist-collection-web-migration-drill-db.test.ts", { count: 2, reason: "dois INSERTs em roles temporária da própria sessão, criada com LIKE public.roles; não semeiam papéis globais compartilhados" }],
+  ["migration-own-rows-db.test.ts", { count: 1, reason: "INSERT de chave descartável na prova de ordem de trava, dentro de BEGIN com ROLLBACK no finally; nunca é confirmado no banco compartilhado" }],
   ["auction-reclaim-migration-drill-db.test.ts", { count: 1, reason: DRILL_INSERE_SE_FALTAR }],
   ["auction-return-db.test.ts", { count: 1, reason: PAPEL_DE_ORGANIZACAO_PELO_ID }],
   ["auction-return-migration-drill-db.test.ts", { count: 1, reason: "drill da migração real sobre TEMP TABLE roles própria da sessão, criada com LIKE public.roles e descartada com a conexão; nunca escreve no roles compartilhado" }],
