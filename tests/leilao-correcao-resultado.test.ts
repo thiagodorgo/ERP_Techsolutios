@@ -265,16 +265,19 @@ test("T-C3 · rejeitar diferença superada continua permitido", async () => {
   assert.equal((await f.repository.listByIds(f.tenantId, [row.id]))[0]?.status, "REJECTED");
 });
 
-for (const superseded of [false, true]) {
-  test(`T-C7 · CA-C7 importação ${superseded ? "superada não cria pendência" : "da última rodada continua criando pendência"}`, async (t) => {
+for (const newer of ["nenhum", "não pagou", "revenda"] as const) {
+  const superseded = newer !== "nenhum";
+  test(`T-C7 · CA-C7 importação após ${newer}: ${superseded ? "superada não cria pendência" : "última rodada cria pendência"}`, async (t) => {
     const f = await scenario();
     const row = await f.propose(await f.vehicle(), "SOLD", early);
     await f.repository.decideAllTx([row], { ...f.decision, decision: "reject" });
     if (superseded) {
       f.repository.seedAttemptForTests({ id: randomUUID(), tenantId: f.tenantId, processId: row.processId,
         roundNumber: 2, outcome: "NO_PAYMENT", defaultedSaleRound: 1, createdAt: atDay(3), updatedAt: atDay(3) });
-      f.repository.seedAttemptForTests({ id: randomUUID(), tenantId: f.tenantId, processId: row.processId,
-        roundNumber: 3, outcome: "SOLD", soldAmount: "300.00", createdAt: atDay(4), updatedAt: atDay(4) });
+      if (newer === "revenda") {
+        f.repository.seedAttemptForTests({ id: randomUUID(), tenantId: f.tenantId, processId: row.processId,
+          roundNumber: 3, outcome: "SOLD", soldAmount: "300.00", createdAt: atDay(4), updatedAt: atDay(4) });
+      }
     }
     // Só as portas de leitura do evento/lote são semeadas; importação, comparação e criação são reais.
     t.mock.method(f.repository, "getEvent", async () => ({ id: f.eventId, tenantId: f.tenantId, status: "PUBLISHED" }));
@@ -291,8 +294,21 @@ for (const superseded of [false, true]) {
     assert.equal(result.status, "PARTIAL");
     assert.equal((result.rows[0] as { code: string }).code, "RESULT_DIFFERS", JSON.stringify(result));
     assert.equal((await f.pending()).length, superseded ? 0 : 1);
+    if (superseded) assert.match(result.rows[0]!.reason!, /Há resultado mais novo para este veículo\./);
   });
 }
+
+test("N3-a · só não pagou depois, sem revenda, recusa correção em memória sem alterar o retrato", async () => {
+  const f = await scenario();
+  const vehicle = await f.vehicle();
+  const row = await f.propose(vehicle, "SOLD", early, { outcome: "SOLD", soldAmount: "150.00" });
+  f.repository.seedAttemptForTests({ id: randomUUID(), tenantId: f.tenantId, processId: row.processId,
+    roundNumber: 2, outcome: "NO_PAYMENT", defaultedSaleRound: 1, createdAt: atDay(3), updatedAt: atDay(3) });
+  f.impound.seedProcessForTests({ ...vehicle, enteredAt: entry, status: "ACTIVE_CUSTODY", frozenAt: undefined });
+  const before = structuredClone({ product: await f.snapshot(row.processId), pending: await f.pending() });
+  await assert.rejects(f.confirm([row.id]), { statusCode: 409, reason: "vehicle_moved_on" });
+  assert.deepEqual({ product: await f.snapshot(row.processId), pending: await f.pending() }, before);
+});
 
 for (const kind of ["manual", "quitação automática"] as const) {
   test(`P-LEILAO-MEMORIA-RETIRADA-SEM-DESFAZER · ${kind}: transição recusada preserva suspensão`, async (t) => {

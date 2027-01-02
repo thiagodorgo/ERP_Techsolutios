@@ -66,7 +66,7 @@ export function standingResult(attempt: AuctionAttempt, attempts: readonly Aucti
 
 // O texto vai para o recibo da importação: traz os dois valores e os dois resultados, mas arrematante e nota só pelo
 // nome do campo, nunca pelo conteúdo.
-export function resultDiffersError(saved: ComparableAuctionResult, incoming: ComparableAuctionResult): AuctionError {
+export function resultDiffersError(saved: ComparableAuctionResult, incoming: ComparableAuctionResult, hasNewerResult = false): AuctionError {
   const changed = changedResultFields(saved, incoming);
   const parts = [`O resultado enviado é diferente do que já está gravado. Mudou: ${changed.map((field) => FIELD_LABELS[field]).join(", ")}.`];
   if (changed.includes("outcome")) {
@@ -76,6 +76,7 @@ export function resultDiffersError(saved: ComparableAuctionResult, incoming: Com
   if (changed.includes("sold_amount")) {
     parts.push(`Valor gravado: ${saved.soldAmount ?? "em branco"}; recebido: ${incoming.soldAmount ?? "em branco"}.`);
   }
+  if (hasNewerResult) parts.push("Há resultado mais novo para este veículo.");
   parts.push("Nada foi alterado.");
   return new AuctionError(409, "AUCTION_CONFLICT", RESULT_DIFFERS_REASON, parts.join(" "), changed);
 }
@@ -91,7 +92,7 @@ export function withoutResultAmounts(text: string): string {
 export function assertSameSale(attempt: AuctionAttempt, attempts: readonly AuctionAttempt[], incoming: Omit<ComparableAuctionResult, "outcome">): void {
   const saved = standingResult(attempt, attempts);
   const received: ComparableAuctionResult = { ...incoming, outcome: "SOLD" };
-  if (!sameResult(saved, received)) throw resultDiffersError(saved, received);
+  if (!sameResult(saved, received)) throw resultDiffersError(saved, received, attempts.some((other) => other.roundNumber > attempt.roundNumber));
 }
 
 // A planilha também pode trazer o título da coluna visível ao operador.

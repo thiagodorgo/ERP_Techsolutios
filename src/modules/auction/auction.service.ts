@@ -1016,7 +1016,7 @@ export class AuctionService {
         const roundNumber = Number(returnBody.round_number ?? returnBody.roundNumber);
         const attempt = state?.attempts.find((candidate) => candidate.roundNumber === roundNumber);
         if (state && attempt?.outcome === "SOLD" && standingResult(attempt, state.attempts).outcome !== "SOLD") {
-          throw resultDiffersError({ outcome: "NO_PAYMENT" }, { outcome: "SOLD" });
+          throw resultDiffersError({ outcome: "NO_PAYMENT" }, { outcome: "SOLD" }, state.attempts.some((other) => other.roundNumber > roundNumber));
         }
       }
     }
@@ -1040,7 +1040,9 @@ export class AuctionService {
   private async assertSameOutcome(tenantId: string, processId: string, roundNumber: number, outcome: AuctionOutcome): Promise<void> {
     const state = await this.repository.getState(tenantId, processId);
     const existing = state?.attempts.find((attempt) => attempt.roundNumber === roundNumber);
-    if (existing && existing.outcome !== outcome) throw resultDiffersError({ outcome: existing.outcome }, { outcome });
+    if (existing && existing.outcome !== outcome) {
+      throw resultDiffersError({ outcome: existing.outcome }, { outcome }, state!.attempts.some((attempt) => attempt.roundNumber > roundNumber));
+    }
   }
 
   // Arquivo já processado: o recibo conta o que aconteceu naquele dia. A venda dele que hoje não vale mais (não paga, ou
