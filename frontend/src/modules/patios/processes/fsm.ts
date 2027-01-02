@@ -28,7 +28,7 @@ export const FSM_ACTIONS: readonly FsmAction[] = [
     from: "IN_REMOVAL",
     to: "RECEPTION",
     label: "Registrar chegada ao pátio",
-    description: "Confirma a entrada do veículo no pátio; inicia a contagem de diárias (t0).",
+    description: "Confirma a entrada do veículo no pátio; inicia a contagem de diárias.",
     reasonRequired: false,
     requiresInspection: false,
     tone: "primary",

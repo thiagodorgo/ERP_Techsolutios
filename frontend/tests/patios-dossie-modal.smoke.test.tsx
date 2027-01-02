@@ -165,16 +165,16 @@ test("troca de aba: Visão Geral mostra identificação/local; Linha do Tempo mo
 test("aba Visão Geral inclui a Transição de estado (impound:transition) — a vaga do mapa abre o modal, a ação de custódia vive aqui", () => {
   // com permissão: a aresta habilitada a partir de ACTIVE_CUSTODY (→ bloqueio judicial) é oferecida
   const comPermissao = renderView({ activeTab: "overview", canTransition: true });
-  assert.match(comPermissao, /Transição de estado/);
+  assert.match(comPermissao, /Situação do veículo/);
   assert.match(comPermissao, /Registrar bloqueio judicial/);
-  assert.doesNotMatch(comPermissao, /Somente leitura/);
+  assert.doesNotMatch(comPermissao, /Nada a fazer aqui agora/);
   // sem permissão: o mesmo card aparece em modo somente-leitura honesto (paridade com a página)
   const semPermissao = renderView({ activeTab: "overview", canTransition: false });
-  assert.match(semPermissao, /Transição de estado/);
-  assert.match(semPermissao, /Somente leitura/);
+  assert.match(semPermissao, /Situação do veículo/);
+  assert.match(semPermissao, /Nada a fazer aqui agora/);
   assert.doesNotMatch(semPermissao, /Registrar bloqueio judicial/);
   // a transição NÃO polui as outras abas
-  assert.doesNotMatch(renderView({ activeTab: "charges", canTransition: true }), /Transição de estado/);
+  assert.doesNotMatch(renderView({ activeTab: "charges", canTransition: true }), /Situação do veículo/);
 });
 
 test("aba Vistoria de Recepção reusa InspectionSection (vazia → EmptyState honesto)", () => {

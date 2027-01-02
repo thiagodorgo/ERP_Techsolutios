@@ -105,7 +105,7 @@ const ALL: Record<Tela, readonly string[]> = {
   perfis: ["jurisdiction:read", "jurisdiction:create", "jurisdiction:update"],
   liberacoes: ["impound:read"],
   painel: ["impound:read", "reports:export"],
-  remuneracoes: ["commissions:read", "commissions:settle", "commissions:manage_policy"],
+  remuneracoes: ["commissions:read", "commissions:settle", "commissions:manage_policy", "users:read"],
 };
 const DEFAULT: Record<Tela, Reply> = {
   perfis: () => ({ data: PROFILES, pagination: { limit: 100, offset: 0, total: PROFILES.length } }),
@@ -571,7 +571,7 @@ test("remunerações: a conferência filtra, abre o detalhe e liquida uma vez s�
   assert.deepEqual(envios[0]!.body!.calculationIds, ["c1"]);
   await tela.fechar();
 
-  const leitura = await conferir(["commissions:read"]);
+  const leitura = await conferir(["commissions:read", "operator_profiles:read"]);
   assert.equal(leitura.rotulo("Liquidar remunerações selecionadas"), undefined);
   ok(leitura.botao("Exportar CSV"));
   await leitura.fechar();

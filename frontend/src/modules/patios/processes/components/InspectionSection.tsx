@@ -61,7 +61,7 @@ export function InspectionSection({ view, context = defaultContext, legacyGaller
       </div>
 
       <div className="ondas-inspectionsection-2" >
-        <Field label="Agente da vistoria" value={inspection.agentName} />
+        {inspection.agentName ? <Field label="Agente da vistoria" value={inspection.agentName} /> : null}
         <Field label="Lataria" value={inspection.bodyworkState} />
         <Field label="Pintura" value={inspection.paintState} />
         <Field label="Pneus" value={inspection.tiresState} />

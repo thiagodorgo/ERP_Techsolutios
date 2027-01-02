@@ -7,17 +7,15 @@ import { clearUnreadPart, currentPage, reportUnreadPart } from "../../../service
 import { fetchReceivedDocuments } from "../notifications/notifications.service";
 import { getRelease } from "../release/release.service";
 import type { ReleaseView } from "../release/release.types";
-import { getYardOccupancy, listYardsFromApi } from "../yards/yards.service";
-import { readAllPages } from "../../../services/api/read-all-pages";
 import type { InspectionReading } from "./components/RecepcaoPanel";
 import { receptionReadErrorMessage } from "./recepcao.logic";
 import { getInspection, getProcess, listEvents, verifyChain } from "./processes.service";
 import type { CustodyEventItem, InspectionView, ProcessDetail, ProcessesApiContext, VerifyResult } from "./processes.types";
 
 // Ω-VID PR-07 — hook COMPARTILHADO do dossiê de 1 processo. Extrai a lógica de fetch que a ProcessoDossiePage já
-// tinha (getProcess + eventos/verify/vistoria em paralelo + join client-side de pátio/vaga) para que a página
-// (deep-link/fallback) e o VehicleDossieModal (aberto pela vaga ocupada) leiam os MESMOS dados sem duplicar. Sem
-// mudança de comportamento na página: mesmas chamadas, mesma ordem, mesmo auto-refresh em segundo plano.
+// tinha (getProcess + eventos/verify/vistoria em paralelo) para que a página
+// (deep-link/fallback) e o VehicleDossieModal (aberto pela vaga ocupada) leiam os MESMOS dados sem duplicar.
+// O nome do pátio e a vaga vêm no próprio processo: quem cuida do veículo não lê o cadastro nem o mapa de Pátios.
 export type CurrentSpot = { readonly id: string; readonly code: string };
 
 const INSPECTION_PART = "a vistoria";
@@ -25,7 +23,6 @@ const EVENTS_PART = "o histórico do processo";
 type OwnInspectionReading = Omit<InspectionReading, "retry">;
 
 const INSPECTION_READING: OwnInspectionReading = { state: "reading", view: null, message: null, refused: false };
-const SPOT_PART = "a vaga do veículo";
 
 export type ProcessDossie = {
   readonly process: ProcessDetail | null;
@@ -44,7 +41,7 @@ export type ProcessDossie = {
   readonly unreadParts: readonly string[];
   readonly yardName: string | null;
   readonly currentSpot: CurrentSpot | null;
-  // A última leitura da vaga falhou: `currentSpot: null` com isto verdadeiro é "não se sabe", nunca "sem vaga".
+  // O servidor não informou a vaga: `currentSpot: null` com isto verdadeiro é "não se sabe", nunca "sem vaga".
   readonly spotUnread: boolean;
   readonly loading: boolean;
   readonly error: string | null;
@@ -81,9 +78,6 @@ export function useProcessDossie(processId: string | undefined, enabled = true):
   const [detailFor, setDetailFor] = useState<string | null>(null);
   const [readFor, setReadFor] = useState<string | null>(null);
   const [unreadParts, setUnreadParts] = useState<readonly string[]>([]);
-  const [yardName, setYardName] = useState<string | null>(null);
-  const [currentSpot, setCurrentSpot] = useState<CurrentSpot | null>(null);
-  const [spotUnread, setSpotUnread] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);
@@ -91,9 +85,10 @@ export function useProcessDossie(processId: string | undefined, enabled = true):
   const [stale, setStale] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
   const loadedOnce = useRef(false);
-  // De qual processo são o histórico e a vaga guardados: só os do mesmo processo sobrevivem a uma leitura que falhou.
+  // De qual processo é o histórico guardado: só o do mesmo processo sobrevive a uma leitura que falhou.
   const partsOf = useRef<string | null>(null);
-  const spotYard = useRef<string | null>(null);
+  // Até onde a corrente já foi conferida (ou recusada): a volta automática só confere de novo se ela andou.
+  const verifiedAt = useRef<string | null>(null);
   // Só a leitura mais nova entra: a resposta atrasada de outro processo (janela `?dossie=`) é descartada.
   const request = useRef(0);
   const reloadRef = useRef<(background?: boolean) => Promise<void>>(async () => undefined);
@@ -109,8 +104,8 @@ export function useProcessDossie(processId: string | undefined, enabled = true):
     [activeContext, session?.accessToken],
   );
 
-  const reload = useCallback(
-    async (background = false) => {
+  const load = useCallback(
+    async (background: boolean, automatic: boolean) => {
       if (!processId || !activeContext || !enabled) return;
       const id = ++request.current;
       const late = () => id !== request.current;
@@ -128,17 +123,10 @@ export function useProcessDossie(processId: string | undefined, enabled = true):
         }
         setProcess(detail);
         setDetailFor(readingKey);
-        if (spotYard.current !== detail.yardId) {
-          setCurrentSpot(null);
-          setSpotUnread(Boolean(detail.yardId));
-        }
         if (partsOf.current !== readingKey) {
           partsOf.current = readingKey;
-          spotYard.current = null;
           setEvents([]);
           setEventsUnread(false);
-          setCurrentSpot(null);
-          setSpotUnread(false);
         }
         loadedOnce.current = true;
         setDenied(false);
@@ -149,18 +137,24 @@ export function useProcessDossie(processId: string | undefined, enabled = true):
         const unread: string[] = [];
         const noteRead = (label: string, ok: boolean) =>
           ok ? clearUnreadPart(page, label) : reportUnreadPart({ page, label, retry: () => void reloadRef.current(true) });
-        const [eventList, verifyResult, inspectionRead, yardsData, occupancy] = await Promise.all([
+        const chain = `${readingKey}/${detail.custodySeqHead}/${detail.custodyHashHead ?? ""}`;
+        const verifyNow = !automatic || verifiedAt.current !== chain;
+        const [eventList, verifyResult, inspectionRead] = await Promise.all([
           listEvents(context, processId).catch((err: unknown) => ({ refused: isRefusal(err) })),
-          verifyChain(context, processId).catch((err: unknown) => {
-            if (!isRefusal(err)) unread.push("a integridade do registro");
-            return null;
-          }),
+          verifyNow
+            ? verifyChain(context, processId).then(
+                (result) => ({ settled: true, result }),
+                (err: unknown) => {
+                  const refused = isRefusal(err);
+                  if (!refused) unread.push("a integridade do registro");
+                  return { settled: refused, result: null };
+                },
+              )
+            : null,
           getInspection(context, processId).then(
             (view) => ({ ok: true as const, view }),
             (error: unknown) => ({ ok: false as const, error }),
           ),
-          detail.yardId ? readAllPages((page) => listYardsFromApi(context, page)).catch(() => null) : null,
-          detail.yardId ? getYardOccupancy(context, detail.yardId).catch((err: unknown) => ({ refused: isRefusal(err) })) : null,
         ]);
         if (late()) return;
         // Falha não é histórico vazio: o já lido fica, e com ele o bloqueio ativo e o formulário em preenchimento.
@@ -170,7 +164,10 @@ export function useProcessDossie(processId: string | undefined, enabled = true):
         // Acesso recusado não ganha um "tentar de novo" que nunca resolve; a tela diz, no lugar, que não foi lido.
         noteRead(EVENTS_PART, eventsRead || eventList.refused);
         if (!eventsRead && !eventList.refused) unread.push("a linha do tempo");
-        setVerify(verifyResult);
+        if (verifyResult) {
+          verifiedAt.current = verifyResult.settled ? chain : null;
+          setVerify(verifyResult.result);
+        }
         if (inspectionRead.ok) {
           setInspectionResult({ key: readingKey, reading: { state: "read", view: inspectionRead.view, message: null, refused: false } });
         } else {
@@ -178,28 +175,6 @@ export function useProcessDossie(processId: string | undefined, enabled = true):
           setInspectionResult({ key: readingKey, reading: { state: "failed", view: null, message: receptionReadErrorMessage(status), refused: isRefusal(inspectionRead.error) } });
         }
         noteRead(INSPECTION_PART, inspectionRead.ok);
-
-        // Nome do pátio + vaga atual (join client-side: a vaga onde currentProcessId === este processo).
-        if (detail.yardId && occupancy) {
-          if (yardsData?.source === "fallback") unread.push("o pátio");
-          setYardName(yardsData?.items.find((yard) => yard.id === detail.yardId)?.name ?? null);
-          const spotRead = "items" in occupancy;
-          if (spotRead) {
-            const spot = occupancy.items.find((item) => item.currentProcessId === processId);
-            setCurrentSpot(spot ? { id: spot.id, code: spot.code } : null);
-          } else if (spotYard.current !== detail.yardId) {
-            setCurrentSpot(null); // o veículo mudou de pátio: a vaga guardada era do anterior
-          }
-          spotYard.current = detail.yardId;
-          setSpotUnread(!spotRead);
-          noteRead(SPOT_PART, spotRead || occupancy.refused);
-          if (!spotRead && !occupancy.refused) unread.push(SPOT_PART);
-        } else {
-          setYardName(null);
-          setCurrentSpot(null);
-          setSpotUnread(false);
-          clearUnreadPart(page, SPOT_PART);
-        }
         setUnreadParts(unread);
         setReadFor(readingKey);
       } catch (err) {
@@ -218,6 +193,8 @@ export function useProcessDossie(processId: string | undefined, enabled = true):
     [processId, activeContext, enabled, context, readingKey],
   );
 
+  const reload = useCallback((background = false) => load(background, false), [load]);
+  const refreshAutomatically = useCallback(() => load(true, true), [load]);
   reloadRef.current = reload;
 
   useLayoutEffect(() => () => { request.current += 1; }, [readingKey, enabled]);
@@ -226,21 +203,22 @@ export function useProcessDossie(processId: string | undefined, enabled = true):
     return () => { request.current += 1; };
   }, [reload]);
 
-  useAutoRefresh(reload, { enabled: Boolean(processId && activeContext && enabled) });
+  useAutoRefresh(refreshAutomatically, { enabled: Boolean(processId && activeContext && enabled) });
 
   const read = readFor === readingKey && !loading && !error && !denied && !stale;
 
   const current = detailFor === readingKey && enabled;
+  const shown = current ? process : null;
   const reading = current && inspectionResult?.key === readingKey ? inspectionResult.reading : INSPECTION_READING;
   const inspectionReading = { ...reading, retry: () => void reload(true) };
 
   return {
-    process: current ? process : null,
+    process: shown,
     events: current ? events : [],
     eventsUnread, verify: current ? verify : null,
     inspection: reading.view, inspectionUnread: reading.state === "failed", inspectionReading,
-    read, unreadParts, yardName: current ? yardName : null,
-    currentSpot: current ? currentSpot : null, spotUnread, loading, error, notFound, denied, stale, lastUpdatedAt, reload, context,
+    read, unreadParts, yardName: shown?.yardName ?? null,
+    currentSpot: shown?.currentSpot ?? null, spotUnread: Boolean(shown?.yardId) && shown?.currentSpot === undefined, loading, error, notFound, denied, stale, lastUpdatedAt, reload, context,
   };
 }
 

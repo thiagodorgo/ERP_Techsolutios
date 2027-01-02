@@ -105,7 +105,7 @@ test("T-E16 transição recusada mostra a frase de negócio", () => {
 
 test("acesso-negado: sem impound:transition o painel fica somente-leitura (sem botões de escrita)", () => {
   const readonly = renderPanel({ status: "ACTIVE_CUSTODY", inspectionComplete: true, canTransition: false });
-  assert.match(readonly, /Somente leitura/);
+  assert.match(readonly, /Nada a fazer aqui agora/);
   assert.doesNotMatch(readonly, /Registrar bloqueio judicial/);
 });
 
