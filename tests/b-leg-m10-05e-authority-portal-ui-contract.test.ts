@@ -28,8 +28,8 @@ const abrir = (reply: Server = server) => abrirPortal(reply);
 
 test("T-05E-01 o portal descobre as filas no servidor e abre cada uma pela rota que veio de lá", async () => {
   const tela = await abrir();
-  assert.deepEqual(tela.tabs().slice(4), PORTAL_QUEUE_METADATA.map((meta) => meta.label));
-  assert.equal(tela.tabs()[3], "Prestação mensal");
+  assert.deepEqual(tela.tabs().slice(5), PORTAL_QUEUE_METADATA.map((meta) => meta.label));
+  assert.equal(tela.tabs()[4], "Prestação mensal");
   for (const meta of PORTAL_QUEUE_METADATA) {
     await tela.press(meta.label);
     assert.ok(tela.calls.at(-1)!.path.startsWith(meta.endpoint), meta.id);
@@ -37,7 +37,7 @@ test("T-05E-01 o portal descobre as filas no servidor e abre cada uma pela rota 
     assert.deepEqual([tela.active(), tela.title()], [meta.label, meta.label]);
   }
   const outra = await abrir((path, query) => (path.endsWith("/queues") ? { data: { queues: [{ id: "nova", label: "Fila Nova", endpoint: "/portal/v1/authority/nova" }, { id: "fora", label: "Fora", endpoint: "https://outro.test/x" }] } } : server(path, query)));
-  assert.deepEqual(outra.tabs().slice(4), ["Fila Nova"], "a aba nasce do servidor, e rota de fora do portal não vira aba");
+  assert.deepEqual(outra.tabs().slice(5), ["Fila Nova"], "a aba nasce do servidor, e rota de fora do portal não vira aba");
 });
 
 test("T-05E-02 o painel fecha com as filas: cada bloco abre a sua, com o mesmo total, e o filtro sai com um clique", async () => {

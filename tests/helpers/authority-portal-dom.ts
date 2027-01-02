@@ -17,6 +17,7 @@ export class El {
   value = "";
   parent: El | null = null;
   constructor(readonly tag: string, readonly page: { focused: El | null }) {}
+  get parentElement() { return this.parent; }
   get classes() { return this.className.split(/\s+/).filter(Boolean); }
   get classList() {
     return {
@@ -53,18 +54,32 @@ export type Reply = { readonly status?: number; readonly data?: unknown; readonl
 export type Server = (path: string, query: URLSearchParams, method: string) => Reply | Promise<Reply>;
 export const settle = async () => { for (let i = 0; i < 12; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
 
-export async function abrir(reply: Server) {
+export type Extras = {
+  /** O aparelho: sem isto o navegador não tem posição. */
+  readonly geolocation?: { getCurrentPosition(ok: (position: unknown) => void, fail: (error: { code: number }) => void): void };
+  /** A chave de mapa do build e o módulo do mapa, que no navegador só é baixado quando o Início o pede. */
+  readonly mapKey?: string;
+  readonly map?: unknown;
+  readonly apiBase?: string;
+  readonly now?: () => number;
+};
+
+export async function abrir(reply: Server, extras: Extras = {}) {
   const page: { focused: El | null } = { focused: null };
   const root = new El("div", page);
-  const calls: { path: string; auth: string | undefined; method: string; body: unknown }[] = [];
+  const calls: { origin: string; path: string; auth: string | undefined; method: string; body: unknown }[] = [];
   const timers = new Map<number, { fn: () => void; ms: number }>();
   let timerId = 0;
   const stored = new Map<string, string>();
   const logs: string[] = [];
   const log = (...args: unknown[]) => void logs.push(args.map(String).join(" "));
   const ambient = {
-    document: { createElement: (tag: string) => new El(tag, page), createTextNode: (value: string) => value, querySelector: () => root, documentElement: new El("html", page), get activeElement() { return page.focused; } },
-    navigator: { onLine: true, permissions: { query: async () => ({ state: "granted" }) } },
+    document: { createElement: (tag: string) => new El(tag, page), createElementNS: (_ns: string, tag: string) => new El(tag, page), createTextNode: (value: string) => value, querySelector: () => root, documentElement: new El("html", page), get activeElement() { return page.focused; } },
+    navigator: { onLine: true, permissions: { query: async () => ({ state: "granted" }) }, geolocation: extras.geolocation },
+    __AUTHORITY_MAP_KEY__: extras.mapKey,
+    __AUTHORITY_MAP_REGION__: extras.mapKey ? "sa-east-1" : undefined,
+    __AUTHORITY_API_BASE__: extras.apiBase,
+    ...(extras.now ? { Date: class extends Date { static override now() { return extras.now!(); } } } : {}),
     location: { hash: "", pathname: "/", search: "" },
     history: { replaceState() {} },
     window: { addEventListener() {}, scrollY: 0, scrollTo() {} },
@@ -74,8 +89,8 @@ export async function abrir(reply: Server) {
     Worker: class { onmessage?: (event: unknown) => void; terminate() {} postMessage() { queueMicrotask(() => this.onmessage?.({ data: { ok: true, solution: "1" } })); } },
     console: { log, info: log, warn: log, error: log, debug: log },
     fetch: async (url: string, init?: { headers?: Record<string, string>; method?: string; body?: unknown }) => {
-      const { pathname, searchParams } = new URL(url, "http://portal.test");
-      calls.push({ path: pathname + (searchParams.size ? `?${searchParams}` : ""), auth: init?.headers?.authorization, method: init?.method ?? "GET", body: init?.body });
+      const { pathname, searchParams, origin } = new URL(url, "http://portal.test");
+      calls.push({ origin, path: pathname + (searchParams.size ? `?${searchParams}` : ""), auth: init?.headers?.authorization, method: init?.method ?? "GET", body: init?.body });
       const answer = await reply(pathname, searchParams, init?.method ?? "GET");
       return new Response(JSON.stringify({ data: answer.data, error: answer.error, uploadAvailability: answer.uploadAvailability }), { status: answer.status ?? 200 });
     },
@@ -86,12 +101,12 @@ export async function abrir(reply: Server) {
     return exports;
   };
   const api = run(JS[0]!, () => ({}));
-  run(JS[1]!, (name) => (name === "./api.js" ? api : {}));
+  run(JS[1]!, (name) => (name === "./api.js" ? api : name === "./map.js" && extras.map ? extras.map : {}));
   root.querySelector("#username")!.value = "usuario.orgao";
   root.querySelector("#password")!.value = "senha-de-teste";
   root.all((el) => el.tag === "form")[0]!.fire("submit");
   await settle();
-  const button = (label: string | RegExp) => root.all((el) => el.tag === "button" && (typeof label === "string" ? el.textContent === label : label.test(el.attrs.get("aria-label") ?? "")))[0];
+  const button = (label: string | RegExp) => root.all((el) => el.tag === "button" && (typeof label === "string" ? el.textContent === label : label.test(el.attrs.get("aria-label") ?? String(el.ariaLabel ?? ""))))[0];
   return {
     root, calls, stored, logs, page, button, navigator: ambient.navigator,
     /** Dispara os temporizadores deste prazo que ainda estão armados. */

@@ -1,17 +1,16 @@
 /* Ω5P PR-18a — authority-portal, mobile-first white-label PT-BR. Alvos de toque ≥44px, foco visível.
    Tokens do padrão do app de campo e da entidade (docs/design/padrao-app-campo-e-entidade.md, §3/§9 — Pátio Sul):
-   três temas pessoais via data-theme — claro (padrão), escuro e alto contraste. Grafite no cabeçalho, amarelo na
+   três temas pessoais via data-theme — claro (padrão), escuro e alto contraste. Cabeçalho na cor da superfície, amarelo na
    ação (sobre ação escuro), nenhuma cor nova fora do roteiro. */
 :root {
-  --navy: #3a3e3e;                 /* cabeçalho (grafite) */
   --ink: #232626;                  /* texto principal */
   --muted: #585c5c;                /* texto-mudo */
-  --line: #e4e4e0;                 /* borda */
-  --bg: #f7f7f5;                   /* fundo */
+  --line: #dedacf;                 /* borda */
+  --bg: #f6f4ee;                   /* fundo */
+  --sel: #ebe6da;                  /* item escolhido no menu */
   --card: #ffffff;                 /* superfície */
   --brand: #fdc300;                /* ação (amarelo da marca) */
   --sobre-acao: #1a1a1a;           /* texto/ícone sobre o amarelo */
-  --sobre-cabecalho: #ffffff;      /* texto/ícone no cabeçalho */
   --foco: #232626;                 /* anel de foco neutro: 3:1 ou mais sobre o fundo */
   --ok: #166534;                   /* sucesso */
   --ok-bg: #f0fdf4;                /* sucesso (fundo) */
@@ -25,15 +24,14 @@
 
 /* Tema escuro (noite). */
 :root[data-theme="dark"] {
-  --navy: #2b2e2e;
   --ink: #ecece8;
   --muted: #b4b8b6;
   --line: #4c5050;
   --bg: #1f2222;
+  --sel: #3b3f3f;
   --card: #2b2e2e;
   --brand: #fdc300;
   --sobre-acao: #1a1a1a;
-  --sobre-cabecalho: #ecece8;
   --foco: #ecece8;
   --ok: #5bd66b;
   --ok-bg: #2b2e2e;
@@ -45,15 +43,14 @@
 
 /* Tema alto contraste: fundo e superfície pretos, borda branca 2dp, sem sombra, foco amarelo sólido. */
 :root[data-theme="contrast"] {
-  --navy: #000000;
   --ink: #ffffff;
   --muted: #ffffff;
   --line: #ffffff;
   --bg: #000000;
+  --sel: #333333;
   --card: #000000;
   --brand: #ffd500;
   --sobre-acao: #000000;
-  --sobre-cabecalho: #ffffff;
   --foco: #ffd500;
   --ok: #5cff6e;
   --ok-bg: #000000;
@@ -87,16 +84,15 @@ body {
 }
 
 #app {
-  max-width: 480px;
-  margin: 0 auto;
   min-height: 100vh;
   display: flex;
   flex-direction: column;
 }
 
 .topbar {
-  background: var(--navy);
-  color: var(--sobre-cabecalho);
+  background: var(--card);
+  color: var(--ink);
+  border-bottom: var(--borda-width) solid var(--line);
   padding: 16px 20px;
   padding-top: max(16px, env(safe-area-inset-top));
 }
@@ -110,12 +106,29 @@ body {
 }
 
 .brand-mark {
-  flex: 0 0 110px;
-  height: 39px;
-  background: url("../../../frontend/src/brand/patiosul-logo.png") no-repeat center / contain;
+  flex: 0 0 86px;
+  height: 24px;
+  background: url("../../../frontend/src/brand/patiosul-caminhonete.png") no-repeat center / contain;
+}
+
+.brand-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.brand-text b {
+  font-size: 17px;
+  color: var(--ink);
 }
 
 .screen {
+  width: 100%;
+  max-width: 480px;
+  margin: 0 auto;
   padding: 20px 16px 32px;
   display: flex;
   flex-direction: column;
@@ -289,34 +302,217 @@ body {
   margin: 0;
 }
 
-/* Ω5P PR-19 — navegação entre "Solicitar remoção" e "Aprovações pendentes" + lista de cards de aprovação. */
+/* Menu do portal: à esquerda no computador, barra embaixo no celular (os cinco atalhos; o resto abre em "Mais"). */
 .nav-tabs {
-  display: flex;
-  gap: 0;
   background: var(--card);
-  border-bottom: var(--borda-width) solid var(--line);
-  overflow-x: auto;
-  scrollbar-width: thin;
 }
 
-.nav-tab {
-  flex: 1 0 auto;
-  padding: 0 14px;
-  white-space: nowrap;
-  min-height: 48px;
+.nav-tab,
+.nav-more,
+.nav-out {
+  display: flex;
+  align-items: center;
   border: none;
+  border-radius: 10px;
   background: transparent;
-  color: var(--muted);
-  font-size: 14px;
-  font-weight: 600;
+  color: var(--ink);
+  font: inherit;
   cursor: pointer;
-  border-bottom: 3px solid transparent;
+  white-space: nowrap;
 }
 
-/* O amarelo fica na barra: como cor de texto sobre o branco não se lê. */
+.nav-tabs svg {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+
 .nav-tab-active {
   color: var(--ink);
-  border-bottom-color: var(--brand);
+  font-weight: 700;
+}
+
+@media (min-width: 900px) {
+  #app.with-nav {
+    display: grid;
+    grid-template-columns: 232px minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+  }
+
+  .with-nav .topbar {
+    grid-column: 1 / -1;
+  }
+
+  .topbar {
+    padding: 10px 24px;
+  }
+
+  .nav-tabs,
+  .nav-rest-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .nav-tabs {
+    padding: 14px 12px;
+    border-right: var(--borda-width) solid var(--line);
+  }
+
+  .nav-tab,
+  .nav-out {
+    gap: 12px;
+    min-height: 46px;
+    padding: 0 12px;
+    font-size: 15px;
+    font-weight: 500;
+    text-align: left;
+  }
+
+  .nav-tab:hover,
+  .nav-out:hover {
+    background: var(--bg);
+  }
+
+  .nav-tab-active,
+  .nav-tab-active:hover {
+    background: var(--sel);
+    font-weight: 700;
+  }
+
+  .nav-more {
+    display: none;
+  }
+
+  .with-nav .screen {
+    max-width: 1080px;
+    padding: 28px 32px 40px;
+  }
+
+  .screen-title {
+    font-size: 26px;
+  }
+
+  .with-nav .screen > .btn-secondary {
+    align-self: flex-start;
+    width: auto;
+    min-width: 180px;
+  }
+
+  .form-pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    column-gap: 20px;
+    align-items: start;
+  }
+
+  .field-wide {
+    grid-column: 1 / -1;
+  }
+
+  .form-pair .btn-primary {
+    justify-self: start;
+    width: auto;
+    min-width: 260px;
+  }
+
+  .with-nav .dash-grid {
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  }
+
+  .with-nav .approval-actions > * {
+    flex: 0 0 200px;
+  }
+
+  .with-nav .pager {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .pager-actions .pager-btn {
+    min-width: 110px;
+  }
+}
+
+@media (max-width: 899px) {
+  .with-nav .screen {
+    max-width: 640px;
+    padding-bottom: calc(110px + env(safe-area-inset-bottom));
+  }
+
+  .nav-tabs {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 5;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    padding: 6px 6px calc(10px + env(safe-area-inset-bottom));
+    border-top: var(--borda-width) solid var(--line);
+    box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.07);
+  }
+
+  .nav-tab[data-short],
+  .nav-more {
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
+    min-height: 54px;
+    padding: 2px;
+    font-size: 12px;
+  }
+
+  .nav-tab[data-short]::after {
+    content: attr(data-short);
+  }
+
+  .nav-tab[data-short] .nav-label {
+    display: none;
+  }
+
+  .nav-tab[data-short] svg,
+  .nav-more svg {
+    box-sizing: content-box;
+    padding: 4px 12px;
+    border-radius: 16px;
+  }
+
+  .nav-tab-active svg,
+  .nav-more-active svg,
+  .nav-more[aria-expanded="true"] svg {
+    background: var(--sel);
+  }
+
+  .nav-more-active {
+    font-weight: 700;
+  }
+
+  .nav-rest-list {
+    display: none;
+  }
+
+  .nav-open .nav-rest-list {
+    display: flex;
+    flex-direction: column;
+    grid-column: 1 / -1;
+    order: -1;
+    max-height: 65vh;
+    overflow-y: auto;
+    padding: 4px 4px 8px;
+  }
+
+  .nav-rest,
+  .nav-out {
+    gap: 12px;
+    flex: none;
+    min-height: 48px;
+    padding: 0 10px;
+    font-size: 15px;
+  }
+
+  .nav-rest.nav-tab-active {
+    background: var(--sel);
+  }
 }
 
 .approvals-list {
@@ -360,6 +556,12 @@ body {
    (as filas vêm do servidor), linha de UMA linha (≤44px) com detalhe abaixo, blocos clicáveis do painel e foco
    visível em tudo que é clicável (navegação por teclado). */
 .nav-tab:focus-visible,
+.nav-more:focus-visible,
+.nav-out:focus-visible,
+.ini-call:focus-visible,
+.ini-center:focus-visible,
+.photo-remove:focus-visible,
+.photo-input:focus-visible + .photo-add,
 .btn-primary:focus-visible,
 .btn-secondary:focus-visible,
 .row:focus-visible,
@@ -371,6 +573,9 @@ body {
 
 /* Abas roláveis e lista recortam o que passa da borda: aqui o anel vai para dentro. */
 .nav-tab:focus-visible,
+.nav-more:focus-visible,
+.nav-out:focus-visible,
+.photo-remove:focus-visible,
 .row:focus-visible {
   outline-offset: -3px;
 }
@@ -938,6 +1143,324 @@ body {
   background: var(--card);
 }
 
+/* INÍCIO — o mapa com o ponto do aparelho, o pedido a um toque e os últimos chamados. */
+.ini-grid {
+  display: grid;
+  gap: 14px;
+}
+
+.ini-card {
+  padding: 0;
+  overflow: hidden;
+}
+
+.ini-view {
+  position: relative;
+  height: 210px;
+  background: var(--sel);
+}
+
+.ini-no-map .ini-view {
+  height: 120px;
+}
+
+.ini-map {
+  position: absolute;
+  inset: 0;
+}
+
+.ini-map-note {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: 0 16px;
+  font-size: 14px;
+  text-align: center;
+  color: var(--ink);
+  background: var(--sel);
+}
+
+.ini-map-note:empty {
+  display: none;
+}
+
+/* O ponto é a posição; o halo só ajuda a achá-lo sobre as ruas. */
+.ini-ponto {
+  width: 18px;
+  height: 18px;
+  border: 3px solid #ffffff;
+  border-radius: 50%;
+  background: #0b62c4;
+  box-shadow: 0 0 0 14px rgba(11, 98, 196, 0.22), 0 1px 4px rgba(0, 0, 0, 0.4);
+}
+
+/* Os créditos do mapa ficam à esquerda: o botão da mira ocupa a direita. */
+.ini-map .maplibregl-ctrl-bottom-right {
+  right: auto;
+  left: 0;
+}
+
+.ini-center {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  padding: 0;
+  border: var(--borda-width) solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.ini-center:disabled {
+  cursor: progress;
+}
+
+.ini-center:disabled svg {
+  opacity: 0.5;
+}
+
+.ini-center svg,
+.ini-ask svg {
+  width: 24px;
+  height: 24px;
+}
+
+.ini-place {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 14px 16px;
+}
+
+.ini-place span {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ini-place b {
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+
+.ini-side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ini-side h2 {
+  margin: 6px 0 0;
+  font-size: 17px;
+}
+
+.ini-ask {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 0;
+}
+
+.ini-calls {
+  display: grid;
+  gap: 10px;
+}
+
+.ini-note {
+  margin: 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.ini-call {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 56px;
+  padding: 8px 14px;
+  border: var(--borda-width) solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ini-call:hover {
+  border-color: var(--brand);
+}
+
+.ini-tag {
+  padding: 4px 9px;
+  border-radius: 8px;
+  background: #e6e4de;
+  color: #3c3c38;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ini-tag-waiting {
+  background: #dcebfa;
+  color: #0b4a86;
+}
+
+.ini-tag-on_the_way {
+  background: #eadffb;
+  color: #55289b;
+}
+
+.ini-tag-arrived {
+  background: #d9f2df;
+  color: #135c2a;
+}
+
+@media (min-width: 900px) {
+  .ini-grid {
+    grid-template-columns: minmax(0, 1.9fr) minmax(300px, 1fr);
+    gap: 20px;
+    align-items: start;
+  }
+
+  .ini-view {
+    height: 440px;
+  }
+
+  .ini-no-map .ini-view {
+    height: 220px;
+  }
+}
+
+/* FOTOS DO PEDIDO — faixa que desliza, com o botão de retirar sobre a foto. */
+.photos {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 4px 0 8px;
+}
+
+.photos[hidden],
+.photo-add[hidden] {
+  display: none;
+}
+
+.photo-strip {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+}
+
+.photo-strip:empty,
+.photos .field-hint:empty {
+  display: none;
+}
+
+.photo {
+  position: relative;
+  flex: 0 0 96px;
+  height: 96px;
+}
+
+.photo img,
+.photo-result img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 10px;
+}
+
+.photo-remove {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: #ffffff;
+  font-size: 26px;
+  text-shadow: 0 0 5px #000000, 0 0 2px #000000;
+  cursor: pointer;
+}
+
+/* O campo continua no teclado e no leitor de tela; quem aparece é o rótulo. */
+.photo-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  opacity: 0;
+}
+
+.photo-add {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 48px;
+  border: var(--borda-width) solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.photo-add svg {
+  width: 22px;
+  height: 22px;
+}
+
+.photo-results {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.photo-result {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+
+.photo-result img {
+  height: 56px;
+}
+
+.photo-result span span {
+  display: block;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+
+.photo-failed span span {
+  color: var(--danger);
+}
+
+@media (min-width: 900px) {
+  .photo-add {
+    width: 260px;
+  }
+}
+
+textarea.field-input {
+  font-family: inherit;
+}
+
 /* T-51 — no celular o formulário é maior que a tela: a ação principal acompanha o pé do quadro. */
 @media (max-width: 600px) {
   .form-primary {
@@ -945,6 +1468,11 @@ body {
     bottom: 12px;
     z-index: 1;
     box-shadow: 0 0 0 4px var(--card);
+  }
+
+  /* Acima da barra de atalhos, que é fixa no pé da tela. */
+  .with-nav .form-primary {
+    bottom: calc(80px + env(safe-area-inset-bottom));
   }
 }
 /* B-J5 F3 — acompanhar o guincho dentro do detalhe do chamado. */
@@ -957,13 +1485,11 @@ body {
 @media print {
   :root,
   :root[data-theme] {
-    --navy: white;
     --ink: black;
     --muted: black;
     --line: silver;
     --bg: white;
     --card: white;
-    --sobre-cabecalho: black;
     --ok: black;
     --ok-bg: white;
     --danger: black;
@@ -971,9 +1497,15 @@ body {
     --sombra: none;
   }
 
-  #app {
-    max-width: none;
+  #app,
+  #app.with-nav {
+    display: block;
     min-height: 0;
+  }
+
+  .with-nav .screen {
+    max-width: none;
+    padding: 0;
   }
 
   .nav-tabs,

@@ -133,7 +133,9 @@ test("T-02B-02 cada estado tem a sua tela: carregando, vazio, erro, muitas consu
     assert.equal(tela.rows().length, 4);
   }
 
-  const expired = await abrirChamados((state) => { state.list = { status: 401, error: {} }; });
+  const expired = await abrirChamados();
+  expired.state.list = { status: 401, error: {} };
+  await expired.press("Atualizar");
   assert.match(expired.root.visible, /Sua sessão expirou/);
   assert.equal(expired.rows().length, 0);
 

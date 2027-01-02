@@ -1,7 +1,7 @@
 // Ω5P PR-18a — service worker À MÃO (sem vite-plugin-pwa / D-Ω5P-PORTAL-06). Offline-tolerante: cacheia o shell
-// (runtime caching, robusto a nomes de asset com hash do Vite) e NUNCA cacheia as chamadas do BFF (POST /portal/*
-// — login/challenge). Sem precache de lista fixa → sobrevive a rebuilds sem manifest de precache.
-const CACHE = "authority-portal-shell-v2";
+// (runtime caching, robusto a nomes de asset com hash do Vite) e NUNCA guarda as respostas do portal (/portal/*
+// nem as da API em outro endereço, nem as do mapa). Sem precache de lista fixa → sobrevive a rebuilds sem manifest de precache.
+const CACHE = "authority-portal-shell-v3";
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();
@@ -16,7 +16,7 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const request = event.request;
-  // Só GET same-origin do shell é cacheável. POST /portal/* (login/challenge) NUNCA é interceptado/cacheado.
+  // Só GET same-origin do shell é cacheável. Resposta do portal, no mesmo endereço ou no da API, e do mapa nunca passa por aqui.
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;

@@ -84,7 +84,7 @@ async function abrir(scene: Scene = {}) {
     return { data: { items: [{ presentationId: "ap-1", processId: "proc-1", vehiclePlate: "ABC1D00", dueAt: "2027-01-10T12:00:00.000Z", state: "OPEN" }], total: 1, limit: 20, offset: 0, ...(scene.canUpload === null ? {} : { canUploadRepairPhotos: scene.canUpload ?? true }) } };
   };
   const ambient = {
-    document: { createElement: (tag: string) => new El(tag, page), createTextNode: (value: string) => value, querySelector: () => root, documentElement: new El("html", page) },
+    document: { createElement: (tag: string) => new El(tag, page), createElementNS: (_ns: string, tag: string) => new El(tag, page), createTextNode: (value: string) => value, querySelector: () => root, documentElement: new El("html", page) },
     navigator,
     location: { hash: "", pathname: "/", search: "" },
     history: { replaceState() {} },
@@ -126,14 +126,16 @@ async function abrir(scene: Scene = {}) {
   return { root, calls, button, press, rows, openRow, openDetail, sendRemoval, openPhotos, file, choose, uploads };
 }
 
-test("T-51: no celular a ação principal fica presa ao pé do primeiro quadro", async () => {
+test("T-51: no celular a ação principal fica presa ao pé do quadro do pedido", async () => {
   const tela = await abrir();
+  await tela.press("Solicitar remoção");
   assert.equal(tela.root.all((el) => el.classes.includes("form-primary"))[0]?.textContent, "Solicitar remoção");
   assert.match(portal("src/styles.css"), /@media \(max-width: 600px\) \{\s*\.form-primary \{[^}]*position: sticky;[^}]*bottom: /);
 });
 
 test("pátio: um só já vai escolhido, sem pergunta, e segue no pedido", async () => {
   const tela = await abrir();
+  await tela.press("Solicitar remoção");
   assert.match(tela.root.visible, /Pátio de destino\s+Pátio Norte/);
   assert.equal(tela.root.querySelector("#yard"), null);
   assert.equal((await tela.sendRemoval()).yardId, PATIO_A);
@@ -141,6 +143,7 @@ test("pátio: um só já vai escolhido, sem pergunta, e segue no pedido", async 
 
 test("pátio: com vários vem marcado o padrão da unidade, e a troca é a que segue no pedido", async () => {
   const tela = await abrir({ yards: { data: { items: [{ id: PATIO_A, name: "Pátio Norte" }, { id: PATIO_B, name: "Pátio Sul" }], defaultYardId: PATIO_B } } });
+  await tela.press("Solicitar remoção");
   const select = tela.root.querySelector("#yard")!;
   assert.equal(select.value, PATIO_B);
   assert.deepEqual(select.all((el) => el.tag === "option").map((el) => el.textContent), ["Pátio Norte", "Pátio Sul (padrão)"]);
@@ -152,6 +155,7 @@ test("pátio: com vários vem marcado o padrão da unidade, e a troca é a que s
 test("pátio: sem a lista (inclusive 401) a sessão continua, a tela diz e o pedido vai sem pátio", async () => {
   for (const status of [401, 500]) {
     const tela = await abrir({ yards: { status, error: { code: "X" } } });
+    await tela.press("Solicitar remoção");
     assert.match(tela.root.visible, /Solicitar remoção/, String(status));
     assert.match(tela.root.visible, /Sem pátio definido/, String(status));
     assert.ok(tela.button("Carregar os pátios"));

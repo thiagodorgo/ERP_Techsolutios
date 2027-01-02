@@ -84,7 +84,7 @@ async function abrir(documentos: Resposta[] = [{ status: 200, data: [DOCUMENTO] 
   }
   let uuid = 0;
   const context = vm.createContext({
-    document: { querySelector: () => app, createElement: (tag: string) => new No(tag, baixados), createTextNode: (text: string) => text, documentElement: new No("html") },
+    document: { querySelector: () => app, createElement: (tag: string) => new No(tag, baixados), createElementNS: (_ns: string, tag: string) => new No(tag, baixados), createTextNode: (text: string) => text, documentElement: new No("html") },
     location: { hash: "", pathname: "/", search: "" },
     history: { replaceState: () => undefined },
     navigator,
@@ -115,7 +115,7 @@ async function abrir(documentos: Resposta[] = [{ status: 200, data: [DOCUMENTO] 
   const api = carregar(API, () => ({}));
   carregar(MAIN, (nome) => (nome === "./api.js" ? api : {}));
 
-  const botao = (texto: string) => app.todos().find((no) => no.tag === "button" && no.textContent === texto);
+  const botao = (texto: string) => app.todos().find((no) => no.tag === "button" && no.textContent.trim() === texto);
   const tocar = async (texto: string) => {
     const alvo = botao(texto);
     assert.ok(alvo, `botão "${texto}" na tela: ${app.textContent}`);

@@ -46,7 +46,11 @@ import {
   downloadCustodyDocument,
   uploadCustodyDocument,
   type CustodyDocument,
+  lookupAddress,
+  uploadRemovalPhoto,
+  type DevicePosition,
 } from "./api.js";
+import type { PortalMap } from "./map.js";
 
 // Ω5P PR-18a/b — shell do authority-portal (PWA mobile-first, white-label, PT-BR). LOGIN (18a) + SOLICITAR REMOÇÃO
 // (18b: placa → local → fundamento → confirmação). A SESSÃO (JWE) vive só em MEMÓRIA (nunca persistida); expira em
@@ -76,6 +80,48 @@ function releasePhotoUrls(): void {
 function forgetSessionData(): void {
   removalYards = { kind: "loading" };
   releasePhotoUrls();
+  forgetRemovalPhotos();
+  closeMap();
+  lastPlace = null;
+}
+
+// ── ÍCONES (traço de 24 px, na cor do texto) ─────────────────────────────────────────────────────────────────────
+const ICONS = {
+  casa: "M4 11.5 12 5l8 6.5V20h-5.5v-5h-5v5H4z",
+  pedir: "M3 6h11v9H3zM14 9h4l3 3v3h-7zM7 18a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM17 18a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z",
+  lista: "M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01",
+  ok: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8 12l3 3 5-6",
+  mes: "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4",
+  patio: "M4 20V9l8-5 8 5v11M8 20v-6h8v6",
+  saiu: "M9 5H5v14h4M13 8l4 4-4 4M17 12H9",
+  destino: "M12 21s7-6 7-11a7 7 0 1 0-14 0c0 5 7 11 7 11zM12 12a2 2 0 1 0 0-4 2 2 0 0 0 0 4z",
+  lei: "M12 4v16M7 20h10M5 8h14M5 8l-2 6h4zM19 8l-2 6h4z",
+  ver: "M4 7h4l2-2h4l2 2h4v12H4zM12 16a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
+  painel: "M5 20V11M12 20V5M19 20v-6",
+  mais: "M5 12h.01M12 12h.01M19 12h.01",
+  mira: "M12 18a6 6 0 1 0 0-12 6 6 0 0 0 0 12zM12 3v4M12 17v4M3 12h4M17 12h4",
+  sair: "M14 5h5v14h-5M10 8l-4 4 4 4M6 12h9",
+} as const;
+type IconName = keyof typeof ICONS;
+
+// O desenho de cada fila que o servidor conhece; fila nova ganha o ícone de lista.
+const QUEUE_ICONS: Readonly<Record<string, IconName>> = {
+  "impound-queue": "patio",
+  released: "saiu",
+  "other-destinations": "destino",
+  "official-justice": "lei",
+  presentations: "ver",
+  dashboard: "painel",
+};
+
+function icon(name: IconName): Node {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const attributes = { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": name === "mais" ? "3" : "1.8", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" };
+  for (const [key, value] of Object.entries(attributes)) svg.setAttribute(key, value);
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", ICONS[name]);
+  svg.append(path);
+  return svg;
 }
 
 // Guarda contra resposta atrasada: cada tela pedida incrementa o contador; a resposta de uma tela que o usuário já
@@ -95,11 +141,14 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
+// Toda tela nova começa por aqui: o mapa do Início sai junto com a tela anterior, e o menu só volta se a tela o pedir.
 function header(): HTMLElement {
+  closeMap();
+  if (root) root.className = "";
   return el("header", { class: "topbar" }, [
     el("div", { class: "brand" }, [
       el("span", { class: "brand-mark", ariaHidden: "true" }),
-      el("span", { class: "brand-text" }, ["Portal da autoridade solicitante"]),
+      el("span", { class: "brand-text" }, [el("b", {}, ["Pátio Sul"]), el("span", {}, ["Portal da autoridade"])]),
     ]),
   ]);
 }
@@ -107,28 +156,55 @@ function header(): HTMLElement {
 // Ω5P PR-19 — navegação entre "Solicitar remoção" (18b) e "Aprovações pendentes" (19), só quando autenticado.
 // B-LEG-M09-02 (fatia 3) — mais uma aba por fila DESCOBERTA em GET /queues, na ordem e com o rótulo do servidor.
 // Sem filas lidas (ou credencial sem unidade) fica uma aba "Filas do órgão", que lê de novo e explica o vazio.
-type NavKey = "removal" | "calls" | "monthly" | "approvals" | "queues" | `queue:${string}`;
+type NavKey = "home" | "removal" | "calls" | "monthly" | "approvals" | "queues" | `queue:${string}`;
 
-function navTab(label: string, key: NavKey, active: NavKey, onclick: () => void): HTMLButtonElement {
-  const button = el("button", { class: key === active ? "nav-tab nav-tab-active" : "nav-tab", type: "button", onclick }, [label]);
+/** `short` é o nome na barra do celular; sem ele, a tela fica dentro de "Mais". */
+function navTab(label: string, name: IconName, key: NavKey, active: NavKey, onclick: () => void, short = ""): HTMLButtonElement {
+  const classes = ["nav-tab", ...(short ? [] : ["nav-rest"]), ...(key === active ? ["nav-tab-active"] : [])];
+  const button = el("button", { class: classes.join(" "), type: "button", onclick }, [icon(name), el("span", { class: "nav-label" }, [label])]);
+  if (short) button.setAttribute("data-short", short);
   button.setAttribute("aria-current", key === active ? "page" : "false");
   return button;
 }
 
 function nav(active: NavKey): HTMLElement {
   if (active !== "calls") stopTracking(); // saiu dos chamados: a consulta do guincho para
-  const tabs = [
-    navTab("Solicitar remoção", "removal", active, () => renderRemovalForm()),
-    navTab("Meus chamados", "calls", active, () => renderRemovalCalls()),
-    navTab("Aprovações pendentes", "approvals", active, () => renderApprovals()),
-    navTab("Prestação mensal", "monthly", active, () => renderMonthly()),
+  if (root) root.className = "with-nav";
+  const main = [
+    navTab("Início", "casa", "home", active, () => renderHome(), "Início"),
+    navTab("Solicitar remoção", "pedir", "removal", active, () => renderRemovalForm(), "Pedir"),
+    navTab("Meus chamados", "lista", "calls", active, () => renderRemovalCalls(), "Chamados"),
+    navTab("Aprovações pendentes", "ok", "approvals", active, () => renderApprovals(), "Aprovar"),
   ];
+  const rest = [navTab("Prestação mensal", "mes", "monthly", active, () => renderMonthly())];
   if (portalQueues && portalQueues.length > 0) {
-    for (const meta of portalQueues) tabs.push(navTab(meta.label, `queue:${meta.id}`, active, () => openQueueEntry(meta)));
+    for (const meta of portalQueues) rest.push(navTab(meta.label, QUEUE_ICONS[meta.id] ?? "lista", `queue:${meta.id}`, active, () => openQueueEntry(meta)));
   } else {
-    tabs.push(navTab("Filas do órgão", "queues", active, () => renderQueuesHub()));
+    rest.push(navTab("Filas do órgão", "lista", "queues", active, () => renderQueuesHub()));
   }
-  return el("nav", { class: "nav-tabs", ariaLabel: "Navegação do portal" }, tabs);
+  const inRest = !["home", "removal", "calls", "approvals"].includes(active);
+  const more = el("button", { class: inRest ? "nav-more nav-more-active" : "nav-more", type: "button" }, [icon("mais"), "Mais"]);
+  const bar = el("nav", { class: "nav-tabs", ariaLabel: "Navegação do portal" }, [
+    ...main,
+    more,
+    el("div", { class: "nav-rest-list" }, [
+      ...rest,
+      el("button", { class: "nav-out", type: "button", onclick: () => signOut() }, [icon("sair"), el("span", {}, ["Sair"])]),
+      themeSwitcher(),
+    ]),
+  ]);
+  const open = (value: boolean): void => {
+    bar.className = value ? "nav-tabs nav-open" : "nav-tabs";
+    more.setAttribute("aria-expanded", String(value));
+  };
+  open(false);
+  more.addEventListener("click", () => open(bar.className === "nav-tabs"));
+  bar.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || bar.className === "nav-tabs") return;
+    open(false);
+    more.focus();
+  });
+  return bar;
 }
 
 // ── LOGIN ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -308,8 +384,9 @@ function onLogin(outcome: LoginOutcome, username: string): void {
 
 // ── PORTÃO DE LOCALIZAÇÃO (B-GRAVE-LOC-GATE-AUTORIDADE) ─────────────────────────────────────────────────────────
 // Depois do login, o portal só abre depois de (1) o SERVIDOR confirmar o aceite do aviso vigente (JWE/credencial) e
-// (2) o APARELHO conceder a permissão de localização. A permissão é conferida SÓ no cliente e a coordenada é
-// DESCARTADA no callback — o servidor nunca a recebe (§E6). permissionStatus.onchange ≠ granted volta ao bloqueio.
+// (2) o APARELHO conceder a permissão de localização. Nesta etapa a coordenada é DESCARTADA no callback. Ela só sai do
+// aparelho depois do portão, no Início, para mostrar o mapa e buscar o endereço; o servidor não a guarda.
+// permissionStatus.onchange ≠ granted volta ao bloqueio.
 
 type GeoState = "granted" | "prompt" | "denied" | "unknown";
 type ThemeKey = "light" | "dark" | "contrast";
@@ -458,7 +535,12 @@ function themeButton(label: string, key: ThemeKey, active: ThemeKey): HTMLButton
     type: "button",
     onclick: () => {
       applyTheme(key);
-      renderGateStep();
+      if (gateActive) return renderGateStep();
+      // Com o portal aberto a troca não redesenha a tela: nada do que a pessoa digitou se perde.
+      for (const other of button.parentElement?.querySelectorAll<HTMLButtonElement>("button") ?? []) {
+        other.className = other === button ? "theme-btn theme-btn-active" : "theme-btn";
+        other.setAttribute("aria-pressed", String(other === button));
+      }
     },
   }, [label]);
   button.setAttribute("aria-pressed", active === key ? "true" : "false");
@@ -487,7 +569,7 @@ function renderNoticeGate(): void {
       gateNotice(),
       gateStatus("Falta aceitar o aviso de localização.", "O aceite fica registrado em nome da autoridade credenciada, com a versão e a hora."),
       gateActions("Li e aceito", () => runAcceptNotice()),
-      el("p", { class: "gate-help" }, ["Este portal não envia a sua posição ao sistema. A permissão do aparelho é conferida na sequência, sem transmitir coordenadas."]),
+      el("p", { class: "gate-help" }, ["A sua posição mostra onde você está no mapa e busca o endereço. Ela não fica guardada; o endereço só entra no pedido que você enviar."]),
     ],
   );
 }
@@ -496,13 +578,13 @@ function renderPermissionGate(denied: boolean): void {
   gateActive = true;
   gateShell(
     "Localização do aparelho",
-    "Para entrar, o portal confere a permissão de localização deste dispositivo — sem enviar a sua posição.",
+    "Para entrar, permita a localização deste aparelho.",
     [
       gateStatus(
         denied ? "A localização está bloqueada para este portal." : "Falta permitir a localização neste aparelho.",
         denied
           ? "Libere a localização para este site nas configurações do navegador e toque em «Verificar de novo»."
-          : "Na pergunta do navegador, toque em «Permitir». Nenhuma posição é enviada nem guardada.",
+          : "Na pergunta do navegador, toque em «Permitir». A posição busca o endereço de onde você está e não fica guardada.",
       ),
       gateActions(denied ? "Verificar de novo" : "Permitir a localização", () => (denied ? refreshPermission() : runRequestLocation())),
       el("p", { class: "gate-help" }, ["A localização é condição para entrar no portal: ela confirma que a autoridade está atuando no local da operação."]),
@@ -552,7 +634,7 @@ function runRequestLocation(): void {
   }
   const seq = ++viewSeq;
   renderGateLoading();
-  // A coordenada é DESCARTADA: o callback de sucesso IGNORA a posição — nenhuma latitude/longitude é lida ou enviada.
+  // Aqui só interessa a permissão: o callback de sucesso IGNORA a posição, que não é lida nem enviada nesta etapa.
   navigator.geolocation.getCurrentPosition(
     () => {
       void geoPermission().then((permission) => {
@@ -639,14 +721,315 @@ function renderAuthenticated(): void {
       return;
     }
     portalQueues = outcome.kind === "ok" ? outcome.value : null;
-    renderRemovalForm();
+    renderHome();
   });
 }
+
+// ── INÍCIO ───────────────────────────────────────────────────────────────────────────────────────────────────────
+// Onde o aparelho está, o pedido a um toque e os três últimos chamados. Nada aqui trava o pedido: sem posição, sem mapa
+// ou sem endereço, o local se digita no formulário.
+const MAP_KEY = typeof __AUTHORITY_MAP_KEY__ === "string" ? __AUTHORITY_MAP_KEY__ : "";
+const MAP_REGION = typeof __AUTHORITY_MAP_REGION__ === "string" ? __AUTHORITY_MAP_REGION__ : "";
+const HOME_CALLS = 3;
+// Cada consulta de endereço é paga. O último resultado (inclusive "indisponível") vale enquanto o aparelho não andar mais
+// de 50 m nem passarem 15 minutos; tocar em centralizar consulta de novo. Fica só na memória e some ao sair.
+const SAME_PLACE_METERS = 50;
+const SAME_PLACE_MS = 15 * 60_000;
+
+let openedMap: PortalMap | null = null;
+let lastPlace: { readonly position: DevicePosition; readonly at: number; readonly address: string | null } | null = null;
+let placeLookup: Promise<unknown> | null = null;
+
+function closeMap(): void {
+  openedMap?.remove();
+  openedMap = null;
+}
+
+function metersBetween(a: DevicePosition, b: DevicePosition): number {
+  const perDegree = 111_320;
+  const north = (a.latitude - b.latitude) * perDegree;
+  const east = (a.longitude - b.longitude) * perDegree * Math.cos((a.latitude * Math.PI) / 180);
+  return Math.hypot(north, east);
+}
+
+type PlaceOutcome = Awaited<ReturnType<typeof lookupAddress>>;
+
+/** O endereço da posição, com uma consulta por vez: quem chega no meio de outra espera e aproveita o resultado dela. */
+async function placeAt(session: string, position: DevicePosition, again: boolean, wanted: () => boolean): Promise<PlaceOutcome> {
+  while (placeLookup) {
+    await placeLookup;
+    again = false;
+  }
+  if (!wanted() || session !== authoritySession) return { kind: "unavailable" };
+  if (!again && lastPlace && Date.now() - lastPlace.at < SAME_PLACE_MS && metersBetween(lastPlace.position, position) <= SAME_PLACE_METERS) {
+    return lastPlace.address === null ? { kind: "unavailable" } : { kind: "ok", address: lastPlace.address };
+  }
+  const lookup = lookupAddress(session, position).then((outcome) => {
+    placeLookup = null;
+    if (session === authoritySession && (outcome.kind === "ok" || outcome.kind === "unavailable")) {
+      lastPlace = { position, at: Date.now(), address: outcome.kind === "ok" ? outcome.address : null };
+    }
+    return outcome;
+  });
+  placeLookup = lookup;
+  return lookup;
+}
+
+function renderHome(): void {
+  if (!root) return;
+  const seq = ++viewSeq;
+  if (!authoritySession) {
+    renderLogin();
+    return;
+  }
+  const mapNode = el("div", { class: "ini-map" });
+  const mapNote = el("p", { class: "ini-map-note" });
+  const center = el("button", { class: "ini-center", type: "button", ariaLabel: "Centralizar na minha posição" }, [icon("mira")]);
+  const placeLabel = el("span", {}, ["Você está aqui"]);
+  const placeText = el("b", {});
+  const place = el("div", { class: "ini-place", role: "status" }, [placeLabel, placeText]);
+  const calls = el("div", { class: "ini-calls" });
+  let address = "";
+
+  const say = (label: string, text: string): void => {
+    placeLabel.textContent = label;
+    placeText.textContent = text;
+  };
+  const showAddress = async (position: DevicePosition, again: boolean): Promise<void> => {
+    const session = authoritySession;
+    if (!session) return;
+    address = "";
+    say("Você está aqui", "Buscando o endereço…");
+    const outcome = await placeAt(session, position, again, () => seq === viewSeq);
+    if (seq !== viewSeq) return;
+    if (outcome.kind === "session_expired") return expireSession();
+    if (outcome.kind === "notice_required") return evaluateLocationGate();
+    if (outcome.kind === "ok") address = outcome.address;
+    say("Você está aqui", address || "Endereço indisponível. Digite o local ou o CEP no pedido.");
+  };
+  const showMap = (position: DevicePosition): void => {
+    if (openedMap) {
+      openedMap.show(position);
+      return;
+    }
+    if (!MAP_KEY) {
+      mapNote.textContent = "Mapa indisponível";
+      return;
+    }
+    mapNote.textContent = "Carregando o mapa…";
+    void import("./map.js")
+      .then((module) => module.openMap(mapNode, position, { key: MAP_KEY, region: MAP_REGION }))
+      .then((map) => {
+        if (seq !== viewSeq || openedMap) return map.remove();
+        openedMap = map;
+        mapNote.textContent = "";
+      })
+      .catch(() => {
+        if (seq === viewSeq) mapNote.textContent = "Mapa indisponível";
+      });
+  };
+  const locate = (again: boolean): void => {
+    if (isOffline()) {
+      if (!openedMap) mapNote.textContent = "Sem internet";
+      say("Você está sem internet", "O mapa e o endereço voltam com a conexão.");
+      return;
+    }
+    if (!navigator.geolocation) {
+      mapNote.textContent = "Posição indisponível";
+      say("Posição indisponível", "Digite o local no pedido.");
+      return;
+    }
+    center.disabled = true;
+    say("Sua posição", "Buscando a sua posição…");
+    if (!openedMap) mapNote.textContent = "Buscando a sua posição…";
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        if (seq !== viewSeq) return;
+        center.disabled = false;
+        const position = { latitude: coords.latitude, longitude: coords.longitude };
+        showMap(position);
+        void showAddress(position, again);
+      },
+      (failure) => {
+        if (seq !== viewSeq) return;
+        center.disabled = false;
+        if (!openedMap) mapNote.textContent = "Posição indisponível";
+        if (failure.code === 1) say("Localização sem permissão", "Libere a localização nas configurações do navegador.");
+        else say("Posição indisponível", "Toque na mira para tentar de novo ou digite o local no pedido.");
+      },
+      { enableHighAccuracy: true, timeout: 15_000, maximumAge: 0 },
+    );
+  };
+  center.addEventListener("click", () => locate(true));
+
+  root.replaceChildren(
+    header(),
+    nav("home"),
+    el("main", { class: "screen" }, [
+      screenTitle("Início"),
+      el("div", { class: "ini-grid" }, [
+        el("section", { class: MAP_KEY ? "card ini-card" : "card ini-card ini-no-map", ariaLabel: "Minha posição" }, [
+          el("div", { class: "ini-view" }, [mapNode, mapNote, center]),
+          place,
+        ]),
+        el("div", { class: "ini-side" }, [
+          el("button", {
+            class: "btn-primary ini-ask", type: "button",
+            onclick: () => renderRemovalForm("", address ? { plate: "", location: address } : undefined),
+          }, [icon("pedir"), "Pedir remoção aqui"]),
+          el("h2", {}, ["Meus chamados"]),
+          calls,
+        ]),
+      ]),
+    ]),
+  );
+  locate(false);
+  loadHomeCalls(calls, seq);
+}
+
+function loadHomeCalls(node: HTMLElement, seq: number): void {
+  const session = authoritySession;
+  if (!session) return;
+  const failed = (text: string): void => {
+    node.replaceChildren(
+      el("p", { class: "ini-note", role: "status" }, [text]),
+      el("button", { class: "btn-secondary", type: "button", onclick: () => loadHomeCalls(node, seq) }, ["Tentar novamente"]),
+    );
+  };
+  if (isOffline()) return failed("Sem internet.");
+  node.replaceChildren(el("p", { class: "ini-note", role: "status" }, ["Carregando os chamados…"]));
+  void listRemovalCalls(session, { limit: HOME_CALLS, offset: 0 }, null).then((outcome) => {
+    if (seq !== viewSeq) return;
+    if (outcome.kind === "session_expired") return expireSession();
+    if (outcome.kind === "notice_required") return evaluateLocationGate();
+    if (outcome.kind !== "ok") return failed("Não foi possível carregar os chamados.");
+    if (outcome.value.items.length === 0) {
+      node.replaceChildren(el("p", { class: "ini-note" }, ["Nenhuma remoção pedida até agora."]));
+      return;
+    }
+    node.replaceChildren(...outcome.value.items.slice(0, HOME_CALLS).map((call) => el("button", {
+      class: "ini-call", type: "button",
+      onclick: () => renderRemovalCalls({ situation: null, offset: 0, openCall: call.callId }),
+    }, [
+      el("b", {}, [plateLabel(call.plate)]),
+      el("span", { class: `ini-tag ini-tag-${call.situation}` }, [callSituation(call).text]),
+    ])));
+  });
+}
+
+// ── FOTOS DO PEDIDO ──────────────────────────────────────────────────────────────────────────────────────────────
+// Até quatro, escolhidas antes de enviar. O pedido é registrado primeiro; as fotos vão em seguida, cada uma com o seu
+// identificador, e a que falhar fica na tela para tentar de novo. Formato, tamanho e permissão quem decide é o servidor.
+const REMOVAL_PHOTOS_MAX = 4;
+type RemovalPhoto = { readonly file: File; readonly url: string; readonly clientActionId: string };
+type RemovalDraft = RemovalInput & { readonly photos?: readonly RemovalPhoto[] };
+let removalPhotos: RemovalPhoto[] = [];
+
+function forgetRemovalPhotos(): void {
+  for (const photo of removalPhotos) URL.revokeObjectURL(photo.url);
+  removalPhotos = [];
+}
+
+function photoImage(photo: RemovalPhoto, index: number): HTMLImageElement {
+  return el("img", { src: photo.url, alt: `Foto ${index + 1} do veículo` });
+}
+
+function photoChoice(): { readonly node: HTMLElement; readonly paint: () => void } {
+  const node = el("div", { class: "photos field-wide", hidden: true });
+  const strip = el("div", { class: "photo-strip" });
+  const input = el("input", { id: "photos", type: "file", accept: "image/jpeg,image/png", multiple: true, class: "photo-input" });
+  const add = el("label", { class: "photo-add", htmlFor: "photos" }, [icon("ver"), "Adicionar foto"]);
+  const note = el("p", { class: "field-hint", role: "status" });
+  const draw = (): void => {
+    strip.replaceChildren(...removalPhotos.map((photo, index) => el("div", { class: "photo" }, [
+      photoImage(photo, index),
+      el("button", {
+        class: "photo-remove", type: "button", ariaLabel: `Retirar a foto ${index + 1}`,
+        onclick: () => {
+          URL.revokeObjectURL(photo.url);
+          removalPhotos = removalPhotos.filter((item) => item !== photo);
+          note.textContent = "";
+          draw();
+          input.focus();
+        },
+      }, ["×"]),
+    ])));
+    const full = removalPhotos.length >= REMOVAL_PHOTOS_MAX;
+    input.disabled = full;
+    add.hidden = full;
+  };
+  input.addEventListener("change", () => {
+    const chosen = [...(input.files ?? [])];
+    const room = REMOVAL_PHOTOS_MAX - removalPhotos.length;
+    for (const file of chosen.slice(0, room)) {
+      removalPhotos.push({ file, url: URL.createObjectURL(file), clientActionId: crypto.randomUUID() });
+    }
+    note.textContent = chosen.length > room ? "São até 4 fotos por pedido." : "";
+    input.value = "";
+    draw();
+  });
+  node.append(el("span", { class: "field-label" }, ["Fotos (opcional)"]), strip, input, add, note);
+  draw();
+  return {
+    node,
+    paint: () => {
+      node.hidden = removalYards.kind !== "ok" || !removalYards.value.canUploadPhotos;
+    },
+  };
+}
+
+// As fotos do pedido que acabou de ser registrado. Enquanto vão, os botões da tela esperam: sair no meio esconderia uma falha.
+function photoDelivery(targetRef: string | null, photos: readonly RemovalPhoto[], busy: (value: boolean) => void): HTMLElement {
+  const status = el("p", { class: "loading-text", role: "status" });
+  const list = el("ul", { class: "photo-results" });
+  const node = el("section", { class: "card photo-delivery", ariaLabel: "Fotos do pedido" }, [status, list]);
+  const results = new Map<RemovalPhoto, { readonly text: string; readonly failed: boolean; readonly retry: boolean }>();
+  const draw = (): void => {
+    list.replaceChildren(...photos.map((photo, index) => {
+      const result = results.get(photo);
+      return el("li", { class: result?.failed ? "photo-result photo-failed" : "photo-result" }, [
+        photoImage(photo, index),
+        el("span", {}, [el("b", {}, [`Foto ${index + 1}`]), el("span", {}, [result?.text ?? "Enviando…"])]),
+      ]);
+    }));
+  };
+  const send = async (pending: readonly RemovalPhoto[]): Promise<void> => {
+    const session = authoritySession;
+    busy(true);
+    for (const photo of pending) results.delete(photo);
+    status.textContent = pending.length === 1 ? "Enviando a foto…" : `Enviando ${pending.length} fotos…`;
+    draw();
+    for (const photo of pending) {
+      const outcome = session && targetRef
+        ? await uploadRemovalPhoto(session, targetRef, photo)
+        : { kind: "refused", message: "Não foi possível enviar.", retry: false } as const;
+      if (session !== authoritySession) return; // saiu no meio: a tela já é outra
+      results.set(photo, outcome.kind === "stored" ? { text: "Enviada", failed: false, retry: false } : { text: outcome.message, failed: true, retry: outcome.retry });
+      draw();
+    }
+    busy(false);
+    const failures = photos.filter((photo) => results.get(photo)?.failed);
+    const again = failures.filter((photo) => results.get(photo)?.retry);
+    status.textContent = failures.length === 0
+      ? (photos.length === 1 ? "Foto enviada." : "Fotos enviadas.")
+      : `O pedido está registrado, mas ${failures.length === 1 ? "1 foto não foi" : `${failures.length} fotos não foram`}.`;
+    if (again.length === 0) return;
+    const retry = el("button", { class: "btn-secondary", type: "button" }, ["Tentar de novo"]);
+    retry.addEventListener("click", () => {
+      retry.remove();
+      void send(again);
+    });
+    node.append(retry);
+  };
+  void send(photos);
+  return node;
+}
+
 
 // ── SOLICITAR REMOÇÃO (18b) ──────────────────────────────────────────────────────────────────────────────────────
 // Formulário: placa (opcional: a equipe completa) → local (opcional) → fundamento (opcional) → confirmação. A sessão JWE do login
 // autoriza (Bearer); o órgão vem da credencial (nunca digitado aqui — anti-spoof).
-function renderRemovalForm(error = "", typed?: RemovalInput, refusal = ""): void {
+function renderRemovalForm(error = "", typed?: RemovalDraft, refusal = ""): void {
   if (!root) return;
   viewSeq += 1;
   if (!authoritySession) {
@@ -654,6 +1037,7 @@ function renderRemovalForm(error = "", typed?: RemovalInput, refusal = ""): void
     return;
   }
 
+  if (!typed?.photos) forgetRemovalPhotos();
   const plateInput = el("input", {
     class: "field-input", id: "plate", name: "plate", type: "text", autocomplete: "off",
     inputMode: "text", maxLength: 10, placeholder: "ABC1D23",
@@ -708,7 +1092,8 @@ function renderRemovalForm(error = "", typed?: RemovalInput, refusal = ""): void
   });
   basisInput.setAttribute("aria-label", "Fundamento legal");
 
-  const yardField = yardChoice(typed);
+  const photos = photoChoice();
+  const yardField = yardChoice(typed, photos.paint);
 
   if (typed) {
     plateInput.value = typed.plate;
@@ -716,23 +1101,22 @@ function renderRemovalForm(error = "", typed?: RemovalInput, refusal = ""): void
     basisInput.value = typed.legalBasis ?? "";
   }
 
-  const errorNode = el("p", { class: "form-error", role: "alert" }, [error]);
-  const submit = el("button", { class: "btn-primary form-primary", type: "submit" }, ["Solicitar remoção"]);
+  const errorNode = el("p", { class: "form-error field-wide", role: "alert" }, [error]);
+  const submit = el("button", { class: "btn-primary form-primary field-wide", type: "submit" }, ["Solicitar remoção"]);
   const refusalNode = refusal ? notRegisteredNotice(refusal) : null;
 
-  const form = el("form", { class: "card form", noValidate: true }, [
-    el("label", { class: "field-label", htmlFor: "plate" }, ["Placa do veículo"]),
-    plateInput,
-    el("p", { class: "field-hint" }, ["Sem a placa o pedido também é aceito: a nossa equipe completa os dados depois."]),
-    el("label", { class: "field-label", htmlFor: "cep" }, ["CEP do local"]),
-    cepInput,
-    cepStatus,
-    el("label", { class: "field-label", htmlFor: "location" }, ["Local do veículo"]),
-    locationInput,
-    yardField.node,
-    el("label", { class: "field-label", htmlFor: "legalBasis" }, ["Fundamento legal"]),
-    basisInput,
-    el("p", { class: "field-hint" }, ["A solicitação origina o atendimento e é registrada de forma auditada. O órgão é identificado pela sua credencial."]),
+  const field = (children: Node[], wide = false): HTMLElement => el("div", { class: wide ? "field field-wide" : "field" }, children);
+  const form = el("form", { class: "card form form-pair", noValidate: true }, [
+    field([
+      el("label", { class: "field-label", htmlFor: "plate" }, ["Placa do veículo"]),
+      plateInput,
+      el("p", { class: "field-hint" }, ["Sem a placa o pedido também é aceito: a nossa equipe completa os dados depois."]),
+    ]),
+    field([el("label", { class: "field-label", htmlFor: "cep" }, ["CEP do local"]), cepInput, cepStatus]),
+    field([el("label", { class: "field-label", htmlFor: "location" }, ["Local do veículo"]), locationInput, yardField.node]),
+    field([el("label", { class: "field-label", htmlFor: "legalBasis" }, ["Fundamento legal"]), basisInput], true),
+    photos.node,
+    el("p", { class: "field-hint field-wide" }, ["A solicitação origina o atendimento e é registrada de forma auditada. O órgão é identificado pela sua credencial."]),
     errorNode,
     submit,
   ]);
@@ -750,6 +1134,7 @@ function renderRemovalForm(error = "", typed?: RemovalInput, refusal = ""): void
       location: locationInput.value.trim() || undefined,
       legalBasis: (basisInput as HTMLTextAreaElement).value.trim() || undefined,
       yardId: yardField.chosen(),
+      photos: photos.node.hidden ? [] : [...removalPhotos],
     });
   });
 
@@ -774,10 +1159,11 @@ function renderRemovalForm(error = "", typed?: RemovalInput, refusal = ""): void
 // ── PÁTIO DE DESTINO (B-LEG-M09-04b, 3B) ──────────────────────────────────────────────────────────────────────────
 // Só aparecem os pátios que o servidor devolve para a unidade da credencial. Um só já vai escolhido, sem pergunta; com
 // vários, o padrão da unidade vem marcado. Sem a lista, o pedido segue sem pátio e o servidor aplica o padrão.
-function yardChoice(typed?: RemovalInput): { readonly node: HTMLElement; readonly chosen: () => string | undefined } {
+function yardChoice(typed: RemovalInput | undefined, painted: () => void): { readonly node: HTMLElement; readonly chosen: () => string | undefined } {
   const node = el("div", { class: "yard-field" });
   let chosen: string | undefined = typed?.yardId;
   const paint = (): void => {
+    painted();
     const title = el("span", { class: "field-label" }, ["Pátio de destino"]);
     if (removalYards.kind === "loading") {
       node.replaceChildren(title, el("p", { class: "field-hint", role: "status" }, ["Carregando os pátios…"]));
@@ -855,7 +1241,7 @@ function notRegisteredNotice(detail: string): HTMLElement {
   return notice;
 }
 
-function runRemoval(input: RemovalInput): void {
+function runRemoval(input: RemovalDraft): void {
   if (!authoritySession) {
     renderLogin();
     return;
@@ -863,7 +1249,7 @@ function runRemoval(input: RemovalInput): void {
   renderLoading("Registrando a solicitação de remoção…");
   void requestRemoval(authoritySession, input).then((outcome) => {
     if (outcome.kind === "received") {
-      renderRemovalConfirmed(outcome.joined, input.plate.length >= 5);
+      renderRemovalConfirmed(outcome.joined, input.plate.length >= 5, outcome.photoTargetRef, input.photos ?? []);
       return;
     }
     if (outcome.kind === "session_expired") {
@@ -891,8 +1277,16 @@ function runRemoval(input: RemovalInput): void {
   });
 }
 
-function renderRemovalConfirmed(joined: boolean, hasPlate: boolean): void {
+function renderRemovalConfirmed(joined: boolean, hasPlate: boolean, photoTargetRef: string | null, photos: readonly RemovalPhoto[]): void {
   if (!root) return;
+  const actions = [
+    el("button", { class: "btn-primary", type: "button", onclick: () => renderRemovalCalls() }, ["Acompanhar em Meus chamados"]),
+    el("button", { class: "btn-secondary", type: "button", onclick: () => renderRemovalForm() }, ["Nova solicitação"]),
+    el("button", { class: "btn-secondary", type: "button", onclick: () => signOut() }, ["Sair"]),
+  ];
+  const busy = (value: boolean): void => {
+    for (const action of actions) action.disabled = value;
+  };
   root.replaceChildren(
     header(),
     el("main", { class: "screen" }, [
@@ -907,9 +1301,8 @@ function renderRemovalConfirmed(joined: boolean, hasPlate: boolean): void {
           : []),
         ...(hasPlate ? [] : [el("p", { class: "message-body" }, ["Sem a placa, a nossa equipe completa os dados depois."])]),
       ]),
-      el("button", { class: "btn-primary", type: "button", onclick: () => renderRemovalCalls() }, ["Acompanhar em Meus chamados"]),
-      el("button", { class: "btn-secondary", type: "button", onclick: () => renderRemovalForm() }, ["Nova solicitação"]),
-      el("button", { class: "btn-secondary", type: "button", onclick: () => signOut() }, ["Sair"]),
+      ...(photos.length > 0 ? [photoDelivery(photoTargetRef, photos, busy)] : []),
+      ...actions,
     ]),
   );
 }

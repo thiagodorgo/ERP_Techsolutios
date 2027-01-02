@@ -53,7 +53,7 @@ function abrir(hash: string, respostas: Resposta[] = [], online = true) {
   const armazenamento = { getItem: () => null, setItem: (chave: string, valor: string) => void guardado.push(`${chave}=${valor}`), removeItem: () => undefined };
   const anotar = (...partes: unknown[]) => void escrito.push(partes.map(String).join(" "));
   const context = vm.createContext({
-    document: { querySelector: () => app, createElement: (tag: string) => new No(tag), createTextNode: (text: string) => text, documentElement: new No("html") },
+    document: { querySelector: () => app, createElement: (tag: string) => new No(tag), createElementNS: (_ns: string, tag: string) => new No(tag), createTextNode: (text: string) => text, documentElement: new No("html") },
     location,
     history: {
       replaceState: (_state: unknown, _title: string, url: string) => {

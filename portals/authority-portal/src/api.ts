@@ -3,6 +3,14 @@
 // bloqueado. Só o sucesso traz { session, authorityName, locationNoticeRequired } (a sessão JWE vive só em memória
 // durante a navegação). locationNoticeRequired sinaliza o portão de aviso de localização (B-GRAVE-LOC-GATE-AUTORIDADE).
 
+// O endereço do serviço vem do build (VITE_AUTHORITY_API_BASE): vazio é o do próprio portal. Toda chamada passa por aqui, com o
+// caminho fixo do portal da autoridade; a sessão vai só no cabeçalho, sem cookie.
+const API_BASE = typeof __AUTHORITY_API_BASE__ === "string" ? __AUTHORITY_API_BASE__ : "";
+
+function callPortal(path: `/portal/v1/authority/${string}`, init?: RequestInit): Promise<Response> {
+  return fetch(`${API_BASE}${path}`, init);
+}
+
 type Challenge = { readonly challengeId: string; readonly salt: string; readonly difficulty: number; readonly expiresAt: string };
 
 export type LoginOutcome =
@@ -12,7 +20,7 @@ export type LoginOutcome =
   | { readonly kind: "error" };
 
 async function requestChallenge(): Promise<Challenge> {
-  const response = await fetch("/portal/v1/authority/challenge", {
+  const response = await callPortal("/portal/v1/authority/challenge", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: "{}",
@@ -49,7 +57,8 @@ const NO_YARD = "Sua unidade está sem pátio de atendimento. Ligue para a empre
 export type RemovalOutcome =
   // O pedido foi recusado e nada ficou gravado: a tela nunca pode mostrar isto como registrado.
   | { readonly kind: "not_registered"; readonly message: string }
-  | { readonly kind: "received"; readonly joined: boolean }
+  /** `photoTargetRef` é para onde vão as fotos deste pedido; sem ela, a tela diz que as fotos não foram. */
+  | { readonly kind: "received"; readonly joined: boolean; readonly photoTargetRef: string | null }
   | { readonly kind: "session_expired" }
   | { readonly kind: "rate_limited" }
   | { readonly kind: "invalid" }
@@ -57,14 +66,15 @@ export type RemovalOutcome =
 
 export async function requestRemoval(session: string, input: RemovalInput): Promise<RemovalOutcome> {
   try {
-    const response = await fetch("/portal/v1/authority/removals", {
+    const response = await callPortal("/portal/v1/authority/removals", {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${session}` },
       body: JSON.stringify({ plate: input.plate, location: input.location, legalBasis: input.legalBasis, yardId: input.yardId }),
     });
     if (response.status === 200) {
-      const body = (await response.json().catch(() => null)) as { data?: { joined?: unknown } } | null;
-      return { kind: "received", joined: body?.data?.joined === true };
+      const body = (await response.json().catch(() => null)) as { data?: { joined?: unknown; photoTargetRef?: unknown } } | null;
+      const photoTargetRef = typeof body?.data?.photoTargetRef === "string" ? body.data.photoTargetRef : null;
+      return { kind: "received", joined: body?.data?.joined === true, photoTargetRef };
     }
     if (response.status === 422) {
       const body = (await response.json().catch(() => null)) as { error?: { code?: string } } | null;
@@ -88,7 +98,7 @@ export type CepOutcome =
 
 export async function lookupCep(session: string, cep: string): Promise<CepOutcome> {
   try {
-    const response = await fetch(`/portal/v1/authority/cep/${cep.replace(/\D/g, "")}`, { headers: { authorization: `Bearer ${session}` } });
+    const response = await callPortal(`/portal/v1/authority/cep/${cep.replace(/\D/g, "")}`, { headers: { authorization: `Bearer ${session}` } });
     if (response.status === 404) return { kind: "not_found" };
     if (response.status !== 200) return { kind: "unavailable" };
     const body = (await response.json()) as { data: CepAddress };
@@ -116,7 +126,7 @@ export type ListApprovalsOutcome =
 
 export async function listApprovals(session: string): Promise<ListApprovalsOutcome> {
   try {
-    const response = await fetch("/portal/v1/authority/approvals", {
+    const response = await callPortal("/portal/v1/authority/approvals", {
       headers: { authorization: `Bearer ${session}` },
     });
     if (response.status === 200) {
@@ -144,7 +154,7 @@ export type DecideOutcome =
 
 export async function decideApproval(session: string, processId: string, input: DecideInput): Promise<DecideOutcome> {
   try {
-    const response = await fetch(`/portal/v1/authority/approvals/${processId}/decide`, {
+    const response = await callPortal(`/portal/v1/authority/approvals/${processId}/decide`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${session}` },
       body: JSON.stringify({ decision: input.decision, reference: input.reference, note: input.note }),
@@ -168,7 +178,7 @@ export async function login(username: string, password: string): Promise<LoginOu
   try {
     const challenge = await requestChallenge();
     const solution = await solvePow(challenge);
-    const response = await fetch("/portal/v1/authority/login", {
+    const response = await callPortal("/portal/v1/authority/login", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ username, password, challengeId: challenge.challengeId, solution }),
@@ -198,7 +208,7 @@ export type CreatePasswordOutcome = { readonly kind: "created" | "invalid_link" 
 
 export async function redeemAccessLink(token: string, password: string): Promise<CreatePasswordOutcome> {
   try {
-    const response = await fetch("/portal/v1/authority/access-link/redeem", {
+    const response = await callPortal("/portal/v1/authority/access-link/redeem", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ token, password }),
@@ -216,8 +226,8 @@ export async function redeemAccessLink(token: string, password: string): Promise
 
 // B-GRAVE-LOC-GATE-AUTORIDADE — aviso de localização. GET /location-notice traz versão + texto + se já aceito +
 // se ainda é exigido; POST /location-notice/accept grava o aceite da versão vigente (204, idempotente). A sessão JWE
-// autoriza (Bearer). O portal NUNCA envia nem recebe coordenada: a permissão de geolocalização é conferida SÓ no
-// aparelho (nunca transmitida) — inspeção de rede não encontra latitude/longitude nesses endpoints (§E6).
+// autoriza (Bearer). Estes dois caminhos não levam coordenada. A posição só sai do aparelho em lookupAddress, abaixo, depois
+// do aviso aceito, para virar endereço.
 export type LocationNoticeState = {
   readonly version: string;
   readonly notice: string;
@@ -232,7 +242,7 @@ export type LocationNoticeOutcome =
 
 export async function getLocationNotice(session: string): Promise<LocationNoticeOutcome> {
   try {
-    const response = await fetch("/portal/v1/authority/location-notice", {
+    const response = await callPortal("/portal/v1/authority/location-notice", {
       headers: { authorization: `Bearer ${session}` },
     });
     if (response.status === 200) {
@@ -266,7 +276,7 @@ export type AcceptLocationNoticeOutcome =
 
 export async function acceptLocationNotice(session: string, version: string): Promise<AcceptLocationNoticeOutcome> {
   try {
-    const response = await fetch("/portal/v1/authority/location-notice/accept", {
+    const response = await callPortal("/portal/v1/authority/location-notice/accept", {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${session}` },
       body: JSON.stringify({ version }),
@@ -325,7 +335,9 @@ export type ReadOutcome<T> =
 const READ_TIMEOUT_MS = 15_000;
 const PORTAL_READ_ENDPOINT = /^\/portal\/v1\/authority\/[a-z][a-z-]{0,62}$/;
 
-export function isPortalReadEndpoint(endpoint: string): boolean {
+type PortalEndpoint = `/portal/v1/authority/${string}`;
+
+export function isPortalReadEndpoint(endpoint: string): endpoint is PortalEndpoint {
   return PORTAL_READ_ENDPOINT.test(endpoint);
 }
 
@@ -433,11 +445,11 @@ async function readPortal<T>(
   filters: Readonly<Record<string, string>> = {},
 ): Promise<ReadOutcome<T>> {
   if (!isPortalReadEndpoint(endpoint)) return { kind: "error" };
-  const url = query ? `${endpoint}?${new URLSearchParams({ limit: String(query.limit), offset: String(query.offset), ...filters }).toString()}` : endpoint;
+  const url: PortalEndpoint = query ? `${endpoint}?${new URLSearchParams({ limit: String(query.limit), offset: String(query.offset), ...filters }).toString()}` : endpoint;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), READ_TIMEOUT_MS);
   try {
-    const response = await fetch(url, { headers: { authorization: `Bearer ${session}` }, signal: controller.signal });
+    const response = await callPortal(url, { headers: { authorization: `Bearer ${session}` }, signal: controller.signal });
     if (response.status === 200) {
       const body: unknown = await response.json();
       const value = parse(isObject(body) ? body.data : undefined);
@@ -565,7 +577,7 @@ export async function confirmRemovalArrival(session: string, callId: string): Pr
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), READ_TIMEOUT_MS);
   try {
-    const response = await fetch(`/portal/v1/authority/removals/${encodeURIComponent(callId)}/arrival-confirmation`, {
+    const response = await callPortal(`/portal/v1/authority/removals/${encodeURIComponent(callId)}/arrival-confirmation`, {
       method: "POST",
       headers: { authorization: `Bearer ${session}` },
       signal: controller.signal,
@@ -646,7 +658,7 @@ export async function getMonthly(session: string, query: MonthlyQuery, page: Pag
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), READ_TIMEOUT_MS);
   try {
-    const response = await fetch(`${MONTHLY_PATH}?${params.toString()}`, { headers: { authorization: `Bearer ${session}` }, signal: controller.signal });
+    const response = await callPortal(`${MONTHLY_PATH}?${params.toString()}`, { headers: { authorization: `Bearer ${session}` }, signal: controller.signal });
     if (response.status === 200) {
       const body: unknown = await response.json();
       const value = parseMonthly(isObject(body) ? body.data : undefined);
@@ -703,7 +715,7 @@ export async function getRemovalTracking(session: string, callId: string): Promi
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), READ_TIMEOUT_MS);
   try {
-    const response = await fetch(`/portal/v1/authority/removals/${encodeURIComponent(callId)}/tracking`, {
+    const response = await callPortal(`/portal/v1/authority/removals/${encodeURIComponent(callId)}/tracking`, {
       headers: { authorization: `Bearer ${session}` },
       signal: controller.signal,
     });
@@ -742,7 +754,7 @@ export async function downloadMonthly(
 ): Promise<ReadOutcome<Blob>> {
   const headers = { authorization: `Bearer ${session}` };
   try {
-    let response = await fetch(`${MONTHLY_PATH}/export?${monthlyParams(query).toString()}`, { headers });
+    let response = await callPortal(`${MONTHLY_PATH}/export?${monthlyParams(query).toString()}`, { headers });
     for (let attempt = 0; attempt <= EXPORT_ATTEMPTS; attempt += 1) {
       if (response.status === 200) return { kind: "ok", value: await response.blob() };
       if (response.status !== 202) return await monthlyRefusal(response);
@@ -750,7 +762,7 @@ export async function downloadMonthly(
       const jobId = isObject(body) && isObject(body.data) ? str(body.data.export_job_id) : undefined;
       if (!jobId || attempt === EXPORT_ATTEMPTS) break;
       await wait(EXPORT_WAIT_MS);
-      response = await fetch(`${MONTHLY_PATH}/exports/${encodeURIComponent(jobId)}`, { headers });
+      response = await callPortal(`${MONTHLY_PATH}/exports/${encodeURIComponent(jobId)}`, { headers });
     }
     return { kind: "error" };
   } catch {
@@ -762,7 +774,12 @@ export async function downloadMonthly(
 // sessão que terminou quanto para a unidade sem pátio liberado; por isso esta leitura nunca derruba a sessão: a tela
 // diz que não há lista e o envio do pedido (que também exige a sessão) decide.
 export type PortalYard = { readonly id: string; readonly name: string };
-export type PortalYards = { readonly items: readonly PortalYard[]; readonly defaultYardId: string | null };
+export type PortalYards = {
+  readonly items: readonly PortalYard[];
+  readonly defaultYardId: string | null;
+  /** Só é verdadeiro quando o servidor afirma: sem a resposta, a tela não oferece fotos. */
+  readonly canUploadPhotos: boolean;
+};
 
 function parseYard(raw: unknown): PortalYard | null {
   if (!isObject(raw)) return null;
@@ -776,11 +793,78 @@ function parseYards(raw: unknown): PortalYards | null {
   const items = parseList(raw.items, parseYard);
   const defaultYardId = strOrNull(raw.defaultYardId);
   if (items === null || defaultYardId === undefined) return null;
-  return { items, defaultYardId: items.some((yard) => yard.id === defaultYardId) ? defaultYardId : null };
+  return {
+    items,
+    defaultYardId: items.some((yard) => yard.id === defaultYardId) ? defaultYardId : null,
+    canUploadPhotos: raw.canUploadPhotos === true,
+  };
 }
 
 export function listRemovalYards(session: string): Promise<ReadOutcome<PortalYards>> {
   return readPortal(session, "/portal/v1/authority/yards", null, parseYards);
+}
+
+// O endereço de onde o aparelho está. A posição vai no corpo, só nesta chamada, e o servidor não a guarda. Sem endereço
+// (desligado, teto do dia, provedor fora) a tela deixa digitar.
+export type DevicePosition = { readonly latitude: number; readonly longitude: number };
+export type AddressOutcome =
+  | { readonly kind: "ok"; readonly address: string }
+  | { readonly kind: "unavailable" | "session_expired" | "notice_required" };
+
+export async function lookupAddress(session: string, position: DevicePosition): Promise<AddressOutcome> {
+  try {
+    const response = await callPortal("/portal/v1/authority/location/address", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${session}` },
+      body: JSON.stringify({ latitude: position.latitude, longitude: position.longitude }),
+      signal: AbortSignal.timeout(READ_TIMEOUT_MS),
+    });
+    if (response.status === 401) return { kind: "session_expired" };
+    if (response.status === 403 && (await errorCode(response)) === "LOCATION_NOTICE_REQUIRED") return { kind: "notice_required" };
+    if (response.status !== 200) return { kind: "unavailable" };
+    const body: unknown = await response.json();
+    const address = isObject(body) && isObject(body.data) ? str(body.data.address) : undefined;
+    return address ? { kind: "ok", address } : { kind: "unavailable" };
+  } catch {
+    return { kind: "unavailable" };
+  }
+}
+
+// As fotos do pedido, uma por chamada, depois do pedido registrado. O reenvio usa o mesmo identificador e não duplica.
+export type RemovalPhotoOutcome = { readonly kind: "stored" } | { readonly kind: "refused"; readonly message: string; readonly retry: boolean };
+
+const PHOTO_TIMEOUT_MS = 60_000;
+
+function photoRefusal(status: number, code: string): { readonly message: string; readonly retry: boolean } {
+  if (status === 401) return { message: "Sua sessão expirou.", retry: false };
+  if (status === 403 && code === "LOCATION_NOTICE_REQUIRED") return { message: "O aviso de localização mudou. Entre de novo.", retry: false };
+  if (status === 403) return { message: "Sua credencial não permite enviar fotos.", retry: false };
+  if (status === 404) return { message: "O pedido não aceita mais fotos.", retry: false };
+  if (status === 413) return { message: "Foto grande demais.", retry: false };
+  if (status === 415) return { message: "Formato não aceito. Use JPG ou PNG.", retry: false };
+  if (code === "photo_limit_reached") return { message: "O pedido já tem quatro fotos.", retry: false };
+  if (status === 422) return { message: "Foto recusada na checagem de segurança.", retry: false };
+  return { message: "Não foi possível enviar.", retry: true };
+}
+
+export async function uploadRemovalPhoto(
+  session: string, photoTargetRef: string, input: { readonly clientActionId: string; readonly file: File },
+): Promise<RemovalPhotoOutcome> {
+  try {
+    const form = new FormData();
+    form.append("photo_client_action_id", input.clientActionId);
+    form.append("file", input.file);
+    const response = await callPortal(`/portal/v1/authority/removals/${encodeURIComponent(photoTargetRef)}/photos`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${session}` },
+      body: form,
+      signal: AbortSignal.timeout(PHOTO_TIMEOUT_MS),
+    });
+    if (response.status === 200) return { kind: "stored" };
+    return { kind: "refused", ...photoRefusal(response.status, await errorCode(response)) };
+  } catch {
+    return { kind: "refused", ...photoRefusal(0, "") };
+  }
 }
 
 // B-RAP-REPARO-REAPRESENTACAO — fotos do reparo de uma reapresentação: listar, ver e enviar. Não há como apagar.
@@ -797,7 +881,7 @@ export type RepairUploadOutcome =
   | { readonly kind: "session_expired" | "notice_required" | "forbidden" | "closed" | "not_found" }
   | { readonly kind: "refused"; readonly message: string };
 
-function repairBase(target: RepairTarget): string {
+function repairBase(target: RepairTarget): PortalEndpoint {
   return `/portal/v1/authority/presentations/${encodeURIComponent(target.processId)}/${encodeURIComponent(target.presentationId)}/repair-photos`;
 }
 
@@ -818,7 +902,7 @@ async function errorCode(response: { json(): Promise<unknown> }): Promise<string
 
 export async function listRepairPhotos(session: string, target: RepairTarget): Promise<RepairListOutcome> {
   try {
-    const response = await fetch(repairBase(target), {
+    const response = await callPortal(repairBase(target), {
       headers: { authorization: `Bearer ${session}` },
       signal: AbortSignal.timeout(30_000),
     });
@@ -842,7 +926,7 @@ export async function listRepairPhotos(session: string, target: RepairTarget): P
 
 export async function downloadRepairPhoto(session: string, target: RepairTarget, opaqueRef: string): Promise<Blob | null> {
   try {
-    const response = await fetch(`${repairBase(target)}/${encodeURIComponent(opaqueRef)}`, {
+    const response = await callPortal(`${repairBase(target)}/${encodeURIComponent(opaqueRef)}`, {
       headers: { authorization: `Bearer ${session}` },
       signal: AbortSignal.timeout(30_000),
     });
@@ -874,7 +958,7 @@ export async function uploadRepairPhoto(
     form.append("position", input.position);
     form.append("clientActionId", input.clientActionId);
     form.append("file", input.file);
-    const response = await fetch(repairBase(target), {
+    const response = await callPortal(repairBase(target), {
       method: "POST",
       headers: { authorization: `Bearer ${session}` },
       body: form,
@@ -918,7 +1002,7 @@ export type CustodyUploadOutcome =
   | { readonly kind: "session_expired" | "notice_required" | "not_found" }
   | { readonly kind: "refused"; readonly message: string };
 
-function custodyBase(processId: string): string {
+function custodyBase(processId: string): PortalEndpoint {
   return `/portal/v1/authority/custodies/${encodeURIComponent(processId)}/documents`;
 }
 
@@ -944,7 +1028,7 @@ async function custodyFailure(response: Response): Promise<CustodyFailure> {
 
 export async function listCustodyDocuments(session: string, processId: string): Promise<CustodyListOutcome> {
   try {
-    const response = await fetch(custodyBase(processId), { headers: { authorization: `Bearer ${session}` } });
+    const response = await callPortal(custodyBase(processId), { headers: { authorization: `Bearer ${session}` } });
     if (response.status !== 200) return await custodyFailure(response);
     const body: unknown = await response.json();
     const value = parseList(isObject(body) ? body.data : undefined, parseCustodyDocument);
@@ -956,7 +1040,7 @@ export async function listCustodyDocuments(session: string, processId: string): 
 
 export async function downloadCustodyDocument(session: string, processId: string, id: string): Promise<CustodyDownloadOutcome> {
   try {
-    const response = await fetch(`${custodyBase(processId)}/${encodeURIComponent(id)}/download`, { headers: { authorization: `Bearer ${session}` } });
+    const response = await callPortal(`${custodyBase(processId)}/${encodeURIComponent(id)}/download`, { headers: { authorization: `Bearer ${session}` } });
     if (response.status !== 200) return await custodyFailure(response);
     return { kind: "ok", value: await response.blob() };
   } catch {
@@ -985,7 +1069,7 @@ export async function uploadCustodyDocument(
     if (input.description) form.append("description", input.description);
     form.append("clientActionId", input.clientActionId);
     form.append("file", input.file);
-    const response = await fetch(custodyBase(processId), { method: "POST", headers: { authorization: `Bearer ${session}` }, body: form });
+    const response = await callPortal(custodyBase(processId), { method: "POST", headers: { authorization: `Bearer ${session}` }, body: form });
     if (response.status === 201) return { kind: "created" };
     // O mesmo envio já tinha chegado (a resposta se perdeu): o documento está lá, não entra duas vezes.
     if (response.status === 409) return { kind: "already_uploaded" };
