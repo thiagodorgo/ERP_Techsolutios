@@ -195,3 +195,27 @@ test("T-18 viatura: chegada durante confirmação bloqueia PATCH e mantém janel
     assert.equal(propsOf(select).value, "v2");
   } finally { await act(async () => root.unmount()); dom.doc.body.removeChild(container); }
 });
+
+test("T-21 viatura conserva snapshot da abertura quando o pai atualiza durante a confirmação", async () => {
+  let writes = 0;
+  const fresh = detail({ operatorUserId: "u2", updatedAt: "2027-01-02T02:01:00.000Z" });
+  globalThis.fetch = (async (input, init) => {
+    if (String(input).includes("vehicle-assignments")) return json({ items: [{ id: "v2", plate: "AAA0A00", model: "Exemplo", holder: null }] });
+    if (init?.method === "PATCH") writes++;
+    return json({ data: fresh });
+  }) as typeof fetch;
+  const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+  const root = createRoot(container as unknown as Element);
+  const render = (currentDispatch: DispatchDetail) => root.render(h(DispatchVehicleChangeForm, { context, dispatchId: "d1", currentDispatch, onChanged() {} }));
+  try {
+    await act(async () => render(detail()));
+    await act(async () => elements(container, el => el.localName === "button" && el.textContent === "Trocar viatura deste chamado")[0]!.click());
+    const select = elements(container, el => el.localName === "select")[0]!;
+    await act(async () => { (propsOf(select).onChange as (event: { target: { value: string } }) => void)({ target: { value: "v2" } }); });
+    await act(async () => render(fresh));
+    await act(async () => elements(container, el => el.localName === "button" && el.textContent === "Salvar viatura")[0]!.click());
+    assert.equal(writes, 0);
+    assert.match(container.textContent, /Atualizado por outra pessoa/);
+    assert.equal(propsOf(select).value, "v2");
+  } finally { await act(async () => root.unmount()); dom.doc.body.removeChild(container); }
+});
