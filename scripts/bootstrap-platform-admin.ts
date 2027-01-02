@@ -44,6 +44,7 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 import { PrismaClient } from "@prisma/client";
 
 import { setTenantRlsContext } from "../src/database/rls.js";
+import { revokeOpenLoginChallenges } from "../src/modules/auth/repositories/mfa-login-challenge-revocation.js";
 import {
   LocalAuthCredentialRepository,
   normalizeCredentialEmail,
@@ -346,6 +347,8 @@ export async function bootstrapPlatformAdmin(
             password: input.password,
           });
         } else if (input.resetPassword) {
+          // B-MFA-CONFIAR-30 — senha redefinida: desafios abertos e navegadores de confiança caem junto.
+          await revokeOpenLoginChallenges(tx, tenant.id, user.id, new Date());
           await credentialService.upsertCredentialForUser({
             tenant_id: tenant.id,
             user_id: user.id,

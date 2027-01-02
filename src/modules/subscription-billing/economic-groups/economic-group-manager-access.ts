@@ -6,6 +6,7 @@ import { EnterpriseAuditLogService } from "../../core-saas/audit/audit-log.servi
 import {
   assertScheduledExitAdminCoverage, countOtherActiveOrgWideAdmins, isLastActiveTenantAdmin, lastOrgWideAdminError, lastTenantAdminError,
 } from "../../core-saas/services/tenant-admin-guard.js";
+import { revokeTrustedBrowsers } from "../../auth/repositories/trusted-browser-revocation.js";
 import { GroupManagerRepositoryError, type ManagerAccess } from "./economic-group-managers.repository.js";
 import {
   businessDayColumn, liveMarks, lockEconomicGroup, lockGroupTenants, resolveManagerOrigin, resolvePlatformTenantId,
@@ -267,6 +268,7 @@ async function endManagerGrant(tx: Prisma.TransactionClient, { tenantId, userId 
   const ended = await tx.user.updateMany({
     where: { tenant_id: tenantId, id: userId, status: "active" }, data: { status: "inactive" },
   });
+  await revokeTrustedBrowsers(tx, { tenantId, userId, reason: "user_deactivated", now: new Date() });
   await tx.authSession.updateMany({
     where: { tenant_id: tenantId, user_id: userId, revoked_at: null }, data: { revoked_at: new Date() },
   });

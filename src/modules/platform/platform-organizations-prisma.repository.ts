@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { setTenantRlsContext } from "../../database/rls.js";
+import { revokeTrustedBrowsers } from "../auth/repositories/trusted-browser-revocation.js";
 import { EnterpriseAuditLogService } from "../core-saas/audit/audit-log.service.js";
 import { AuditLogRepository } from "../core-saas/repositories/audit-log.repository.js";
 import { createTenantSlug } from "../core-saas/store/prisma-core-saas.store.js";
@@ -150,6 +151,8 @@ export class PrismaPlatformOrganizationsRepository implements PlatformOrganizati
       if (!current) return null;
       const row = await tx.tenant.update({ where: { id }, data: { status: input.status } });
       if (input.status === "suspended") {
+        // Reativar não devolve: cada navegador pede o código de novo.
+        await revokeTrustedBrowsers(tx, { tenantId: id, reason: "organization_suspended", now: new Date() });
         await tx.authSession.updateMany({
           where: { tenant_id: id, revoked_at: null },
           data: { revoked_at: new Date() },

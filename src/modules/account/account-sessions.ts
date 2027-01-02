@@ -6,6 +6,7 @@ import type { PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import { AuthSessionRepository } from "../auth/repositories/auth-session.repository.js";
+import { lockPersonForAccessEnd, revokeTrustedBrowsers } from "../auth/repositories/trusted-browser-revocation.js";
 import { deviceLabelFromUserAgent } from "../auth/services/session-admin.service.js";
 import { UUID_PATTERN } from "../auth/services/session-liveness.service.js";
 import { AccountError } from "./account-preferences.js";
@@ -57,9 +58,16 @@ export class AccountSessionsService {
 
   async revokeOne(actor: AccountSessionActor, sessionId: string): Promise<void> {
     if (!UUID_PATTERN.test(sessionId)) throw sessionNotFound();
-    await withTenantRls(this.prismaClient, actor.tenantId, async (tx) => {
-      const { count } = await new AuthSessionRepository(tx).revokeOwnById(actor.tenantId, actor.userId, sessionId);
-      if (count === 0) throw sessionNotFound();
+    const revoked = await withTenantRls(this.prismaClient, actor.tenantId, async (tx) => {
+      const sessions = new AuthSessionRepository(tx);
+      await lockPersonForAccessEnd(tx, actor.tenantId, actor.userId);
+      const session = await sessions.findByIdForTenant(sessionId, actor.tenantId);
+      if (session?.user_id !== actor.userId) throw sessionNotFound();
+      // B-MFA-CONFIAR-30 — não se sabe qual confiança é a do aparelho: encerrar um acesso cancela todas, mesmo que ele já
+      // tenha acabado. Por isso o 404 de "já encerrado" sai depois de a transação confirmar.
+      await revokeTrustedBrowsers(tx, { tenantId: actor.tenantId, userId: actor.userId, reason: "access_ended", now: new Date() });
+      const { count } = await sessions.revokeOwnById(actor.tenantId, actor.userId, sessionId);
+      if (count === 0) return false;
       await tx.auditLog.create({
         data: {
           tenant_id: actor.tenantId,
@@ -70,7 +78,9 @@ export class AccountSessionsService {
           metadata: {},
         },
       });
+      return true;
     });
+    if (!revoked) throw sessionNotFound();
   }
 
   async revokeOthers(actor: AccountSessionActor): Promise<void> {
@@ -80,6 +90,8 @@ export class AccountSessionsService {
       throw new AccountError(409, "CONFLICT", "current_session_unknown", "Entre de novo para usar esta ação.");
     }
     await withTenantRls(this.prismaClient, actor.tenantId, async (tx) => {
+      await lockPersonForAccessEnd(tx, actor.tenantId, actor.userId);
+      await revokeTrustedBrowsers(tx, { tenantId: actor.tenantId, userId: actor.userId, reason: "access_ended", now: new Date() });
       const { count } = await new AuthSessionRepository(tx).revokeOwnOthers(actor.tenantId, actor.userId, currentSessionId);
       if (count === 0) return;
       await tx.auditLog.create({

@@ -93,6 +93,9 @@ export class PrismaEmailChangeRepository implements EmailChangeRepository {
   async replace(input: Parameters<EmailChangeRepository["replace"]>[0]): Promise<{ previousEmail: string; changeId: string }> {
     return withTenantRls(this.client, input.tenantId, async (tx) => {
       await acquireNamedLockExclusive(tx, emailChangeLockKey(input.tenantId, input.userId));
+      // B-MFA-CONFIAR-30 — a família de senha vem antes da organização e da pessoa, como na confirmação: a autorização a
+      // toma depois delas, e a entrada por navegador de confiança a toma primeiro.
+      await lockPasswordFamily(tx, input.tenantId, input.userId);
       await this.authorize(tx, input.tenantId, input.userId, input.actorUserId);
       const existing = await tx.user.findFirst({ where: { tenant_id: input.tenantId, email: input.newEmail }, select: { id: true } });
       if (existing) throw new CoreSaasError(409, "CONFLICT", "email_already_used", "email_already_used");
@@ -109,6 +112,7 @@ export class PrismaEmailChangeRepository implements EmailChangeRepository {
   async cancel(tenantId: string, userId: string, actorUserId: string): Promise<void> {
     await withTenantRls(this.client, tenantId, async (tx) => {
       await acquireNamedLockExclusive(tx, emailChangeLockKey(tenantId, userId));
+      await lockPasswordFamily(tx, tenantId, userId);
       await this.authorize(tx, tenantId, userId, actorUserId);
       await tx.$executeRaw`UPDATE user_email_changes SET revoked_at = now(), cancelled_by = ${actorUserId}::uuid WHERE tenant_id = ${tenantId}::uuid AND user_id = ${userId}::uuid AND used_at IS NULL AND revoked_at IS NULL`;
       // Auditoria do cancelamento: quem cancelou e o pedido (pela pessoa), sem e-mail nem token.

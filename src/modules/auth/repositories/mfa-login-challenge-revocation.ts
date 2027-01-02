@@ -3,6 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { acquireNamedLockExclusive } from "../../../database/financial-period-lock.js";
 import { setTenantRlsContext } from "../../../database/rls.js";
 import type { RecoveryPair } from "../services/account-security.service.js";
+import { revokeTrustedBrowsers } from "./trusted-browser-revocation.js";
 
 // B-SEG-2FA-PASSE (F2) — o LAR ÚNICO da revogação de desafios de login abertos, num módulo LEVE de propósito:
 // `account-security.repository.js` e `identity-link.service.js` compartilham a operação, mas o repositório puxa
@@ -26,6 +27,8 @@ export async function revokeOpenLoginChallenges(
   await setTenantRlsContext(tx, tenantId);
   await acquireNamedLockExclusive(tx, `account_security:${tenantId}:${userId}:mfa`);
   await acquireNamedLockExclusive(tx, `account_security:${tenantId}:${userId}:mfa-login`);
+  // B-MFA-CONFIAR-30 — trocou a senha ou o e-mail: nenhum navegador continua dispensado do código.
+  await revokeTrustedBrowsers(tx, { tenantId, userId, reason: "credential_changed", now });
   await tx.mfaLoginChallenge.updateMany({
     where: { tenant_id: tenantId, user_id: userId, consumed_at: null, revoked_at: null },
     data: { revoked_at: now },

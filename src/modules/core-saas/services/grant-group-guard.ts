@@ -11,6 +11,7 @@ import {
   todayBusinessDate,
   type MemberRow,
 } from "../../economic-groups/membership.rules.js";
+import { revokeTrustedBrowsers } from "../../auth/repositories/trusted-browser-revocation.js";
 import { groupProbeClock } from "./group-peer-probe.js";
 
 // -----------------------------------------------------------------------------------------------
@@ -149,6 +150,7 @@ async function endGrant(
     data: { status: "inactive" },
   });
 
+  await revokeTrustedBrowsers(tx, { tenantId, userId, reason: "user_deactivated", now: new Date() });
   await tx.authSession.updateMany({
     where: { tenant_id: tenantId, user_id: userId, revoked_at: null },
     data: { revoked_at: new Date() },

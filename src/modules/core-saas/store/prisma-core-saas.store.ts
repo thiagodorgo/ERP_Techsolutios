@@ -13,6 +13,7 @@ import {
   liveMarks, lockEconomicGroup, lockGroupTenants, resolveManagerOrigin, resolvePlatformTenantId,
 } from "../../subscription-billing/economic-groups/economic-group-manager-origin.js";
 import { GroupManagerRepositoryError } from "../../subscription-billing/economic-groups/economic-group-managers.repository.js";
+import { revokeTrustedBrowsers } from "../../auth/repositories/trusted-browser-revocation.js";
 import { normalizePairIdentity } from "../../auth/services/identity-resolver.js";
 import { EnterpriseAuditLogService } from "../audit/audit-log.service.js";
 import {
@@ -586,6 +587,10 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
       // B-USERS-SEG-DESATIVADO (P2 = a, A6): trocar o CONJUNTO de papéis também revoga — a pessoa entra de novo
       // e recebe o perfil novo, e o portão recusa o token antigo na próxima requisição. Renomear, ou mandar os
       // mesmos papéis em outra ordem (o formulário da web manda `roles` sempre), não revoga.
+      // B-MFA-CONFIAR-30 — só a desativação cancela os navegadores de confiança; trocar de perfil, não.
+      if (input.status === "inactive") {
+        await revokeTrustedBrowsers(tx, { tenantId: input.tenantId, userId: input.userId, reason: "user_deactivated", now: new Date() });
+      }
       const revokedSessions =
         input.status === "inactive" || rolesChanged
           ? (await new AuthSessionRepository(tx).revokeAllActiveByUserForTenant(input.userId, input.tenantId))

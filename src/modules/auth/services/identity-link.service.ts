@@ -19,7 +19,8 @@ import {
   type TenantRlsBudget,
 } from "../../../database/rls.js";
 import { acquireNamedLockExclusive } from "../../../database/financial-period-lock.js";
-import { revokeOpenLoginChallengesForPairs } from "../repositories/mfa-login-challenge-revocation.js";
+import { revokeOpenLoginChallenges, revokeOpenLoginChallengesForPairs } from "../repositories/mfa-login-challenge-revocation.js";
+import { lockPersonForAccessEnd, revokeTrustedBrowsers } from "../repositories/trusted-browser-revocation.js";
 import { AuthSessionRepository } from "../repositories/auth-session.repository.js";
 import { LocalAuthCredentialRepository } from "../repositories/local-auth-credential.repository.js";
 import {
@@ -521,6 +522,12 @@ export class IdentityLinkService {
       if (!identityId || identityId !== preRead.identityId) {
         throw identityLinkError(404, "NOT_FOUND", "identity_link_not_found", "Identity link not found.");
       }
+
+      // B-MFA-CONFIAR-30 — a pessoa do vínculo antes do vínculo (a ordem dos atos do gestor): quem estiver criando ou
+      // usando a confiança dela termina primeiro. A linha é da organização do vínculo; o contexto do ator volta em seguida.
+      await setTenantRlsContext(tx, preRead.link.tenant_id);
+      await lockPersonForAccessEnd(tx, preRead.link.tenant_id, preRead.link.user_id);
+      await setTenantRlsContext(tx, actor.tenantId);
 
       const rows = await tx.$queryRaw<LinkRow[]>`
         SELECT id, identity_id, tenant_id, user_id, attached_via
@@ -1476,6 +1483,7 @@ export class IdentityLinkService {
     await setTenantRlsContext(tx, pair.tenantId);
     await acquireNamedLockExclusive(tx, `account_security:${pair.tenantId}:${pair.userId}:mfa`);
     await acquireNamedLockExclusive(tx, `account_security:${pair.tenantId}:${pair.userId}:mfa-login`);
+    await revokeTrustedBrowsers(tx, { tenantId: pair.tenantId, userId: pair.userId, reason: "second_factor_reset", now });
 
     const updatedBy = actorUserId;
     const enrollment = await tx.mfaEnrollment.updateMany({
@@ -1537,6 +1545,9 @@ export class IdentityLinkService {
         await lockPasswordFamily(tx, actor.tenantId, actor.userId);
         await applyPasswordUpdate(tx);
       }
+
+      // B-MFA-CONFIAR-30 — depois do callback (que já pode ter tomado estas travas) e antes do vínculo.
+      await revokeOpenLoginChallenges(tx, actor.tenantId, actor.userId, new Date());
 
       let unlinked = false;
       let revokedByDetach = 0;
@@ -1625,6 +1636,7 @@ export class IdentityLinkService {
       throw identityLinkError(409, "CONFLICT", "identity_link_conflict", "Link changed concurrently.");
     }
 
+    await revokeTrustedBrowsers(tx, { tenantId: link.tenant_id, userId: link.user_id, reason: "access_ended", now: new Date() });
     const revoked = await new AuthSessionRepository(tx).revokeAllActiveByUserForTenant(
       link.user_id,
       link.tenant_id,

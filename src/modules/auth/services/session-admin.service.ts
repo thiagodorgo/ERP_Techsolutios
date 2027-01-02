@@ -7,6 +7,7 @@ import { targetNotManageableError } from "../../core-saas/services/tenant-admin-
 import type { AuthenticatedActor } from "../types/auth.types.js";
 import { IdentityLinkService } from "./identity-link.service.js";
 import { AuthSessionRepository } from "../repositories/auth-session.repository.js";
+import { lockPersonForAccessEnd, revokeTrustedBrowsers } from "../repositories/trusted-browser-revocation.js";
 
 // -----------------------------------------------------------------------------
 // Ω4C PR-11 — Serviço ADMINISTRATIVO de sessões (Controle > Usuários > Sessões).
@@ -110,6 +111,8 @@ export class SessionAdminService {
       if (!existing) {
         throw sessionNotFound();
       }
+      // B-MFA-CONFIAR-30 — a pessoa antes do vínculo e da confiança: quem a estiver criando ou usando termina primeiro.
+      await lockPersonForAccessEnd(tx, actor.tenantId, existing.user_id);
       const reach = await this.resolveReach(tx, actor, existing.user_id); // usuario-alvo=sessoes-revogar
       if (!reach.read) throw sessionNotFound();
       if (!reach.manage) throw targetNotManageableError();
@@ -118,6 +121,10 @@ export class SessionAdminService {
         tx, actor, existing.user_id, "user.session_revoke_denied", this.createAuditLogRepository,
       );
       if (!allowed) return null;
+
+      // Não se sabe qual confiança é a do aparelho perdido: encerrar um acesso cancela todas as da pessoa aqui. Vale também
+      // com a sessão já encerrada. Só depois da autorização: a recusa não mexe em nada.
+      await revokeTrustedBrowsers(tx, { tenantId: actor.tenantId, userId: existing.user_id, reason: "access_ended", now: new Date() });
 
       // Idempotente: se já revogada, updateMany count=0, mas o estado terminal é o mesmo => 200 revoked:true
       // (D-Ω4C: revogar 2× não é conflito). A revogação NOVA (count=1) grava a trilha auth.session.revoked.
