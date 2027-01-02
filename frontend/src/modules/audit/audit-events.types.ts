@@ -12,6 +12,7 @@ export type AuditEventView = {
   readonly actor: string; // actor_user_id honesto (id opaco) — nunca um nome inventado
   readonly actorName?: string; // nome da pessoa (mesma organização), quando o servidor o devolve
   readonly action: string;
+  readonly processId?: string; // processo de pátio do evento, só quando o servidor o manda (quem lê pode abrir processos)
 };
 
 export type AuditEventsSource = "api" | "mock" | "fallback";

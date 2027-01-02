@@ -242,9 +242,26 @@ async function mountPalette(t: import("node:test").TestContext) {
     }),
     runSearch: () => act(async () => t.mock.timers.tick(200)),
     options: () => elements(container, (el) => el.getAttribute("role") === "option").map(text),
+    empty: () => elements(container, (el) => (el.getAttribute("class") ?? "") === "command-palette__empty").map(text),
     alerts: () => elements(container, (el) => el.getAttribute("role") === "alert").map(text),
   };
 }
+
+test("paleta: só diz 'Nenhum resultado' depois de procurar os registros da tela", async (t) => {
+  const palette = await mountPalette(t);
+  await palette.render(null);
+  await palette.type("KRD8E26");
+  assert.deepEqual(palette.empty(), ["Nenhuma tela com esse nome. Para achar um registro, abra a lista dele."], "tela sem busca de registros: não trava em Buscando");
+
+  // A lista se inscreve depois que a pessoa já digitou.
+  const nothing: PaletteSource = () => [];
+  await palette.render(<RegisteredScreen source={nothing} />);
+  assert.deepEqual(palette.empty(), ["Buscando…"]);
+  await palette.runSearch();
+  assert.deepEqual(palette.empty(), ["Nenhum resultado"]);
+  await palette.type("K");
+  assert.deepEqual(palette.empty(), ["Continue digitando para buscar nesta tela."]);
+});
 
 test("J1-04 · 403 com a paleta aberta retira só os resultados da fonte recusada", async (t) => {
   const palette = await mountPalette(t);

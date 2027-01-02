@@ -48,7 +48,7 @@ export function FinancialClassificationModal({ type, item, items, context, onClo
         {error ? <Alert title="Não foi possível salvar" tone="danger">{error}</Alert> : null}
         <Input id="classification-name" label="Nome *" value={name} maxLength={120} required aria-required="true" onChange={(event) => setName(event.target.value)} />
         {similar.length ? (
-          <Alert title="Nomes parecidos" tone="warning">Já existe: {similar.join(", ")}. Confira antes de salvar; o servidor decide conflitos.</Alert>
+          <Alert title="Nomes parecidos" tone="warning">Já existe: {similar.join(", ")}. Confira antes de salvar.</Alert>
         ) : null}
         <label className="ui-field">
           <span>Descrição</span>

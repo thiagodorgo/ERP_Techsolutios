@@ -188,7 +188,10 @@ test("T-04 resposta genérica: com e sem serviço devolvem o MESMO corpo; o repe
   assert.equal(duplicada.removals.readForTests().length, 1, "duplicata não cria 2ª linha");
   for (const [index, result] of results.entries()) {
     assert.equal(result.status, 200, `desfecho ${index} → 200`);
-    assert.equal(result.text, JSON.stringify({ data: { received: true, joined: index === 3 } }), `desfecho ${index} → corpo idêntico, sem oráculo`);
+    // A referência das fotos é sorteada em todo desfecho: o mesmo formato sempre, e por isso não conta nada a ninguém.
+    const { photoTargetRef, ...data } = (JSON.parse(result.text) as { data: Record<string, unknown> }).data;
+    assert.match(String(photoTargetRef), /^[0-9a-f-]{36}$/, `desfecho ${index} → referência opaca`);
+    assert.equal(JSON.stringify({ data }), JSON.stringify({ data: { received: true, joined: index === 3 } }), `desfecho ${index} → corpo idêntico, sem oráculo`);
   }
 });
 

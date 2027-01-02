@@ -215,13 +215,9 @@ test("tela do caixa: abre, confere e fecha com o nome de cada um", async (t) => 
     await type(view.container, "valor", "1.050,5");
     await submit(view.container, 2);
     assert.deepEqual(sent().map((call) => [call.path, call.body]), [["/yard-cash-sessions/open", { yard_id: "yard-1", opening_amount: "1050.50" }]], "dois cliques, um envio");
-    assert.match(said(view.container), /Caixa aberto.*Ana ficou como quem abriu/);
-    assert.match(said(view.container), /Nada entrou em dinheiro neste caixa ainda/);
-    assert.equal(propsOf(field(view.container, "valor")!).value, "", "o valor da abertura não vira o contado");
-    // Aberto por Liberações, a ação principal segue sendo conferir e fechar.
-    assert.match(String(propsOf(button(dialog(view.container)!, /^Fechar caixa$/)!).className), /ui-button--primary/);
-    assert.match(String(propsOf(button(dialog(view.container)!, /^Voltar$/)!).className), /ui-button--secondary/);
-    assert.notEqual(field(view.container, "valor")!.getAttribute("data-foco"), null, "o foco vai para o valor contado");
+    // D14: abrir não emenda na tela de fechar; a janela sai e o aviso fica no quadro do caixa.
+    assert.equal(Boolean(dialog(view.container)), false, "a janela fecha depois de abrir o caixa");
+    assert.match(plain(block(view.container)!), /Caixa aberto.*Ana ficou como quem abriu/);
     assert.match(plain(block(view.container)!), /Aberto por Ana/, "o quadro foi relido");
     await view.unmount();
   });

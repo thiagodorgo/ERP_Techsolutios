@@ -114,7 +114,7 @@ export class PrismaFinancialPeriodCloseStore implements FinancialPeriodCloseStor
       }),
       tx.financialEntry.findMany({
         where: { tenant_id: tenantId, competencia: period, deleted_at: null },
-        select: { direction: true, amount: true, reconciled: true },
+        select: { id: true, reversal_of: true, direction: true, amount: true, reconciled: true },
       }),
     ]);
     const titles: PeriodTitleRow[] = titleRows.map((row) => ({
@@ -125,7 +125,7 @@ export class PrismaFinancialPeriodCloseStore implements FinancialPeriodCloseStor
       abatementAmount: Number(row.abatement_amount),
       status: row.status,
     }));
-    const entries: PeriodEntryRow[] = entryRows.map((row) => ({ direction: row.direction, amount: Number(row.amount), reconciled: row.reconciled }));
+    const entries: PeriodEntryRow[] = entryRows.map((row) => ({ id: row.id, reversalOf: row.reversal_of, direction: row.direction, amount: Number(row.amount), reconciled: row.reconciled }));
     return { titles, entries };
   }
 }

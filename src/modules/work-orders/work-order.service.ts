@@ -928,7 +928,7 @@ export class WorkOrderService {
       eventType: "work_order_created",
       toStatus: workOrder.status,
       actorUserId: actor.userId,
-      message: "Ordem de servico criada.",
+      message: "Ordem de serviço criada.",
       metadata: {
         code: workOrder.code,
         priority: workOrder.priority,
@@ -1691,7 +1691,7 @@ export class WorkOrderService {
       workOrderId: updated.id,
       eventType: "work_order_updated",
       actorUserId: actor.userId,
-      message: "Ordem de servico atualizada.",
+      message: "Ordem de serviço atualizada.",
       metadata: {
         code: updated.code,
         changedFields: Object.keys(body).filter((key) => body[key] !== undefined),
@@ -2097,7 +2097,7 @@ export class WorkOrderService {
       workOrderId: updated.id,
       eventType: "work_order_mileage_updated",
       actorUserId: actor.userId,
-      message: "Quilometragem da ordem de servico atualizada.",
+      message: "Quilometragem da ordem de serviço atualizada.",
       // Metadata CURADA (§2.8): origem + km efetivos. Sem tenant_id, sem segredo/PII.
       metadata: {
         source,
@@ -2777,7 +2777,7 @@ export class WorkOrderService {
         eventType: "work_order_created",
         toStatus: created.status,
         actorUserId: actor.userId,
-        message: "Ordem de servico duplicada.",
+        message: "Ordem de serviço duplicada.",
         // Metadata curada (§2.8): rastreia a origem da cópia. Sem tenant_id, sem service_details.
         metadata: {
           code: created.code,
@@ -2875,7 +2875,7 @@ export class WorkOrderService {
     await this.assertTechnicianChangeAllowed(actor, current, { userId, operatorId });
 
     // B-SAN3-26 (C1-A1) — a atribuição também é transição: o cliente não escreve a marca da base.
-    const message = withoutReservedOfficeMark(optionalString(body.message)) ?? "Ordem de servico atribuida.";
+    const message = withoutReservedOfficeMark(optionalString(body.message)) ?? "Ordem de serviço atribuída.";
     const input: AssignWorkOrderInput = {
       tenantId: actor.tenantId,
       workOrderId: current.id,
@@ -3831,16 +3831,16 @@ function isTransientCancelFailure(error: unknown): boolean {
 
 function defaultStatusMessage(status: WorkOrderStatus): string {
   const labels: Record<WorkOrderStatus, string> = {
-    open: "Ordem de servico aberta.",
-    assigned: "Ordem de servico atribuida.",
-    accepted: "Ordem de servico aceita.",
+    open: "Ordem de serviço aberta.",
+    assigned: "Ordem de serviço atribuída.",
+    accepted: "Ordem de serviço aceita.",
     on_route: "Operador em deslocamento.",
     on_site: "Operador chegou ao local.",
     in_progress: "Atendimento iniciado.",
     paused: "Atendimento pausado.",
-    completed: "Ordem de servico concluida.",
-    cancelled: "Ordem de servico cancelada.",
-    rejected: "Ordem de servico recusada.",
+    completed: "Ordem de serviço concluída.",
+    cancelled: "Ordem de serviço cancelada.",
+    rejected: "Ordem de serviço recusada.",
   };
 
   return labels[status];

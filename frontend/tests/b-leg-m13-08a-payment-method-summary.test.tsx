@@ -238,3 +238,15 @@ test("E4-A: um campo OBRIGATÓRIO ausente ainda invalida o resumo inteiro (fail-
   const s = adaptFinancialSummaryResponse({ data: { ...COMPLETE, cash } }, "api");
   assert.equal(s.source, "fallback", "o fail-closed dos campos obrigatórios não mudou");
 });
+
+test("B-61: cada meio mostra entradas e saídas separadas, com os valores do servidor", () => {
+  const html = renderToStaticMarkup(React.createElement(PaymentMethodSettlementBlocks, { settled: SETTLED, activeMethod: null, onPick: () => undefined }));
+  const plain = html.replace(/<[^>]+>/g, "").replace(/\s/g, " ");
+  assert.match(plain, /Pix ?Entradas R\$ 300,00 · Saídas R\$ 50,00/);
+  assert.doesNotMatch(plain, /250,00/, "o líquido não aparece no lugar das entradas");
+  assert.match(html.replace(/\s/g, " "), /aria-label="Pix: entradas R\$ 300,00, saídas R\$ 50,00, 3 lançamentos/);
+});
+
+test("C-33: o meio sem Pix, dinheiro ou cartão não se chama 'Recebido no balcão'", () => {
+  assert.equal(paymentMethodLabel("counter_received"), "Balcão, sem meio informado");
+});

@@ -1,5 +1,6 @@
 import { FINANCIAL_ENTRY_PAYMENT_METHODS } from "../financial-entries/financial-entry.types.js";
-import { deriveCompetencia, roundMoney, titleOpenBalanceCents } from "../financial-titles/index.js";
+import { withoutReversedPairs } from "../financial-entries/reversed-pairs.js";
+import { deriveCompetencia, isTitleOverdue, roundMoney, titleOpenBalanceCents } from "../financial-titles/index.js";
 import { FINANCIAL_TITLE_SOURCE_TYPES, type FinancialTitleSourceType } from "../financial-titles/financial-title.types.js";
 import type { CashFlowPoint, DirectionSummary, FinancialSummary, FleetSummary, PaymentMethodSettlement, RecentTitle } from "./financial-summary.types.js";
 import { CASH_FLOW_MONTHS, RECENT_TITLES_LIMIT } from "./financial-summary.types.js";
@@ -25,7 +26,7 @@ export type TitleRow = {
   readonly competencia?: string;
 };
 // B-LEG-M13-08 (08a) — `paymentMethod` é OPCIONAL: projeção antiga sem o campo cai em "Outro" (nunca quebra o resumo).
-export type EntryRow = { readonly direction: string; readonly amount: number; readonly competencia: string; readonly paymentMethod?: string; readonly drawerSupply?: boolean };
+export type EntryRow = { readonly direction: string; readonly amount: number; readonly competencia: string; readonly paymentMethod?: string; readonly drawerSupply?: boolean; readonly id?: string; readonly reversalOf?: string | null };
 export type ChequeRow = {
   readonly direction: string;
   readonly status: string;
@@ -35,7 +36,8 @@ export type ChequeRow = {
 };
 export type AccountBalanceRow = { readonly openingBalance: number; readonly inflow: number; readonly outflow: number };
 
-// Aberto = status ∉ {paid,cancelled}. openAmount = Σ(amount − paidAmount). Vencido = aberto E due_date < now.
+// Aberto = status ∉ {paid,cancelled}. openAmount = Σ(amount − paidAmount). Vencido = `isTitleOverdue`, a MESMA regra
+// da lista de títulos: o dia civil do vencimento já passou em São Paulo. Quem vence hoje ainda não está vencido.
 function isOpen(status: string): boolean {
   return status !== "paid" && status !== "cancelled";
 }
@@ -47,7 +49,7 @@ function openBalanceCents(row: TitleRow): number {
   return titleOpenBalanceCents({ amount: row.amount, paidAmount: row.paidAmount, abatementAmount: row.abatementAmount ?? 0 });
 }
 
-function summarizeDirection(rows: readonly TitleRow[], now: number): DirectionSummary {
+function summarizeDirection(rows: readonly TitleRow[], now: Date): DirectionSummary {
   let openAmount = 0;
   let openCount = 0;
   let overdueAmount = 0;
@@ -59,7 +61,7 @@ function summarizeDirection(rows: readonly TitleRow[], now: number): DirectionSu
     const remaining = openBalanceCents(row) / 100;
     openAmount += remaining;
     openCount += 1;
-    if (row.dueDate.getTime() < now) {
+    if (isTitleOverdue(row.status, row.dueDate, now)) {
       overdueAmount += remaining;
       overdueCount += 1;
     }
@@ -105,7 +107,7 @@ function compareRecent(left: TitleRow, right: TitleRow): number {
   return right.createdAt.getTime() - left.createdAt.getTime() || (left.id < right.id ? 1 : left.id > right.id ? -1 : 0);
 }
 
-function toRecentTitle(row: TitleRow, now: number): RecentTitle {
+function toRecentTitle(row: TitleRow, now: Date): RecentTitle {
   const open = isOpen(row.status);
   return {
     id: row.id,
@@ -115,7 +117,7 @@ function toRecentTitle(row: TitleRow, now: number): RecentTitle {
     openAmount: roundMoney(open ? openBalanceCents(row) / 100 : 0),
     dueDate: row.dueDate,
     status: row.status,
-    overdue: open && row.dueDate.getTime() < now,
+    overdue: isTitleOverdue(row.status, row.dueDate, now),
   };
 }
 
@@ -193,10 +195,9 @@ export function computeFinancialSummary(input: {
   readonly currency: string;
   readonly now: Date;
 }): FinancialSummary {
-  const entries = input.entries.filter((entry) => !entry.drawerSupply);
-  const nowMs = input.now.getTime();
-  const receivable = summarizeDirection(input.titles.filter((t) => t.direction === "receivable"), nowMs);
-  const payable = summarizeDirection(input.titles.filter((t) => t.direction === "payable"), nowMs);
+  const entries = withoutReversedPairs(input.entries.filter((entry) => !entry.drawerSupply));
+  const receivable = summarizeDirection(input.titles.filter((t) => t.direction === "receivable"), input.now);
+  const payable = summarizeDirection(input.titles.filter((t) => t.direction === "payable"), input.now);
 
   const competencia = deriveCompetencia(input.now);
   let monthInflow = 0;
@@ -232,7 +233,7 @@ export function computeFinancialSummary(input: {
     }
   }
 
-  const recentTitles = [...input.titles].sort(compareRecent).slice(0, RECENT_TITLES_LIMIT).map((row) => toRecentTitle(row, nowMs));
+  const recentTitles = [...input.titles].sort(compareRecent).slice(0, RECENT_TITLES_LIMIT).map((row) => toRecentTitle(row, input.now));
 
   return {
     receivable,

@@ -21,6 +21,14 @@ import 'package:erp_techsolutions_mobile/features/repair_photos/domain/repair_ph
 import 'package:erp_techsolutions_mobile/shared/ui/profile_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
+import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_local_store.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_repository.dart';
+import 'package:erp_techsolutions_mobile/features/expenses/data/expense_local_store.dart';
+import 'package:erp_techsolutions_mobile/features/expenses/data/expense_repository.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_repository.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/data/yard_entry_photo_upload.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/data/yard_entry_photo_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
@@ -103,6 +111,16 @@ class _ProfileQueue extends _NullQueue {
   final List<SyncAction> actions;
   @override
   Future<List<SyncAction>> actionsForTenant(String tenantId) async => actions;
+}
+
+/// A leitura da fila falha, ou nunca responde.
+class _BrokenQueue extends _NullQueue {
+  _BrokenQueue({required this.hangs});
+  final bool hangs;
+  @override
+  Future<List<SyncAction>> actionsForTenant(String tenantId) => hangs
+      ? Completer<List<SyncAction>>().future
+      : Future.error(StateError('fila ilegível'));
 }
 
 class _NoopSyncReplayService extends SyncReplayService {
@@ -197,19 +215,33 @@ GoRouter _router() => GoRouter(
   ],
 );
 
+/// O que a conta de envios lê no aparelho, em memória.
+List<Override> get _deviceStores => [
+  workOrderLocalStoreProvider.overrideWithValue(InMemoryWorkOrderLocalStore()),
+  checklistLocalStoreProvider.overrideWithValue(InMemoryChecklistLocalStore()),
+  expenseLocalStoreProvider.overrideWithValue(InMemoryExpenseLocalStore()),
+  yardEntryPhotoStoreProvider.overrideWithValue(InMemoryYardEntryPhotoStore()),
+  evidenceBlobStoreProvider.overrideWithValue(InMemoryEvidenceBlobStore()),
+];
+
 /// Minimal overrides for ProfileScreen widget tests.
 Widget _profileApp({
   AuthState? authState,
   BootstrapSession session = devBootstrapSession,
   NetworkStatus networkStatus = NetworkStatus.online,
   List<SyncAction> queued = const [],
+  SyncQueueRepository? queue,
+  AuthNotifier? auth,
 }) {
   final state = authState ?? _authenticatedState();
   return ProviderScope(
     overrides: [
-      syncQueueRepositoryProvider.overrideWithValue(_ProfileQueue(queued)),
+      ..._deviceStores,
+      syncQueueRepositoryProvider.overrideWithValue(
+        queue ?? _ProfileQueue(queued),
+      ),
       repairPhotoStoreProvider.overrideWithValue(InMemoryRepairPhotoStore()),
-      authStateProvider.overrideWith(() => _FakeAuthNotifier(state)),
+      authStateProvider.overrideWith(() => auth ?? _FakeAuthNotifier(state)),
       bootstrapSessionProvider.overrideWith((ref) async => session),
       networkStatusProvider.overrideWith(
         () => _FixedNetworkStatusNotifier(networkStatus),
@@ -529,6 +561,8 @@ void main() {
         await tester.pumpWidget(
           ProviderScope(
             overrides: [
+              ..._deviceStores,
+              syncQueueRepositoryProvider.overrideWithValue(_NullQueue()),
               authStateProvider.overrideWith(() => notifier),
               repairPhotoStoreProvider.overrideWithValue(repairs),
               bootstrapSessionProvider.overrideWith(
@@ -562,7 +596,7 @@ void main() {
         await tester.pumpAndSettle();
 
         if (pending) {
-          expect(find.text('Há fotos de reparo não enviadas'), findsOneWidget);
+          expect(find.text('1 envio não subiu'), findsOneWidget);
           expect(notifier.logoutCalled, isFalse);
           await tester.tap(find.text('Cancelar'));
           await tester.pumpAndSettle();
@@ -583,6 +617,73 @@ void main() {
         );
       });
     }
+
+    group('D-58 — sair com envios parados', () {
+      Future<void> tapExit(WidgetTester t) async {
+        await t.ensureVisible(find.widgetWithText(FilledButton, 'Sair'));
+        await t.pump(const Duration(milliseconds: 300));
+        await t.tap(find.widgetWithText(FilledButton, 'Sair'));
+        await t.pump();
+        await t.pump(const Duration(seconds: 6));
+        await t.pump(const Duration(milliseconds: 300));
+      }
+
+      testWidgets('dois recusados avisam, e sair não apaga nada', (t) async {
+        final auth = _FakeAuthNotifier(_authenticatedState());
+        final fila = [
+          for (final id in ['a', 'b'])
+            SyncAction(
+              clientActionId: id,
+              tenantId: 'tenant-demo',
+              userId: 'u-test',
+              type: 'checklist.answer',
+              payload: const {},
+              status: SyncStatus.failed,
+              retryCount: 5,
+              createdAt: DateTime.utc(2027),
+            ),
+        ];
+        await t.pumpWidget(_profileApp(queued: fila, auth: auth));
+        await t.pumpAndSettle();
+        await tapExit(t);
+        expect(auth.logoutCalled, isFalse);
+        expect(find.text('2 envios não subiram'), findsOneWidget);
+        await t.tap(find.text('Sair mesmo assim'));
+        await t.pumpAndSettle();
+        expect(auth.logoutCalled, isTrue);
+        expect(fila.map((a) => a.status), [
+          SyncStatus.failed,
+          SyncStatus.failed,
+        ]);
+      });
+
+      for (final hangs in [false, true]) {
+        testWidgets(
+          'conta ${hangs ? 'presa' : 'com erro'} avisa e deixa sair',
+          (t) async {
+            final auth = _FakeAuthNotifier(_authenticatedState());
+            await t.pumpWidget(
+              _profileApp(
+                queue: _BrokenQueue(hangs: hangs),
+                auth: auth,
+              ),
+            );
+            await t.pump();
+            await t.pump(const Duration(milliseconds: 300));
+            await tapExit(t);
+            expect(auth.logoutCalled, isFalse);
+            expect(
+              find.text('Não foi possível conferir os envios'),
+              findsOneWidget,
+            );
+            await t.tap(find.text('Sair mesmo assim'));
+            await t.pump(const Duration(milliseconds: 300));
+            await t.pump(const Duration(milliseconds: 300));
+            expect(auth.logoutCalled, isTrue);
+          },
+        );
+      }
+    });
 
     testWidgets('t14 — expired session shows warning and login button', (
       tester,

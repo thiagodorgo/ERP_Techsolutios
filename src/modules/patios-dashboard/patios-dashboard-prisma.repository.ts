@@ -13,6 +13,7 @@ import type { PatiosDashboardRepository } from "./patios-dashboard.repository.js
 import { computeDeadlineAlerts, type DeadlineAlertSource } from "./patios-dashboard.notifications.js";
 import {
   buildStatisticIndicators,
+  countActiveProcesses,
   emptyProcessesByPhase,
   monthKeyOf,
   PHASE_BUCKET_BY_STATUS,
@@ -139,6 +140,7 @@ export class PrismaPatiosDashboardRepository implements PatiosDashboardRepositor
     return {
       occupancy,
       totalProcesses,
+      activeProcesses: countActiveProcesses(processesByPhase),
       processesByPhase,
       overdueNotifications,
       releaseQueueDepth,

@@ -8,7 +8,7 @@ import { ApiError } from "../../../services/api/client";
 // honesta; falha de rede → frase de conexão. Nenhuma mensagem leva termo técnico (§B3).
 
 export const FINANCE_UI_ERROR_REASONS = [
-  // existentes (17)
+  // existentes (18)
   "not_found",
   "invalid_amount",
   "invalid_payment_method",
@@ -20,6 +20,7 @@ export const FINANCE_UI_ERROR_REASONS = [
   "overpayment",
   "period_closed",
   "account_inactive",
+  "account_not_linked_to_yard",
   "currency_mismatch",
   "amount_overflow",
   "cheque_required",
@@ -72,6 +73,7 @@ const MESSAGES: Readonly<Record<FinanceUiErrorReason, string>> = {
   overpayment: "O valor ultrapassa o saldo em aberto do título.",
   period_closed: "A competência deste lançamento está fechada. Peça a reabertura ao administrador.",
   account_inactive: "A conta escolhida está inativa. Escolha outra conta.",
+  account_not_linked_to_yard: "Esta conta do banco não atende o pátio deste título. Escolha outra conta ou peça ao gestor para ligar a conta ao pátio.",
   currency_mismatch: "A moeda da conta é diferente da moeda do título.",
   amount_overflow: "O valor é maior que o limite aceito.",
   cheque_required: "Cheque não é baixado aqui: registre o cheque em Cheques, vinculado ao título.",

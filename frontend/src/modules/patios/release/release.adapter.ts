@@ -199,12 +199,12 @@ export function releaseActionErrorMessage(reason: string | null | undefined, sta
     case "release_already_in_progress":
       return "Já existe uma liberação em andamento para este processo.";
     case "release_freeze_retroactive":
-      return "Não é possível congelar o total antes do fim do último período de diária já acumulado.";
+      return "Não é possível fechar o total antes do fim do último período de diária já lançado.";
     case "release_renajud_active":
       return "Veículo com Renajud ativo não pode ser liberado. Encerre a restrição em Restrições legais, na ficha do veículo, ou peça a quem tem essa permissão.";
     // Gate de consumação (salto B) — 5 reasons DISTINTOS (ordem de guardReleaseGate)
     case "release_reconciliation_pending":
-      return "Reconcilie as diárias acumuladas além do congelamento antes de concluir a liberação.";
+      return "Acerte as diárias lançadas depois do início da liberação antes de concluir.";
     case "release_daily_charges_missing":
       return "Há diárias devidas ainda não lançadas. Atualize o dossiê e tente novamente.";
     case "release_no_charges_posted":
@@ -380,7 +380,8 @@ export function deriveReleaseGate(
   const chargesPosted = statement != null && (statement.lines.some((line) => line.kind !== "ADJUSTMENT") || release.legacyPaidInFull === true || statement.exemption !== undefined);
   const reconciliationConsistent = statement != null && !statement.reconciliationPending && statement.overAccruedDailies <= 0;
   // Débito exigível = qualquer linha que NÃO seja ADJUSTMENT ainda sem settledAt (espelha o ledger do backend).
-  const debtsSettled = statement != null && !statement.lines.some((line) => line.kind !== "ADJUSTMENT" && !line.settledAt);
+  // Diária sem tarifa também é débito: o servidor recusa a saída enquanto ela não for lançada.
+  const debtsSettled = statement != null && !statement.dailyPending && !statement.lines.some((line) => line.kind !== "ADJUSTMENT" && !line.settledAt);
   const requirementsMet = !checks.some((check) => check.required && !check.satisfied);
   const authorityRegistered = Boolean(release.authorityApprovedAt);
   const recipientIdentified = Boolean(release.recipientName);
@@ -392,12 +393,12 @@ export function deriveReleaseGate(
       section: "quitacao",
       label: "Reconciliação do valor",
       detail: reconciliationConsistent
-        ? "Sem diárias acumuladas além do congelamento."
+        ? "Sem diárias lançadas depois do início da liberação."
         : hidden
           ? `${AMOUNT_NOT_AVAILABLE_MESSAGE}.`
           : statement == null
             ? "Guia de débitos indisponível — não é possível confirmar a reconciliação."
-            : "Há diárias acumuladas além do congelamento a estornar na quitação.",
+            : "Há diárias lançadas depois do início da liberação. Elas são estornadas na quitação.",
       satisfied: reconciliationConsistent,
       ...(hidden ? { hidden } : {}),
     },
@@ -425,7 +426,7 @@ export function deriveReleaseGate(
           ? `${AMOUNT_NOT_AVAILABLE_MESSAGE}.`
           : statement == null
             ? "Guia de débitos indisponível — não é possível confirmar a quitação."
-            : "Há débitos exigíveis em aberto. Registre a quitação.",
+            : statement.dailyPending?.message ?? "Há débitos exigíveis em aberto. Registre a quitação.",
       satisfied: debtsSettled,
       ...(hidden ? { hidden } : {}),
     },
@@ -486,6 +487,13 @@ export function deriveReleaseGate(
   return preconditions;
 }
 
+/** Sem a forma de saída a conclusão não trava (o servidor também não trava), mas a falta entra na lista e no contador. */
+export function transportModePending(release: ReleaseDto): readonly ReleaseGatePrecondition[] {
+  return release.transportMode
+    ? []
+    : [{ key: "transport_mode_missing", section: "transporte", label: "Forma de saída", detail: "Informe como o veículo sai. A falta deste dado não impede a conclusão.", satisfied: false, advisory: true }];
+}
+
 function carrierGateDetail(state: CarrierState): string {
   if (isCarrierDenial(state)) return `${CARRIER_DENIAL_MESSAGES[state]}.`;
   if (state === "authorized") return "O reboque informado está autorizado.";
@@ -497,7 +505,7 @@ function carrierGateDetail(state: CarrierState): string {
 // Predicado PURO de habilitação do "Concluir liberação" — só habilita com todas as pré-condições satisfeitas
 // (defense-in-depth: o backend re-checa sob lock e devolve 409 IMPOUND_GUARD_FAILED com o reason real).
 export function isConsumeEnabled(preconditions: readonly ReleaseGatePrecondition[]): boolean {
-  return preconditions.length > 0 && preconditions.every((precondition) => precondition.satisfied);
+  return preconditions.length > 0 && preconditions.every((precondition) => precondition.satisfied || precondition.advisory);
 }
 
 /** Pendente de verdade: o que o perfil não vê não conta como pendência (e também não habilita a conclusão). */
@@ -1175,7 +1183,7 @@ export function settlementReversalRefusalMessage(reason: string | null | undefin
 }
 
 const RECEIPT_METHOD_LABELS: Readonly<Record<string, string>> = {
-  counter_received: "Recebido no balcão",
+  counter_received: "Balcão, sem meio informado",
   pix: "Pix",
   card: "Cartão",
   transfer: "Transferência",

@@ -37,8 +37,8 @@ export function ExternalLookupLimitsView({ page, loading, isRefreshing, error, o
 
   return (
     <Card title="Tetos diários de consulta externa" action={isRefreshing ? <span className="external-lookup-refreshing"><RefreshCw size={14} aria-hidden /> Atualizando</span> : null}>
-      <p className="external-lookup-intro">Acompanhe o uso de hoje e ajuste o teto individual. O dia e a renovação vêm do servidor.</p>
-      {page ? <p className="external-lookup-business-date">Dia de negócio: <strong>{page.businessDate}</strong> · renovação: <strong>{new Date(page.resetsAt).toLocaleString("pt-BR")}</strong></p> : null}
+      <p className="external-lookup-intro">Acompanhe o uso de hoje e ajuste o teto individual.</p>
+      {page ? <p className="external-lookup-business-date">Dia de negócio: <strong>{page.businessDate.replace(/^(\d{4})-(\d{2})-(\d{2}).*$/, "$3/$2/$1")}</strong> · renovação: <strong>{new Date(page.resetsAt).toLocaleString("pt-BR")}</strong></p> : null}
       <div className="external-lookup-metrics" aria-label="Indicadores de tetos">
         <button type="button" className={filter === "all" ? "is-active" : ""} onClick={() => onFilter("all")}><strong>{items.length}</strong><span>Usuários com teto{suffix}</span></button>
         <button type="button" className={filter === "used" ? "is-active" : ""} onClick={() => onFilter("used")}><strong>{items.reduce((sum, item) => sum + item.usedToday, 0)}</strong><span>Uso hoje{suffix}</span></button>

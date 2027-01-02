@@ -38,7 +38,7 @@ export function tenantContextMiddleware(
     actor?.authType === "legacy_headers" &&
     readHeader(request, "x-permissions") !== undefined;
 
-  request.tenantContext = createTenantContextFromRequestActor(actor, explicitPermissions);
+  request.tenantContext = createTenantContextFromRequestActor(actor, explicitPermissions, request);
 
   next();
 }
@@ -46,12 +46,14 @@ export function tenantContextMiddleware(
 export function createTenantContextFromRequestActor(
   actor: RequestActor | null,
   explicitPermissions = false,
+  request?: Request,
 ): CoreAuthenticatedActor {
   const roles = parseRoles(actor?.roles ?? []);
   const permissions = resolveEffectivePermissions(
     roles,
     parsePermissions(actor?.authType === "legacy_headers" ? actor.permissions : []),
     actor?.authType === "legacy_headers" && explicitPermissions,
+    request,
   );
 
   return {
@@ -67,8 +69,9 @@ function resolveEffectivePermissions(
   roles: readonly Role[],
   requestedPermissions: readonly Permission[],
   explicitPermissions: boolean,
+  request: Request | undefined,
 ): Permission[] {
-  const rolePermissions = resolvePermissionsForRoles(roles);
+  const rolePermissions = permissionsOfRoles(roles, request);
 
   if (!explicitPermissions) {
     return rolePermissions;
@@ -79,6 +82,26 @@ function resolveEffectivePermissions(
   return uniquePermissions(
     rolePermissions.filter((permission) => requestedPermissionSet.has(permission)),
   );
+}
+
+// A mesma conta se repetia dezenas de vezes por pedido, uma em cada roteador. Ela vale só para os mesmos papéis DESTE pedido:
+// nada fica guardado entre pedidos, e permissão dada ou retirada vale já no seguinte. Cada chamada recebe a sua cópia.
+const permissionsByRequest = new WeakMap<Request, { readonly roles: string; readonly permissions: readonly Permission[] }>();
+
+function permissionsOfRoles(roles: readonly Role[], request: Request | undefined): Permission[] {
+  if (!request) {
+    return resolvePermissionsForRoles(roles);
+  }
+
+  const key = roles.join(",");
+  let cached = permissionsByRequest.get(request);
+
+  if (cached?.roles !== key) {
+    cached = { roles: key, permissions: resolvePermissionsForRoles(roles) };
+    permissionsByRequest.set(request, cached);
+  }
+
+  return [...cached.permissions];
 }
 
 function parseRoles(values: readonly string[]): Role[] {

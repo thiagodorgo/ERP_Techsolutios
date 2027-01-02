@@ -8,6 +8,7 @@ import 'package:erp_techsolutions_mobile/core/sync/sync_queue_repository.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/data/field_dispatch_remote_api.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/data/field_dispatch_repository.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_local_store.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_repository.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/domain/field_dispatch_models.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/ui/field_dispatch_decision_screen.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
@@ -102,6 +103,9 @@ Widget _app(
       bootstrapSessionProvider.overrideWith((_) async => session),
       fieldDispatchRepositoryProvider.overrideWithValue(repository),
       syncQueueRepositoryProvider.overrideWithValue(queue),
+      workOrderLocalStoreProvider.overrideWithValue(
+        InMemoryWorkOrderLocalStore(),
+      ),
       fieldDispatchSyncKickProvider.overrideWithValue(() {}),
     ],
     child: MaterialApp.router(

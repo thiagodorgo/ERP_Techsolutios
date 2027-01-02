@@ -36,6 +36,20 @@ export const FORA_DO_CENSO: Readonly<Record<string, string>> = {
 
 export const ARRANJOS_DECLARADOS: readonly Arranjo[] = [
   {
+    arquivo: "tests/b-ens-p-operadores-escolha.test.ts",
+    regra: "R1",
+    texto: "const ana = await repository.create({",
+    motivo: "dado de teste direto no repositório em memória, sem rota nem serviço: o teste afirma que o rastreamento não sai na lista curta",
+    pendencia: null,
+  },
+  {
+    arquivo: "tests/b-ens-p-operadores-escolha.test.ts",
+    regra: "R1",
+    texto: 'await repository.create({ tenantId: randomUUID(), userId: randomUUID(), fullName: "Ana de Outra Organização", trackingConsent: true, isActive: true });',
+    motivo: "dado de teste direto no repositório em memória, sem rota nem serviço: o teste afirma que a outra organização não aparece",
+    pendencia: null,
+  },
+  {
     arquivo: "tests/b-grave-loc-consentimento-create-db.test.ts",
     regra: "R1",
     texto: "const refused = await requestJson(h.baseUrl, ROUTE, {",

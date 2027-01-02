@@ -81,7 +81,7 @@ const KIND_LABELS: Record<ChargeKind, string> = {
 // §4.2/§9 — modelo de diária por perfil normativo. ROLLING_24H = §21 §1º (janela rolante de 24h a partir da
 // entrada). CALENDAR = diária por dia-calendário (perfil contratual/legado). A UI só ROTULA o que o backend resolveu.
 const DAILY_MODEL_LABELS: Record<DailyModel, string> = {
-  ROLLING_24H: "Diária de 24h (janela rolante)",
+  ROLLING_24H: "Diária de 24h",
   CALENDAR: "Diária por calendário",
   DATE_BASED: "Diária por data",
 };
@@ -219,11 +219,19 @@ export function adaptStatement(response: unknown): ChargeStatementView | null {
     projectedBalance: projectedBalance ?? null,
     projectionBlocked: readString(record, ["projectionBlocked"]) ?? null,
     projectionBlockedBy: readString(record, ["projectionBlockedBy"]) ?? null,
+    dailyPending: adaptDailyPending(record.dailyPending),
     cap: adaptCap(readRecord(record.cap)),
     asOf: readString(record, ["asOf", "as_of"]) ?? new Date().toISOString(),
     reconciliationPending: readBoolean(record, ["reconciliationPending", "reconciliation_pending"]) ?? false,
     overAccruedDailies: readNumber(record, ["overAccruedDailies", "over_accrued_dailies"]) ?? 0,
   };
+}
+
+function adaptDailyPending(input: unknown): ChargeStatementView["dailyPending"] {
+  const item = readRecord(input);
+  const code = readString(item, ["code"]);
+  const message = readString(item, ["message"]);
+  return code && message ? { code, message } : null;
 }
 
 function adaptLine(input: unknown, fallbackCurrency: string): ChargeLine | null {

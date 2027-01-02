@@ -34,6 +34,11 @@ class YardCollectionValue {
   final String arrival;
 }
 
+/// A coleta existe, mas a chegada ainda não foi vistoriada.
+class YardArrivalMissing implements Exception {
+  const YardArrivalMissing();
+}
+
 abstract class YardOperationListCache {
   Future<Map<String, String>> load();
   Future<void> save(Map<String, String> values);

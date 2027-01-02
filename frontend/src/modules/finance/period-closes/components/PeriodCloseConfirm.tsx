@@ -2,12 +2,14 @@ import { AlertTriangle, Lock, Unlock } from "lucide-react";
 import { useState } from "react";
 
 import type { PeriodAction, PeriodDetail } from "../period-closes.types";
-import { periodLabel, periodName } from "../period-keys";
+import { periodLabel, periodName, toPeriodKey } from "../period-keys";
+import { lastDayOfPeriod } from "../period-rows";
 
 // B-SAN3-24 (24b, R-DISPUTA-DO-GET, `D-PORTAO-7-RECOMENDACOES-1011`) — fechar e reabrir em 2 passos, IGUAL nas 3
 // aparências. Fechar: o 1º clique só abre esta confirmação, com o texto da trava; sem título em contestação o 2º clique
 // fecha (corpo `{}`); com contestação (contagem do checklist JÁ LIDO), o 1º passo explica o bloqueio e o 2º é "Fechar
-// mesmo assim", com motivo obrigatório. Reabrir (só administradores) pede o motivo, que vai para a auditoria.
+// mesmo assim", com motivo obrigatório. Mês que ainda não acabou (B-64): avisa até que dia vai e o que para, e só fecha
+// com a confirmação própria marcada; não é proibido. Reabrir (só administradores) pede o motivo, que vai para a auditoria.
 
 export function PeriodCloseConfirm({
   action,
@@ -26,9 +28,13 @@ export function PeriodCloseConfirm({
 }) {
   const [step, setStep] = useState<1 | 2>(1);
   const [reason, setReason] = useState("");
+  const [earlyAccepted, setEarlyAccepted] = useState(false);
   const label = periodLabel(detail.period);
   const disputes = detail.checklist?.inDisputeTitles ?? 0;
   const forcing = action === "close" && disputes > 0;
+  const lastDay = action === "close" && detail.period >= toPeriodKey(new Date()) ? lastDayOfPeriod(detail.period) : null;
+  const running = lastDay !== null;
+  const blocked = sending || (running && !earlyAccepted);
   const textarea = (title: string) => (
     <label style={{ display: "grid", gap: 6, fontSize: 12.5, fontWeight: 700, color: "var(--tela-texto)" }}>
       {title}
@@ -44,7 +50,17 @@ export function PeriodCloseConfirm({
 
   return (
     <div style={{ display: "grid", gap: 14, color: "var(--text-strong)" }}>
-      {action === "close" ? (
+      {running ? (
+        <div style={{ display: "grid", gap: 10 }}>
+          <p role="alert" className="pat-banner pat-banner--error" style={{ margin: 0 }}>
+            {`${label} ainda não acabou: vai até ${lastDay.split("-").reverse().join("/")}. Se fechar agora, param os recebimentos, as despesas, as retiradas e os estornos deste mês, inclusive no caixa do pátio, até um administrador reabrir.`}
+          </p>
+          <label style={{ display: "flex", gap: 8, alignItems: "center", minHeight: 44, fontSize: 13, fontWeight: 700, color: "var(--tela-texto)" }}>
+            <input type="checkbox" checked={earlyAccepted} disabled={sending} onChange={(event) => setEarlyAccepted(event.currentTarget.checked)} />
+            Sei que o mês não acabou e quero fechar agora
+          </label>
+        </div>
+      ) : action === "close" ? (
         <p role="note" style={{ margin: 0, display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13, color: "var(--tela-info-profundo)", background: "var(--tela-info-fundo)", border: "1px solid var(--tela-info-borda)", borderRadius: 10, padding: "10px 12px" }}>
           <Lock size={15} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
           <span>{`Depois de fechado, nada mais é lançado em ${label}; só um administrador reabre.`}</span>
@@ -87,15 +103,15 @@ export function PeriodCloseConfirm({
             {sending ? "Enviando…" : `Reabrir ${label}`}
           </button>
         ) : !forcing ? (
-          <button type="button" className="pat-btn pat-btn--primary" disabled={sending} onClick={() => onConfirm(false, "")}>
+          <button type="button" className="pat-btn pat-btn--primary" disabled={blocked} onClick={() => onConfirm(false, "")}>
             {sending ? "Enviando…" : `Fechar ${label}`}
           </button>
         ) : step === 1 ? (
-          <button type="button" className="pat-btn pat-btn--primary" disabled={sending} onClick={() => setStep(2)}>
+          <button type="button" className="pat-btn pat-btn--primary" disabled={blocked} onClick={() => setStep(2)}>
             Fechar mesmo assim…
           </button>
         ) : (
-          <button type="button" className="pat-btn pat-btn--primary" disabled={sending || (forcing && reason.trim() === "")} onClick={() => onConfirm(true, reason)}>
+          <button type="button" className="pat-btn pat-btn--primary" disabled={blocked || (forcing && reason.trim() === "")} onClick={() => onConfirm(true, reason)}>
             {sending ? "Enviando…" : "Fechar mesmo assim"}
           </button>
         )}

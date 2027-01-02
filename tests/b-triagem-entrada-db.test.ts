@@ -172,10 +172,13 @@ if (!databaseUrl) {
     const [a, b] = [await novaCredencial(m, m.unidade), await novaCredencial(m, m.unidade)];
     const placa = novaPlaca();
     await pedir(m, a, { plate: placa });
-    assert.deepEqual((await pedir(m, b, { plate: placa, freeText: "do segundo" })).body, RECEBIDO);
+    const segundo = await pedir(m, b, { plate: placa, freeText: "do segundo" });
+    assert.deepEqual(segundo.body, RECEBIDO);
     const [principal] = await linhasDa(m, a);
     const [propria] = await linhasDa(m, b);
     assert.deepEqual([propria!.status, propria!.merged_into_id, propria!.plate], ["CANCELLED", principal!.id, placa]);
+    assert.equal(segundo.fotos, propria!.photo_target_ref, "as fotos vão para a linha de quem pediu");
+    assert.notEqual(segundo.fotos, principal!.photo_target_ref, "a resposta não aponta para o pedido do outro órgão");
     assert.equal(principal!.joined_entries[0].fields.freeText, "do segundo");
     assert.deepEqual((await pedir(m, b, { plate: placa, freeText: "outra vez" })).body, JUNTADO);
     assert.equal((await linhasDa(m, b)).length, 1);

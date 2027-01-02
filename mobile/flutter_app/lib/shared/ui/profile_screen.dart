@@ -7,12 +7,9 @@ import '../../core/auth/role_labels.dart';
 import '../../core/bootstrap/bootstrap_repository.dart';
 import '../../core/location/location_consent_providers.dart';
 import '../../core/location/location_consent_store.dart';
-import '../../core/sync/sync_providers.dart';
-import '../../core/sync/sync_models.dart';
-import '../../core/sync/sync_user_scope.dart';
 import '../../core/sync/auto_sync_coordinator.dart';
+import '../../core/sync/unsent_provider.dart';
 import '../../features/auth/auth_models.dart';
-import '../../features/repair_photos/data/repair_photos_repository.dart';
 import '../theme/ps_cores.dart';
 import '../theme/ps_letra.dart';
 import 'erp_components.dart';
@@ -21,19 +18,6 @@ import 'mobile_kit.dart';
 import 'theme_selector.dart';
 
 export 'theme_selector.dart';
-
-final _profilePendingProvider = FutureProvider.autoDispose<int>((ref) async {
-  final session = ref.watch(authStateProvider).asData?.value.session;
-  final queue = ref.watch(syncQueueRepositoryProvider);
-  final photos = ref.watch(repairPhotosRepositoryProvider);
-  ref.watch(autoSyncCoordinatorProvider);
-  if (session == null) return 0;
-  final tenantId = session.user.tenantId;
-  final actions = await queue.actionsForTenant(tenantId);
-  final mine = partitionByUser(actions, session.user.sub).mine;
-  final count = mine.where((a) => a.status != SyncStatus.synced).length;
-  return count + await photos.pendingCount(tenantId);
-});
 
 /// Perfil do operador — fiel ao protótipo aprovado (screen-refs/mobile/perfil.png).
 ///
@@ -60,9 +44,13 @@ class ProfileScreen extends ConsumerWidget {
 
     int? pending;
     try {
-      pending = await ref
-          .read(repairPhotosRepositoryProvider)
-          .pendingCount(tenantId);
+      // A mesma conta do Início: respostas, recusados e fotos. Com prazo, para
+      // uma leitura presa não segurar a saída.
+      ref.invalidate(unsentProvider(tenantId));
+      final unsent = await ref
+          .read(unsentProvider(tenantId).future)
+          .timeout(const Duration(seconds: 5));
+      pending = unsent.count;
     } catch (_) {
       // A falha de leitura também precisa permitir que a pessoa saia.
     }
@@ -77,13 +65,13 @@ class ProfileScreen extends ConsumerWidget {
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
-          title: Text(
-            pending == null
-                ? 'Não foi possível conferir o envio'
-                : 'Há fotos de reparo não enviadas',
-          ),
+          title: Text(switch (pending) {
+            null => 'Não foi possível conferir os envios',
+            1 => '1 envio não subiu',
+            _ => '$pending envios não subiram',
+          }),
           content: const Text(
-            'As fotos ficam neste aparelho e só saem com a sua conta.',
+            'Ficam neste aparelho e só saem com a sua conta.',
           ),
           actions: [
             TextButton(
@@ -145,6 +133,8 @@ class ProfileScreen extends ConsumerWidget {
     final displayName = _displayName(email);
     final rotuloDoPapel = roleLabel(session.user.tenantRole);
     final orgName = session.activeTenant.displayName;
+    final tenantId =
+        authState.session?.user.tenantId ?? session.activeTenant.tenantId;
 
     return ErpScaffold(
       showAppBar: false,
@@ -226,11 +216,12 @@ class ProfileScreen extends ConsumerWidget {
                           Consumer(
                             builder: (context, ref, _) {
                               final pendentes = ref.watch(
-                                _profilePendingProvider,
+                                unsentProvider(tenantId),
                               );
                               final resumo = pendentes.when(
-                                data: (n) =>
-                                    n == 0 ? 'Tudo enviado' : '$n a enviar',
+                                data: (unsent) => unsent.count == 0
+                                    ? 'Tudo enviado'
+                                    : '${unsent.count} a enviar',
                                 loading: () => 'Conferindo…',
                                 error: (_, _) =>
                                     'Não foi possível conferir. Abra Envios.',
@@ -246,7 +237,7 @@ class ProfileScreen extends ConsumerWidget {
                                   onTap: () async {
                                     await context.push('/sync');
                                     if (context.mounted) {
-                                      ref.invalidate(_profilePendingProvider);
+                                      ref.invalidate(unsentProvider(tenantId));
                                     }
                                   },
                                 ),

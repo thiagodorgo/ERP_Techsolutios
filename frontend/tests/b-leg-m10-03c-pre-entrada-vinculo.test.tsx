@@ -323,9 +323,12 @@ for (const enabled of [false, true]) {
     const m = await mountPage("/patios/processos", ["impound:read", "impound:create"]);
     try {
       assert.equal(buttons(m, "Pré-entrada").length, enabled ? 1 : 0);
+      // Sem ler os cadastros, a lista já usa as opções da abertura nos filtros; a janela lê as suas.
+      const optionReads = () => calls.filter((call) => call.path === "/impound-processes/entry-options").length;
+      assert.equal(optionReads(), enabled ? 1 : 0);
       if (enabled) await click(m, "Pré-entrada");
       assert.equal(text(m.container).includes("Salvar pré-entrada"), enabled);
-      assert.equal(calls.filter((call) => call.path === "/impound-processes/entry-options").length, enabled ? 1 : 0);
+      assert.equal(optionReads(), enabled ? 2 : 0);
     } finally { await m.unmount(); }
   });
 }

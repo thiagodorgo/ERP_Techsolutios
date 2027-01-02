@@ -60,6 +60,8 @@ async function montar(cenario: { page?: "despachos" | "console"; permissions?: r
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? "GET";
+    // O 401 só encerra a sessão quando a renovação também é recusada; renovação fora do ar mantém a sessão.
+    if (url.includes("/auth/refresh")) return json({ error: { message: "sessão encerrada" } }, 401);
     if (method !== "GET") {
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
       server.writes.push({ url, method, body });

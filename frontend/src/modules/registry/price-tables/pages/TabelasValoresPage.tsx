@@ -310,7 +310,7 @@ export function TabelasValoresPage() {
               iconColor="var(--color-status-info)"
               value={noData ? "—" : card.value.toLocaleString("pt-BR")}
               label={card.label}
-              hint={noData ? "sem dado agora" : truncated ? `nos primeiros ${items.length}` : card.hint}
+              hint={noData ? loading ? "carregando…" : "sem dado agora" : truncated ? `nos primeiros ${items.length}` : card.hint}
               pressed={pressed}
               border={marked ? PRESSED_BORDER : undefined}
               tag={marked ? PRESSED_TAG : undefined}
@@ -324,7 +324,7 @@ export function TabelasValoresPage() {
         title="Tabelas cadastradas"
         action={
           <span className="pat-vehicles-count">
-            {dense.total} registro(s)
+            {noData ? loading ? "Carregando…" : "—" : dense.total === 1 ? "1 registro" : `${dense.total.toLocaleString("pt-BR")} registros`}
             {truncated ? ` · janela: primeiros ${items.length} de ${total}` : ""}
           </span>
         }

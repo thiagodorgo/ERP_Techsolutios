@@ -1,7 +1,7 @@
 import { Router, type Response } from "express";
 
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
-import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
+import { requireAnyPermission, requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { OperatorProfileController, type OperatorProfileServiceResolver } from "./operator-profile.controller.js";
@@ -28,9 +28,10 @@ export function createOperatorProfileRouter(
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());
 
+  // Quem paga a remuneração precisa escolher o profissional; sem a leitura do cadastro recebe só o nome.
   router.get(
     "/operator-profiles",
-    requirePermission(OPERATOR_PROFILE_PERMISSIONS.read),
+    requireAnyPermission([OPERATOR_PROFILE_PERMISSIONS.read, "commissions:settle"]),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.list(request));
     }),

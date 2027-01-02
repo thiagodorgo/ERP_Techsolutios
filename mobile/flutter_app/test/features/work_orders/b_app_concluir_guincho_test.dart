@@ -87,6 +87,7 @@ WorkOrder _towOrder({WorkOrderServiceType type = WorkOrderServiceType.tow}) =>
       createdAt: DateTime.utc(2026, 11, 11),
       checklistId: _cl,
       serviceType: type,
+      attendedVehiclePlateMasked: 'ABC-1D**',
     );
 
 class _FakeRemoteApi implements ChecklistRemoteApi {
@@ -718,10 +719,29 @@ void main() {
     expect(await fila(), isEmpty, reason: 'nada antes do formulário');
   });
 
-  testWidgets('T5-2 — sem a liberação, conclui como hoje', (t) async {
+  testWidgets('T5-2 — sem a liberação, pergunta e conclui uma vez (D-34)', (
+    t,
+  ) async {
     await abrir(t, comLiberacao: false);
 
     await t.tap(find.text('Concluir OS').last);
+    await t.pumpAndSettle();
+    expect(await fila(), isEmpty, reason: 'um toque não conclui');
+    expect(find.text('Concluir a OS-2891?'), findsOneWidget);
+    expect(find.text('Placa ABC-1D**'), findsOneWidget);
+
+    await t.tap(find.text('Voltar'));
+    await t.pumpAndSettle();
+    expect(await fila(), isEmpty);
+    expect(find.text('Concluir a OS-2891?'), findsNothing);
+
+    await t.tap(find.text('Concluir OS').last);
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('confirmar-conclusao')));
+    await t.tap(
+      find.byKey(const Key('confirmar-conclusao')),
+      warnIfMissed: false,
+    );
     await t.pumpAndSettle();
 
     expect((await fila()).map((a) => a.type), [

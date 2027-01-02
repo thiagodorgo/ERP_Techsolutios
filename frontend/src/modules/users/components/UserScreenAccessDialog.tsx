@@ -15,6 +15,15 @@ const ACTION_LABEL: Readonly<Record<ScreenAction, string>> = {
   allow: "Liberar tela", deny: "Bloquear tela", restore: "Voltar ao padrão",
 };
 
+/** "Tela Estoque em custódia liberada até 03/01/2027. A pessoa precisa entrar de novo." */
+function savedMessage(action: ScreenAction, module: string | undefined, screen: string, expiresAt: string | null): string {
+  const what = module ? `Módulo ${module}` : `Tela ${screen}`;
+  const end = module ? "o" : "a";
+  const until = action === "allow" && expiresAt ? ` até ${new Date(expiresAt).toLocaleDateString("pt-BR")}` : "";
+  const done = action === "allow" ? `liberad${end}${until}` : action === "deny" ? `bloquead${end}` : "de volta ao padrão do perfil";
+  return `${what} ${done}. A pessoa precisa entrar de novo.`;
+}
+
 type LoadState =
   | { readonly status: "loading" }
   | { readonly status: "ready"; readonly data: UserScreenAccess }
@@ -58,6 +67,9 @@ export function UserScreenAccessDialog({ user, context, canAdjust, onClose }: {
   const modules = [...new Set(rows.map((row) => row.moduleLabel))].sort((a, b) => a.localeCompare(b, "pt-BR"));
   const visible = rows.filter((row) => matchesScreenFilter(row, filter) && (module === "all" || row.moduleLabel === module))
     .sort((a, b) => a.moduleLabel.localeCompare(b.moduleLabel, "pt-BR") || a.label.localeCompare(b.label, "pt-BR"));
+  const labels = rows.map((row) => row.label);
+  // Nome que se repete leva o módulo ao lado.
+  const nameOf = (row: ScreenAccessRow) => labels.indexOf(row.label) === labels.lastIndexOf(row.label) ? row.label : `${row.label} · ${row.moduleLabel}`;
   const toggleFilter = (next: ScreenFilter) => { setFilter(filter === next ? "all" : next); setOpenId(null); };
 
   return (
@@ -105,12 +117,12 @@ export function UserScreenAccessDialog({ user, context, canAdjust, onClose }: {
                     return (
                       <Fragment key={row.screenId}>
                         <tr className="pat-ab-row" tabIndex={0} aria-expanded={expanded}
-                          aria-label={`${row.label} · ${openClosedLabel(row.result)}`} onClick={toggle}
+                          aria-label={`${nameOf(row)} · ${openClosedLabel(row.result)}`} onClick={toggle}
                           onKeyDown={(event) => {
                             if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggle(); }
                             else if (event.key === "Escape") setOpenId(null);
                           }}>
-                          <td title={row.label}>{row.label}</td>
+                          <td title={nameOf(row)}>{nameOf(row)}</td>
                           <td title={row.moduleLabel}>{row.moduleLabel}</td>
                           <td>{openClosedLabel(row.default)}</td>
                           <td title={adjustmentLabel(row)}>{adjustmentLabel(row)}</td>
@@ -118,13 +130,14 @@ export function UserScreenAccessDialog({ user, context, canAdjust, onClose }: {
                         </tr>
                         {expanded ? (
                           <tr className="pat-ab-detail-row"><td colSpan={5} className="pat-ab-detail-cell">
-                            <ScreenDetail key={`${user.id}:${state.data.target.state}:${row.screenId}:${row.adjustment}`} row={row} canAdjust={canAdjust} modules={state.data.modules ?? []}
+                            <ScreenDetail key={`${user.id}:${state.data.target.state}:${row.screenId}:${row.adjustment}`} row={row} name={nameOf(row)} canAdjust={canAdjust} modules={state.data.modules ?? []}
                               onSubmit={async (action, reason, expiresAt, accessMode, moduleKey) => {
                                 const userId = user.id;
                                 if (action === "restore") await restoreUserScreenGrant(context, userId, row.adjustmentId as string, reason);
                                 else await setUserScreenGrant(context, userId, row.screenId, action, reason, expiresAt, accessMode, moduleKey);
                                 if (current.current.context !== context || current.current.userId !== userId) return;
-                                setSaved(`${ACTION_LABEL[action]} em “${row.label}” salvo. A pessoa precisa entrar de novo.`);
+                                const scope = state.data.modules?.find((item) => item.key === (action === "restore" ? row.adjustmentModuleKey : moduleKey))?.label;
+                                setSaved(savedMessage(action, scope, nameOf(row), expiresAt));
                                 setRevision((value) => value + 1);
                               }} />
                           </td></tr>
@@ -142,8 +155,9 @@ export function UserScreenAccessDialog({ user, context, canAdjust, onClose }: {
   );
 }
 
-function ScreenDetail({ row, canAdjust, modules, onSubmit }: {
+function ScreenDetail({ row, name, canAdjust, modules, onSubmit }: {
   readonly row: ScreenAccessRow;
+  readonly name: string;
   readonly modules: readonly ScreenAccessModule[];
   readonly canAdjust: boolean;
   readonly onSubmit: (action: ScreenAction, reason: string, expiresAt: string | null, accessMode: "view" | "use", moduleKey?: string) => Promise<void>;
@@ -196,7 +210,7 @@ function ScreenDetail({ row, canAdjust, modules, onSubmit }: {
       {mayAct && action ? (
         confirming ? (
           <div className="acessos-tela__confirmar">
-            <p>{ACTION_LABEL[action]} em “{selectedModule?.label ?? modules.find((item) => item.key === row.adjustmentModuleKey)?.label ?? row.label}”? Motivo: {reason.trim()}{expiresAt ? ` · vale até ${expiresAt.toLocaleDateString("pt-BR")}` : ""}.
+            <p>{ACTION_LABEL[action]} em “{selectedModule?.label ?? modules.find((item) => item.key === row.adjustmentModuleKey)?.label ?? name}”? Motivo: {reason.trim()}{expiresAt ? ` · vale até ${expiresAt.toLocaleDateString("pt-BR")}` : ""}.
               As sessões abertas da pessoa serão encerradas.</p>
             <Button type="button" variant="ghost" disabled={saving} onClick={() => setConfirming(false)}>Voltar</Button>
             <Button type="button" variant={action === "deny" ? "danger" : "primary"} disabled={saving} onClick={() => void confirm()}>

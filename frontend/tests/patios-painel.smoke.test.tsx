@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import React from "react";
@@ -32,6 +33,7 @@ const SUMMARY: PatiosDashboardSummary = {
     { yardId: "yard-2", yardName: "Pátio Zona Sul", totalSpots: 50, occupiedSpots: 20, freeSpots: 30, blockedSpots: 0 },
   ],
   totalProcesses: 82,
+  activeProcesses: 80,
   processesByPhase: { RECEPTION: 5, CUSTODY: 60, RELEASE: 10, AUCTION: 5, CLOSED: 2 },
   overdueNotifications: 7,
   releaseQueueDepth: 12,
@@ -182,7 +184,7 @@ test("estado: dados desatualizados (stale) — preserva o último resumo carrega
   assert.match(html, /data-state="stale"/);
   // continua mostrando os últimos indicadores carregados (não apaga a tela nem zera os cards).
   assert.match(html, /pat-kpi__value/);
-  assert.match(html, /82/); // totalProcesses do último resumo
+  assert.match(html, />80</); // ativos do último resumo: 82 menos 2 encerrados (C-28)
 });
 
 test("falha na recarga: um aviso só — com dado na tela o de desatualizado, sem dado o de erro", () => {
@@ -208,7 +210,7 @@ test("os 6 KPI cards renderizam com o resumo mockado (Ocupação/Processos/Fila/
   assert.match(html, /55%/); // Math.round(82/150*100)
 
   assert.match(html, /Processos ativos/);
-  assert.match(html, />82</);
+  assert.match(html, />80</); // sem os 2 encerrados
 
   assert.match(html, /Fila de liberação/);
   assert.match(html, />12</);
@@ -229,7 +231,7 @@ test("tabelas: ocupação por pátio, processos por fase, arrecadação por bene
   assert.match(html, /Ocupação por pátio/);
   assert.match(html, /Pátio Central/);
   assert.match(html, /62.*?\/.*?100.*?ocupadas/);
-  assert.match(html, /4 bloqueada\(s\)/);
+  assert.match(html, /4\sbloqueada\(s\)/);
 
   assert.match(html, /Processos por fase/);
   assert.match(html, /Custódia/);
@@ -243,12 +245,25 @@ test("tabelas: ocupação por pátio, processos por fase, arrecadação por bene
   assert.match(html, / · vencido/);
 });
 
+test("ocupação: a barra mede as vagas do próprio pátio, não o maior pátio", () => {
+  const yard = (yardId: string, totalSpots: number, occupiedSpots: number) => ({ yardId, yardName: yardId, totalSpots, occupiedSpots, freeSpots: totalSpots - occupiedSpots, blockedSpots: 0 });
+  const html = renderPainel({ summary: { ...SUMMARY, occupancy: [yard("a", 4, 1), yard("b", 10, 10), yard("c", 0, 0)] } });
+  const widths = [...html.matchAll(/data-alvo="[abc]"[\s\S]*?ui-proportion-bars__fill" style="width:([^;"]+)/g)].map((match) => match[1]);
+  assert.deepEqual(widths, ["25%", "100%", "0%"]);
+  assert.match(html, /class="ui-proportion-bars painel-patios__ocupacao"/);
+  const css = readFileSync(new URL("../src/styles/app.css", import.meta.url), "utf8");
+  const columns = /\.painel-patios__ocupacao \.ui-proportion-bars__row \{[^}]*grid-template-columns: ([^;]+);/.exec(css)?.[1];
+  assert.ok(columns, "a linha da ocupação tem colunas próprias");
+  assert.doesNotMatch(columns, /auto|content/, "a largura do trilho não depende do texto da linha");
+});
+
 test("D-007: tabelas mostram empty honesto quando as listas do resumo vêm vazias (não inventa linha)", () => {
   const html = renderPainel({
     summary: {
       ...SUMMARY,
       occupancy: [],
       totalProcesses: 0,
+      activeProcesses: 0,
       processesByPhase: { RECEPTION: 0, CUSTODY: 0, RELEASE: 0, AUCTION: 0, CLOSED: 0 },
       auctionRevenue: { currentMonthTotal: "0.00", grandTotal: "0.00", byBeneficiary: [] },
       deadlineAlerts: [],
@@ -492,6 +507,7 @@ test("dashboard_visual_click_and_states · cartões legados e 12 meses vêm do s
   for (const label of ["Entradas em 12 meses", "Entradas no mês", "Em pátio", "Retirados"]) {
     assert.ok(cardButton(html, label), `o cartão legado ${label} precisa ser clicável`);
   }
+  assert.match(html, /custódia ativa, em liberação ou apto a leilão/, "o cartão Em pátio diz o que conta");
   assert.match(html, /aria-label="Entradas de veículos nos últimos 12 meses"/);
   assert.equal(countMatches(html, /class="ui-column-bars__column"/), 12);
   assert.match(html, /Janeiro de 2026: 2 entradas/);

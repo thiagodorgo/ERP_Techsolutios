@@ -83,6 +83,11 @@ const FINANCIAL_PENDING_HINT = "Veículos com financiamento ou gravame, ou com d
 
 // Legenda por token: as linhas do `MonthSeriesChart` têm cor própria, fixa no componente da biblioteca (fora do escopo).
 const COLOR_ENTRIES = "var(--color-status-info)";
+
+/** Barra da ocupação: vagas ocupadas sobre as vagas do próprio pátio (1 de 4 = 25%), nunca sobre o maior pátio. */
+function occupancyWidth(occupied: number, spots: number): string {
+  return spots > 0 ? `${Math.min(100, (occupied / spots) * 100)}%` : "0%";
+}
 const COLOR_RELEASES = "var(--color-chart-outflow)";
 
 function indicatorHint(indicator: StatisticIndicator): string {
@@ -212,14 +217,24 @@ export function PainelPatiosView({
               {summary.occupancy.length === 0 ? (
                 <StatePanel tone="empty" embedded title="Nenhum pátio cadastrado" detail="Cadastre pátios e vagas para acompanhar a ocupação aqui." />
               ) : (
-                <ProportionBars
-                  ariaLabel="Ocupação por pátio"
-                  onSelect={(yardId) => navigate(`/patios/patios/${yardId}`)}
-                  items={summary.occupancy.map((yard) => {
-                    const displayValue = `${yard.occupiedSpots}/${yard.totalSpots} ocupadas${yard.blockedSpots > 0 ? ` · ${yard.blockedSpots} bloqueada(s)` : ""}`;
-                    return { key: yard.yardId, label: yard.yardName, value: yard.occupiedSpots, displayValue, color: COLOR_ENTRIES, ariaLabel: `${yard.yardName}: ${displayValue}. Abrir o pátio.` };
+                <div className="ui-proportion-bars painel-patios__ocupacao" role="group" aria-label="Ocupação por pátio">
+                  {summary.occupancy.map((yard) => {
+                    const displayValue = `${yard.occupiedSpots}/${yard.totalSpots} ocupadas${yard.blockedSpots > 0 ? ` · ${yard.blockedSpots}\u00a0bloqueada(s)` : ""}`;
+                    return (
+                      <button key={yard.yardId} type="button" className="ui-proportion-bars__row" data-alvo={yard.yardId} title={`${yard.yardName}: ${displayValue}`}
+                        aria-label={`${yard.yardName}: ${displayValue}. Abrir o pátio.`} onClick={() => navigate(`/patios/patios/${yard.yardId}`)}>
+                        <span className="ui-proportion-bars__label">
+                          <span className="ui-proportion-bars__dot" style={{ background: COLOR_ENTRIES }} aria-hidden="true" />
+                          <span className="ui-proportion-bars__text">{yard.yardName}</span>
+                        </span>
+                        <span className="ui-proportion-bars__track" aria-hidden="true">
+                          <span className="ui-proportion-bars__fill" style={{ width: occupancyWidth(yard.occupiedSpots, yard.totalSpots), background: COLOR_ENTRIES }} />
+                        </span>
+                        <span className="ui-proportion-bars__value">{displayValue}</span>
+                      </button>
+                    );
                   })}
-                />
+                </div>
               )}
             </Card>
 
@@ -570,14 +585,14 @@ function LegacyDashboardSection({
   const cardItems: readonly { readonly key: LegacyCardKey; readonly label: string; readonly hint: string; readonly value: number; readonly icon: LucideIcon; readonly token: string }[] = [
     { key: "totalEntries12m", label: "Entradas em 12 meses", hint: "janela móvel · clique para abrir a lista", value: cards.totalEntries12m, icon: FileStack, token: "--color-status-info" },
     { key: "currentMonthEntries", label: "Entradas no mês", hint: "mês corrente · clique para abrir a lista", value: cards.currentMonthEntries, icon: CarFront, token: "--color-status-pending" },
-    { key: "inYard", label: "Em pátio", hint: "situação atual · clique para abrir a lista", value: cards.inYard, icon: Warehouse, token: "--color-status-warning" },
+    { key: "inYard", label: "Em pátio", hint: "custódia ativa, em liberação ou apto a leilão · clique para abrir a lista", value: cards.inYard, icon: Warehouse, token: "--color-status-warning" },
     { key: "retired", label: "Retirados", hint: "saída física registrada · clique para abrir a lista", value: cards.retired, icon: LogOut, token: "--color-status-success" },
   ];
   return (
     <section className="painel-patios__estatisticas" aria-labelledby="painel-patios-legado">
       <div>
         <h2 className="pat-card__title" id="painel-patios-legado">Movimento do pátio</h2>
-        <p className="painel-patios__nota">Indicadores equivalentes ao painel anterior, calculados pelo servidor no seu alcance de pátio e unidade.</p>
+        <p className="painel-patios__nota">Indicadores equivalentes ao painel anterior, contados nos pátios e unidades que você acessa.</p>
       </div>
       <div className="pat-kpi-row pat-kpi-row--4">
         {cardItems.map((item) => {
@@ -636,7 +651,7 @@ type SummaryCard = {
 function buildSummaryCards(summary: PatiosDashboardSummary, rate: number | null, occupied: number, spots: number): readonly SummaryCard[] {
   return [
     { label: "Ocupação", value: rate === null ? "—" : `${rate}%`, hint: spots > 0 ? `${occupied} de ${spots} vagas` : "Sem vagas cadastradas", look: statusLook(Warehouse, "--color-status-info"), action: "Ver pátios", to: "/patios/patios" },
-    { label: "Processos ativos", value: summary.totalProcesses.toLocaleString("pt-BR"), hint: "em todas as fases", look: statusLook(FileStack, "--color-status-info"), action: "Ver processos", to: "/patios/processos" },
+    { label: "Processos ativos", value: summary.activeProcesses.toLocaleString("pt-BR"), hint: "sem os encerrados", look: statusLook(FileStack, "--color-status-info"), action: "Ver processos", to: "/patios/processos" },
     { label: "Fila de liberação", value: summary.releaseQueueDepth.toLocaleString("pt-BR"), hint: "restituição ou saída para reparo", look: statusLook(Unlock, "--color-status-success"), action: "Ver liberações", to: "/patios/liberacoes" },
     { label: "Prazos vencidos", value: summary.overdueNotifications.toLocaleString("pt-BR"), hint: "sem emissão nem dispensa", look: statusLook(AlertTriangle, "--color-status-danger"), action: "Ver processos", to: "/patios/processos" },
     { label: "Lotes abertos", value: summary.openLots.toLocaleString("pt-BR"), hint: "aguardando o leilão", look: statusLook(Gavel, "--color-status-pending"), action: "Ver leilões", to: "/patios/leiloes" },

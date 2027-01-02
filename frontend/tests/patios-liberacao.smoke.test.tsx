@@ -12,6 +12,7 @@ import { AprovacaoAutoridade } from "../src/modules/patios/release/components/Ap
 import { DossieLiberacao } from "../src/modules/patios/release/components/DossieLiberacao";
 import {
   deriveReleaseGate,
+  transportModePending,
   filterReleasableProcesses,
   isAutomaticallyManagedReleaseCheck,
   isConsumeEnabled,
@@ -305,7 +306,7 @@ test("estados: acesso-negado (sem permissão) esconde os botões de escrita; err
 
 test("Quem retira e como sai: sem a forma de saída o cartão não diz Completo", () => {
   const card = (transportInformed: boolean) =>
-    renderToString(<ResumoLiberacao preconditions={deriveReleaseGate(readyRelease(), [buildCheck()], settledStatement())} transportInformed={transportInformed} onlyPending={false} onTogglePending={() => {}} onGoTo={() => {}} />);
+    renderToString(<ResumoLiberacao preconditions={[...deriveReleaseGate(readyRelease(), [buildCheck()], settledStatement()), ...(transportInformed ? [] : transportModePending(readyRelease()))]} onlyPending={false} onTogglePending={() => {}} onGoTo={() => {}} />);
   assert.match(card(true), /Quem retira e como sai: completo/);
   assert.match(card(false), /Quem retira e como sai: incompleto/);
   assert.match(card(false), /falta: forma de saída/);

@@ -8,7 +8,7 @@
 //   T-P2c — decisão 1.A do dono (13/11): prestador em `inService` sem `work_orders:status`: sem a ação;
 //   T-P3  — o fim do atendimento do prestador leva a `/work-orders/<id>/conclusion`;
 //   T-P4  — na tela Atendimento, OS de prestador: "Concluir OS" leva à conclusão e não enfileira `status_change`;
-//           o guincho conclui como hoje (regressão do 14).
+//           o guincho pergunta e conclui ali mesmo.
 //
 // Opção A da maquete aprovada (`screen-refs/prestador-atendimento-3opcoes.reference.html`): a ação é um botão de
 // contorno logo abaixo de "Continuar atendimento".
@@ -350,10 +350,13 @@ void main() {
       );
     });
 
-    testWidgets('guincho: conclui como hoje (regressão do 14)', (t) async {
+    testWidgets('guincho: pergunta e conclui ali mesmo', (t) async {
       final h = _Atendimento(_wo(type: WorkOrderServiceType.tow));
       await h.pump(t);
       await h.tocarConcluir(t);
+      expect(await h.conclusoesNaFila(), isEmpty);
+      await t.tap(find.byKey(const Key('confirmar-conclusao')));
+      await t.pumpAndSettle();
 
       expect(find.text('Detalhe $_woId'), findsOneWidget);
       expect(await h.conclusoesNaFila(), hasLength(1));

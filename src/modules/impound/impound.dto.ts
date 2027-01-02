@@ -222,6 +222,7 @@ export function toImpoundProcessListDto(result: ListImpoundProcessResult, option
       })),
       vehicleUnidentified: process.vehicleUnidentified,
       yardId: process.yardId ?? null,
+      yardName: process.yardName ?? null,
       profileId: process.profileId,
       branchId: process.branchId ?? null,
       branchName: process.branchName ?? null,
@@ -539,6 +540,9 @@ export function toImpoundProcessDetailDto(detail: ImpoundProcessDetail, options:
     ...(detail.canRegisterReceptionPending === undefined ? {} : { canRegisterReceptionPending: detail.canRegisterReceptionPending }),
     ...(detail.canReceiveVehicle === undefined ? {} : { canReceiveVehicle: detail.canReceiveVehicle }),
     ...toImpoundProcessDto(detail.process),
+    yardName: detail.place.yardName,
+    vehicleTypeName: detail.place.vehicleTypeName,
+    currentSpot: detail.place.currentSpot ? { id: detail.place.currentSpot.id, code: detail.place.currentSpot.code } : null,
     // A leitura da ficha não concede acesso aos dados pessoais do proprietário ou do condutor.
     ...(options.personalDataRead ? {} : {
       driverName: maskName(detail.process.driverName),

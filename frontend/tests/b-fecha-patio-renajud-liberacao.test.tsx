@@ -204,7 +204,8 @@ test("com Renajud ativo a pré-condição fica pendente e a conclusão apagada",
   const blocked = await readyPanel(ACTIVE);
   assert.equal(propsOf(byLabel(blocked.container, "Concluir liberação")).disabled, true);
   assert.match(text(blocked.container), /Sem Renajud ativo/);
-  assert.match(text(blocked.container), /1 pré-condição pendente/);
+  // Renajud e a forma de saída, que conta como pendência mas não trava.
+  assert.match(text(blocked.container), /2 pré-condições pendentes/);
   assert.doesNotMatch(text(blocked.container), /Todas as pré-condições estão satisfeitas/);
   await blocked.unmount();
 });

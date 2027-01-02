@@ -20,13 +20,16 @@ import { attemptsKey, readAttempts, type CashAttempt } from "../cash-attempts";
 import { cashToday, isSamePerson, pastCashDay } from "../cash-page.adapter";
 import { fetchCashDay, cashFiltersFromSearch, searchFromCashFilters } from "../cash-page.service";
 import type { CashDayReport, CashDayTotals, CashFilters, CashHistory, CashHistoryFilters, CashMovement, CashSource, CashToReview, DrawerKind, PendingCashOuts } from "../cash-page.types";
+import type { CashNotice } from "../../release/cash/useYardCashSession";
+import { Aviso } from "../components/CaixaJanela";
 import { CaixaAcoes } from "../components/CaixaAcoes";
 import { CaixasAnteriores, DEFAULT_CASH_HISTORY } from "../components/CaixasAnteriores";
 import { CaixaBlocos, FaixaPorForma, ResumoPorPessoa } from "../components/CaixaBlocos";
 import { EstornoSaidaModal } from "../components/EstornoSaidaModal";
 import { LimiteSaidaCaixa } from "../components/LimiteSaidaCaixa";
 import { MovimentoDoDia, type MovimentoDoDiaProps } from "../components/MovimentoDoDia";
-import { CASH_OUT_LABELS, PendenciasAutorizacao } from "../components/PendenciasAutorizacao";
+import { MeusPedidos } from "../components/MeusPedidos";
+import { CASH_OUT_LABELS, Comprovante, PendenciasAutorizacao } from "../components/PendenciasAutorizacao";
 import { PatioPorPatio } from "../components/PatioPorPatio";
 import { ReceberPorPlaca } from "../components/ReceberPorPlaca";
 import { SaidaCaixaModal } from "../components/SaidaCaixaModal";
@@ -72,6 +75,8 @@ function CaixaViva({ context }: { readonly context: ReleaseApiContext }) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [opened, setOpened] = useState<YardCashLine | null>(null);
   const [receipt, setReceipt] = useState<{ readonly processId: string; readonly receiptId: string } | null>(null);
+  const [openedNotice, setOpenedNotice] = useState<CashNotice | null>(null);
+  const [photo, setPhoto] = useState<string | null>(null);
   const [receiving, setReceiving] = useState(false);
   const [drawer, setDrawer] = useState<{ readonly kind: DrawerKind; readonly line: YardCashLine; readonly attempt: CashAttempt | null } | null>(null);
   const attemptsAt = attemptsKey(context.tenantId, session?.user.id);
@@ -83,6 +88,7 @@ function CaixaViva({ context }: { readonly context: ReleaseApiContext }) {
   const mobile = useNarrowScreen("(max-width: 600px)");
   useDayTurn();
   const canPayOut = can("charging:cash_out"); // CASH_OUT_GATE
+  const canSeePhoto = can("charging:settle") && can("screen:impound_settlement"); // ATTACHMENT_READ_GATE
   const canCashIn = canPayOut && can("charging:settle") && can("screen:impound_settlement"); // CASH_IN_GATE
   const canApprove = can("charging:cash_out_approve");
   // Conferir a diferença (F4): o MESMO predicado da rota POST /yard-cash-sessions/:id/review; sem ele a ação não aparece.
@@ -156,10 +162,11 @@ function CaixaViva({ context }: { readonly context: ReleaseApiContext }) {
         onMethod={(method) => go({ ...filters, method, offset: 0 }, "hoje")}
         canSeeReceipt={can("screen:financial_receipt_detail")} canOpenProcess={can("impound:read")}
         onFilters={(change) => go({ ...filters, ...change, offset: 0 })} onPage={(offset) => go({ ...filters, offset })}
-        onExpand={(id) => setExpandedId((current) => (current === id ? null : id))} onRetry={() => void refresh()} onOpenCash={setOpened}
+        onExpand={(id) => setExpandedId((current) => (current === id ? null : id))} onRetry={() => void refresh()} onOpenCash={(line) => { setOpenedNotice(null); setOpened(line); }} openedNotice={openedNotice}
+        onCashOutReceipt={canSeePhoto ? setPhoto : undefined}
         onReceipt={(row) => { if (row.processId && row.receiptId) setReceipt({ processId: row.processId, receiptId: row.receiptId }); }}
       />
-      {opened ? <CaixaPatioModal key={`${opened.yardId}:${opened.current?.id ?? ""}`} context={context} line={opened} onChanged={() => void refresh()} onClose={() => setOpened(null)} /> : null}
+      {opened ? <CaixaPatioModal key={`${opened.yardId}:${opened.current?.id ?? ""}`} context={context} line={opened} onChanged={() => void refresh()} onOpened={(notice) => { setOpened(null); setOpenedNotice(notice); }} onClose={() => setOpened(null)} /> : null}
       {receiving ? <ReceberPorPlaca context={context} yardId={filters.yardId} yardNames={yardNames} onRegistered={(processId, registered) => (registered ? showNewRow({ processId }) : void refresh())} onClose={() => setReceiving(false)} /> : null}
       {drawer ? (
         <SaidaCaixaModal
@@ -168,6 +175,7 @@ function CaixaViva({ context }: { readonly context: ReleaseApiContext }) {
         />
       ) : null}
       {reversing ? <EstornoSaidaModal key={reversing.id} row={reversing} context={context} onChanged={() => void refresh()} onClose={() => setReversing(null)} /> : null}
+      {photo ? <Comprovante key={photo} context={context} receiptId={photo} onClose={() => setPhoto(null)} /> : null}
       {receipt ? <ReciboQuitacao key={receipt.receiptId} processId={receipt.processId} receiptId={receipt.receiptId} context={context} onClose={() => setReceipt(null)} /> : null}
     </>
   );
@@ -228,6 +236,8 @@ export type CaixaContentProps = {
   readonly onExpand: (id: string) => void;
   readonly onRetry: () => void;
   readonly onOpenCash: (line: YardCashLine) => void;
+  /** O caixa que esta pessoa acabou de abrir. */
+  readonly openedNotice?: CashNotice | null;
   readonly onReceipt: (movement: CashMovement) => void;
   readonly context: ReleaseApiContext;
   readonly canReceive: boolean;
@@ -236,6 +246,7 @@ export type CaixaContentProps = {
   readonly onReceive: () => void;
   readonly onDrawer: (kind: DrawerKind, line: YardCashLine) => void;
   readonly reverseOf?: MovimentoDoDiaProps["reverseOf"];
+  readonly onCashOutReceipt?: MovimentoDoDiaProps["onCashOutReceipt"];
   /** Envios sem resposta desta pessoa: ficam à vista até o servidor decidir. */
   readonly attempts: readonly CashAttempt[];
   readonly onResolve: (attempt: CashAttempt) => void;
@@ -311,6 +322,7 @@ export function CaixaContent(props: CaixaContentProps) {
               <button type="button" className="pat-link" onClick={props.onRetryBoard}>Tentar de novo</button>
             </div>
           ) : null}
+          {props.openedNotice ? <Aviso notice={props.openedNotice} /> : null}
           {props.attempts.map((attempt) => (
             <Warning key={attempt.body.client_action_id}>
               {`${attempt.kind === "supply" ? "Entrada" : CASH_OUT_LABELS[attempt.kind]} de ${formatMoney(attempt.body.amount)} em ${attempt.yardName} ficou sem resposta. Confirme antes de enviar outra.`}{" "}
@@ -336,6 +348,10 @@ export function CaixaContent(props: CaixaContentProps) {
           {activeTab === "hoje" && totals ? <FaixaPorForma totals={totals} now={now} method={filters.method} onMethod={props.onMethod} /> : null}
           {activeTab === "hoje" && totals?.byPerson ? <ResumoPorPessoa people={totals.byPerson} /> : null}
           {props.pending ? <PendenciasAutorizacao source={props.pending} lines={lines ?? []} yardNames={yardNames} showYard={line === null && (lines?.length ?? 0) > 1} context={props.context} userName={props.userName} now={now} onDecided={(answer) => props.onDecided(answer.entryId)} onRetry={onRetry} /> : null}
+          {activeTab === "hoje" && day.data?.myCashOuts ? (
+            // Quem autoriza já vê os que esperam no quadro acima.
+            <MeusPedidos items={day.data.myCashOuts.filter((item) => item.status === "rejected" || !props.pending)} yardNames={yardNames} showYard={line === null && multiYard} now={now} />
+          ) : null}
           <div className="ui-card" style={{ minWidth: 0 }}>
             <div className="cx-movimento__barra">
               <Tabs tabs={tabs} active={activeTab} onChange={(id) => props.onTab(id as CashTab)} />
@@ -348,7 +364,7 @@ export function CaixaContent(props: CaixaContentProps) {
               <>
                 {day.failed && day.data ? <StaleDataBanner lastUpdatedAt={day.updatedAt} onRetry={props.onRetryDay} /> : null}
                 <MovimentoDoDia
-                  reverseOf={props.reverseOf}
+                  reverseOf={props.reverseOf} onCashOutReceipt={props.onCashOutReceipt}
                   report={day.data} now={now} failed={day.failed} filters={filters} yardNames={yardNames} showYard={line === null && multiYard} compact={props.compact} expandedId={props.expandedId}
                   canSeeReceipt={props.canSeeReceipt} canOpenProcess={props.canOpenProcess} onFilters={onFilters} onPage={props.onPage} onExpand={props.onExpand} onRetry={props.onRetryDay} onReceipt={props.onReceipt}
                 />

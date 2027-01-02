@@ -22,7 +22,7 @@ import type { EntriesAggregate, FinancialEntry, ReconciliationPolicy } from "../
 import { paymentMethodLabel, titleOpenBalance } from "../../entries/useFinanceActions";
 import { formatBRL, formatDueDate, getTitleSourceLabel, getTitleStatusLabel, getTitleStatusTone } from "../../titles/financial-titles.adapter";
 import type { FinancialTitle } from "../../titles/financial-titles.types";
-import { AGGREGATE_KEYS, daysUntil, focusedTitleId, isOpenTitle, isTitleFocusTarget, monthName, targetLabel, titleMatchesTarget, type FinanceState, type FinanceTab } from "../financeiro.state";
+import { AGGREGATE_KEYS, aggregateCount, daysUntil, focusedTitleId, isOpenTitle, isTitleFocusTarget, monthName, targetLabel, titleMatchesTarget, type FinanceState, type FinanceTab } from "../financeiro.state";
 import { ClassificationNotice, EntryPanel, FleetCard } from "./financeiro.shared";
 import { FinanceAccountSummary, FinanceReconciliationSummary } from "./FinanceiroSummaryPanels";
 import { SingleDesignNotice } from "../../../appearance";
@@ -132,10 +132,6 @@ const cardSub = { fontSize: 11.5, color: "var(--tela-texto-4)", marginBottom: 12
 const MONTH_SHORT = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
 
 export { AGGREGATE_KEYS } from "../financeiro.state";
-
-function countOf(aggregate: EntriesAggregate | null | undefined): number | null {
-  return aggregate && aggregate.items.length === 1 ? aggregate.items[0].count : null;
-}
 
 function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
@@ -363,7 +359,7 @@ export function FinanceiroViewA({
   const selectedAccount = model.accounts.items.find((account) => account.id === state.accountId);
   const selectedAccountName = state.accountId ? (model.accounts.items.find((account) => account.id === state.accountId)?.name ?? "Conta selecionada") : null;
   const accountsReady = !model.accounts.loading && !model.accounts.failed;
-  const pendingCount = countOf(model.aggregates[AGGREGATE_KEYS.pending]);
+  const pendingCount = aggregateCount(model.aggregates[AGGREGATE_KEYS.pending]);
   const pendingAgg = model.aggregates[AGGREGATE_KEYS.pending];
   const competencia = summary.settledThisMonth.competencia;
   const mes = competencia ? monthName(competencia) : "o mês";
@@ -451,7 +447,7 @@ export function FinanceiroViewA({
             iconBg="var(--tela-info-fundo)"
             value={pendingCount ?? "Indisponível"}
             label="A conciliar"
-            hint={pendingAgg && pendingCount !== null ? `${formatBRL(pendingAgg.items[0].inflow)} a entrar · ${formatBRL(pendingAgg.items[0].outflow)} a sair` : "a contagem não está disponível"}
+            hint={pendingAgg && pendingCount !== null ? `${formatBRL(pendingAgg.items[0]?.inflow ?? 0)} a entrar · ${formatBRL(pendingAgg.items[0]?.outflow ?? 0)} a sair` : "a contagem não está disponível"}
             pressed={isPressed("conc", "conc:pendente")}
             onClick={readReconciliation ? () => go({ tab: "conc", target: "conc:pendente", accountId: null }) : undefined}
             ariaLabel={`A conciliar: ${pendingCount === null ? "contagem indisponível" : plural(pendingCount, "lançamento", "lançamentos")} — ver a conciliação`}
@@ -509,7 +505,7 @@ export function FinanceiroViewA({
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 144, overflowY: "auto" }}>
             {activeAccounts.map((account) => {
-              const count = countOf(model.aggregates[AGGREGATE_KEYS.account(account.id)]);
+              const count = aggregateCount(model.aggregates[AGGREGATE_KEYS.account(account.id)]);
               const pressed = state.tab === "conc" && state.accountId === account.id && state.target === "conc:pendente";
               return (
                 <button
@@ -738,7 +734,7 @@ export function FinanceiroViewA({
                 key={account.id}
                 account={account}
                 balance={model.balances[account.id]}
-                pendingCount={countOf(model.aggregates[AGGREGATE_KEYS.account(account.id)])}
+                pendingCount={aggregateCount(model.aggregates[AGGREGATE_KEYS.account(account.id)])}
                 selected={state.accountId === account.id}
                 onSelect={() => go({ accountId: state.accountId === account.id ? null : account.id })}
               />
@@ -777,7 +773,7 @@ export function FinanceiroViewA({
             ["conc:data", "Com ressalva · data", AGGREGATE_KEYS.date],
             ["conc:conciliado", "Conciliados", AGGREGATE_KEYS.reconciled],
           ].map(([target, label, key]) => (
-            <Block key={target} label={label} count={countOf(model.aggregates[key])} pressed={state.target === target} onClick={() => go({ target: state.target === target ? null : target })} />
+            <Block key={target} label={label} count={aggregateCount(model.aggregates[key])} pressed={state.target === target} onClick={() => go({ target: state.target === target ? null : target })} />
           ))}
           </BlockGroup>
         </>
@@ -1000,7 +996,12 @@ export function TitlesTable({
       header: "Documento",
       width: "var(--financeiro-col-documento, 18%)",
       render: (t) => {
-        const document = t.document ?? <span className="pat-cell-muted">sem documento</span>;
+        const document = (
+          <>
+            {t.document ?? <span className="pat-cell-muted">sem documento</span>}
+            {t.installmentLabel ? <span className="pat-cell-muted">{` · ${t.installmentLabel}`}</span> : null}
+          </>
+        );
         if (receivable !== null) return document;
         // Lista mista (aparências B e C): o ícone diz a direção de cada linha, como na referência.
         const incoming = t.direction === "receivable";
@@ -1074,7 +1075,7 @@ export function TitlesTable({
         expandedKey={openKey}
         renderDetail={renderDetail}
         cellTitle={(t, key) => {
-          if (key === "doc") return t.document ?? undefined;
+          if (key === "doc") return [t.document, t.installmentLabel].filter(Boolean).join(" · ") || undefined;
           if (key !== "party") return undefined;
           const origin = getTitleSourceLabel(t.sourceType);
           return origin ? `${t.partyName} · ${origin}` : t.partyName;

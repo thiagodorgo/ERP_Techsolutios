@@ -7,6 +7,7 @@ import { once } from "node:events";
 import { describeCoverageGaps, matchesDailyFilter } from "../frontend/src/modules/patios/profiles/daily-service.js";
 import { adaptDailyServicesResponse, adaptProfileDetailResponse, adaptProfilesResponse } from "../frontend/src/modules/patios/profiles/profiles.adapter.js";
 import { getMemoryBranchRepositoryForTests } from "../src/modules/branches/branch.service.js";
+import { toChargeStatementDto } from "../src/modules/charging/charge.dto.js";
 import { createMemoryChargeService, getMemoryChargeRepositoryForTests, prepareSettlementInUnit } from "../src/modules/charging/charge.service.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/financial-accounts/financial-account.service.js";
 import { createMemoryReleaseService, getMemoryReleaseRepositoryForTests } from "../src/modules/release/release.service.js";
@@ -546,6 +547,33 @@ test("CA-1a: a prévia avisa quando falta tarifa e a quitação da remoção con
   assert.equal(paid.receipt.amount, "210.00");
   assert.equal((await f.context())?.dailyPaidStopAt, undefined, "sem tarifa, o pagamento não encerra a conta das diárias");
   assert.equal(preview.dailyPending?.code, "NO_CURRENT_TARIFF");
+});
+
+test("B-69: sem tarifa, a prévia e a composição dizem quantas diárias faltam e a saída segue recusada", async () => {
+  const f = await settlementFixture();
+  const missing = { code: "NO_CURRENT_TARIFF", message: "Falta tarifa para 3 diárias." };
+  assert.deepEqual((await f.charging.getSettlementPreview(f.who, f.flow.processId, settlementNow)).dailyPending, missing);
+  const statement = await f.charging.getStatement(f.who, f.flow.processId, settlementNow);
+  assert.deepEqual(toChargeStatementDto(statement).dailyPending, { ...missing, count: 3 });
+  const oneDay = new Date(enteredAt.getTime() + DAY + 3_600_000);
+  assert.equal((await f.charging.getStatement(f.who, f.flow.processId, oneDay)).dailyPending?.message, "Falta tarifa para 1 diária.");
+  await f.pay(settlementNow, "210.00");
+  assert.equal((await f.charging.getStatement(f.who, f.flow.processId, settlementNow)).balance, "0.00");
+  assert.equal((await f.charging.getStatement(f.who, f.flow.processId, settlementNow)).dailyPending?.count, 3, "pago o resto, o aviso continua");
+  assert.equal((await f.charging.getReleaseChargeState(f.who.tenantId, f.flow.processId, settlementNow))?.dailyShortfall, 3, "a conta que barra a saída");
+  await assert.rejects(createMemoryReleaseService().start(f.who, f.flow.processId, recipientForStart), (error: { reason?: string }) => {
+    assert.match(String(error.reason), /^release_daily_charges_/);
+    return true;
+  });
+});
+
+test("B-69: com tarifa, a composição não traz aviso", async () => {
+  const f = await settlementFixture();
+  await price(f.who.tenantId, f.daily.id, 41, { validFrom: enteredAt });
+  const waiting = toChargeStatementDto(await f.charging.getStatement(f.who, f.flow.processId, settlementNow));
+  assert.ok(!("dailyPending" in waiting), "só esperando o lançamento");
+  await f.charging.accrueProcess(f.who.tenantId, f.flow.processId, settlementNow);
+  assert.ok(!("dailyPending" in toChargeStatementDto(await f.charging.getStatement(f.who, f.flow.processId, settlementNow))));
 });
 
 test("CA-1b: após cadastrar tarifa, a abertura da liberação lança quatro períodos e o consumo exige a quitação", async (t) => {

@@ -55,6 +55,92 @@ const EXACT_ACTIONS: Record<string, AuditActionMeta> = {
   "team.member_added": { label: "Integrante adicionado à equipe", dot: DOT.blue },
   "team.member_removed": { label: "Integrante removido da equipe", dot: DOT.amber },
   "tenant_setting.upserted": { label: "Configuração da organização alterada", dot: DOT.purple },
+  // Pátio, liberação, cobrança e caixa: a varredura de `tests/auditoria-patio-rotulos.test.tsx` cobra rótulo para toda ação nova.
+  "permission.denied": { label: "Acesso recusado por falta de permissão", dot: DOT.red },
+  "impound.created": { label: "Processo de pátio criado", dot: DOT.blue },
+  "impound.preentry.created": { label: "Pré-entrada registrada", dot: DOT.blue },
+  "impound.updated": { label: "Dados do processo corrigidos", dot: DOT.slate },
+  "impound.transitioned": { label: "Situação do veículo alterada", dot: DOT.purple },
+  "impound.custody_event.appended": { label: "Evento de custódia registrado", dot: DOT.blue },
+  "impound.reception_pending": { label: "Recebimento com pendência registrado", dot: DOT.amber },
+  "impound.reception_documents_confirmed": { label: "Documentos da chegada conferidos", dot: DOT.green },
+  "impound.checklist_run.linked": { label: "Vistoria ligada ao processo", dot: DOT.blue },
+  "impound.yard_checklist_run.created": { label: "Vistoria do pátio iniciada", dot: DOT.blue },
+  "impound.inspection.saved": { label: "Vistoria de chegada salva", dot: DOT.slate },
+  "impound.inspection.completed": { label: "Vistoria de chegada concluída", dot: DOT.green },
+  "impound.inspection.corrected": { label: "Vistoria de chegada corrigida", dot: DOT.amber },
+  "impound.inspection.photo_added": { label: "Foto incluída na vistoria", dot: DOT.blue },
+  "impound.inspection.photo_invalidated": { label: "Foto da vistoria anulada", dot: DOT.amber },
+  "impound.legacy_inspection_confirmed": { label: "Vistoria do sistema antigo conferida", dot: DOT.green },
+  "impound.spot_assigned": { label: "Vaga alocada ao veículo", dot: DOT.blue },
+  "impound.spot_moved": { label: "Veículo mudado de vaga", dot: DOT.blue },
+  "impound.spot_vacated": { label: "Vaga desocupada", dot: DOT.slate },
+  "impound.late_entry_granted": { label: "Lançamento fora do prazo liberado", dot: DOT.amber },
+  "impound.legal_restriction.created": { label: "Restrição do veículo registrada", dot: DOT.amber },
+  "impound.legal_restriction.updated": { label: "Restrição do veículo alterada", dot: DOT.slate },
+  "impound.legal_restriction.closed": { label: "Restrição do veículo encerrada", dot: DOT.green },
+  "impound.hold.created": { label: "Bloqueio do veículo registrado", dot: DOT.red },
+  "impound.hold.released": { label: "Bloqueio do veículo retirado", dot: DOT.green },
+  "impound.operational_profile.updated": { label: "Dados operacionais do processo alterados", dot: DOT.slate },
+  "impound.void.created": { label: "Processo de pátio anulado", dot: DOT.red },
+  "impound.reentry.created": { label: "Nova entrada do veículo registrada", dot: DOT.blue },
+  "impound.exit_by_court_order": { label: "Saída por ordem judicial", dot: DOT.amber },
+  "impound.exit_to_other_destination": { label: "Saída para outro destino", dot: DOT.amber },
+  "impound.yard_transfer.started": { label: "Transferência de pátio iniciada", dot: DOT.blue },
+  "impound.yard_transfer.received": { label: "Transferência de pátio recebida", dot: DOT.green },
+  "impound.yard_transfer.cancelled": { label: "Transferência de pátio cancelada", dot: DOT.red },
+  "impound.document.created": { label: "Documento do processo gerado", dot: DOT.blue },
+  "impound.document.version_created": { label: "Nova versão de documento gerada", dot: DOT.blue },
+  "impound.document.printed": { label: "Documento do processo impresso", dot: DOT.slate },
+  "impound.document.auction_release_term.created": { label: "Termo de liberação de leilão gerado", dot: DOT.blue },
+  "impound.document.commitment_term.access": { label: "Termo de compromisso consultado", dot: DOT.slate },
+  "impound.received_document.created": { label: "Ofício recebido registrado", dot: DOT.blue },
+  "impound.received_document.voided": { label: "Ofício recebido anulado", dot: DOT.amber },
+  "impound.notification.issued": { label: "Notificação emitida", dot: DOT.blue },
+  "impound.notification.registered_performed": { label: "Notificação registrada como cumprida", dot: DOT.green },
+  "impound.notification.waived": { label: "Notificação dispensada", dot: DOT.amber },
+  "impound.notification.dispatched": { label: "Notificação enviada", dot: DOT.blue },
+  "impound.notification.returned": { label: "Retorno de notificação registrado", dot: DOT.slate },
+  "impound.notification.dispatch_voided": { label: "Envio de notificação anulado", dot: DOT.amber },
+  "impound.presentation.created": { label: "Apresentação do veículo registrada", dot: DOT.blue },
+  "impound.presentation.completed": { label: "Apresentação do veículo concluída", dot: DOT.green },
+  "impound.presentation.corrected": { label: "Apresentação do veículo corrigida", dot: DOT.amber },
+  "impound.presentation.voided": { label: "Apresentação do veículo anulada", dot: DOT.red },
+  "impound.legacy_sale_regularization.requested": { label: "Regularização de venda antiga pedida", dot: DOT.amber },
+  "impound.legacy_sale_regularization.approved": { label: "Regularização de venda antiga aprovada", dot: DOT.green },
+  "release.started": { label: "Liberação iniciada", dot: DOT.blue },
+  "release.recipient_set": { label: "Responsável pela retirada informado", dot: DOT.blue },
+  "release.transport_set": { label: "Forma de saída informada", dot: DOT.blue },
+  "release.requirement_checked": { label: "Exigência da liberação conferida", dot: DOT.green },
+  "release.authority_approved": { label: "Liberação autorizada", dot: DOT.green },
+  "release.authority_revoked": { label: "Autorização da liberação cancelada", dot: DOT.red },
+  "release.internal_approval_undone": { label: "Autorização interna desfeita", dot: DOT.amber },
+  "release.consumed": { label: "Saída do veículo concluída", dot: DOT.green },
+  "release.for_repair_setup": { label: "Saída para reparo preparada", dot: DOT.blue },
+  "release.for_repair_started": { label: "Saída para reparo iniciada", dot: DOT.amber },
+  "release.for_repair_returned": { label: "Retorno do reparo registrado", dot: DOT.green },
+  "release.legacy_billed_period.registered": { label: "Período já cobrado registrado", dot: DOT.blue },
+  "release.legacy_billed_period.corrected": { label: "Período já cobrado corrigido", dot: DOT.amber },
+  "charging.charge.created": { label: "Débito do veículo lançado", dot: DOT.blue },
+  "charging.comment.created": { label: "Comentário de cobrança registrado", dot: DOT.slate },
+  "charging.entry_composition.registered": { label: "Débitos da entrada lançados", dot: DOT.blue },
+  "charging.entry_exemption.registered": { label: "Isenção da entrada registrada", dot: DOT.amber },
+  "charging.removal.created": { label: "Cobrança de remoção lançada", dot: DOT.blue },
+  "charging.removal.exit_adjustment.created": { label: "Ajuste da remoção na saída lançado", dot: DOT.amber },
+  "charging.removal_tariff.tie_break": { label: "Tarifa de remoção escolhida entre iguais", dot: DOT.slate },
+  "charging.settled": { label: "Débitos do veículo quitados", dot: DOT.green },
+  "charging.settlement_reversed": { label: "Quitação do veículo estornada", dot: DOT.red },
+  "charging.settlement_receipt.list": { label: "Recibos do veículo consultados", dot: DOT.slate },
+  "charging.settlement_receipt.read": { label: "Recibo de quitação aberto", dot: DOT.slate },
+  "charging.settlement_receipt.logo_read": { label: "Logotipo do recibo aberto", dot: DOT.slate },
+  "charging.statement.projected": { label: "Guia de débitos consultada", dot: DOT.slate },
+  "financial_cash_session.opened": { label: "Caixa aberto", dot: DOT.blue },
+  "financial_cash_session.closed": { label: "Caixa fechado", dot: DOT.slate },
+  "financial_cash_session.difference_reviewed": { label: "Diferença de caixa conferida", dot: DOT.green },
+  "cash_in.registered": { label: "Entrada de caixa registrada", dot: DOT.green },
+  "cash_in.reversed": { label: "Entrada de caixa estornada", dot: DOT.red },
+  "cash_out.reversed": { label: "Saída de caixa estornada", dot: DOT.red },
+  "cash_out.finance_reversed": { label: "Saída de caixa estornada pelo financeiro", dot: DOT.red },
 };
 
 // ── Humanização genérica "entidade.verbo" (só entidades/verbos REAIS do backend) ──
@@ -148,13 +234,16 @@ export type AuditKpis = {
   readonly ended: number;
   readonly endedBySystem: number;
   readonly denied: number;
+  /** Só entradas e renovações recusadas; `denied` soma também as recusas por falta de permissão. */
+  readonly deniedLogins: number;
 };
 
 export function computeAuditKpis(events: readonly AuditEventView[]): AuditKpis {
   let logins = 0;
   let logout = 0;
   let revoked = 0;
-  let denied = 0;
+  let deniedLogins = 0;
+  let deniedPermissions = 0;
   const loginActorSet = new Set<string>();
 
   for (const event of events) {
@@ -163,7 +252,8 @@ export function computeAuditKpis(events: readonly AuditEventView[]): AuditKpis {
       loginActorSet.add(event.actor);
     } else if (event.action === "auth.logout") logout += 1;
     else if (event.action === "auth.session.revoked") revoked += 1;
-    else if (event.action === "auth.login.failed" || event.action === "auth.refresh.failed") denied += 1;
+    else if (event.action === "auth.login.failed" || event.action === "auth.refresh.failed") deniedLogins += 1;
+    else if (event.action === "permission.denied") deniedPermissions += 1;
   }
 
   return {
@@ -172,7 +262,8 @@ export function computeAuditKpis(events: readonly AuditEventView[]): AuditKpis {
     loginActors: loginActorSet.size,
     ended: logout + revoked,
     endedBySystem: revoked,
-    denied,
+    denied: deniedLogins + deniedPermissions,
+    deniedLogins,
   };
 }
 

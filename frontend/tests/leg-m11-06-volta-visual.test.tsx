@@ -153,7 +153,7 @@ test("[V1] nenhuma das três aparências mostra a chave técnica do perfil sem d
       assert.match(ficha, new RegExp(`Perfis:\\s*${NEUTRAL_LABEL}`), `ficha da aparência ${appearance}`);
       if (appearance === "C") {
         assert.match(ficha, /O que este acesso permite/);
-        assert.match(ficha, new RegExp(`a definição de ${NEUTRAL_LABEL} não veio do servidor`), "explicação do acesso na aparência C");
+        assert.match(ficha, new RegExp(`a definição de ${NEUTRAL_LABEL} não foi carregada`), "explicação do acesso na aparência C");
       }
     } finally {
       await unmount();

@@ -85,6 +85,8 @@ export function FinancialClassificationsContent(props: {
   const usageById = new Map(props.usageItems.map((usage) => [usage.id, usage]));
   const rows = props.items.filter((item) => matchesCard(item, usageById.get(item.id), props.filter));
   const counts = countCards(props.items, props.usageItems);
+  const { total } = props.pagination;
+  const countLabel = props.items.length === 0 && props.loading ? "Carregando…" : props.items.length === 0 && props.error ? "—" : total === 1 ? "1 registro" : `${total.toLocaleString("pt-BR")} registros`;
   const columns: DenseColumn<ClassificationItem>[] = [
     { key: "name", header: "Nome", sortable: true, sortValue: (item) => item.name, width: "34%", render: (item) => <><strong>{item.name}</strong>{item.isGlobal ? <Chip tone="info"><LockKeyhole size={11} aria-hidden /> comum</Chip> : null}</> },
     { key: "description", header: "Descrição", width: "34%", render: (item) => <span title={item.description ?? undefined}>{item.description ?? "—"}</span> },
@@ -119,7 +121,7 @@ export function FinancialClassificationsContent(props: {
       {props.filter !== "all" ? <Chip tone="info">Filtro: {filterLabel(props.filter)} <button type="button" aria-label="Remover filtro" onClick={() => props.onFilterChange("all")}>×</button></Chip> : null}
 
       <div className="pat-financial-classifications-style-b72c98ef">
-        <Card title={labels.plural} action={<span>{props.pagination.total} registro(s)</span>}>
+        <Card title={labels.plural} action={<span>{countLabel}</span>}>
           <div role="group" aria-label="Situação" className="pat-financial-classifications-style-7f9f3bbf">
             {(["all", "active", "inactive"] as const).map((status) => <Button key={status} type="button" size="sm" variant={props.status === status ? "primary" : "ghost"} aria-pressed={props.status === status} onClick={() => props.onStatusChange(status)}>{status === "all" ? "Todos" : status === "active" ? "Ativos" : "Inativos"}</Button>)}
           </div>
@@ -127,7 +129,7 @@ export function FinancialClassificationsContent(props: {
           {!props.loading && !props.error && rows.length === 0 ? <StatePanel tone="empty" embedded title={`Nenhum ${labels.singular} encontrado`} detail="Ajuste a busca ou os filtros para ver outros registros." /> : null}
           {rows.length ? <DenseTable rows={rows} keyForRow={(item) => item.id} columns={columns} sort={null} onSort={() => undefined} expandedKey={props.expandedId} onRowClick={(item) => props.onToggleRow(item.id)} renderDetail={(item) => <Detail item={item} usage={usageById.get(item.id)} canUpdate={canUpdate} onEdit={props.onEdit} onToggleActive={props.onToggleActive} onOpenFinance={() => navigate(`/finance?classification=${props.type}&classification_id=${encodeURIComponent(item.id)}`)} />} /> : null}
           <footer className="pat-financial-classifications-style-79a631b3">
-            <span>{props.pagination.total ? `${props.pagination.offset + 1}–${Math.min(props.pagination.offset + props.pagination.limit, props.pagination.total)} de ${props.pagination.total}` : "0 registros"}</span>
+            <span>{props.pagination.total ? `${props.pagination.offset + 1}–${Math.min(props.pagination.offset + props.pagination.limit, props.pagination.total)} de ${props.pagination.total}` : countLabel}</span>
             <div className="pat-financial-classifications-style-d9076083"><Button type="button" size="sm" variant="secondary" disabled={props.pagination.offset === 0} onClick={() => props.onOffsetChange(Math.max(0, props.pagination.offset - props.pagination.limit))}>Anterior</Button><Button type="button" size="sm" variant="secondary" disabled={props.pagination.offset + props.pagination.limit >= props.pagination.total} onClick={() => props.onOffsetChange(props.pagination.offset + props.pagination.limit)}>Próxima</Button></div>
           </footer>
         </Card>
@@ -150,7 +152,7 @@ function UsagePanel({ type, items }: { type: "costCenter" | "origin"; items: rea
   const title = type === "costCenter" ? "Contas em aberto, por centro de custo" : "Valor em aberto, por origem";
   const nonZero = items.filter((item) => BigInt(item.openAmountCents) > 0n).sort((a, b) => BigInt(a.openAmountCents) > BigInt(b.openAmountCents) ? -1 : 1).slice(0, 8);
   const max = nonZero.reduce((current, item) => BigInt(item.openAmountCents) > current ? BigInt(item.openAmountCents) : current, 0n);
-  return <Card title={title}>{nonZero.length === 0 ? <StatePanel tone="empty" embedded title="Sem valores em aberto" detail="O gráfico aparecerá quando o servidor devolver uso real." /> : <div role="list" aria-label={title}>{nonZero.map((item) => { const width = max === 0n ? 0 : Number((BigInt(item.openAmountCents) * 100n) / max); return <div key={item.id} role="listitem" className="pat-financial-classifications-style-27ccac28"><div className="pat-financial-classifications-style-f5533608"><strong>{item.name}</strong><span>{formatCents(item.openAmountCents)}</span></div><div aria-hidden className="pat-financial-classifications-style-93fa190a"><div className="pat-financial-classifications-style-f3c6f0c7" style={{ width: `${width}%` }} /></div></div>; })}</div>}</Card>;
+  return <Card title={title}>{nonZero.length === 0 ? <StatePanel tone="empty" embedded title="Sem valores em aberto" detail="O gráfico aparecerá quando houver contas em aberto." /> : <div role="list" aria-label={title}>{nonZero.map((item) => { const width = max === 0n ? 0 : Number((BigInt(item.openAmountCents) * 100n) / max); return <div key={item.id} role="listitem" className="pat-financial-classifications-style-27ccac28"><div className="pat-financial-classifications-style-f5533608"><strong>{item.name}</strong><span>{formatCents(item.openAmountCents)}</span></div><div aria-hidden className="pat-financial-classifications-style-93fa190a"><div className="pat-financial-classifications-style-f3c6f0c7" style={{ width: `${width}%` }} /></div></div>; })}</div>}</Card>;
 }
 
 function matchesCard(item: ClassificationItem, usage: ClassificationUsage | undefined, filter: ClassificationFilter) {

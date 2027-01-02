@@ -1,5 +1,5 @@
 {
-  "description": "Tempo (ms) por arquivo de teste: base do job 159007428567 (backend-postgres, concurrency 4, desconvolução t[i]-t[i-4]); dois censos de backend atualizados pelos tempos TAP do job 159725553665. Suítes novas dos trens T, U, V, W e X usam explicitamente a reserva de banco. Arquivo sem peso usa reserve_db_ms (suíte -db) ou reserve_non_db_ms (memória).",
+  "description": "Tempo (ms) por arquivo de teste: base do job 159007428567 (backend-postgres, concurrency 4, desconvolução t[i]-t[i-4]); dois censos de backend atualizados pelos tempos TAP do job 159725553665; o censo de leitura de OS, pelo maior de 4 rodadas de 02/01 (333, 456, 540 e 652 s; job 165037903265). Suítes novas dos trens T, U, V, W e X usam explicitamente a reserva de banco. Arquivo sem peso usa reserve_db_ms (suíte -db) ou reserve_non_db_ms (memória).",
   "reserve_db_ms": 12000,
   "reserve_non_db_ms": 2000,
   "files": {
@@ -38,7 +38,7 @@
     "tests/leilao-ensaio-ponta-a-ponta-db.test.ts": 45000,
     "tests/leilao-envio-conferencia-pagamento-db.test.ts": 12000,
     "tests/leilao-pacote-confirmado-db.test.ts": 12000,
-    "tests/wo-leitura-census-guard.test.ts": 242340,
+    "tests/wo-leitura-census-guard.test.ts": 652192,
     "tests/san3-05-acessos-de-plataforma-guard.test.ts": 167708,
     "tests/access-profiles-screen-migration-drill-db.test.ts": 50,
     "tests/ass-02-plans-atomico-db.test.ts": 1592,

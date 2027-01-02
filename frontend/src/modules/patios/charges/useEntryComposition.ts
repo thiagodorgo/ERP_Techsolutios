@@ -111,8 +111,8 @@ export function useEntryComposition(
       const nextResult = await registerEntryComposition(stableContext, processId, { ...input, clientActionId });
       setResult(nextResult);
       pendingRef.current = null;
-      await reload();
-      await onSubmitted?.();
+      // A guia não espera a releitura da composição: com a rede lenta ela seguia em zero ao lado do lançamento já gravado.
+      await Promise.all([reload(), onSubmitted?.()]);
       return true;
     } catch (caught) {
       if (caught instanceof ApiError) {

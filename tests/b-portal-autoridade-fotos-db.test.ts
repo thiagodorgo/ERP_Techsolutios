@@ -130,6 +130,8 @@ if (!databaseUrl) {
 
   test("T-FOTDB-03 credencial sem permissão de foto é 403, a tela recebe o mesmo sinal, e a mudança vale na hora", async () => {
     const m = await montar();
+    // A lista de pátios, que leva o sinal, só existe para a unidade com pátio ligado no cadastro.
+    await m.h.admin.authorityUnitYard.create({ data: { tenant_id: m.org, unit_id: m.unidade, yard_id: m.p1 } });
     const credencial = await novaCredencial(m, m.unidade);
     const token = await sessao(credencial);
     const podeEnviar = async (app: string) => (await (await fetch(`${app}/portal/v1/authority/yards`, { headers: { authorization: token } })).json()).data?.canUploadPhotos;

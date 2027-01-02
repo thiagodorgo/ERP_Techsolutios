@@ -20,8 +20,10 @@ type PersistentRbacContextMiddlewareOptions = {
 
 let defaultResolverPromise: Promise<PersistentAuthorizationResolver | null> | undefined;
 
-// Uma leitura HTTP pode atravessar vários roteadores; o resultado só vale para o ator desta requisição.
-const defaultReadAuthorizationByRequest = new WeakMap<Request, {
+// Um pedido, de consulta ou de gravação, atravessa dezenas de roteadores: a permissão é lida no banco uma vez e vale para
+// a mesma pessoa e organização até o fim DESTE pedido, nunca para outro. Permissão retirada vale no pedido seguinte.
+// Resolvedor injetado pela rota não entra aqui, e quem confere de novo dentro da própria gravação continua conferindo.
+const defaultAuthorizationByRequest = new WeakMap<Request, {
   readonly tenantId: string;
   readonly userId: string;
   readonly result: Promise<PersistentAuthorizationResult>;
@@ -71,13 +73,13 @@ export function createPersistentRbacContextMiddleware(
       }
 
       const { tenantId, userId } = request.actor;
-      const reuseDefaultRead = !options.resolveAuthorization && (request.method === "GET" || request.method === "HEAD");
-      const cached = reuseDefaultRead ? defaultReadAuthorizationByRequest.get(request) : undefined;
+      const reusable = !options.resolveAuthorization;
+      const cached = reusable ? defaultAuthorizationByRequest.get(request) : undefined;
       const pending = cached?.tenantId === tenantId && cached.userId === userId
         ? cached.result
         : resolver({ tenantId, userId });
-      if (reuseDefaultRead && pending !== cached?.result) {
-        defaultReadAuthorizationByRequest.set(request, { tenantId, userId, result: pending });
+      if (reusable && pending !== cached?.result) {
+        defaultAuthorizationByRequest.set(request, { tenantId, userId, result: pending });
       }
       const authorization = await pending;
 

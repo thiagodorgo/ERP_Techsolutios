@@ -6,7 +6,6 @@ import { CategoryDonut, Sparkline } from "../../../components/charts";
 import { parseCriticalOrder, type DashboardSummaryByStatus } from "../dashboard.adapter";
 import {
   BlockEmpty,
-  BlockForbidden,
   BlockTable,
   buildPriorityQueue,
   CRITICAL_TABS,
@@ -26,6 +25,7 @@ import {
   SkeletonRows,
   sortCritical,
   SummaryFailure,
+  visibleBlocks,
   VolumeBars,
   volumeBody,
   VolumeCard,
@@ -95,7 +95,6 @@ function Carteira({ model }: { readonly model: DashboardViewModel }) {
 
 function CampoAgora({ model }: { readonly model: DashboardViewModel }) {
   const { locations } = model;
-  if (!model.access.readLocations || locations.status === "forbidden") return <BlockForbidden>Seu perfil não vê a localização dos operadores.</BlockForbidden>;
   if (locations.status === "loading") return <span className="pat-skel" data-state="loading" style={{ display: "block", height: 96 }} />;
   if (locations.status === "error") return <BlockEmpty state="error">Não foi possível carregar as localizações.</BlockEmpty>;
   const counts = CAMPO_SEGMENTOS.map((segment) => ({ ...segment, count: locations.items.filter((location) => fieldLabel(location) === segment.label).length }));
@@ -231,6 +230,10 @@ export function DashboardViewB({ notice, ...model }: DashboardViewModel & { read
       </>
     );
 
+  // Quadro sem acesso não aparece; com um a menos, os que ficam dividem a largura da faixa.
+  const show = visibleBlocks(model);
+  const fill = { gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 320px), 1fr))" };
+
   const openCount = model.summary.byStatus ? ETAPAS.reduce((sum, entry) => sum + (model.summary.byStatus as DashboardSummaryByStatus)[entry.key], 0) : null;
 
   return (
@@ -244,7 +247,7 @@ export function DashboardViewB({ notice, ...model }: DashboardViewModel & { read
       <KpiPanel model={model} breakdown filterText={`A lista abaixo está filtrada por este indicador (nas ${all.length} OS críticas).`} />
 
       {model.summary.status === "ready" ? (
-        <div className="apardash-b-ana">
+        <div className="apardash-b-ana" style={show.volume && show.field ? undefined : fill}>
           <VolumeCard model={model} className="apardash-b-vol" subtitle="Últimos 30 dias · abertas, concluídas e canceladas">
             {volumeBody(model, days, () => (
               <>
@@ -274,13 +277,15 @@ export function DashboardViewB({ notice, ...model }: DashboardViewModel & { read
             <div className="pat-card__subtitle pat-card__subtitle--gap">{openCount === null ? "Situações indisponíveis" : `${openCount} OS em aberto · clique filtra a fila`}</div>
             <Carteira model={model} />
           </section>
-          <section className="pat-card">
-            <div className="pat-card__head">
-              <h2 className="pat-card__title">Campo agora</h2>
-            </div>
-            <div className="pat-card__subtitle pat-card__subtitle--gap">Situação dos operadores pela última posição</div>
-            <CampoAgora model={model} />
-          </section>
+          {show.field ? (
+            <section className="pat-card">
+              <div className="pat-card__head">
+                <h2 className="pat-card__title">Campo agora</h2>
+              </div>
+              <div className="pat-card__subtitle pat-card__subtitle--gap">Situação dos operadores pela última posição</div>
+              <CampoAgora model={model} />
+            </section>
+          ) : null}
         </div>
       ) : null}
 
@@ -319,10 +324,12 @@ export function DashboardViewB({ notice, ...model }: DashboardViewModel & { read
         {list}
       </section>
 
-      <div className="pat-dash-duo">
-        <DispatchesCard model={model} />
-        <FieldCard model={model} filter={state.campo} onClearFilter={() => model.onState({ ...state, campo: null })} />
-      </div>
+      {show.dispatches || show.field ? (
+        <div className="pat-dash-duo" style={show.dispatches && show.field ? undefined : fill}>
+          <DispatchesCard model={model} />
+          <FieldCard model={model} filter={state.campo} onClearFilter={() => model.onState({ ...state, campo: null })} />
+        </div>
+      ) : null}
       <EventsCard model={model} />
     </div>
   );

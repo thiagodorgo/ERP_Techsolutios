@@ -84,6 +84,7 @@ class AuthorityWebPage {
 
   Future<void> enter() async {
     await tester.enterText(find.byKey(const Key('entrar-usuario')), 'agente');
+    expect(find.byTooltip('Mostrar senha'), findsOneWidget);
     await tester.enterText(find.byKey(const Key('entrar-senha')), 'segredo');
     await tester.tap(find.byKey(const Key('entrar-botao')));
     await settle();

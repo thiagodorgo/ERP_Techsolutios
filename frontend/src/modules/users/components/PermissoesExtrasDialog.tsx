@@ -63,7 +63,7 @@ export function PermissoesExtrasDialog({ user, context, onClose }: {
       }
     } catch (failure) {
       if (failure instanceof ApiError && failure.reason === "allow_expiration_required") {
-        setError("Informe a validade. O servidor exige uma data para esta permissão.");
+        setError("Informe a validade. Esta permissão exige uma data.");
       } else {
         setGrant(undefined);
         setError("Não foi possível confirmar a concessão. Consulte novamente antes de tentar outra vez.");

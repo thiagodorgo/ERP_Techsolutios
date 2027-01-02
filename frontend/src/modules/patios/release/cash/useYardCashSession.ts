@@ -81,11 +81,14 @@ export function useYardCashSession({
   context,
   line,
   onChanged,
+  onOpened,
 }: {
   readonly context: ReleaseApiContext;
   readonly line: YardCashLine;
   /** O caixa mudou no servidor: quem abriu a janela relê o quadro. */
   readonly onChanged: () => void;
+  /** Este envio abriu o caixa: a janela acaba aqui, e o aviso fica com quem a abriu. Ausente = a janela mostra o caixa aberto. */
+  readonly onOpened?: (notice: CashNotice) => void;
 }) {
   const [phase, setPhase] = useState<CashPhase>({ name: "loading" });
   const [detail, setDetail] = useState<YardCashDetail | null>(null);
@@ -199,7 +202,10 @@ export function useYardCashSession({
       onChanged();
       try {
         const fresh = await readDetail(id);
-        if (alive.current) show(fresh, { tone: "info", title: "Caixa aberto", text: `${fresh.openedBy} ficou como quem abriu, ${cashMoment(fresh.openedAt, new Date())}.` });
+        if (!alive.current) return;
+        const opened: CashNotice = { tone: "info", title: "Caixa aberto", text: `${fresh.openedBy} ficou como quem abriu, ${cashMoment(fresh.openedAt, new Date())}.` };
+        if (onOpened) onOpened(opened); // OPEN_ENDS_THE_WINDOW: o segundo clique não encontra [Fechar caixa]
+        else show(fresh, opened);
       } catch (error) {
         if (alive.current) showLoadError(error, "O caixa foi aberto, mas não foi possível mostrar os dados");
       }

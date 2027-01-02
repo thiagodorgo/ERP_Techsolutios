@@ -247,6 +247,7 @@ export type ReleaseGateKey =
   | "recipient_missing"
   | "recipient_contact_missing"
   | "carrier_not_authorized"
+  | "transport_mode_missing"
   | "legacy_billed_period";
 
 // Seções do painel para onde os cartões e as linhas levam.
@@ -260,6 +261,8 @@ export type ReleaseGatePrecondition = {
   readonly satisfied: boolean;
   /** O perfil não vê os valores: não dá para dizer se está atendida nem se está pendente. */
   readonly hidden?: boolean;
+  /** Aparece como pendência, mas não trava a conclusão (o servidor também não trava). */
+  readonly advisory?: boolean;
 };
 
 export type ReleaseApiContext = {

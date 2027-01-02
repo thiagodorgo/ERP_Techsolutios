@@ -134,6 +134,12 @@ class _Server implements HttpClientAdapter {
             'error': {'code': 'SEM_RESPOSTA'},
           });
     await reply.gate?.future;
+    if (reply.status == 0) {
+      throw DioException(
+        requestOptions: options,
+        type: DioExceptionType.connectionError,
+      );
+    }
     return ResponseBody.fromString(
       jsonEncode(reply.body),
       reply.status,
@@ -570,4 +576,18 @@ void main() {
       );
     },
   );
+
+  // A7 — com internet, o endereço que não responde não é "sem conexão".
+  for (final status in [0, 502]) {
+    testWidgets('servidor fora com internet ligada ($status) — diz que o '
+        'acesso está fora do ar', (tester) async {
+      await _abre(tester, [_Reply(status, const {})]);
+      await _entra(tester);
+      expect(
+        find.text('O acesso está fora do ar. Tente mais tarde.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Sem conexão'), findsNothing);
+    });
+  }
 }

@@ -61,11 +61,11 @@ import { InTransitPill, YardTransferCard } from "../components/YardTransferCard"
 import { YardTransferArrivalModal } from "../components/YardTransferModals";
 import type { DossieSections, ProcessoDossieViewProps } from "../components/aparencias/processoDossie.shared";
 import { ProcessoDossieViewC, type DossieSectionId } from "../components/aparencias/ProcessoDossieViewC";
-import { createWarningText, deriveActiveHold, deriveDuplicateOf, deriveReturnProcess, getVehicleLabel } from "../processes.adapter";
+import { createWarningText, declaredEntryText, deriveActiveHold, deriveDuplicateOf, deriveReturnProcess, getVehicleLabel } from "../processes.adapter";
 import { receiptSection } from "../recepcao.logic";
 import type { ImpoundStatus, ProcessCreateWarning, ProcessExitAct, ProcessesApiContext, YardTransferView } from "../processes.types";
 import { awaitsServiceOrder } from "../service-order-link.service";
-import { useCustodyHistory } from "../useCustodyHistory";
+import { custodyVersion, useCustodyHistory } from "../useCustodyHistory";
 import { useVehicleType } from "../useVehicleType";
 import { releaseRequiresExitInspection } from "../useYardExitComparison";
 import { removalPartyNames, useRemovalPartyOptions } from "../removal-parties";
@@ -190,10 +190,12 @@ function ProcessoDossiePageContent({ processId }: { readonly processId: string |
   const [linkingId, setLinkingId] = useState<string | null>(null);
   useEffect(() => { if (!canLinkServiceOrder) setLinkingId(null); }, [canLinkServiceOrder]);
   const [linkedNote, setLinkedNote] = useState<{ readonly processId: string; readonly code: string } | null>(null);
+  // O que acabou de ser gravado nesta ficha: a chegada ou o recebimento do veículo.
+  const [savedStep, setSavedStep] = useState<"arrival" | "receipt" | null>(null);
   const [exitAct, setExitAct] = useState<ProcessExitAct | null>(null);
   const [judicialTermFor, setJudicialTermFor] = useState<string | null>(null);
   const [exitDismissed, setExitDismissed] = useState<string | null>(null);
-  const vehicleType = useVehicleType(context, process?.vehicleTypeId);
+  const vehicleType = useVehicleType(context, process);
   const parties = useRemovalPartyOptions(context, permissions, { enabled: Boolean(process?.supplierId || process?.towDriverId) });
   // B-FECHA-RECEPCAO-TELA — a janela da recepção guarda o veículo de quando foi aberta e fica FORA da vista: a releitura
   // de fundo que falha (rede, 401, 403) tira a vista da tela, e o que está sendo digitado não pode ir junto.
@@ -255,7 +257,7 @@ function ProcessoDossiePageContent({ processId }: { readonly processId: string |
     notFound: checklistNotFound,
     reload: reloadChecklist,
   } = useProcessChecklistRuns(processId, openedChecklist);
-  const { items: historyItems, loading: historyLoading, loaded: historyLoaded, error: historyError, reload: reloadHistory } = useCustodyHistory(processId, openedCustody);
+  const { items: historyItems, loading: historyLoading, loaded: historyLoaded, error: historyError, reload: reloadHistory } = useCustodyHistory(processId, openedCustody, custodyVersion(process));
 
   const backLink = (
     <Link to={`/patios/processos${listSearch}`} className="ondas-processodossiepage-1" >
@@ -265,6 +267,8 @@ function ProcessoDossiePageContent({ processId }: { readonly processId: string |
 
   let view = null;
   if (process && !denied) {
+    const declaredEntry = declaredEntryText(process);
+    const exitAuthorized = release?.data.status === "AUTHORIZED" || release?.data.status === "COMPLETED";
     const header = (
       <PageHeader
         kicker="PÁTIOS · PROCESSOS"
@@ -277,6 +281,7 @@ function ProcessoDossiePageContent({ processId }: { readonly processId: string |
           <>
             Autoridade solicitante: {process.originAuthority || "—"}
             {process.legalBasis ? ` · ${process.legalBasis}` : ""}
+            {declaredEntry ? ` · Entrada · ${declaredEntry}` : ""}
             {duplicateOf ? (
               <>
                 {" · Repetido de outro processo. "}
@@ -319,7 +324,7 @@ function ProcessoDossiePageContent({ processId }: { readonly processId: string |
                   </Button>
                 </>
               ) : canChooseSpot ? (
-                <Button type="button" onClick={() => setMoveState({ kind: "allocate" })}>
+                <Button type="button" variant={exitAuthorized ? "secondary" : "primary"} onClick={() => setMoveState({ kind: "allocate" })}>
                   <Plus size={15} aria-hidden /> Alocar vaga
                 </Button>
               ) : null
@@ -353,6 +358,9 @@ function ProcessoDossiePageContent({ processId }: { readonly processId: string |
         {linkedNote?.processId === process.id ? (
           <div role="status"><Alert title={`Vínculo gravado: ${linkedNote.code}.`} tone="info">O vínculo foi gravado na custódia do veículo.</Alert></div>
         ) : null}
+        {savedStep ? (
+          <div role="status"><Alert title={savedStep === "arrival" ? "Chegada registrada." : "Veículo recebido."} tone="info">{savedStep === "arrival" ? "O veículo está no pátio. Siga pela vistoria." : "O veículo está sob a guarda do pátio."}</Alert></div>
+        ) : null}
         {yardTransfer ? (
           <Card title="A caminho de outro pátio">
             <YardTransferCard
@@ -381,7 +389,7 @@ function ProcessoDossiePageContent({ processId }: { readonly processId: string |
         originCity={process.removalOriginCity} destinationCity={process.removalDestinationCity} />,
       identity: (
         <>
-          <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} spotUnread={spotUnread} vehicleTypeName={vehicleType?.name ?? null} canOpenServiceOrder={canOpenServiceOrder} removalParties={removalPartyNames(process, parties)} />
+          <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} spotUnread={spotUnread} vehicleTypeName={process.vehicleTypeName ?? vehicleType?.name ?? null} canOpenServiceOrder={canOpenServiceOrder} removalParties={removalPartyNames(process, parties)} />
           <ProcessFinancialInstitutionCard process={process} context={context} onChanged={() => void reload()} />
           <ProcessPeopleCard processId={process.id} context={context} canUpdate={canUpdate} onChanged={() => void reload()} appearance="C" financialInstitutionName={process.financialInstitutionName} enteredAt={process.enteredAt} vehiclePlate={process.vehiclePlate} />
         </>
@@ -418,6 +426,7 @@ function ProcessoDossiePageContent({ processId }: { readonly processId: string |
             canConfirmDocuments={process.canConfirmReceptionDocuments === true}
             canRegisterPending={process.canRegisterReceptionPending === true}
             canReceiveVehicle={process.canReceiveVehicle === true}
+            onReceived={() => setSavedStep("receipt")}
             onReceiptChanged={() => {
               void reload();
               void reloadStatement();
@@ -447,6 +456,7 @@ function ProcessoDossiePageContent({ processId }: { readonly processId: string |
             processId={process.id}
             context={context}
             exitRequired={releaseRequiresExitInspection(release)}
+            entryCompleted={Boolean(inspection?.inspection.completedAt)}
             runs={checklistRuns}
             read={checklistRead}
             denied={checklistDenied || checklistNotFound}
@@ -489,6 +499,7 @@ function ProcessoDossiePageContent({ processId }: { readonly processId: string |
               onRetry={() => void reload(true)}
               context={context}
               onDone={() => {
+                setSavedStep(process.status === "IN_REMOVAL" ? "arrival" : process.status === "RECEPTION" ? "receipt" : null);
                 void reload();
                 void reloadStatement();
               }}
@@ -505,6 +516,7 @@ function ProcessoDossiePageContent({ processId }: { readonly processId: string |
             onRetry={() => void reload(true)}
             context={context}
             onDone={() => {
+              setSavedStep(null);
               void reload();
               void reloadStatement();
             }}
@@ -737,6 +749,7 @@ function ProcessoDossiePageContent({ processId }: { readonly processId: string |
           canTransition={canTransition && canReceive && process?.id === reception.processId && process.canReceiveVehicle === true}
           initialTarget={reception.target}
           onClose={() => setReception(null)}
+          onReceived={() => setSavedStep("receipt")}
           onChanged={() => {
             void reload();
             void reloadStatement();

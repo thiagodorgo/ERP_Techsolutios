@@ -111,7 +111,14 @@ export async function noPortal(m: MundoTriagem, credencial: string, method: stri
   return { status: r.status, body: lido };
 }
 
-export const pedir = (m: MundoTriagem, credencial: string, body: unknown): Promise<Resposta> => noPortal(m, credencial, "POST", "/removals", body);
+/** O pedido pelo portal. A referência das fotos muda a cada pedido: conferida aqui, vai em `fotos` e sai da comparação do corpo. */
+export async function pedir(m: MundoTriagem, credencial: string, body: unknown): Promise<Resposta & { readonly fotos?: string }> {
+  const r = await noPortal(m, credencial, "POST", "/removals", body);
+  if (r.status !== 200) return r;
+  const { photoTargetRef, ...data } = r.body.data;
+  assert.match(String(photoTargetRef), /^[0-9a-f-]{36}$/);
+  return { status: r.status, body: { ...r.body, data }, fotos: photoTargetRef };
+}
 
 // Os cenários que representam o operador enviam a revisão lida antes da ação.
 export async function aceitarRevisado(m: MundoTriagem, quem: Pessoa, id: string): Promise<Resposta> {

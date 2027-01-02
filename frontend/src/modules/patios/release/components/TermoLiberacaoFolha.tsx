@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+import { formatDocumentBr } from "../../../../lib/mascaras-br";
 import { textWidth } from "../../../../lib/metrica-helvetica";
 import { BranchLetterhead, TERMO_PAGE_WIDTH_PT, TERMO_TEXT_FILL } from "../../../registry/branches/components/BranchLetterhead";
 import type { ReleaseTerm } from "../release.types";
@@ -103,6 +104,7 @@ function Text({
   size,
   bold = false,
   wordSpacing,
+  maxWidth,
   children,
 }: {
   readonly k: string;
@@ -111,10 +113,13 @@ function Text({
   readonly size: number;
   readonly bold?: boolean;
   readonly wordSpacing?: number;
+  /** Texto que passaria deste limite é estreitado para não cobrir o campo ao lado. */
+  readonly maxWidth?: number;
   readonly children: ReactNode;
 }) {
+  const fitted = maxWidth !== undefined && typeof children === "string" && textWidth(children, size, bold) > maxWidth;
   return (
-    <text x={x} y={y} fontSize={size} fontWeight={bold ? "bold" : "normal"} fill={TERMO_TEXT_FILL} wordSpacing={wordSpacing} data-termo={k} xmlSpace="preserve">
+    <text {...(fitted ? { textLength: maxWidth, lengthAdjust: "spacingAndGlyphs" } : {})} x={x} y={y} fontSize={size} fontWeight={bold ? "bold" : "normal"} fill={TERMO_TEXT_FILL} wordSpacing={wordSpacing} data-termo={k} xmlSpace="preserve">
       {children}
     </text>
   );
@@ -124,7 +129,10 @@ function Rule({ y }: { readonly y: number }) {
   return <line x1={RULE_X1} y1={y} x2={RULE_X2} y2={y} stroke="#000000" strokeWidth={0.2} data-termo-regua="" />;
 }
 
-type FieldRow = { readonly key: string; readonly label: string; readonly x: number; readonly y: number; readonly valueX: number; readonly value: string };
+type FieldRow = { readonly key: string; readonly label: string; readonly x: number; readonly y: number; readonly valueX: number; readonly value: string; readonly maxWidth?: number };
+
+/** CPF ou CNPJ só com dígitos ganha a pontuação; o que já veio pontuado ou oculto sai como veio. */
+const plainDocument = (value: string): string => (/^\d+$/.test(value) ? formatDocumentBr(value) : value);
 
 function Field({ row }: { readonly row: FieldRow }) {
   return (
@@ -132,7 +140,7 @@ function Field({ row }: { readonly row: FieldRow }) {
       <Text k={`label:${row.key}`} x={row.x} y={row.y} size={8}>
         {row.label}
       </Text>
-      <Text k={`value:${row.key}`} x={row.valueX} y={row.y} size={8} bold>
+      <Text k={`value:${row.key}`} x={row.valueX} y={row.y} size={8} bold maxWidth={row.maxWidth}>
         {row.value}
       </Text>
     </>
@@ -249,7 +257,7 @@ export function TermoLiberacaoFolha({ term, logoUrl = null, judicial = false, ju
   const vehicle: readonly FieldRow[] = [
     { key: "enteredDate", label: "Entrada:", x: 36, y: 180, valueX: 70, value: term.vehicle.enteredDate },
     { key: "enteredTime", label: "Hora:", x: 190, y: 180, valueX: 215, value: term.vehicle.enteredTime },
-    { key: "origin", label: "Origem:", x: 37, y: 190, valueX: 70, value: term.vehicle.origin },
+    { key: "origin", label: "Origem:", x: 37, y: 190, valueX: 70, value: term.vehicle.origin, maxWidth: 116 },
     { key: "removalDocumentNumber", label: "DRV:", x: 190, y: 190, valueX: 215, value: term.vehicle.removalDocumentNumber },
     { key: "typeName", label: "Tipo:", x: 345, y: 190, valueX: 370, value: term.vehicle.typeName },
     { key: "plate", label: "Placa:", x: plateLabelX, y: 200, valueX: 70, value: term.vehicle.plate },
@@ -257,15 +265,15 @@ export function TermoLiberacaoFolha({ term, logoUrl = null, judicial = false, ju
     { key: "model", label: "Modelo:", x: 335, y: 200, valueX: 370, value: term.vehicle.model },
     { key: "color", label: "Cor:", x: 50, y: 210, valueX: 70, value: term.vehicle.color },
     { key: "chassis", label: "Chassi:", x: 183, y: 210, valueX: 215, value: term.vehicle.chassis },
-    { key: "renavam", label: "Renavan:", x: 329, y: 210, valueX: 370, value: term.vehicle.renavam },
+    { key: "renavam", label: "Renavam:", x: 329, y: 210, valueX: 370, value: term.vehicle.renavam },
     { key: "ownerName", label: "Proprietário:", x: 21, y: 220, valueX: 70, value: term.vehicle.ownerName },
-    { key: "ownerDocument", label: "CPF/CNPJ:", x: 322, y: 220, valueX: 370, value: term.vehicle.ownerDocument },
+    { key: "ownerDocument", label: "CPF/CNPJ:", x: 322, y: 220, valueX: 370, value: plainDocument(term.vehicle.ownerDocument) },
   ];
   const recipient: readonly FieldRow[] = [
     { key: "recipientName", label: "Nome:", x: 40, y: 260, valueX: 70, value: term.recipient.name },
     isForeign
       ? { key: "recipientDocument", label: "Identificação:", x: 285, y: 260, valueX: 370, value: term.recipient.document }
-      : { key: "recipientDocument", label: "CPF/CNPJ:", x: 322, y: 260, valueX: 370, value: term.recipient.document },
+      : { key: "recipientDocument", label: "CPF/CNPJ:", x: 322, y: 260, valueX: 370, value: plainDocument(term.recipient.document) },
     { key: "recipientPhone", label: "Fone:", x: 43, y: 270, valueX: 70, value: term.recipient.phone },
   ];
   const yard: readonly FieldRow[] = [

@@ -219,13 +219,17 @@ class _OperationalLocationCardState
                 if (latest == null)
                   const Text('Nenhuma localização registrada nesta OS.')
                 else ...[
-                  Text('Última localização: ${_fmtDate(latest.recordedAt)}'),
+                  Text(
+                    'Última localização: ${_fmtDate(latest.recordedAt.toLocal())}',
+                  ),
                   if (latest.accuracyMeters != null)
                     Text(
                       'Precisão: ${latest.accuracyMeters!.toStringAsFixed(1)} m',
                     ),
                   if (latest.syncedAt != null)
-                    Text('Último envio: ${_fmtDate(latest.syncedAt!)}'),
+                    Text(
+                      'Último envio: ${_fmtDate(latest.syncedAt!.toLocal())}',
+                    ),
                   if (latest.lastSafeError != null)
                     Text('Última falha: ${latest.lastSafeError}'),
                 ],

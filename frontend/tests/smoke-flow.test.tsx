@@ -1485,8 +1485,8 @@ test("dashboard operacional (C3) renderiza seções, KPIs reais e nada de dado t
   const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
   const { DashboardPage } = await import("../src/pages/DashboardPage");
 
-  // "Gerenciar cadastros" só aparece para quem lê clientes.
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, permissions: [...mockSession.user.permissions, "customers:read"] } });
+  // "Gerenciar cadastros" só aparece para quem lê clientes; volume, despachos e campo, para quem os pode ver.
+  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, permissions: [...mockSession.user.permissions, "customers:read", "work_orders:read", "field_location:read", "field_dispatch:read"] } });
   browser.localStorage.setItem(
     "erp-techsolutions.active-context",
     JSON.stringify({

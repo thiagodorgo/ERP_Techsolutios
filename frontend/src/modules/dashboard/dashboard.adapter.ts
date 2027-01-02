@@ -653,12 +653,48 @@ const EVENT_TYPE_META: Record<string, { label: string; tone: DashboardTone }> = 
   cancelled: { label: "OS cancelada", tone: "danger" },
   work_order_rejected: { label: "OS recusada", tone: "danger" },
   rejected: { label: "OS recusada", tone: "danger" },
+  work_order_updated: { label: "OS atualizada", tone: "neutral" },
+  work_order_closed: { label: "OS encerrada", tone: "success" },
+  work_order_unable_to_start: { label: "Serviço não pôde começar", tone: "danger" },
+  work_order_mileage_updated: { label: "Quilometragem atualizada", tone: "neutral" },
+  work_order_yard_arrival: { label: "Chegada ao pátio", tone: "info" },
+  work_order_yard_changed: { label: "Pátio da OS alterado", tone: "info" },
+  work_order_checklist_added: { label: "Vistoria incluída", tone: "accent" },
+  work_order_checklist_removed: { label: "Vistoria retirada", tone: "warning" },
+  work_order_checklists_cleared: { label: "Vistorias retiradas", tone: "warning" },
+  work_order_checklist_run_deferred: { label: "Vistoria adiada", tone: "warning" },
+  work_order_checklist_missing_at_dispatch: { label: "Despacho sem vistoria", tone: "warning" },
+  work_order_approval_requested: { label: "Aprovação solicitada", tone: "accent" },
   work_order_note_added: { label: "Anotação registrada", tone: "neutral" },
   note_added: { label: "Anotação registrada", tone: "neutral" },
   evidence_uploaded: { label: "Evidência anexada", tone: "accent" },
   approval_requested: { label: "Aprovação solicitada", tone: "accent" },
   approval_approved: { label: "Aprovação concedida", tone: "success" },
   approval_rejected: { label: "Aprovação recusada", tone: "danger" },
+};
+
+// Mensagens automáticas já gravadas no histórico (em inglês ou sem acento): a tela traduz; texto escrito por pessoa não muda.
+const EVENT_MESSAGE: Readonly<Record<string, string>> = {
+  "Mobile accepted dispatch.": "Técnico aceitou o despacho.",
+  "Mobile technician en route.": "Técnico a caminho.",
+  "Mobile arrived on site.": "Técnico chegou ao local.",
+  "Mobile started work order.": "Técnico iniciou o serviço.",
+  "Mobile paused work order.": "Técnico pausou o serviço.",
+  "Mobile requested approval.": "Técnico pediu aprovação.",
+  "Mobile completed work order.": "Técnico concluiu o serviço.",
+  "Mobile cancelled work order.": "Técnico cancelou o serviço.",
+  "Mobile updated work order status.": "Técnico atualizou a situação do serviço.",
+  "Mobile definiu viatura/equipe.": "Técnico definiu a viatura ou a equipe.",
+  "Ordem de servico criada.": "Ordem de serviço criada.",
+  "Ordem de servico aberta.": "Ordem de serviço aberta.",
+  "Ordem de servico atualizada.": "Ordem de serviço atualizada.",
+  "Ordem de servico duplicada.": "Ordem de serviço duplicada.",
+  "Ordem de servico atribuida.": "Ordem de serviço atribuída.",
+  "Ordem de servico aceita.": "Ordem de serviço aceita.",
+  "Ordem de servico concluida.": "Ordem de serviço concluída.",
+  "Ordem de servico cancelada.": "Ordem de serviço cancelada.",
+  "Ordem de servico recusada.": "Ordem de serviço recusada.",
+  "Quilometragem da ordem de servico atualizada.": "Quilometragem da ordem de serviço atualizada.",
 };
 
 /** Rótulo/tonalidade de evento; desconhecido é humanizado sem quebrar. */
@@ -717,13 +753,14 @@ function parseRecentEvent(input: unknown): DashboardRecentEvent | null {
   if (!id) return null;
   const eventType = summaryString(record, ["eventType", "event_type"]) ?? "";
   const meta = eventTypeMeta(eventType);
+  const message = summaryString(record, ["message"]);
   return {
     id,
     workOrderId: summaryString(record, ["workOrderId", "work_order_id"]),
     eventType,
     eventLabel: meta.label,
     // Mensagem humana do backend; se ausente, cai no rótulo (nunca UUID cru).
-    message: summaryString(record, ["message"]) ?? meta.label,
+    message: message ? EVENT_MESSAGE[message] ?? message : meta.label,
     createdAt: summaryString(record, ["createdAt", "created_at"]),
     tone: meta.tone,
   };

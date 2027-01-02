@@ -11,6 +11,7 @@ import '../../shared/theme/ps_cores.dart';
 import '../../shared/theme/ps_letra.dart';
 import '../../shared/ui/mobile_kit.dart';
 import '../../shared/ui/organization_avatar.dart';
+import '../../shared/ui/password_reveal.dart';
 import 'auth_models.dart';
 
 /// B-APP-ORG (Q4): o e-mail que "Entrar em outra organização" deixa
@@ -30,6 +31,9 @@ class LoginEmailPrefill extends Notifier<String?> {
 const kLoginOfflineMessage =
     'Sem conexão. Para entrar, o aparelho precisa de internet.';
 
+/// Com internet, mas sem resposta do endereço de acesso.
+const kLoginUnavailableMessage = 'O acesso está fora do ar. Tente mais tarde.';
+
 /// B-FECHA-M11-05R (F3): os textos do "Esqueci minha senha".
 const kRecoverySentMessage =
     'Se este e-mail estiver cadastrado, você vai receber em alguns minutos '
@@ -46,12 +50,16 @@ const kRecoverySentSubtitle = 'Confira a sua caixa de entrada';
 const kRecoveryDeliveryOffSubtitle =
     'Peça ao administrador a redefinição do seu acesso';
 const kRecoveryOfflineMessage = 'Sem conexão. O pedido não foi enviado.';
+const kRecoveryNeedsEmailMessage =
+    'Digite um e-mail. Autoridade: peça um novo link a quem fez o seu '
+    'cadastro.';
 const kRecoveryRequestErrorMessage =
     'Não foi possível enviar agora. Tente novamente.';
 // O exemplo do campo de e-mail da folha de recuperação. Fica numa constante fora
 // da âncora `hintText:`: o exame de texto exibido (B-SAN3-19b T6) leria
 // "empresa.com.br" como chave de ação se o literal estivesse ali.
 const _kRecoveryEmailHint = 'voce@empresa.com.br';
+const _kLoginHint = 'voce@empresa.com.br ou usuario';
 
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
@@ -120,7 +128,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final safeError = switch (authAsync) {
       AsyncError(error: TenantSelectionRequiredError()) => null,
       AsyncError(error: ApiNetworkError() || ApiTimeoutError()) =>
-        kLoginOfflineMessage,
+        offline ? kLoginOfflineMessage : kLoginUnavailableMessage,
+      AsyncError(error: ApiServerError(statusCode: 502 || 503 || 504)) =>
+        kLoginUnavailableMessage,
       AsyncError(:final error) =>
         error is ApiError
             ? error.safeMessage
@@ -257,8 +267,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (ctx) =>
-          _RecuperarSenhaSheet(prefillEmail: _emailController.text.trim()),
+      // O usuário da autoridade não recebe link por e-mail.
+      builder: (ctx) => _RecuperarSenhaSheet(
+        prefillEmail: _emailController.text.contains('@')
+            ? _emailController.text.trim()
+            : '',
+      ),
     );
   }
 }
@@ -403,29 +417,32 @@ class _EntrarCard extends StatelessWidget {
             const SizedBox(height: 14),
           ],
           if (error != null) ...[_ErrorBox(error!), const SizedBox(height: 14)],
-          const _FieldLabel('E-mail'),
+          const _FieldLabel('E-mail ou usuário'),
           TextField(
             controller: emailController,
             keyboardType: TextInputType.emailAddress,
             textInputAction: TextInputAction.next,
             enabled: !isLoading,
-            decoration: _fieldDecoration(
-              context.psCores,
-              hint: 'voce@empresa.com.br',
-            ),
+            decoration: _fieldDecoration(context.psCores, hint: _kLoginHint),
           ),
           const SizedBox(height: 12),
           const _FieldLabel('Senha'),
-          TextField(
-            controller: passwordController,
-            obscureText: true,
-            textInputAction: TextInputAction.done,
+          PasswordReveal(
             enabled: !isLoading,
-            onSubmitted: canSubmit ? (_) => onSubmit() : null,
-            decoration: _fieldDecoration(
-              context.psCores,
-              hint: '••••••••',
-              prefix: Icons.lock_outline,
+            builder: (obscured, eye) => TextField(
+              controller: passwordController,
+              obscureText: obscured,
+              autocorrect: false,
+              enableSuggestions: false,
+              textInputAction: TextInputAction.done,
+              enabled: !isLoading,
+              onSubmitted: canSubmit ? (_) => onSubmit() : null,
+              decoration: _fieldDecoration(
+                context.psCores,
+                hint: '••••••••',
+                prefix: Icons.lock_outline,
+                suffix: eye,
+              ),
             ),
           ),
           const SizedBox(height: 18),
@@ -464,6 +481,7 @@ class _EntrarCard extends StatelessWidget {
     PsCores c, {
     required String hint,
     IconData? prefix,
+    Widget? suffix,
   }) {
     return InputDecoration(
       hintText: hint,
@@ -471,6 +489,7 @@ class _EntrarCard extends StatelessWidget {
       prefixIcon: prefix != null
           ? Icon(prefix, size: 18, color: c.textoMudo)
           : null,
+      suffixIcon: suffix,
       filled: true,
       fillColor: c.superficie2,
       isDense: true,
@@ -725,6 +744,10 @@ class _RecuperarSenhaSheetState extends ConsumerState<_RecuperarSenhaSheet> {
   Future<void> _enviar() async {
     final email = _email.text.trim();
     if (email.isEmpty || _busy) return;
+    if (!email.contains('@')) {
+      setState(() => _error = kRecoveryNeedsEmailMessage);
+      return;
+    }
     final offline = ref.read(networkStatusProvider) == NetworkStatus.offline;
     setState(() {
       _busy = true;

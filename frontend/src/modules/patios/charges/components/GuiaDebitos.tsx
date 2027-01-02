@@ -23,6 +23,7 @@ import { ConferenciaPeriodoModal } from "../../legacy-billing/ConferenciaPeriodo
 import { useLegacyBillingContext } from "../../legacy-billing/useLegacyBilling";
 import type { ChargeCommentView, ChargeKind, ChargeLine, ChargeStatementView, ChargeSubtotal, DailyModel } from "../charges.types";
 import { ChargeCommentForm } from "./ChargeCommentsPanel";
+import { DailyPendingAlert } from "./DailyPendingAlert";
 // (5) Guia de débitos — memória de cálculo do processo (RN-DIA-06). B-LEG-M03-03e-a: refeita no padrão do sistema
 // (D-TELAS-SEGUEM-O-PADRAO), a partir das telas-modelo `ProcessoDossiePage.tsx` (dossiê), `WorkOrdersPage.tsx` (lista
 // e linha) e da própria guia anterior; uma aparência só (§4.5 do plano). Padrão de painel com lista
@@ -198,7 +199,7 @@ function EmptyGuide() {
     <StatePanel
       tone="empty"
       title="Nenhum encargo registrado"
-      detail="Os encargos aparecem aqui conforme o motor de diárias acumula e os lançamentos manuais são registrados."
+      detail="Os encargos aparecem aqui conforme as diárias vencem e os lançamentos manuais são registrados."
       embedded
     />
   );
@@ -306,7 +307,7 @@ function GuideBody({
       {stale ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={onRetry} /> : null}
       {pending ? (
         <Alert title="Reconciliação pendente" tone="warning">
-          {`${statement.overAccruedDailies} ${statement.overAccruedDailies === 1 ? "diária acumulada" : "diárias acumuladas"} além do congelamento — o estorno é feito na liberação. Valor exibido apenas para conferência.`}
+          {`${statement.overAccruedDailies} ${statement.overAccruedDailies === 1 ? "diária lançada" : "diárias lançadas"} depois do início da liberação. O estorno é feito na liberação. Valor exibido apenas para conferência.`}
         </Alert>
       ) : null}
 
@@ -323,6 +324,7 @@ function GuideBody({
       ) : null}
 
       <GuideKpis statement={statement} totalLabel={totalLabel} filter={filter} onFilter={onFilter} />
+      <DailyPendingAlert pending={statement.dailyPending} />
 
       {statement.exemption ? (
         <Alert tone="info" title="Isento — valor zero">
@@ -425,7 +427,7 @@ function GuideBody({
 }
 
 function asOfSourceLabel(source: ChargeStatementView["asOfSource"]): string {
-  if (source === "frozen") return "valores congelados";
+  if (source === "frozen") return "valores fixados no início da liberação";
   if (source === "requested") return "data pedida";
   return "agora";
 }

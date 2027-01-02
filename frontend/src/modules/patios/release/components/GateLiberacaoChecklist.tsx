@@ -58,6 +58,7 @@ export function GateLiberacaoChecklist({
   const { ref, compact } = useCompact();
   const enabled = isConsumeEnabled(preconditions);
   const pending = pendingGateCount(preconditions);
+  const advisory = preconditions.filter((item) => item.advisory && isGatePending(item)).map((item) => item.label.toLocaleLowerCase("pt-BR"));
   const visible = onlyPending ? preconditions.filter(isGatePending) : preconditions;
 
   return (
@@ -143,10 +144,12 @@ export function GateLiberacaoChecklist({
           {enabled && error
             ? "O servidor recusou a conclusão. Veja o motivo no alto deste cartão."
             : enabled
-              ? "Todas as pré-condições estão satisfeitas. A liberação pode ser concluída."
+              ? advisory.length > 0
+                ? `A liberação pode ser concluída. Ainda falta informar: ${advisory.join("; ")}.`
+                : "Todas as pré-condições estão satisfeitas. A liberação pode ser concluída."
               : pending === 0
                 ? HIDDEN_AMOUNTS_TEXT
-                : `${pending} ${pending === 1 ? "pré-condição pendente" : "pré-condições pendentes"} na lista. Resolva esses itens para concluir a liberação.`}
+                : `${pending} ${pending === 1 ? "pré-condição pendente" : "pré-condições pendentes"} na lista. Resolva esses itens para concluir a liberação.${advisory.length > 0 ? ` A falta de ${advisory.join("; ")} não impede a conclusão.` : ""}`}
         </p>
         {canConsume ? (
           <Button type="button" onClick={onConsume} disabled={!enabled || busy} aria-label="Concluir liberação">

@@ -23,7 +23,7 @@ import { withChargeCatalogNames } from "./charge.names.js";
 import { getMemoryServiceCatalogRepositoryForTests } from "../service-catalog/service-catalog.service.js";
 import { getMemoryPriceTableRepositoryForTests } from "../price-tables/price-table.service.js";
 import { resolvePublishedPriceTableIdsScoped } from "../price-tables/price-table-resolution.js";
-import { NO_CURRENT_TARIFF_WARNING, NO_DAILY_SERVICE_WARNING, type EntryTariffWarning } from "./charge.types.js";
+import { dailyPendingWarning, NO_CURRENT_TARIFF_WARNING, NO_DAILY_SERVICE_WARNING, type DailyPendingWarning, type EntryTariffWarning } from "./charge.types.js";
 import { createMemoryResolveTariff, resolveDailyTariff, type TariffResolver } from "../tariffs/tariff-resolution.js";
 import { getMemoryTariffRepositoryForTests } from "../tariffs/tariff.service.js";
 import type { EntryChargeOptionPorts } from "./charge.entry-options.js";
@@ -372,9 +372,17 @@ export class ChargeService {
     processId: string,
     at: Date = new Date(),
   ): Promise<EntryTariffWarning | undefined> {
-    const ctx = await this.repository.loadAccrualContext(tenantId, processId);
+    return this.tariffWarningFor(tenantId, await this.repository.loadAccrualContext(tenantId, processId), at, this.resolveTariff);
+  }
+
+  private async tariffWarningFor(
+    tenantId: string,
+    ctx: AccrualContext | undefined,
+    at: Date,
+    resolveTariff: TariffResolver,
+  ): Promise<EntryTariffWarning | undefined> {
     if (!ctx?.dailyServiceCatalogId) return NO_DAILY_SERVICE_WARNING;
-    const tariff = await resolveDailyTariff(this.resolveTariff, {
+    const tariff = await resolveDailyTariff(resolveTariff, {
       tenantId,
       dailyServiceCatalogId: ctx.dailyServiceCatalogId,
       scope: ctx.scope,
@@ -716,7 +724,7 @@ export class ChargeService {
     await this.assertProcessInScope(actor, normalizedId); // recorte-patio-03r statement
     // B-LEG-M03-03r — contexto e ledger lidos numa unidade com processo, pátio e ator travados e o recorte decidido
     // nela: revogado ou movido entre o portão e a consulta = 404, sem dinheiro na resposta.
-    const { ctx, lines, requested, asOf, balanceCents, params, projectedDailies, legacyRemovalState, exemption } = await this.withActorReadUnit(actor, normalizedId, processNotFoundError, async (scope) => {
+    const { ctx, lines, requested, asOf, balanceCents, params, projectedDailies, legacyRemovalState, exemption, dailyPending } = await this.withActorReadUnit(actor, normalizedId, processNotFoundError, async (scope) => {
       await scope.assertActorInScope(); // recorte-patio-03r read-statement
       const ctx = await scope.charges.loadAccrualContext(actor.tenantId, normalizedId);
       if (!ctx) {
@@ -735,11 +743,17 @@ export class ChargeService {
         )
         : undefined;
       const legacyRemovalState = await scope.readLegacyRemovalState?.() ?? "not_applicable";
+      // B-69 — a mesma conta que recusa a saída: diária devida e não lançada. Com tarifa, ela só espera o lançamento.
+      const missingDailies = ctx.legacyHold ? 0 : computeReleaseChargeState(ctx, lines, now).dailyShortfall;
+      const warning = missingDailies > 0
+        ? await this.tariffWarningFor(actor.tenantId, ctx, now, scope.resolveProjectionTariff ?? this.resolveTariff)
+        : undefined;
+      const dailyPending = warning ? { ...dailyPendingWarning(warning, missingDailies), count: missingDailies } : undefined;
       // Só a guia realmente vazia e sem diária devida recebe a indicação de saída isenta.
       const exemption = !ctx.legacyHold && lines.length === 0 && computeReleaseChargeState(ctx, lines, asOf).dailyShortfall === 0
         ? registeredEntryExemption(await scope.charges.getEntryComposition?.(actor.tenantId, normalizedId))
         : undefined;
-      return { ctx, lines, requested, asOf, balanceCents, params, projectedDailies, legacyRemovalState, exemption };
+      return { ctx, lines, requested, asOf, balanceCents, params, projectedDailies, legacyRemovalState, exemption, dailyPending };
     });
     const currency = lines[0]?.currency ?? "BRL";
 
@@ -777,6 +791,7 @@ export class ChargeService {
     }
     return {
       ...(exemption ? { exemption } : {}),
+      ...(dailyPending ? { dailyPending } : {}),
       legacyRemovalState,
       ...(ctx.legacyHold ? { underReview: true as const } : {}), // LEGACY_HOLD_STATEMENT
       processId: normalizedId,
@@ -953,8 +968,9 @@ export class ChargeService {
     const runner = await this.resolveSettlementUnit(this.postDailies);
     const read = await runner.run(actor.tenantId, (unit) => readSettlementPreviewInUnit(unit, actor, normalizedId, now));
     const { state, ledger } = read;
+    const tariffWarning = state.dailyShortfall > 0 ? await this.getEntryTariffWarning(actor.tenantId, normalizedId, now) : undefined;
     const dailyPending = state.dailyShortfall > 0 // PREVIEW_DAILY_PENDING
-      ? (await this.getEntryTariffWarning(actor.tenantId, normalizedId, now)) ?? DAILY_POSTING_PENDING
+      ? tariffWarning ? dailyPendingWarning(tariffWarning, state.dailyShortfall) : DAILY_POSTING_PENDING
       : null;
     const settleable = computeSettleable(state, ledger);
     const dueCents = settleable.totalDueCents; // PREVIEW_DUE
@@ -1811,7 +1827,7 @@ export type SettlementPreview = {
   readonly earliestPaidOn: string;
   /** Há caixa aberto do pátio nesta conta? `null` quando não há conta para receber. */
   readonly cashSessionOpen: boolean | null;
-  readonly dailyPending: EntryTariffWarning | typeof DAILY_POSTING_PENDING | null;
+  readonly dailyPending: DailyPendingWarning | null;
 };
 
 const DAILY_POSTING_PENDING = {

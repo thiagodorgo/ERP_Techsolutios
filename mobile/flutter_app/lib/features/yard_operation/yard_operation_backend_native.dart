@@ -20,6 +20,7 @@ import '../../core/evidence/evidence_blob_store.dart';
 import '../checklists/domain/checklist_models.dart';
 import '../checklists/domain/yard_process_models.dart';
 import '../checklists/ui/checklist_run_screen.dart';
+import '../../core/sync/auto_sync_coordinator.dart';
 import 'yard_fleet.dart';
 import 'yard_operation_backend.dart';
 import 'yard_operation_http.dart';
@@ -43,6 +44,8 @@ YardOperationBackend createYardOperationBackend(Ref ref) {
       ),
     ),
     photos: ref.watch(yardEntryPhotoServiceProvider),
+    onPhotoSaved: () =>
+        ref.read(autoSyncCoordinatorProvider.notifier).sendEntryPhotos(),
     blobs: ref.watch(evidenceBlobStoreProvider),
   );
   ref.onDispose(backend.stop);
@@ -56,12 +59,16 @@ class NativeYardOperationBackend extends YardOperationBackend {
     this.cache, {
     this.photos,
     this.blobs,
+    this.onPhotoSaved,
   });
   final ChecklistRepository repository;
   final DioYardOperationBackend remote;
   final YardOperationListCache cache;
   final YardEntryPhotoService? photos;
   final EvidenceBlobStore? blobs;
+
+  /// A foto guardada no aparelho já pode sair.
+  final Future<void> Function()? onPhotoSaved;
   final _downloads = <String, Completer<void>>{};
   int _round = 0;
 
@@ -150,6 +157,7 @@ class NativeYardOperationBackend extends YardOperationBackend {
       position: position,
       picked: picked,
     );
+    unawaited(onPhotoSaved?.call());
     return 'queued';
   }
 

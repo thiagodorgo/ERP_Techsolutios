@@ -12,6 +12,8 @@ import { PrismaReportRepository } from "../src/modules/reports/report.repository
 import { ReportService } from "../src/modules/reports/report.service.js";
 import type { ReportActor } from "../src/modules/reports/report.types.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
+import { sweepTenant } from "./helpers/sweep-tenant.js";
 
 const url = process.env.DATABASE_URL;
 
@@ -45,14 +47,14 @@ if (!url) {
   const admin = createPrismaClient(url);
   let role: EphemeralRole | undefined;
 
+  // Os processos daqui ficam em custódia no banco comum: a varredura de prazos de outra suíte, rodando ao mesmo tempo, grava
+  // notificação e evento neles. Por isso a limpeza varre tudo o que é destas organizações, e não só o que esta suíte gravou.
   async function clearOwn(): Promise<void> {
-    await admin.processCharge.deleteMany({ where: { tenant_id: { in: IDS } } });
-    await admin.processLegalRestriction.deleteMany({ where: { tenant_id: { in: IDS } } });
-    await admin.impoundProcess.deleteMany({ where: { tenant_id: { in: IDS } } });
-    await admin.yard.deleteMany({ where: { tenant_id: { in: IDS } } });
-    await admin.branch.deleteMany({ where: { tenant_id: { in: IDS } } });
-    await admin.jurisdictionProfile.deleteMany({ where: { tenant_id: { in: IDS } } });
-    await admin.tenant.deleteMany({ where: { id: { in: IDS } } });
+    await admin.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
+      await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
+      for (const id of IDS) await sweepTenant(tx as never, id, []);
+    }, { timeout: 120_000 });
   }
 
   async function seedTenant(tenantId: string, slugSuffix: string): Promise<void> {
@@ -164,41 +166,33 @@ if (!url) {
       period_seq: index + 1, ref_date: new Date(Date.UTC(2026, 0, 5 + index)),
       quantity: "1.00", unit_amount: "10.00", total_amount: "10.00", currency: "BRL",
     }));
-    try {
-      await admin.processCharge.createMany({ data: charges });
-      await admin.processCharge.create({ data: {
-        tenant_id: TENANT_A, process_id: processId, kind: "ADJUSTMENT", quantity: "1.00",
-        unit_amount: "2.00", total_amount: "-2.00", currency: "BRL", description: "Desconto autorizado",
-        adjustment_of_charge_id: charges[180]!.id,
-      } });
-      const service = new ReportService(new PrismaReportRepository(admin));
-      const read = async () => (await service.listStock(actorA, { recorte: "estoque" }, { limit: 50, offset: 0 }, NOW_DB)).items.find((item) => item.processId === processId)!;
-      assert.equal((await read()).integralDue, "1800.00");
-      assert.equal((await read()).cappedDue, "1800.00");
-      await admin.legacyImportBatch.create({ data: {
-        id: batchId, tenant_id: TENANT_A, source_snapshot: processId, extractor_version: "1",
-        transformer_version: "1", dictionary_version: "1", scope: "archive",
-      } });
-      await admin.legacyRecordMap.create({ data: {
-        tenant_id: TENANT_A, source_system: "patio_legacy", source_table: "veiculos", source_key: processId,
-        source_key_normalized: processId, target_model: "ImpoundProcess", target_id: processId,
-        relation_type: "1:1", import_batch_id: batchId,
-      } });
-      await admin.legacyBilledPeriodCheck.create({ data: {
-        tenant_id: TENANT_A, impound_process_id: processId, status: "confirmed", checked_by: randomUUID(),
-        legacy_billed_through: new Date("2026-01-24T00:00:00Z"), other_charges: "none", other_charge_ids: [],
-      } });
-      const before = await admin.processCharge.findMany({ where: { tenant_id: TENANT_A, process_id: processId }, orderBy: { id: "asc" } });
-      assert.equal((await read()).integralDue, "1600.00");
-      assert.equal((await read()).cappedDue, "1600.00");
-      assert.deepEqual(await admin.processCharge.findMany({ where: { tenant_id: TENANT_A, process_id: processId }, orderBy: { id: "asc" } }), before);
-    } finally {
-      await admin.legacyBilledPeriodCheck.deleteMany({ where: { tenant_id: TENANT_A, impound_process_id: processId } });
-      await admin.legacyRecordMap.deleteMany({ where: { tenant_id: TENANT_A, target_id: processId } });
-      await admin.legacyImportBatch.deleteMany({ where: { tenant_id: TENANT_A, id: batchId } });
-      await admin.processCharge.deleteMany({ where: { tenant_id: TENANT_A, process_id: processId } });
-      await admin.impoundProcess.deleteMany({ where: { tenant_id: TENANT_A, id: processId } });
-    }
+    await admin.processCharge.createMany({ data: charges });
+    await admin.processCharge.create({ data: {
+      tenant_id: TENANT_A, process_id: processId, kind: "ADJUSTMENT", quantity: "1.00",
+      unit_amount: "2.00", total_amount: "-2.00", currency: "BRL", description: "Desconto autorizado",
+      adjustment_of_charge_id: charges[180]!.id,
+    } });
+    const service = new ReportService(new PrismaReportRepository(admin));
+    const read = async () => (await service.listStock(actorA, { recorte: "estoque" }, { limit: 50, offset: 0 }, NOW_DB)).items.find((item) => item.processId === processId)!;
+    assert.equal((await read()).integralDue, "1800.00");
+    assert.equal((await read()).cappedDue, "1800.00");
+    await admin.legacyImportBatch.create({ data: {
+      id: batchId, tenant_id: TENANT_A, source_snapshot: processId, extractor_version: "1",
+      transformer_version: "1", dictionary_version: "1", scope: "archive",
+    } });
+    await admin.legacyRecordMap.create({ data: {
+      tenant_id: TENANT_A, source_system: "patio_legacy", source_table: "veiculos", source_key: processId,
+      source_key_normalized: processId, target_model: "ImpoundProcess", target_id: processId,
+      relation_type: "1:1", import_batch_id: batchId,
+    } });
+    await admin.legacyBilledPeriodCheck.create({ data: {
+      tenant_id: TENANT_A, impound_process_id: processId, status: "confirmed", checked_by: randomUUID(),
+      legacy_billed_through: new Date("2026-01-24T00:00:00Z"), other_charges: "none", other_charge_ids: [],
+    } });
+    const before = await admin.processCharge.findMany({ where: { tenant_id: TENANT_A, process_id: processId }, orderBy: { id: "asc" } });
+    assert.equal((await read()).integralDue, "1600.00");
+    assert.equal((await read()).cappedDue, "1600.00");
+    assert.deepEqual(await admin.processCharge.findMany({ where: { tenant_id: TENANT_A, process_id: processId }, orderBy: { id: "asc" } }), before);
   });
 
   test("T-perf — 120 mil linhas de encargo: ≤ 2 consultas, totais do conjunto e página em < 10 s", async () => {

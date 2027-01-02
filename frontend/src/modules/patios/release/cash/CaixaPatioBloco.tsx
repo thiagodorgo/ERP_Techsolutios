@@ -13,7 +13,7 @@ import type { ReleaseApiContext } from "../release.types";
 import { CaixaPatioModal } from "./CaixaPatioModal";
 import { cashDay, cashMoment, cashRefusalMessage, isOtherDay } from "./yard-cash-session.adapter";
 import type { YardCashLine } from "./yard-cash-session.types";
-import { useYardCashBoard } from "./useYardCashSession";
+import { useYardCashBoard, type CashNotice } from "./useYardCashSession";
 
 // B-FECHA-BALCAO-QUITACAO-TELA (C1b) — "Caixa do pátio", no alto de Liberações: quem quita no balcão abre, confere e
 // fecha o caixa do pátio dele. Tela-modelo: `LiberacoesPage` e o pop-up da quitação. As duas chaves são as da quitação;
@@ -75,6 +75,7 @@ function CaixaPatioQuadro({ context }: { readonly context: ReleaseApiContext }) 
   const { lines, error, refresh } = useYardCashBoard(context, true);
   const [chosenYard, setChosenYard] = useState("");
   const [opened, setOpened] = useState<YardCashLine | null>(null);
+  const [notice, setNotice] = useState<CashNotice | null>(null);
   // B-CADSEM (F16) — completar o cadastro do pátio daqui mesmo e voltar ao caixa.
   const { can } = usePermissions();
   const [completing, setCompleting] = useState<YardItem | null>(null);
@@ -107,6 +108,7 @@ function CaixaPatioQuadro({ context }: { readonly context: ReleaseApiContext }) 
           ) : undefined
         }
       >
+        {notice ? <div role="status"><Alert title={notice.title} tone={notice.tone}>{notice.text}</Alert></div> : null}
         {error ? (
           <Alert title="Não foi possível conferir o caixa" tone="warning">
             {error.text}{" "}
@@ -123,7 +125,7 @@ function CaixaPatioQuadro({ context }: { readonly context: ReleaseApiContext }) 
         ) : (
           <div className="caixa-patio__cartoes">
             {shown.map((line) => (
-              <CashCard key={line.yardId} line={line} onOpen={() => setOpened(line)} onComplete={can("yard:update") ? () => void completeYard(line.yardId) : undefined} />
+              <CashCard key={line.yardId} line={line} onOpen={() => { setNotice(null); setOpened(line); }} onComplete={can("yard:update") ? () => void completeYard(line.yardId) : undefined} />
             ))}
           </div>
         )}
@@ -145,7 +147,7 @@ function CaixaPatioQuadro({ context }: { readonly context: ReleaseApiContext }) 
           }}
         />
       ) : null}
-      {opened ? <CaixaPatioModal key={`${opened.yardId}:${opened.current?.id ?? ""}`} context={context} line={opened} onChanged={() => void refresh()} onClose={() => setOpened(null)} /> : null}
+      {opened ? <CaixaPatioModal key={`${opened.yardId}:${opened.current?.id ?? ""}`} context={context} line={opened} onChanged={() => void refresh()} onOpened={(next) => { setOpened(null); setNotice(next); }} onClose={() => setOpened(null)} /> : null}
     </div>
   );
 }

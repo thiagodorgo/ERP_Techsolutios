@@ -9387,6 +9387,8 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 @media (max-width: 1340px) {
   .apardash-b-ana { grid-template-columns: 1fr 1fr; }
   .apardash-b-ana .apardash-b-vol { grid-column: 1 / -1; }
+  /* Sem "Campo agora", a carteira fica sozinha na segunda faixa e a ocupa inteira. */
+  .apardash-b-ana .apardash-b-vol + .pat-card:last-child { grid-column: 1 / -1; }
   .apardash-c-blocos { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .apardash-c-mesa { grid-template-columns: minmax(0, 1fr) 300px; }
 }
@@ -12572,6 +12574,19 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr));
   gap: var(--space-16);
+}
+
+/* Colunas sem depender do conteúdo: o trilho mede o mesmo em toda linha, com ou sem vagas bloqueadas. */
+.painel-patios__ocupacao .ui-proportion-bars__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 120px;
+}
+.painel-patios__ocupacao .ui-proportion-bars__label {
+  width: auto;
+}
+.painel-patios__ocupacao .ui-proportion-bars__value {
+  min-width: 0;
+  white-space: normal;
 }
 
 .painel-patios__prazo-vencido {

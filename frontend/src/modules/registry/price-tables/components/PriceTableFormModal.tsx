@@ -22,6 +22,7 @@ const FIELD_ID: Record<string, string> = {
   validFrom: "price-table-field-valid-from",
   validTo: "price-table-field-valid-to",
   description: "price-table-field-description",
+  scope: "price-table-field-scope",
 };
 
 // Recorta uma data ISO ("2026-07-01T00:00:00.000Z") para o formato de <input type="date"> ("2026-07-01").
@@ -85,7 +86,11 @@ export function PriceTableFormModal({
     setServerError(null);
 
     const payload = buildPayload();
-    const errors = validatePriceTable(payload);
+    // Só na criação: tabela antiga sem escopo continua valendo para os dois até ser alterada.
+    const errors: { field: PriceTableField; message: string }[] = [
+      ...validatePriceTable(payload),
+      ...(!isEdit && !scope ? [{ field: "scope" as const, message: "Escolha o escopo: convênio público ou contrato privado." }] : []),
+    ];
     if (errors.length > 0) {
       setFieldErrors(Object.fromEntries(errors.map((error) => [error.field, error.message])) as Partial<Record<PriceTableField, string>>);
       focusField(errors[0].field);
@@ -149,11 +154,26 @@ export function PriceTableFormModal({
           />
           <Field id={FIELD_ID.validFrom} label="Início da vigência" type="date" value={validFrom} onChange={setValidFrom} error={fieldErrors.validFrom} />
           <Field id={FIELD_ID.validTo} label="Fim da vigência" type="date" value={validTo} onChange={setValidTo} error={fieldErrors.validTo} />
-          <Select id="price-table-field-scope" label="Escopo" value={scope} onChange={(event) => setScope(event.target.value)}>
-            <option value="">Todos (público e privado)</option>
-            <option value="PUBLIC_AGREEMENT">Convênio público</option>
-            <option value="PRIVATE_CONTRACT">Contrato privado</option>
-          </Select>
+          <div>
+            <Select
+              id={FIELD_ID.scope}
+              label={isEdit ? "Escopo" : "Escopo *"}
+              value={scope}
+              onChange={(event) => setScope(event.target.value)}
+              required={!isEdit}
+              aria-invalid={fieldErrors.scope ? true : undefined}
+              aria-describedby={fieldErrors.scope ? `${FIELD_ID.scope}-error` : undefined}
+            >
+              <option value="">{isEdit ? "Todos (público e privado)" : "Escolha o escopo"}</option>
+              <option value="PUBLIC_AGREEMENT">Convênio público</option>
+              <option value="PRIVATE_CONTRACT">Contrato privado</option>
+            </Select>
+            {fieldErrors.scope ? (
+              <small className="form-error" id={`${FIELD_ID.scope}-error`}>
+                {fieldErrors.scope}
+              </small>
+            ) : null}
+          </div>
           <Select id="price-table-field-category" label="Categoria de veículo" value={vehicleCategory} onChange={(event) => setVehicleCategory(event.target.value)}>
             <option value="">Todas as categorias</option>
             {categoryOptions.map((option) => (

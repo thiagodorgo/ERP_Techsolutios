@@ -95,7 +95,7 @@ test('T5 pedido do policial entra sempre', async () => {
   const semPatio = await novaUnidade(m.h.admin, m.org, null);
   for (const [u, corpo] of [[semPatio, { plate: novaPlaca() }], [semPatio, { freeText: 'sem nada' }], [m.unidade, {}]] as const) {
     const k = await novaCredencial(m, u); const r = await pedir(m, k, corpo);
-    assert.deepEqual(r, { status: 200, body: { data: { received: true, joined: false } } }, `T5 ${JSON.stringify(corpo)}: ${JSON.stringify(r.body)}`);
+    assert.deepEqual({ status: r.status, body: r.body }, { status: 200, body: { data: { received: true, joined: false } } }, `T5 ${JSON.stringify(corpo)}: ${JSON.stringify(r.body)}`);
     assert.equal((await linhasDa(m, k)).length, 1, `T5 o pedido entra: ${JSON.stringify(corpo)}`);
   }
 });
