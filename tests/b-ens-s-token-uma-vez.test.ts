@@ -11,6 +11,9 @@ process.env.JWT_EXPIRES_IN = "15m";
 
 const { attachAuthenticatedActor, signAccessToken } = await import("../src/modules/auth/index.js");
 const { sessionLiveness } = await import("../src/modules/auth/services/session-liveness.service.js");
+const { tenantContextMiddleware } = await import("../src/modules/core-saas/middleware/tenant-context.middleware.js");
+const { requirePermission } = await import("../src/modules/core-saas/middleware/rbac.middleware.js");
+const { ROLE_PERMISSIONS } = await import("../src/modules/core-saas/permissions/catalog.js");
 
 const person = (id: string) => ({ user_id: id, tenant_id: `org-${id}`, email: `${id}@example.test`, roles: ["manager"] as never });
 
@@ -119,4 +122,30 @@ test("organização da tela continua conferida em cada portão", async () => {
   assert.equal(await gate(request), null);
   headers["x-screen-organization"] = "org-b";
   assert.equal((await gate(request))?.reason, "screen_organization_mismatch");
+});
+
+test("permissão retirada ou dada ao papel vale já no pedido seguinte, com o mesmo token", async (t) => {
+  const manager = ROLE_PERMISSIONS.manager as unknown as string[];
+  const original = [...manager];
+  t.after(() => { manager.splice(0, manager.length, ...original); });
+  const token = await signAccessToken(person("a"));
+  async function enters(): Promise<boolean> {
+    const { request } = requestWith(token);
+    let passed = false;
+    for (let n = 0; n < 3; n += 1) {
+      assert.equal(await gate(request), null);
+      const response = { status() { return this; }, json() { return this; } } as unknown as Response;
+      passed = false;
+      tenantContextMiddleware(request, response, () => {});
+      await requirePermission("work_orders:read" as never)(request, response, () => { passed = true; });
+      // Quem mexe na lista que recebeu não altera a do roteador seguinte.
+      request.tenantContext!.permissions.splice(0);
+    }
+    return passed;
+  }
+  assert.equal(await enters(), true, "controle: o papel tem a permissão");
+  manager.splice(manager.indexOf("work_orders:read"), 1);
+  assert.equal(await enters(), false, "retirada");
+  manager.push("work_orders:read");
+  assert.equal(await enters(), true, "dada de novo");
 });
