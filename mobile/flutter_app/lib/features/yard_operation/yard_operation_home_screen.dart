@@ -66,7 +66,7 @@ class _YardOperationHomeScreenState
   void _reload({bool reset = false}) {
     if (reset) {
       _offset = 0;
-      _term = _search.text;
+      _term = _search.text.trim().toUpperCase();
     }
     setState(() {
       _error = null;
@@ -508,6 +508,25 @@ class _YardOperationHomeScreenState
                 ),
               ),
             if (_busy != null && !_confirming) const LinearProgressIndicator(),
+            if (_term.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Row(
+                  children: [
+                    Expanded(child: Text('Placa: $_term')),
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        minimumSize: const Size(48, 48),
+                      ),
+                      onPressed: () {
+                        _search.clear();
+                        _reload(reset: true);
+                      },
+                      child: const Text('Limpar'),
+                    ),
+                  ],
+                ),
+              ),
             if (backend.canViewFleet)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),

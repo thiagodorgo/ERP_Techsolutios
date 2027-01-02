@@ -182,9 +182,38 @@ class YardProcessItem {
   YardEntrySituation get situation =>
       situationFromStatus(entryInspectionStatus);
 
-  /// A pendência do aparelho vale acima da situação do servidor (T-20).
-  String get situationLabel =>
-      awaitingSend ? kYardAwaitingSendLabel : situation.label;
+  /// A pendência do aparelho vale acima da situação do servidor (T-20); depois,
+  /// onde o carro está. Só na recepção a vistoria é a situação.
+  String get situationLabel {
+    if (awaitingSend) return kYardAwaitingSendLabel;
+    final place = _placeLabel;
+    if (place == null) return situation.label;
+    return situation == YardEntrySituation.emAndamento
+        ? '$place · Vistoria em andamento'
+        : place;
+  }
+
+  /// Nulo: na recepção, ou a lista guardada não trouxe a situação do carro.
+  String? get _placeLabel => switch (status) {
+    null || 'RECEPTION' => null,
+    'IN_REMOVAL' => 'A caminho: registre a chegada no site',
+    'ACTIVE_CUSTODY' ||
+    'RELEASE_IN_PROGRESS' ||
+    'AUCTION_ELIGIBLE' ||
+    'AUCTION_PREP' ||
+    'LOTTED' ||
+    'AUCTIONED' ||
+    'JUDICIAL_HOLD' => 'No pátio',
+    'RELEASED_FOR_REPAIR' => 'Liberado para reparo',
+    'RELEASED' => 'Liberado',
+    'AUCTION_CLOSED' => 'Leilão encerrado',
+    'DIRECT_RECYCLING' => 'Reciclagem direta',
+    'TRANSFERRED_OUT' => 'Transferido',
+    'RELEASED_BY_COURT' => 'Ordem judicial',
+    'CANCELLED' => 'Anulado',
+    'CLOSED' => 'Encerrado',
+    _ => 'Situação no site',
+  };
 
   PillTone get situationTone => awaitingSend ? PillTone.purple : situation.tone;
 
