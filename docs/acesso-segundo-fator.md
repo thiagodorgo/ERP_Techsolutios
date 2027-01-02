@@ -68,8 +68,29 @@ O cadastro só é feito pela web. No aplicativo de campo, quem precisa cadastrar
 
 O código muda a cada 30 segundos. O sistema aceita o atual, o anterior e o seguinte. Na entrada, cada código serve uma vez
 só. A confirmação do cadastro não conta como uso: o código digitado nela ainda serve na entrada seguinte, enquanto valer.
-Não existe a opção "lembrar deste aparelho": toda entrada nova pede o código. Enquanto a sessão continua aberta, ele não é
-pedido de novo.
+Enquanto a sessão continua aberta, ele não é pedido de novo.
+
+### Confiar neste navegador por 30 dias
+
+Na tela do código há uma caixa desmarcada, **Confiar neste navegador por 30 dias**. Marcada, as próximas entradas naquele
+navegador pedem só o e-mail e a senha. Vale para todos os perfis.
+
+- São 30 dias fixos a partir da marcação: entrar de novo não renova o prazo. Vencido, o código volta a ser pedido.
+- A senha continua obrigatória em toda entrada.
+- A confiança é de uma pessoa, em uma organização, em um navegador. Trocar para outra organização pede o código dela.
+- Entrar com código de recuperação não cria confiança, nem o primeiro cadastro.
+- O aplicativo de campo não tem a opção.
+- Em computador de uso compartilhado, não marque: quem souber a senha entra sem o código.
+
+A confiança é cancelada, em todos os navegadores da pessoa naquela organização, quando:
+
+- a senha ou o e-mail muda, por qualquer caminho;
+- o segundo fator é redefinido;
+- a própria pessoa encerra um acesso ou **os outros acessos** em **Minhas configurações**, ou o gestor encerra um acesso dela;
+- a pessoa é desativada, sai do grupo ou se desvincula;
+- a organização é suspensa. Reativar não devolve a confiança.
+
+Sair do sistema, a sessão vencer e mudar de perfil ou permissão não cancelam.
 
 ## Códigos de recuperação
 
@@ -142,6 +163,7 @@ auditoria (`user.second_factor_reset`).
 | Códigos de recuperação | só o resumo SHA-256, em `mfa_recovery_codes` |
 | Passe da tela de 5 minutos | só o resumo SHA-256, em `mfa_login_challenges` |
 | Último código usado, erros e bloqueio | em `mfa_enrollments` |
+| Confiança do navegador | só o resumo SHA-256, com criação, vencimento, último uso e cancelamento, em `trusted_browsers` |
 
 As tabelas são separadas por organização. A chave em claro sai do servidor uma única vez, na resposta do cadastro, com
 `Cache-Control: no-store`; cada cadastro novo gera outra chave. O QR code é desenhado no navegador: a chave não vai a outro
@@ -153,7 +175,11 @@ ler o QR**. Ele tem o mesmo conteúdo do QR code, é entregue ao aplicativo de c
 rede. Quem copia esse link copia a chave.
 
 A auditoria registra o cadastro (`auth.mfa.activated`), a criação explícita dos códigos (`auth.mfa.recovery_codes.created`, só a quantidade), o pedido do segundo fator na entrada
-(`auth.login.second_factor_required`) e a redefinição, sem chave nem código.
+(`auth.login.second_factor_required`) e a redefinição, sem chave nem código. A confiança do navegador gera `auth.trusted_browser.created`, `.used` e `.revoked`,
+com o vencimento, o motivo e a quantidade; nunca o segredo, o resumo ou o nome do cookie.
+
+O segredo da confiança vive num cookie que a página não consegue ler (`HttpOnly`, `Secure`, `SameSite=Strict`), só para
+`/api/v1/auth`, e nunca sai no corpo da resposta.
 
 ## Variáveis de ambiente
 
@@ -187,4 +213,8 @@ A auditoria registra o cadastro (`auth.mfa.activated`), a criação explícita d
 - Redefinição: `users/:userId/reset-second-factor`, também em `/api/v1/auth`. Ainda não tem contrato próprio em
   `API_CONTRACTS.md`, que só a cita na linha de `reset-password`, pela mesma regra de hierarquia. Até lá, vale o código:
   `auth.routes.ts:1317` e `resetSecondFactorByAdmin` em `identity-link.service.ts`.
+- Confiança do navegador: `trusted-browser-cookie.ts` (cookie e origem), `openTrustedBrowserLogin` em
+  `account-security.service.ts` e `repositories/trusted-browser-revocation.ts`, o único lugar que a cancela. Todo encerramento
+  de sessão em lote diz se a cancela em `tests/b-mfa-confiar-30-guard.test.ts`.
+- Publicação na ordem **migração, API, site**: com o site novo e a API antiga o navegador recusa a resposta da entrada.
 - Regras: `second-factor-policy.ts`, `account-security.service.ts` e `account-security.crypto.ts`, em `src/modules/auth/services/`.

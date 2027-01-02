@@ -151,12 +151,12 @@ export function LoginPage() {
 
   if (isPasswordChangeSession(currentSession)) return <Navigate to="/change-password" replace />;
 
-  async function confirmSecondFactor(code: string) {
+  async function confirmSecondFactor(code: string, trustBrowser: boolean) {
     if (!challenge) return;
     setLoading(true);
     setError("");
     try {
-      const session = await verifySecondFactor(challenge.challengeToken, code);
+      const session = await verifySecondFactor(challenge.challengeToken, code, trustBrowser);
       window.location.assign(await signedInDestination(session));
     } catch (currentError) {
       setError(currentError instanceof Error ? currentError.message : "Não foi possível confirmar agora. Tente de novo.");

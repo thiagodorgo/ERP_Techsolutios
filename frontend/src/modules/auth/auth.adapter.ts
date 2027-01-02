@@ -64,6 +64,8 @@ type RefreshApiResponse = {
 export async function loginWithJwt(credentials: LoginCredentials): Promise<AuthSession> {
   const response = await fetch(`${apiBaseUrl()}/auth/login`, {
     method: "POST",
+    // O cookie "Confiar neste navegador por 30 dias": só a entrada, a confirmação do código e a troca de organização o usam.
+    credentials: "include",
     headers: {
       "Content-Type": "application/json",
     },
@@ -147,9 +149,14 @@ function secondFactorMessage(failure: SecondFactorVerificationError["failure"]):
   return "Não foi possível confirmar agora. Tente de novo.";
 }
 
-async function secondFactorRequest(path: string, body: Record<string, string>): Promise<Response> {
+async function secondFactorRequest(
+  path: string,
+  body: Record<string, string | boolean>,
+  credentials?: RequestCredentials,
+): Promise<Response> {
   return fetch(`${apiBaseUrl()}${path}`, {
     method: "POST",
+    ...(credentials ? { credentials } : {}),
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
@@ -168,8 +175,12 @@ async function readSecondFactorFailure(response: Response): Promise<never> {
   throw new SecondFactorVerificationError("unavailable");
 }
 
-export async function verifySecondFactorWithJwt(challengeToken: string, code: string): Promise<AuthSession> {
-  const response = await secondFactorRequest("/auth/mfa/verify", { challengeToken, code });
+export async function verifySecondFactorWithJwt(challengeToken: string, code: string, trustBrowser = false): Promise<AuthSession> {
+  const response = await secondFactorRequest(
+    "/auth/mfa/verify",
+    { challengeToken, code, ...(trustBrowser ? { trustBrowser } : {}) },
+    "include",
+  );
   if (!response.ok) return readSecondFactorFailure(response);
   return mapLoginResponse((await response.json()) as LoginApiResponse);
 }

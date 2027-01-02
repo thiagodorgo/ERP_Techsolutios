@@ -83,6 +83,7 @@ export async function switchTenantContext(tenantId: string): Promise<AuthSession
 
   const response = await fetch(`${apiBaseUrl()}/auth/active-tenant`, {
     method: "POST",
+    credentials: "include",
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${token}`,

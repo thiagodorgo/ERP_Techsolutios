@@ -260,6 +260,32 @@
   outline-offset: 3px;
 }
 
+/* "Confiar neste navegador por 30 dias": a linha inteira é o alvo, com 44 px. */
+.ps-login__confiar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  margin: 0 0 12px;
+  font-size: 14px;
+  color: var(--ps-texto);
+  cursor: pointer;
+}
+
+.ps-login__confiar input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--ps-foco);
+  cursor: pointer;
+}
+
+.ps-login__confiar input:focus-visible {
+  outline: 2px solid var(--ps-foco);
+  outline-offset: 3px;
+}
+
 .ps-login__nota {
   margin: -12px 0 20px;
   font-size: 12.5px;

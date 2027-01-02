@@ -49,8 +49,8 @@ export async function login(credentials: LoginCredentials): Promise<AuthSession>
   return session;
 }
 
-export async function verifySecondFactor(challengeToken: string, code: string): Promise<AuthSession> {
-  const session = await verifySecondFactorWithJwt(challengeToken, code);
+export async function verifySecondFactor(challengeToken: string, code: string, trustBrowser = false): Promise<AuthSession> {
+  const session = await verifySecondFactorWithJwt(challengeToken, code, trustBrowser);
   storeEntrySession(session);
   return session;
 }
