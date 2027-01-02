@@ -57,7 +57,7 @@ async function settle() {
   for (let i = 0; i < 6; i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
 }
 
-async function withPanel(auction: ServerAuctionView, permissions: readonly string[], recycling: Recycling, work: (container: MiniDomNode) => Promise<void> | void): Promise<void> {
+async function withPanel(auction: ServerAuctionView, permissions: readonly string[], recycling: Recycling, work: (container: MiniDomNode) => Promise<void> | void, internalConduct = true): Promise<void> {
   dom.storage.clear();
   setStoredSessionPermissions(mockSessionForEmail("gestor.web@techsolutions.example"), permissions);
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({
@@ -69,7 +69,7 @@ async function withPanel(auction: ServerAuctionView, permissions: readonly strin
     if ((init?.method ?? "GET") !== "GET") {
       return new Response(JSON.stringify({ error: { code: "AUCTION_GUARD_FAILED", reason: "direct_recycling_disabled", message: "recusado" } }), { status: 409, headers });
     }
-    const body = toAuctionViewDto(auction, false, recycling === true, true);
+    const body = toAuctionViewDto(auction, false, recycling === true, internalConduct);
     if (recycling === "ausente") delete (body.data as { directRecyclingEnabled?: boolean }).directRecyclingEnabled; // servidor anterior à troca
     return new Response(JSON.stringify(body), { status: 200, headers });
   }) as typeof fetch;
@@ -170,4 +170,21 @@ test("a tela nao oferece reciclar e diz o que fazer", async () => {
     assert.ok(text(container).includes(OFF_MESSAGE), text(container));
   });
   assert.equal(auctionActionErrorMessage("direct_recycling_disabled", 409), OFF_MESSAGE);
+});
+
+test("C-48: com a condução desligada, quem tem a permissão lê o motivo certo, e nenhum botão aparece", async () => {
+  const cases = [
+    [ADMIN, false, "A condução do leilão é externa.", []],
+    [READER, false, "Você não tem permissão para conduzir o leilão deste processo.", []],
+    [READER, true, "Você não tem permissão para conduzir o leilão deste processo.", []],
+  ] as const;
+  for (const [permissions, internalConduct, message, expected] of cases) {
+    await withPanel(view("ACTIVE_CUSTODY"), permissions, false, (container) => {
+      const seen = text(container);
+      assert.ok(seen.includes(message), seen);
+      assert.equal(seen.includes("A condução do leilão é externa."), message.startsWith("A condução"));
+      assert.equal(seen.includes("Você não tem permissão"), message.startsWith("Você"));
+      assert.deepEqual(buttons(container), expected);
+    }, internalConduct);
+  }
 });

@@ -25,6 +25,7 @@ const SERVER_PRECONDITIONS = [
 
 export function EligibilityPanel({
   canTransition,
+  conductIsExternal = false,
   canRecycle,
   busy,
   error,
@@ -32,6 +33,8 @@ export function EligibilityPanel({
   onRecycleUnrecoverable,
 }: {
   readonly canTransition: boolean;
+  /** A pessoa tem a permissão, mas a condução interna está desligada no servidor: o motivo não é o perfil dela. */
+  readonly conductIsExternal?: boolean;
   readonly canRecycle: boolean;
   readonly busy: boolean;
   readonly error: string | null;
@@ -95,7 +98,7 @@ export function EligibilityPanel({
           ) : null}
         </div>
       ) : (
-        <StatePanel tone="empty" title="Somente leitura" detail="Você não tem permissão para conduzir o leilão deste processo." />
+        <StatePanel tone="empty" title="Somente leitura" detail={conductIsExternal ? "A condução do leilão é externa." : "Você não tem permissão para conduzir o leilão deste processo."} />
       )}
 
       <Modal title="Reciclar por inservibilidade" open={canRecycle && recycleOpen} onClose={() => setRecycleOpen(false)}>

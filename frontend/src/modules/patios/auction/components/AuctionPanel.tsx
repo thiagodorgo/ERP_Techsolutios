@@ -243,6 +243,7 @@ export function AuctionPanel({
       {stage === "custody" ? (
         <EligibilityPanel
           canTransition={canManage && auction.internalConductEnabled === true}
+          conductIsExternal={canManage && auction.internalConductEnabled !== true}
           canRecycle={auction.directRecyclingEnabled === true}
           busy={busy}
           error={pageError}
