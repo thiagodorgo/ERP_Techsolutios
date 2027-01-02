@@ -114,7 +114,13 @@ if (!databaseUrl) {
       headers: { "content-type": "application/json", authorization: `Bearer ${sessao}` },
       body: JSON.stringify({ plate, location: "Rua do Fato, 10", ...extra }),
     });
-    return { status: r.status, body: await r.json() };
+    const body = await r.json();
+    // A referência opaca das fotos muda a cada pedido: conferida aqui, sai da comparação.
+    if (r.status === 200) {
+      assert.match(String(body.data?.photoTargetRef), /^[0-9a-f-]{36}$/);
+      delete body.data.photoTargetRef;
+    }
+    return { status: r.status, body };
   }
   const chamados = (m: Mundo, plate: string) =>
     m.h.admin.$queryRaw<Array<{ status: string; os: string | null; patio: string | null }>>`

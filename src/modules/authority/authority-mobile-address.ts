@@ -1,6 +1,7 @@
 import { env } from "../../config/env.js";
 import { getRedisClient } from "../../infra/redis/redis.client.js";
-import { AmazonLocationClient } from "../../integrations/amazon-location/index.js";
+import { createLogger } from "../../infra/logging/logger.js";
+import { AmazonLocationClient, AmazonLocationError } from "../../integrations/amazon-location/index.js";
 import { capForActiveYards } from "../geo-routing/active-yard-cap.js";
 import { consumeDailyCap, type RedisCommands } from "../geo-routing/geo-routing.service.js";
 import type { YardRepository } from "../yard/yard.repository.js";
@@ -15,10 +16,20 @@ export type AuthorityAddressResult = {
   readonly reason?: "disabled" | "daily_cap" | "unavailable";
 };
 
+/** Quem consulta: a credencial da sessão e a organização dela, nunca o que vier no pedido. */
+export type AddressRequester = { readonly tenantId: string; readonly credentialId: string };
+
+/** Consultas de endereço por credencial a cada dia, no aplicativo e no portal somados: uma sessão sozinha não gasta o teto da organização. */
+export const REVERSE_GEOCODE_CREDENTIAL_DAILY_CAP = 60;
+
+// O motivo que vai ao log, sozinho: nem posição, nem endereço, nem chave, nem quem consultou.
+type FailureReason = "limite" | "recusada" | "indisponivel";
+
 type Options = {
   readonly enabled: boolean;
   readonly client: { reverseGeocode(payload: unknown): Promise<unknown> };
-  readonly consumeCap: (tenantId: string) => Promise<boolean>;
+  readonly consumeCap: (requester: AddressRequester) => Promise<boolean>;
+  readonly onFailure?: (reason: FailureReason) => void;
 };
 
 /** Exatamente `latitude` e `longitude`, números dentro da faixa; qualquer outra coisa é recusada. */
@@ -34,10 +45,13 @@ export function parsePosition(input: unknown): Position | undefined {
 export class AuthorityAddressService {
   constructor(private readonly options: Options) {}
 
-  async lookup(tenantId: string, position: Position): Promise<AuthorityAddressResult> {
+  async lookup(requester: AddressRequester, position: Position): Promise<AuthorityAddressResult> {
     if (!this.options.enabled) return { address: null, reason: "disabled" };
     try {
-      if (!(await this.options.consumeCap(tenantId))) return { address: null, reason: "daily_cap" };
+      if (!(await this.options.consumeCap(requester))) {
+        this.options.onFailure?.("limite");
+        return { address: null, reason: "daily_cap" };
+      }
       const result = await this.options.client.reverseGeocode({
         QueryPosition: [position.longitude, position.latitude],
         Language: "pt-BR",
@@ -46,8 +60,12 @@ export class AuthorityAddressService {
         IntendedUse: "Storage",
       });
       const address = addressText(result);
-      return address ? { address } : { address: null, reason: "unavailable" };
-    } catch {
+      if (address) return { address };
+      this.options.onFailure?.("indisponivel");
+      return { address: null, reason: "unavailable" };
+    } catch (error) {
+      const refused = error instanceof AmazonLocationError && error.status !== undefined && error.status < 500;
+      this.options.onFailure?.(refused ? "recusada" : "indisponivel");
       return { address: null, reason: "unavailable" };
     }
   }
@@ -71,11 +89,13 @@ export function buildReverseGeocodeCapConsumer(
   now: () => Date,
   yards: Pick<YardRepository, "listYards">,
 ) {
-  return async (tenantId: string): Promise<boolean> => {
+  return async ({ tenantId, credentialId }: AddressRequester): Promise<boolean> => {
     const tenantCap = await capForActiveYards(yards, tenantId, perYardCap);
     if (tenantCap <= 0) return false;
     const date = now();
+    // A credencial conta primeiro: quem passou do próprio limite não gasta o da organização nem o geral.
     return (
+      (await consumeDailyCap(redis, `credential:${tenantId}:${credentialId}`, "reverse_geocode", REVERSE_GEOCODE_CREDENTIAL_DAILY_CAP, date)) &&
       (await consumeDailyCap(redis, tenantId, "reverse_geocode", tenantCap, date)) &&
       (await consumeDailyCap(redis, "global", "reverse_geocode", globalCap, date))
     );
@@ -89,7 +109,7 @@ export function createDefaultAuthorityAddressService(): AuthorityAddressService 
       reverseGeocode: (payload) =>
         new AmazonLocationClient({ region: env.AWS_LOCATION_REGION, serverKey: env.AWS_LOCATION_SERVER_KEY }).reverseGeocode(payload),
     },
-    consumeCap: async (tenantId) => {
+    consumeCap: async (requester) => {
       const yards =
         env.CORE_SAAS_PERSISTENCE === "prisma"
           ? await (await import("../yard/yard-prisma.repository.js")).createPrismaYardRepository()
@@ -100,7 +120,8 @@ export function createDefaultAuthorityAddressService(): AuthorityAddressService 
         env.AWS_LOCATION_CAP_REVERSE_GEOCODE_GLOBAL_DAY,
         () => new Date(),
         yards,
-      )(tenantId);
+      )(requester);
     },
+    onFailure: (reason) => createLogger().warn({ event: "authority_address_lookup_failed", reason }, "consulta de endereço sem resultado"),
   });
 }

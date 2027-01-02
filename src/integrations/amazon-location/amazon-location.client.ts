@@ -19,7 +19,7 @@ export type CalculateRouteResult = {
 export type AmazonLocationReason = "timeout" | "throttled" | "upstream_error" | "disabled";
 
 export class AmazonLocationError extends Error {
-  constructor(readonly reason: AmazonLocationReason) {
+  constructor(readonly reason: AmazonLocationReason, readonly status?: number) {
     super(`Amazon Location unavailable: ${reason}.`);
     this.name = "AmazonLocationError";
   }
@@ -96,8 +96,8 @@ export class AmazonLocationClient {
         headers: body === undefined ? undefined : { "content-type": "application/json" },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
-      if (response.status === 429) throw new AmazonLocationError("throttled");
-      if (!response.ok) throw new AmazonLocationError("upstream_error");
+      if (response.status === 429) throw new AmazonLocationError("throttled", response.status);
+      if (!response.ok) throw new AmazonLocationError("upstream_error", response.status);
       return await response.json();
     } catch (error) {
       if (error instanceof AmazonLocationError) throw error;

@@ -1,15 +1,18 @@
 import { createHash } from "node:crypto";
 
 import { Prisma, type PrismaClient } from "@prisma/client";
+import type { Request, Response } from "express";
 
+import { env } from "../../config/env.js";
 import { withTenantRls } from "../../database/rls.js";
 import { createLogger } from "../../infra/logging/logger.js";
 import { PrismaAttachmentRepository, RlsPrismaAttachmentRepository } from "../attachments/attachment-prisma.repository.js";
 import { toAttachmentGateError } from "../attachments/attachment.service.js";
-import { deleteStoredAttachmentFile, saveAttachmentFile, type AttachmentUpload, type StoredAttachmentFile } from "../attachments/attachment.storage.js";
+import { deleteStoredAttachmentFile, isMultipartAttachmentRequest, parseMultipartAttachmentRequest, saveAttachmentFile, type AttachmentUpload, type StoredAttachmentFile } from "../attachments/attachment.storage.js";
 import { AttachmentError } from "../attachments/attachment.types.js";
 import { readChecklistStorageConfig } from "../checklists/storage/checklist-storage.factory.js";
 import { verifyUploadContent, type UploadVerification } from "../evidence/upload-gate.js";
+import { CutoverInProgress, runPublicCutoverWork, sendCutoverConflict, type CutoverAdmission } from "../legacy-import/cutover-work.js";
 import type { AuthorityMobileSessionClaims } from "./authority-mobile.session.js";
 
 const REMOVAL_PHOTO_MIME_TYPES: readonly string[] = ["image/jpeg", "image/png"];
@@ -18,24 +21,37 @@ export const AUTHORITY_REMOVAL_PHOTO_ENTITY_TYPE = "authority_removal_photo";
 export const AUTHORITY_PHOTO_UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const logger = createLogger();
 
+/** Quem envia: a sessão do aplicativo (revogável, tem linha no banco) ou a do portal, limitada às unidades da credencial. */
+export type RemovalPhotoAuthor =
+  | Pick<AuthorityMobileSessionClaims, "tenantId" | "credentialId" | "jti">
+  | { readonly tenantId: string; readonly credentialId: string; readonly unitIds: readonly string[] };
+
 export function findAuthorityRemovalPhotoTarget(
-  client: PrismaClient, session: AuthorityMobileSessionClaims, targetRef: string,
+  client: PrismaClient, session: RemovalPhotoAuthor, targetRef: string,
 ): Promise<string | undefined> {
   return withTenantRls(client, session.tenantId, (tx) => findOwnedRemoval(tx, session, targetRef));
 }
 
 async function findOwnedRemoval(
-  tx: Prisma.TransactionClient, session: AuthorityMobileSessionClaims, targetRef: string, lockAccess = false,
+  tx: Prisma.TransactionClient, session: RemovalPhotoAuthor, targetRef: string, lockAccess = false,
 ): Promise<string | undefined> {
-  const { tenantId, credentialId, jti } = session;
+  const { tenantId, credentialId } = session;
+  const mobile = "jti" in session;
+  if (!mobile && session.unitIds.length === 0) return undefined;
+  const sessionJoin = mobile
+    ? Prisma.sql`JOIN authority_mobile_sessions s ON s.tenant_id = r.tenant_id AND s.jti = ${session.jti}::uuid AND s.revoked_at IS NULL`
+    : Prisma.empty;
+  const unitScope = mobile ? Prisma.empty : Prisma.sql`AND r.authority_unit_id = ANY(${[...session.unitIds]}::uuid[])`;
+  const accessLock = mobile ? Prisma.sql`FOR SHARE OF c, s` : Prisma.sql`FOR SHARE OF c`;
   const [row] = await tx.$queryRaw<Array<{ id: string; can_upload_photos: boolean }>>`
     SELECT r.id, c.can_upload_photos
     FROM authority_removal_requests r
     JOIN authority_credentials c ON c.tenant_id = r.tenant_id AND c.id = r.credential_id
-    JOIN authority_mobile_sessions s ON s.tenant_id = r.tenant_id AND s.jti = ${jti}::uuid
+    ${sessionJoin}
     WHERE r.tenant_id = ${tenantId}::uuid AND r.credential_id = ${credentialId}::uuid
-      AND r.photo_target_ref = ${targetRef}::uuid AND c.status = 'ACTIVE' AND s.revoked_at IS NULL
-    ${lockAccess ? Prisma.sql`FOR SHARE OF c, s` : Prisma.empty}`;
+      AND r.photo_target_ref = ${targetRef}::uuid AND c.status = 'ACTIVE'
+      ${unitScope}
+    ${lockAccess ? accessLock : Prisma.empty}`;
   if (row && !row.can_upload_photos) {
     throw new AttachmentError(403, "ATTACHMENT_FORBIDDEN", "FORBIDDEN", "A credencial não permite enviar fotos.");
   }
@@ -50,7 +66,7 @@ async function lockRemovalForPhoto(tx: Prisma.TransactionClient, tenantId: strin
 }
 
 export async function storeAuthorityRemovalPhoto(client: PrismaClient, input: {
-  readonly session: AuthorityMobileSessionClaims;
+  readonly session: RemovalPhotoAuthor;
   readonly targetRef: string;
   readonly removalId: string;
   readonly actionId: string;
@@ -124,6 +140,85 @@ export async function storeAuthorityRemovalPhoto(client: PrismaClient, input: {
     }
     throw error;
   }
+}
+
+async function parseRemovalPhotoUpload(request: Request): Promise<AttachmentUpload> {
+  try {
+    if (isMultipartAttachmentRequest(request)) {
+      return await parseMultipartAttachmentRequest(request, { clientActionIdField: "photo_client_action_id" });
+    }
+  } catch (error) {
+    if (error instanceof AttachmentError) throw error;
+  }
+  throw new AttachmentError(400, "ATTACHMENT_INVALID", "invalid_multipart", "Envie a foto em multipart/form-data.");
+}
+
+/**
+ * O envio da foto do pedido, um só para o aplicativo e o portal: cada porta diz quem é o autor, e o resto da regra é igual.
+ * O autenticador responde a própria recusa e devolve `undefined`.
+ */
+export function removalPhotoUploadHandler(
+  authenticate: (request: Request, response: Response) => Promise<RemovalPhotoAuthor | undefined>,
+  cutoverAdmission?: CutoverAdmission,
+) {
+  return async (request: Request<{ photoTargetRef: string }>, response: Response): Promise<void> => {
+    try {
+      const session = await authenticate(request, response);
+      if (!session) return;
+      const targetRef = request.params.photoTargetRef;
+      const notFound = { error: { code: "NOT_FOUND" } };
+      if (!AUTHORITY_PHOTO_UUID.test(targetRef)) {
+        response.status(404).json(notFound);
+        return;
+      }
+      if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
+        response.status(503).json({ error: { code: "SERVICE_UNAVAILABLE" } });
+        return;
+      }
+      const { prisma } = await import("../../database/prisma.js");
+      const removalId = await findAuthorityRemovalPhotoTarget(prisma, session, targetRef);
+      if (!removalId) {
+        response.status(404).json(notFound);
+        return;
+      }
+      const photo = await runPublicCutoverWork(session.tenantId, async () => {
+        let upload: AttachmentUpload;
+        try {
+          upload = await parseRemovalPhotoUpload(request);
+        } catch (error) {
+          if (error instanceof AttachmentError) return { kind: "invalid_upload", error } as const;
+          throw error;
+        }
+        const actionId = upload.clientActionId;
+        if (!actionId || !AUTHORITY_PHOTO_UUID.test(actionId)) return { kind: "invalid_action" } as const;
+        const photoRef = await storeAuthorityRemovalPhoto(prisma, {
+          session, targetRef, removalId, actionId: actionId.toLowerCase(), file: upload.file,
+        });
+        return { kind: "result", photoRef } as const;
+      }, cutoverAdmission);
+      if (photo.kind === "invalid_upload") throw photo.error;
+      if (photo.kind === "invalid_action") {
+        response.status(400).json({ error: { code: "invalid_client_action_id" } });
+        return;
+      }
+      if (!photo.photoRef) {
+        response.status(404).json(notFound);
+        return;
+      }
+      response.status(200).json({ data: { status: "stored", photo_ref: photo.photoRef } });
+    } catch (error) {
+      if (error instanceof CutoverInProgress) {
+        sendCutoverConflict(response);
+        return;
+      }
+      if (error instanceof AttachmentError) {
+        response.status(error.statusCode).json({ error: { code: error.reason } });
+        return;
+      }
+      logger.error("Não foi possível persistir a foto de remoção.");
+      response.status(500).json({ error: { code: "photo_persistence_failed" } });
+    }
+  };
 }
 
 /** Recebe o escopo resolvido pelo handler após autenticar a sessão e conferir a posse do pedido. */

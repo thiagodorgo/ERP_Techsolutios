@@ -269,7 +269,17 @@ export class AuthorityPortalService {
   async listRemovalYards(authorization: string | undefined, units: Pick<AuthorityUnitService, "listPortalYards">) {
     const credential = await this.activeCredentialFor(authorization);
     if (!credential?.authorityUnitId) return undefined;
-    return units.listPortalYards(this.deps.tenantId, credential.authorityUnitId);
+    const yards = await units.listPortalYards(this.deps.tenantId, credential.authorityUnitId);
+    if (!yards) return undefined;
+    // A tela só oferece foto quando a credencial pode enviar; o envio confere de novo.
+    return { ...yards, canUploadPhotos: credential.canUploadPhotos === true };
+  }
+
+  // Quem pode usar a posição do aparelho: a mesma regra do aplicativo (sessão viva, credencial ACTIVE, aviso vigente).
+  async authorizePosition(authorization: string | undefined): Promise<{ readonly tenantId: string; readonly credentialId: string } | "session_invalid" | "notice_required"> {
+    const credential = await this.activeCredentialFor(authorization);
+    if (!credential) return "session_invalid";
+    return this.isLocationNoticeRequired(credential) ? "notice_required" : { tenantId: this.deps.tenantId, credentialId: credential.id };
   }
 
   async authenticatePhotoAuthor(authorization: string | undefined, units: Pick<AuthorityUnitService, "descendantUnitIds">) {

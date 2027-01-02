@@ -25,6 +25,8 @@ import { createDefaultAuthorityReportService } from "./authority-report.runtime.
 import { monthlyResponseHeaders, sendMonthlyExport } from "../reports/monthly-authority.routes.js";
 import { createDefaultAuthorityPortalService } from "./authority-portal.runtime.js";
 import { createDefaultAuthorityUnitService } from "./authority-unit.service.js";
+import { createDefaultAuthorityAddressService, type AuthorityAddressService } from "./authority-mobile-address.js";
+import { removalPhotoUploadHandler } from "./authority-mobile-removal-photo.js";
 import { portalAuthorPhotoReadHandler } from "./authority-removal-photo-read.js";
 import { createDefaultAuthorityRemovalCallsService } from "./authority-removal-calls.service.js";
 import { createDefaultAuthorityRemovalService } from "./authority-removal.runtime.js";
@@ -66,6 +68,7 @@ export function createAuthorityPortalRouter(
   resolveCepService: () => Promise<CepService> = createDefaultCepService,
   resolveCallsService: AuthorityRemovalCallsServiceResolver = createDefaultAuthorityRemovalCallsService,
   cutoverAdmission?: CutoverAdmission,
+  resolveAddressService: () => Promise<AuthorityAddressService> = async () => createDefaultAuthorityAddressService(),
 ): Router {
   const router = Router();
   const write = <T extends { readonly status: number }>(fn: (request: Request) => Promise<T>) => (request: Request) =>
@@ -147,6 +150,11 @@ export function createAuthorityPortalRouter(
     "/cep/:cep",
     handle((request) => queueController.cep(request, async (cep) => (await resolveCepService()).lookupByCep(cep))),
   );
+  // O endereço de onde o aparelho está. POST para a posição não entrar no endereço da requisição (nem no log).
+  router.post(
+    "/location/address",
+    handle((request) => controller.locationAddress(request, resolveAddressService)),
+  );
   router.get(
     "/yards",
     handle((request) => controller.removalYards(request)),
@@ -164,7 +172,7 @@ export function createAuthorityPortalRouter(
     "/removals/:callId/arrival-confirmation",
     handle(write((request) => callsController.confirmArrival(request))),
   );
-  const readPhoto = portalAuthorPhotoReadHandler(async (request, response) => {
+  const photoAuthor = async (request: Request, response: Response) => {
     const [service, units] = await Promise.all([resolveService(), createDefaultAuthorityUnitService()]);
     const principal = await service.authenticatePhotoAuthor(request.get("authorization"), units);
     if (!principal) {
@@ -174,7 +182,10 @@ export function createAuthorityPortalRouter(
       return undefined;
     }
     return principal;
-  });
+  };
+  const readPhoto = portalAuthorPhotoReadHandler(photoAuthor);
+  // O envio é o mesmo do aplicativo: limites, conferência do arquivo, permissão da credencial e reenvio.
+  router.post("/removals/:photoTargetRef/photos", removalPhotoUploadHandler(photoAuthor, cutoverAdmission));
   router.get("/removals/:photoTargetRef/photos", readPhoto);
   router.get("/removals/:photoTargetRef/photos/:photoRef", readPhoto);
   router.get(

@@ -52,7 +52,7 @@ async function withRoute(
           : { ResultItems: [{ Title: "Título", Address: { Street: "Avenida do Porto", AddressNumber: "1240", District: "Centro", Locality: "Santos" } }] };
       },
     },
-    consumeCap: async (tenantId) => {
+    consumeCap: async ({ tenantId }) => {
       caps.push(tenantId);
       return options.cap ?? true;
     },
@@ -197,7 +197,7 @@ test("de fábrica: consulta desligada e teto zero", async () => {
   assert.equal(env.AWS_LOCATION_REVERSE_GEOCODE_ENABLED, false);
   assert.equal(env.AWS_LOCATION_CAP_REVERSE_GEOCODE_PER_TENANT_DAY, 0);
   assert.equal(env.AWS_LOCATION_CAP_REVERSE_GEOCODE_GLOBAL_DAY, 0);
-  const result = await createDefaultAuthorityAddressService().lookup("organizacao", POSITION);
+  const result = await createDefaultAuthorityAddressService().lookup({ tenantId: "organizacao", credentialId: "credencial" }, POSITION);
   assert.deepEqual(result, { address: null, reason: "disabled" });
 });
 

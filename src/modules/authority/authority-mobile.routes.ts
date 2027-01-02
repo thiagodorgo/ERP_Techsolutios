@@ -2,13 +2,11 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 
 import { env } from "../../config/env.js";
 import { createLogger } from "../../infra/logging/logger.js";
-import { isMultipartAttachmentRequest, parseMultipartAttachmentRequest, type AttachmentUpload } from "../attachments/attachment.storage.js";
-import { AttachmentError } from "../attachments/attachment.types.js";
 import { CutoverInProgress, runPublicCutoverWork, sendCutoverConflict, type CutoverAdmission } from "../legacy-import/cutover-work.js";
 import { createDefaultAuthorityAddressService, parsePosition, type AuthorityAddressService } from "./authority-mobile-address.js";
 import type { AuthorityMobileAuthService } from "./authority-mobile-auth.js";
 import { createDefaultAuthorityMyRequestsService, type AuthorityMyRequestsService, type MyRequestDto } from "./authority-mobile-my-requests.js";
-import { AUTHORITY_PHOTO_UUID, findAuthorityRemovalPhotoTarget, storeAuthorityRemovalPhoto } from "./authority-mobile-removal-photo.js";
+import { removalPhotoUploadHandler } from "./authority-mobile-removal-photo.js";
 import { AuthorityPortalBadRequestError } from "./authority-portal.validators.js";
 import { createDefaultAuthorityRemovalService } from "./authority-removal.runtime.js";
 import type { AuthorityRemovalService } from "./authority-removal.service.js";
@@ -59,17 +57,6 @@ function parseMobileRemoval(input: unknown): RemovalRequestBody | undefined {
     if (error instanceof AuthorityPortalBadRequestError) return undefined;
     throw error;
   }
-}
-
-async function parseRemovalPhotoUpload(request: Request): Promise<AttachmentUpload> {
-  try {
-    if (isMultipartAttachmentRequest(request)) {
-      return await parseMultipartAttachmentRequest(request, { clientActionIdField: "photo_client_action_id" });
-    }
-  } catch (error) {
-    if (error instanceof AttachmentError) throw error;
-  }
-  throw new AttachmentError(400, "ATTACHMENT_INVALID", "invalid_multipart", "Envie a foto em multipart/form-data.");
 }
 
 // Monta as rotas da superfície MÓVEL da autoridade. O serviço é resolvido LAZYMENTE (injeção de app — o BFF móvel é
@@ -155,7 +142,7 @@ export function createAuthorityMobileRouter(
       response.status(400).json({ error: { code: "BAD_REQUEST", message: "Requisição inválida." } });
       return;
     }
-    const result = await (await resolveAddressService()).lookup(allowed.tenantId, position);
+    const result = await (await resolveAddressService()).lookup(allowed, position);
     response.status(200).json({ data: result });
   });
 
@@ -212,74 +199,21 @@ export function createAuthorityMobileRouter(
     });
   });
 
-  router.post("/removals/:photoTargetRef/photos", async (request: Request<{ photoTargetRef: string }>, response: Response) => {
+  router.post("/removals/:photoTargetRef/photos", removalPhotoUploadHandler(async (request, response) => {
     const service = await resolveService(response);
-    if (!service) return;
-    try {
-      const session = await service.authenticateSession(readSessionToken(request));
-      if (!session) {
-        response.status(401).json(SESSION_INVALID_BODY);
-        return;
-      }
-      const capabilities: readonly string[] = AUTHORITY_MOBILE_CAPABILITIES;
-      if (!capabilities.includes("request_removal")) {
-        response.status(403).json({ error: { code: "FORBIDDEN" } });
-        return;
-      }
-      const targetRef = request.params.photoTargetRef;
-      const notFound = { error: { code: "NOT_FOUND" } };
-      if (!AUTHORITY_PHOTO_UUID.test(targetRef)) {
-        response.status(404).json(notFound);
-        return;
-      }
-      if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
-        response.status(503).json({ error: { code: "SERVICE_UNAVAILABLE" } });
-        return;
-      }
-      const { prisma } = await import("../../database/prisma.js");
-      const removalId = await findAuthorityRemovalPhotoTarget(prisma, session, targetRef);
-      if (!removalId) {
-        response.status(404).json(notFound);
-        return;
-      }
-      const photo = await runPublicCutoverWork(session.tenantId, async () => {
-        let upload: AttachmentUpload;
-        try {
-          upload = await parseRemovalPhotoUpload(request);
-        } catch (error) {
-          if (error instanceof AttachmentError) return { kind: "invalid_upload", error } as const;
-          throw error;
-        }
-        const actionId = upload.clientActionId;
-        if (!actionId || !AUTHORITY_PHOTO_UUID.test(actionId)) return { kind: "invalid_action" } as const;
-        const photoRef = await storeAuthorityRemovalPhoto(prisma, {
-          session, targetRef, removalId, actionId: actionId.toLowerCase(), file: upload.file,
-        });
-        return { kind: "result", photoRef } as const;
-      }, cutoverAdmission);
-      if (photo.kind === "invalid_upload") throw photo.error;
-      if (photo.kind === "invalid_action") {
-        response.status(400).json({ error: { code: "invalid_client_action_id" } });
-        return;
-      }
-      if (!photo.photoRef) {
-        response.status(404).json(notFound);
-        return;
-      }
-      response.status(200).json({ data: { status: "stored", photo_ref: photo.photoRef } });
-    } catch (error) {
-      if (error instanceof CutoverInProgress) {
-        sendCutoverConflict(response);
-        return;
-      }
-      if (error instanceof AttachmentError) {
-        response.status(error.statusCode).json({ error: { code: error.reason } });
-        return;
-      }
-      logger.error("Não foi possível persistir a foto de remoção.");
-      response.status(500).json({ error: { code: "photo_persistence_failed" } });
+    if (!service) return undefined;
+    const session = await service.authenticateSession(readSessionToken(request));
+    if (!session) {
+      response.status(401).json(SESSION_INVALID_BODY);
+      return undefined;
     }
-  });
+    const capabilities: readonly string[] = AUTHORITY_MOBILE_CAPABILITIES;
+    if (!capabilities.includes("request_removal")) {
+      response.status(403).json({ error: { code: "FORBIDDEN" } });
+      return undefined;
+    }
+    return session;
+  }, cutoverAdmission));
 
   const readPhoto = authorPhotoReadHandler(async (request, response) => {
     const service = await resolveService(response);

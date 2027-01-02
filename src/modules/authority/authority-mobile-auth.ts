@@ -268,12 +268,12 @@ export class AuthorityMobileAuthService {
   }
 
   // Quem pode usar a posição do celular: sessão viva, credencial ACTIVE e aviso de localização vigente.
-  async authorizePosition(sessionToken: string | undefined): Promise<{ tenantId: string } | "session_invalid" | "notice_required"> {
+  async authorizePosition(sessionToken: string | undefined): Promise<{ tenantId: string; credentialId: string } | "session_invalid" | "notice_required"> {
     const principal = await this.authenticate(sessionToken);
     if (!principal) return "session_invalid";
     const credential = await this.deps.credentials.findById(this.deps.tenantId, principal.credentialId);
     if (!credential || credential.status !== "ACTIVE") return "session_invalid";
-    return this.isLocationNoticeRequired(credential) ? "notice_required" : { tenantId: principal.tenantId };
+    return this.isLocationNoticeRequired(credential) ? "notice_required" : { tenantId: principal.tenantId, credentialId: credential.id };
   }
 
   // POST /api/v1/mobile/authority/bootstrap — reidratar o principal do app a partir da sessão PERSISTENTE. A sessão

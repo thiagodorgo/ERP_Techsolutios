@@ -6,6 +6,7 @@ import type { Request } from "express";
 
 import { CepError } from "../registry/geo/cep.types.js";
 import type { AuthorityAccessLinkRedeemService } from "./authority-access-link-redeem.service.js";
+import { parsePosition, type AuthorityAddressService } from "./authority-mobile-address.js";
 import type { AuthorityPortalService } from "./authority-portal.service.js";
 import {
   AuthorityPortalBadRequestError,
@@ -93,6 +94,18 @@ export class AuthorityPortalController {
     return result
       ? { status: 200, body: { data: result } }
       : { status: 401, body: SESSION_INVALID_BODY };
+  }
+
+  // A posição vem no corpo, nunca no endereço da requisição; não é gravada e não vai a log nem à trilha.
+  async locationAddress(request: Request, resolveAddressService: () => Promise<AuthorityAddressService>): Promise<ControllerResult> {
+    const allowed = await (await this.resolveService()).authorizePosition(authorization(request));
+    if (allowed === "session_invalid") return { status: 401, body: SESSION_INVALID_BODY };
+    if (allowed === "notice_required") {
+      return { status: 403, body: { error: { code: "LOCATION_NOTICE_REQUIRED", message: "Aceite o aviso de localização para continuar." } } };
+    }
+    const position = parsePosition(request.body);
+    if (!position) return { status: 400, body: { error: { code: "BAD_REQUEST", message: "Requisição inválida." } } };
+    return { status: 200, body: { data: await (await resolveAddressService()).lookup(allowed, position) } };
   }
 
   async challenge(request: Request): Promise<ControllerResult> {
@@ -211,7 +224,8 @@ export class AuthorityPortalController {
     switch (result.kind) {
       case "ok":
         // §2.8: sem id de pedido, OS ou processo. `joined` só fala de pedido anterior da MESMA credencial, nunca de outro órgão.
-        return { status: 200, body: { data: { received: true, joined: result.joined } } };
+        // `photoTargetRef` é a referência opaca das fotos do pedido da própria credencial, a mesma que o aplicativo recebe.
+        return { status: 200, body: { data: { received: true, joined: result.joined, photoTargetRef: result.photoTargetRef } } };
       case "session_invalid":
         return { status: 401, body: SESSION_INVALID_BODY };
       case "rate_limited":

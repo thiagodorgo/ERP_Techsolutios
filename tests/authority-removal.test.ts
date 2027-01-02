@@ -116,6 +116,13 @@ async function getBaseUrl(server: Server): Promise<string> {
 function closeServer(server: Server): Promise<void> {
   return new Promise((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
 }
+// A referência opaca das fotos do pedido é o único identificador que sai; conferida, sai da comparação.
+function semFoto(text: string): string {
+  const { data } = JSON.parse(text) as { data: { photoTargetRef: string } };
+  const { photoTargetRef, ...rest } = data;
+  assert.match(photoTargetRef, UUID_RE);
+  return JSON.stringify({ data: rest });
+}
 async function postRemoval(baseUrl: string, token: string | null, body: unknown): Promise<{ status: number; text: string }> {
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (token) headers.authorization = `Bearer ${token}`;
@@ -212,8 +219,8 @@ test("(4) 2ª solicitação da MESMA placa → 1 solicitação, com o conteúdo 
     const r2 = await postRemoval(baseUrl, token, { plate: "abc-1d23" }); // normaliza → MESMA placa
     assert.equal(r1.status, 200);
     assert.equal(r2.status, 200);
-    assert.equal(r1.text, JSON.stringify({ data: { received: true, joined: false } }));
-    assert.equal(r2.text, JSON.stringify({ data: { received: true, joined: true } }));
+    assert.equal(semFoto(r1.text), JSON.stringify({ data: { received: true, joined: false } }));
+    assert.equal(semFoto(r2.text), JSON.stringify({ data: { received: true, joined: true } }));
   });
 
   assert.equal(h.removals.readForTests().length, 1, "no máx. 1 solicitação ABERTA por placa");
@@ -237,7 +244,7 @@ test("(6) fail-closed: sem catálogo de remoção resolvido → ENFILEIRADA (wor
 });
 
 // ── (7) §2.8 — resposta genérica, sem WorkOrder/tenant_id/process id (regex UUID + allowlist) ─────────────────────
-test("(7) §2.8: resposta = {data:{received:true,joined}}, SEM UUID (WorkOrder/tenant/process/credential)", async () => {
+test("(7) §2.8: resposta = {data:{received:true,joined}} e só a referência das fotos, SEM id de OS, organização, processo ou credencial", async () => {
   const h = buildHarness({ catalogId: randomUUID() });
   const credId = await seedCredential(h.credentials);
   const token = await makeSession(credId);
@@ -245,8 +252,10 @@ test("(7) §2.8: resposta = {data:{received:true,joined}}, SEM UUID (WorkOrder/t
   await withApp(h.service, async (baseUrl) => {
     const res = await postRemoval(baseUrl, token, { plate: "ABC1D23", legalBasis: "Art. 269 CTB", location: { address: "Rua X, 100" } });
     assert.equal(res.status, 200);
-    assert.equal(res.text, JSON.stringify({ data: { received: true, joined: false } }));
-    assert.equal(UUID_RE.test(res.text), false, "nenhum UUID na resposta pública");
+    assert.equal(semFoto(res.text), JSON.stringify({ data: { received: true, joined: false } }));
+    assert.equal(UUID_RE.test(semFoto(res.text)), false, "nenhum outro UUID na resposta pública");
+    const [row] = h.removals.readForTests();
+    for (const id of [row!.id, credId, TENANT]) assert.ok(!res.text.includes(id), "a referência das fotos não é id interno");
   });
   assert.equal(h.removals.readForTests().length, 1, "o pedido existe, e o id nunca vazou na resposta");
 });

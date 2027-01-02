@@ -53,7 +53,17 @@ export function createPortalApp(
   app.use("/portal/v1/authority", privateResponse);
   app.use("/portal/v1/authority-mobile", privateResponse);
   // CORS do PORTAL (independente do core). Vazio (dev/test) → reflete a origem; produção → allowlist do env.ts.
-  app.use(cors({ origin: env.PORTAL_CORS_ORIGINS.length > 0 ? env.PORTAL_CORS_ORIGINS : true }));
+  const corsOrigin = env.PORTAL_CORS_ORIGINS.length > 0 ? env.PORTAL_CORS_ORIGINS : true;
+  // O portal da autoridade pode ficar em outro endereço: a sessão vai em Authorization (sem cookie, sem credentials), o envio
+  // de foto e documento usa Content-Type, e o nome do arquivo baixado vem em Content-Disposition.
+  app.use("/portal/v1/authority", cors({
+    origin: corsOrigin,
+    methods: ["GET", "POST"],
+    allowedHeaders: ["Authorization", "Content-Type"],
+    exposedHeaders: ["Content-Disposition"],
+    maxAge: 600,
+  }));
+  app.use(cors({ origin: corsOrigin }));
   const noIndex: RequestHandler = (_request, response, next) => {
     response.setHeader("X-Robots-Tag", "noindex, nofollow");
     next();
