@@ -7,6 +7,7 @@ import type {
   CounterReceiptRow,
   FinancialCashSession,
   FinancialCashSessionActor,
+  OwnCashOutRequest,
   YardCashMovementPage,
 } from "./financial-cash-session.types.js";
 
@@ -83,6 +84,14 @@ export interface CashSessionTransaction {
     limit: number,
     offset: number,
   ): Promise<YardCashMovementPage>;
+  /** Pedidos de saída de quem lê: os que esperam o gestor e os recusados no período. Fora das linhas e das somas do dia. */
+  findOwnCashOutRequests(
+    tenantId: string,
+    requestedBy: string,
+    yardIds: readonly string[] | null,
+    start: Date,
+    end: Date,
+  ): Promise<readonly OwnCashOutRequest[]>;
   /** B-PAGINA-DO-CAIXA F1 — caixas fechados do pátio (histórico), paginados. `yardIds: null` = organização inteira. */
   findClosedSessions(
     tenantId: string,
