@@ -439,7 +439,7 @@ test("painel: cabeçalho, linha que abre o detalhe, números do servidor, cartõ
   const tela = await montar({ tela: "painel" });
   await linhaAbreDetalhe(tela, "Painel gerencial", ["v1", "v3"], ["NOV1A11", "03/11/2026", "Automóvel", "ainda no pátio"]);
   ordem(tela);
-  assert.deepEqual(["Ocupação", "Processos ativos", "Fila de liberação", "Prazos vencidos", "Lotes abertos"].map(tela.cardValue), ["62%", "82", "12", "7", "3"]);
+  assert.deepEqual(["Ocupação", "Processos ativos", "Fila de liberação", "Prazos vencidos", "Lotes abertos"].map(tela.cardValue), ["62%", "80", "12", "7", "3"]);
   assert.match(tela.cardValue("Arrecadação do mês"), /18\.500,00/);
   assert.match(tela.card("Arrecadação do mês").textContent, /203\.400,50/);
   await tela.clicar(tela.row("proc-1-OWNER_INITIAL"));

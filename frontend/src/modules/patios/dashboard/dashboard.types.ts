@@ -39,6 +39,8 @@ export type DeadlineAlert = {
 export type PatiosDashboardSummary = {
   readonly occupancy: readonly YardOccupancySummary[];
   readonly totalProcesses: number;
+  /** Sem os encerrados. */
+  readonly activeProcesses: number;
   readonly processesByPhase: ProcessesByPhase;
   readonly overdueNotifications: number;
   readonly releaseQueueDepth: number;

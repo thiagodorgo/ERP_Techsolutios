@@ -1,4 +1,5 @@
 import { FINANCIAL_ENTRY_PAYMENT_METHODS } from "../financial-entries/financial-entry.types.js";
+import { withoutReversedPairs } from "../financial-entries/reversed-pairs.js";
 import { deriveCompetencia, isTitleOverdue, roundMoney, titleOpenBalanceCents } from "../financial-titles/index.js";
 import { FINANCIAL_TITLE_SOURCE_TYPES, type FinancialTitleSourceType } from "../financial-titles/financial-title.types.js";
 import type { CashFlowPoint, DirectionSummary, FinancialSummary, FleetSummary, PaymentMethodSettlement, RecentTitle } from "./financial-summary.types.js";
@@ -25,7 +26,7 @@ export type TitleRow = {
   readonly competencia?: string;
 };
 // B-LEG-M13-08 (08a) — `paymentMethod` é OPCIONAL: projeção antiga sem o campo cai em "Outro" (nunca quebra o resumo).
-export type EntryRow = { readonly direction: string; readonly amount: number; readonly competencia: string; readonly paymentMethod?: string; readonly drawerSupply?: boolean };
+export type EntryRow = { readonly direction: string; readonly amount: number; readonly competencia: string; readonly paymentMethod?: string; readonly drawerSupply?: boolean; readonly id?: string; readonly reversalOf?: string | null };
 export type ChequeRow = {
   readonly direction: string;
   readonly status: string;
@@ -194,7 +195,7 @@ export function computeFinancialSummary(input: {
   readonly currency: string;
   readonly now: Date;
 }): FinancialSummary {
-  const entries = input.entries.filter((entry) => !entry.drawerSupply);
+  const entries = withoutReversedPairs(input.entries.filter((entry) => !entry.drawerSupply));
   const receivable = summarizeDirection(input.titles.filter((t) => t.direction === "receivable"), input.now);
   const payable = summarizeDirection(input.titles.filter((t) => t.direction === "payable"), input.now);
 

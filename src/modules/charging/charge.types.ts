@@ -226,6 +226,15 @@ export const NO_DAILY_SERVICE_WARNING = {
   message: "O perfil deste convênio não tem serviço de diária. As diárias não estão sendo lançadas e o carro não sai até o cadastro ser completado.",
 } as const;
 
+/** Diária devida e ainda não lançada, com o motivo em uma frase para a tela. */
+export type DailyPendingWarning = { readonly code: string; readonly message: string };
+
+/** B-69 — sem tarifa a conta fica em R$ 0,00; a frase diz quantas diárias ela deixa de fora. */
+export function dailyPendingWarning(warning: EntryTariffWarning, missingDailies: number): DailyPendingWarning {
+  if (warning.code !== NO_CURRENT_TARIFF_WARNING.code) return warning;
+  return { code: warning.code, message: `Falta tarifa para ${missingDailies} ${missingDailies === 1 ? "diária" : "diárias"}.` };
+}
+
 export type EntryTariffWarning = typeof NO_CURRENT_TARIFF_WARNING | typeof NO_DAILY_SERVICE_WARNING;
 
 export type AccrualContext = {
@@ -322,6 +331,8 @@ export type ChargeStatement = {
   // queda de teto). O ledger é append-only (não estorna aqui); a reconciliação real (ADJUSTMENT de estorno ou
   // recusa de frozen_at retroativo) é REQUISITO de PR-10. Aqui apenas EXPOMOS a pendência com honestidade.
   readonly reconciliationPending: boolean;
+  // B-69 — diárias devidas que não entraram na conta por falta de tarifa ou de serviço de diária. Ausente quando não há.
+  readonly dailyPending?: DailyPendingWarning & { readonly count: number };
   readonly overAccruedDailies: number; // #DAILY persistidas − nAccrue (0 quando consistente)
 };
 

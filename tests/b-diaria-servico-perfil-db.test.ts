@@ -429,6 +429,7 @@ async function dbSettlementFixture(priced: boolean, overdueDays = 3) {
     tenantId, userId, process, now, setPrice,
     addCharge: (body: object) => call("POST", `/impound-processes/${process.id}/charges`, body),
     preview: () => call("GET", `/impound-processes/${process.id}/charges/settlement-preview`),
+    statement: () => call("GET", `/impound-processes/${process.id}/charges/statement`),
     pay: (amount = "210.00") => call("POST", `/impound-processes/${process.id}/charges/settle`, {
       client_action_id: randomUUID(), amount, account_id: account.id, payment_method: "pix",
     }),
@@ -443,6 +444,9 @@ if (!historicalYardFixture) test("CA-1a e CA-1b: quita a remoção sem parar a c
   const preview = await f.preview();
   assert.equal(preview.status, 200, JSON.stringify(preview.json));
   assert.equal(preview.json.data.dailyPending.code, "NO_CURRENT_TARIFF");
+  const missing = (await f.statement()).json.data.dailyPending; // B-69: a composição avisa com a mesma frase
+  assert.match(missing.message, /^Falta tarifa para \d+ diárias?\.$/);
+  assert.equal(missing.message, preview.json.data.dailyPending.message);
   const paid = await f.pay();
   assert.equal(paid.status, 200, JSON.stringify(paid.json));
   assert.equal(paid.json.data.settlement.amount, "210.00");

@@ -651,7 +651,7 @@ type SummaryCard = {
 function buildSummaryCards(summary: PatiosDashboardSummary, rate: number | null, occupied: number, spots: number): readonly SummaryCard[] {
   return [
     { label: "Ocupação", value: rate === null ? "—" : `${rate}%`, hint: spots > 0 ? `${occupied} de ${spots} vagas` : "Sem vagas cadastradas", look: statusLook(Warehouse, "--color-status-info"), action: "Ver pátios", to: "/patios/patios" },
-    { label: "Processos ativos", value: summary.totalProcesses.toLocaleString("pt-BR"), hint: "em todas as fases", look: statusLook(FileStack, "--color-status-info"), action: "Ver processos", to: "/patios/processos" },
+    { label: "Processos ativos", value: summary.activeProcesses.toLocaleString("pt-BR"), hint: "sem os encerrados", look: statusLook(FileStack, "--color-status-info"), action: "Ver processos", to: "/patios/processos" },
     { label: "Fila de liberação", value: summary.releaseQueueDepth.toLocaleString("pt-BR"), hint: "restituição ou saída para reparo", look: statusLook(Unlock, "--color-status-success"), action: "Ver liberações", to: "/patios/liberacoes" },
     { label: "Prazos vencidos", value: summary.overdueNotifications.toLocaleString("pt-BR"), hint: "sem emissão nem dispensa", look: statusLook(AlertTriangle, "--color-status-danger"), action: "Ver processos", to: "/patios/processos" },
     { label: "Lotes abertos", value: summary.openLots.toLocaleString("pt-BR"), hint: "aguardando o leilão", look: statusLook(Gavel, "--color-status-pending"), action: "Ver leilões", to: "/patios/leiloes" },

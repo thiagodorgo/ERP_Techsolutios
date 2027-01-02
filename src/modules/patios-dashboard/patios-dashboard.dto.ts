@@ -17,6 +17,7 @@ export function toPatiosDashboardSummaryDto(summary: PatiosDashboardSummary, rea
       blockedSpots: yard.blockedSpots,
     })),
     totalProcesses: summary.totalProcesses,
+    activeProcesses: summary.activeProcesses,
     processesByPhase: { ...summary.processesByPhase },
     overdueNotifications: summary.overdueNotifications,
     releaseQueueDepth: summary.releaseQueueDepth,
