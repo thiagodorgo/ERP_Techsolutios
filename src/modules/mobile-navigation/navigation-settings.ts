@@ -3,6 +3,8 @@ import { NavigationError, type NavigationAdminActor, type NavigationMode } from 
 
 export type NavigationConfig = {
   openRoutingBaseUrl: string; awsServerKey: string; awsMobileMapKey: string; awsRegion: string; awsRoutesEnabled: boolean;
+  /** Organizações que podem usar o modo `aws`. Vazia = nenhuma: o grupo ligado não basta. */
+  awsTenantIds: readonly string[];
   dailyTenantCap: number; dailyGlobalCap: number; minIntervalSeconds: number;
 };
 export type NavigationSetting = { id: string; name: string; mode: NavigationMode; version: number; updated_at: string | null; updated_by: string | null; reason: string | null };
@@ -22,18 +24,26 @@ export class NavigationSettingsService {
   constructor(private readonly store: NavigationSettingsStore, readonly config: NavigationConfig) {}
   options() {
     const openReady = validOpenUrl(this.config.openRoutingBaseUrl);
-    const awsReady = Boolean(this.config.awsRoutesEnabled && this.config.awsServerKey && this.config.awsMobileMapKey && this.config.awsServerKey !== this.config.awsMobileMapKey && /^[a-z]{2}-[a-z]+-\d+$/.test(this.config.awsRegion));
+    const awsReady = Boolean(this.config.awsRoutesEnabled && this.config.awsTenantIds.length > 0 && this.config.awsServerKey && this.config.awsMobileMapKey && this.config.awsServerKey !== this.config.awsMobileMapKey && /^[a-z]{2}-[a-z]+-\d+$/.test(this.config.awsRegion));
     return [
       { mode: "off" as const, label: "Desligado", enabled: true, reason: null, effect: "O app mantém somente Abrir no GPS.", usage: "Sem consultas de mapa ou rota pelo ERP." },
       { mode: "open" as const, label: "Mapa aberto (com rota aberta)", enabled: openReady, reason: openReady ? null : "Servidor aberto ainda não configurado.", effect: "No Android, mapa e rota usam dados abertos.", usage: "Cada uso consome processamento, disco e tráfego do servidor próprio." },
-      { mode: "aws" as const, label: "Tudo AWS", enabled: awsReady, reason: awsReady ? null : "Configure o serviço de rotas e uma chave exclusiva de mapa do app.", effect: "No Android, mapa e rota usam a AWS juntos.", usage: "Consultas de mapa e cálculos de rota geram custo por uso, dentro dos tetos do servidor." },
+      { mode: "aws" as const, label: "Tudo AWS", enabled: awsReady, reason: awsReady ? null : "Configure o serviço de rotas, uma chave exclusiva de mapa do app e as organizações liberadas.", effect: "No Android, mapa e rota usam a AWS juntos.", usage: "Consultas de mapa e cálculos de rota geram custo por uso, dentro dos tetos do servidor." },
     ];
   }
   effectiveMode(mode: NavigationMode): NavigationMode { return this.options().find(option => option.mode === mode)?.enabled ? mode : "off"; }
-  async bootstrap(tenantId: string): Promise<{ mode: NavigationMode; map_style_url: string | null }> {
+  /**
+   * O ponto único que decide o modo de uma organização: o bootstrap (que entrega a chave do mapa) e a rota (que chama o
+   * fornecedor) perguntam aqui. O grupo escolhe; para `aws`, a organização ainda precisa estar na lista do servidor.
+   */
+  async modeForTenant(tenantId: string): Promise<NavigationMode> {
     let selected: NavigationMode;
     try { selected = await this.store.forTenant(tenantId); } catch { selected = "off"; }
     const mode = this.effectiveMode(selected);
+    return mode === "aws" && !this.config.awsTenantIds.includes(tenantId.toLowerCase()) ? "off" : mode;
+  }
+  async bootstrap(tenantId: string): Promise<{ mode: NavigationMode; map_style_url: string | null }> {
+    const mode = await this.modeForTenant(tenantId);
     return { mode, map_style_url: mode === "aws" ? `https://maps.geo.${this.config.awsRegion}.amazonaws.com/v2/styles/Standard/descriptor?key=${encodeURIComponent(this.config.awsMobileMapKey)}&color-scheme=Light&political-view=BRA` : null };
   }
   async list(actor: NavigationAdminActor) {
@@ -78,7 +88,7 @@ export async function createDefaultNavigationSettings(): Promise<NavigationSetti
   // A navegação do app tem chave e liga/desliga próprios: as rotas do mapa web e a chave de endereço não a alcançam.
   return new NavigationSettingsService(await defaultStore, {
     openRoutingBaseUrl: env.OPEN_ROUTING_BASE_URL, awsServerKey: env.MOBILE_NAVIGATION_AWS_SERVER_KEY, awsMobileMapKey: env.AWS_LOCATION_MOBILE_MAP_KEY,
-    awsRegion: env.AWS_LOCATION_REGION, awsRoutesEnabled: env.MOBILE_NAVIGATION_AWS_ENABLED,
+    awsRegion: env.AWS_LOCATION_REGION, awsRoutesEnabled: env.MOBILE_NAVIGATION_AWS_ENABLED, awsTenantIds: env.MOBILE_NAVIGATION_AWS_TENANT_IDS,
     dailyTenantCap: env.MOBILE_NAVIGATION_CAP_PER_TENANT_DAY, dailyGlobalCap: env.MOBILE_NAVIGATION_CAP_GLOBAL_DAY, minIntervalSeconds: env.MOBILE_NAVIGATION_MIN_INTERVAL_SECONDS,
   });
 }

@@ -12,21 +12,27 @@ process.env.AWS_LOCATION_SERVER_KEY = ADDRESS_KEY;
 process.env.MOBILE_NAVIGATION_AWS_SERVER_KEY = ROUTE_KEY;
 process.env.AWS_LOCATION_MOBILE_MAP_KEY = MAP_KEY;
 process.env.MOBILE_NAVIGATION_CAP_PER_TENANT_DAY = "10";
-process.env.MOBILE_NAVIGATION_CAP_GLOBAL_DAY = "10";
+process.env.MOBILE_NAVIGATION_CAP_GLOBAL_DAY = "7";
+const ORG_A = "0a0a0a0a-0000-4000-8000-00000000000a";
+const ORG_B = "0b0b0b0b-0000-4000-8000-00000000000b";
+const ORG_NEW = "0c0c0c0c-0000-4000-8000-00000000000c";
+process.env.MOBILE_NAVIGATION_AWS_TENANT_IDS = ` ${ORG_A.toUpperCase()} ,${ORG_B}`;
 
 const { env, envSchema } = await import("../src/config/env.js");
 const { NavigationSettingsService, MemoryNavigationSettingsStore, createDefaultNavigationSettings } = await import("../src/modules/mobile-navigation/navigation-settings.js");
-const { NavigationService } = await import("../src/modules/mobile-navigation/navigation.service.js");
+const { NavigationService, createDefaultNavigationService } = await import("../src/modules/mobile-navigation/navigation.service.js");
 const { createNavigationProvider, normalizeAwsRoute } = await import("../src/modules/mobile-navigation/navigation-providers.js");
 const { consumeNavigationAllowance } = await import("../src/modules/mobile-navigation/navigation-limits.js");
 const { createDefaultGeoRoutingService, GeoRoutingService } = await import("../src/modules/geo-routing/geo-routing.service.js");
+const { getRedisClient } = await import("../src/infra/redis/redis.client.js");
+const { getMemoryYardRepositoryForTests } = await import("../src/modules/yard/yard.service.js");
 const { sanitizeForLog } = await import("../src/infra/logging/log-sanitizer.js");
 
 type Flags = { MOBILE_NAVIGATION_AWS_ENABLED: boolean; AWS_LOCATION_ROUTES_ENABLED: boolean };
 const mutableEnv = env as unknown as Flags & Record<string, unknown>;
 const admin = { tenantId: "platform", userId: "admin", roles: ["platform_admin"], permissions: [] };
-const techA = { tenantId: "org-a", userId: "tech-a", roles: ["technician"], permissions: ["work_orders:update"] };
-const techB = { ...techA, tenantId: "org-b", userId: "tech-b" };
+const techA = { tenantId: ORG_A, userId: "tech-a", roles: ["technician"], permissions: ["work_orders:update"] };
+const techB = { ...techA, tenantId: ORG_B, userId: "tech-b" };
 const body = { leg: "pickup", position: { latitude: -23, longitude: -46 }, reason: "start" };
 const awsAnswer = {
   Routes: [{ Summary: { Distance: 100, Duration: 10 }, Legs: [{
@@ -56,10 +62,10 @@ function fakeRedis(reply: () => unknown) {
   return { command: async () => reply() as never };
 }
 
-/** O serviço com a configuração de produção (lida do ambiente), só o grupo de org-a em "Tudo AWS". */
+/** O serviço com a configuração de produção (lida do ambiente), só o grupo de ORG_A em "Tudo AWS". */
 async function appNavigation(redisReply: () => unknown = () => 1, groupMode: "aws" | "off" = "aws") {
   const { config } = await createDefaultNavigationSettings();
-  const store = new MemoryNavigationSettingsStore([{ id: "ga", name: "Grupo A" }, { id: "gb", name: "Grupo B" }], { "org-a": "ga", "org-b": "gb" });
+  const store = new MemoryNavigationSettingsStore([{ id: "ga", name: "Grupo A" }, { id: "gb", name: "Grupo B" }], { [ORG_A]: "ga", [ORG_B]: "gb", [ORG_NEW]: "ga" });
   await store.put("ga", { mode: groupMode, version: 0, reason: "Teste da navegação", actorId: "admin" });
   const settings = new NavigationSettingsService(store, config);
   const service = new NavigationService(settings, {
@@ -87,7 +93,7 @@ function webRoutes(onReserve: () => void = () => undefined) {
 test("NAV-SRV-01: navegação ligada não abre as rotas web", async () => {
   await withFlags({ MOBILE_NAVIGATION_AWS_ENABLED: true, AWS_LOCATION_ROUTES_ENABLED: false }, async urls => {
     const { service, settings } = await appNavigation();
-    assert.equal((await settings.bootstrap("org-a")).mode, "aws");
+    assert.equal((await settings.bootstrap(ORG_A)).mode, "aws");
     let webReserves = 0;
     const web = webRoutes(() => { webReserves++; });
     const actor = techA as unknown as Parameters<typeof web.getForWorkOrder>[0];
@@ -105,7 +111,7 @@ test("NAV-SRV-01: navegação ligada não abre as rotas web", async () => {
 test("NAV-SRV-02: rotas web ligadas não ligam a navegação do app", async () => {
   await withFlags({ MOBILE_NAVIGATION_AWS_ENABLED: false, AWS_LOCATION_ROUTES_ENABLED: true }, async urls => {
     const { service, settings } = await appNavigation();
-    assert.deepEqual(await settings.bootstrap("org-a"), { mode: "off", map_style_url: null });
+    assert.deepEqual(await settings.bootstrap(ORG_A), { mode: "off", map_style_url: null });
     assert.equal(settings.options().find(option => option.mode === "aws")?.enabled, false);
     await assert.rejects(service.route(techA, "wo", body), { statusCode: 409, reason: "navigation_disabled" });
     assert.equal(urls.length, 0);
@@ -128,7 +134,7 @@ test("NAV-SRV-04: sem a chave própria a navegação fica desligada, mesmo com a
   try {
     await withFlags({ MOBILE_NAVIGATION_AWS_ENABLED: true, AWS_LOCATION_ROUTES_ENABLED: true }, async urls => {
       const { service, settings } = await appNavigation();
-      assert.equal((await settings.bootstrap("org-a")).mode, "off");
+      assert.equal((await settings.bootstrap(ORG_A)).mode, "off");
       await assert.rejects(service.route(techA, "wo", body), { statusCode: 409 });
       assert.equal(urls.length, 0);
     });
@@ -171,7 +177,7 @@ test("NAV-SRV-08: grupo desligado responde 409 sem contar nem chamar; outra orga
     const off = await appNavigation(reply, "off");
     await assert.rejects(off.service.route(techA, "wo", body), { statusCode: 409, reason: "navigation_disabled" });
     const on = await appNavigation(reply);
-    assert.deepEqual(await on.settings.bootstrap("org-b"), { mode: "off", map_style_url: null });
+    assert.deepEqual(await on.settings.bootstrap(ORG_B), { mode: "off", map_style_url: null });
     await assert.rejects(on.service.route(techB, "wo", body), { statusCode: 409, reason: "navigation_disabled" });
     assert.equal(reserves, 0);
     assert.equal(urls.length, 0);
@@ -181,7 +187,7 @@ test("NAV-SRV-08: grupo desligado responde 409 sem contar nem chamar; outra orga
 test("NAV-SRV-09: só a chave de mapa sai, e só no endereço de mapa; log apaga as três chaves", async () => {
   await withFlags({ MOBILE_NAVIGATION_AWS_ENABLED: true, AWS_LOCATION_ROUTES_ENABLED: false }, async () => {
     const { settings, service } = await appNavigation();
-    const boot = await settings.bootstrap("org-a");
+    const boot = await settings.bootstrap(ORG_A);
     assert.equal(new URL(boot.map_style_url!).searchParams.get("key"), MAP_KEY);
     const visible = JSON.stringify([await settings.list(admin), await service.route(techA, "wo", body)]);
     for (const key of [ADDRESS_KEY, ROUTE_KEY, MAP_KEY]) assert.equal(visible.includes(key), false);
@@ -223,6 +229,7 @@ const NAVIGATION_ON = {
   MOBILE_NAVIGATION_CAP_PER_TENANT_DAY: "1000",
   MOBILE_NAVIGATION_CAP_GLOBAL_DAY: "1000",
   MOBILE_NAVIGATION_MIN_INTERVAL_SECONDS: "5",
+  MOBILE_NAVIGATION_AWS_TENANT_IDS: ORG_A,
 };
 
 test("NAV-SRV-10: produção sobe com a navegação desligada (padrão) e com a configuração completa, sem ligar o mapa web", () => {
@@ -286,4 +293,132 @@ test("NAV-SRV-12: rotatória em que se passa reto chega ao app como rotatória, 
 test("NAV-SRV-13: na rotatória, só o número relativo vira saída; a placa da rodovia não", () => {
   assert.equal(normalizeAwsRoute(roundaboutAnswer({ RelativeExit: 2 })).steps[1]!.exit_number, 2);
   assert.equal(normalizeAwsRoute(roundaboutAnswer({}, { ExitNumber: [{ Value: "42" }] })).steps[1]!.exit_number, null);
+});
+
+// ── Emenda 1, depois da junta ────────────────────────────────────────────────────────────────────────────────────────
+
+test("NAV-SRV-14: organização nova no grupo ligado, fora da lista do servidor, não recebe mapa nem rota", async () => {
+  await withFlags({ MOBILE_NAVIGATION_AWS_ENABLED: true, AWS_LOCATION_ROUTES_ENABLED: false }, async urls => {
+    let reserves = 0;
+    const { settings, service } = await appNavigation(() => { reserves++; return 1; });
+    assert.deepEqual(await settings.bootstrap(ORG_NEW), { mode: "off", map_style_url: null });
+    await assert.rejects(service.route({ ...techA, tenantId: ORG_NEW }, "wo", body), { statusCode: 409, reason: "navigation_disabled" });
+    assert.deepEqual([reserves, urls.length], [0, 0]);
+    assert.equal((await settings.bootstrap(ORG_A)).mode, "aws", "a organização da lista segue ligada");
+    await service.route(techA, "wo", body);
+    assert.deepEqual([reserves, urls.length], [1, 1]);
+  });
+});
+
+test("NAV-SRV-15: lista vazia não liga ninguém e o painel mostra a opção indisponível; o mapa aberto não depende dela", async () => {
+  const before = mutableEnv.MOBILE_NAVIGATION_AWS_TENANT_IDS;
+  mutableEnv.MOBILE_NAVIGATION_AWS_TENANT_IDS = [];
+  try {
+    await withFlags({ MOBILE_NAVIGATION_AWS_ENABLED: true, AWS_LOCATION_ROUTES_ENABLED: false }, async urls => {
+      const { settings, service } = await appNavigation();
+      assert.deepEqual(await settings.bootstrap(ORG_A), { mode: "off", map_style_url: null });
+      await assert.rejects(service.route(techA, "wo", body), { statusCode: 409, reason: "navigation_disabled" });
+      assert.equal(settings.options().find(option => option.mode === "aws")?.enabled, false);
+      assert.equal(urls.length, 0);
+      // A segunda trava vale sozinha: mesmo que a opção aparecesse disponível, lista vazia não é "todas".
+      settings.effectiveMode = mode => mode;
+      assert.equal(await settings.modeForTenant(ORG_A), "off");
+      const store = new MemoryNavigationSettingsStore([{ id: "ga", name: "Grupo A" }], { [ORG_NEW]: "ga" });
+      await store.put("ga", { mode: "open", version: 0, reason: "Mapa aberto", actorId: "admin" });
+      const open = new NavigationSettingsService(store, { ...settings.config, openRoutingBaseUrl: "http://routing:8002" });
+      assert.equal((await open.bootstrap(ORG_NEW)).mode, "open");
+    });
+  } finally { mutableEnv.MOBILE_NAVIGATION_AWS_TENANT_IDS = before; }
+});
+
+test("NAV-SRV-16: lista com UUID inválido recusa subir em qualquer ambiente e a mensagem nomeia só a variável", () => {
+  for (const base of [{ NODE_ENV: "test" }, { ...PRODUCTION, ...NAVIGATION_ON }]) {
+    for (const list of ["nao-e-uuid", `${ORG_A},xyz-segredo`, `${ORG_A};${ORG_B}`, "*"]) {
+      const result = envSchema.safeParse({ ...base, MOBILE_NAVIGATION_AWS_TENANT_IDS: list });
+      assert.equal(result.success, false, list);
+      const issues = result.error!.issues;
+      assert.deepEqual(issues.map(issue => issue.path.join(".")), ["MOBILE_NAVIGATION_AWS_TENANT_IDS"]);
+      assert.equal(JSON.stringify(issues).includes(list), false);
+      assert.equal(JSON.stringify(issues).includes(ORG_A), false);
+    }
+    for (const list of ["", ORG_A, ` ${ORG_A} , ${ORG_B} ,`]) assert.equal(envSchema.safeParse({ ...base, MOBILE_NAVIGATION_AWS_TENANT_IDS: list }).success, true, list);
+  }
+  assert.deepEqual(env.MOBILE_NAVIGATION_AWS_TENANT_IDS, [ORG_A, ORG_B]);
+});
+
+/** A reserva como a produção a monta, com o Redis e a contagem de pátios trocados por dublês. */
+async function productionReserve(yards: () => Promise<{ total: number }>) {
+  const redis = getRedisClient() as unknown as { command: (...args: string[]) => Promise<unknown> };
+  const repository = getMemoryYardRepositoryForTests() as unknown as { listYards: () => Promise<unknown> };
+  const real = { command: redis.command, listYards: repository.listYards };
+  const calls: string[][] = [];
+  redis.command = async (...args) => { calls.push(args); return 1; };
+  repository.listYards = yards;
+  try {
+    const service = await createDefaultNavigationService();
+    const { deps } = service as unknown as { deps: { consume(tenant: string, user: string, workOrder: string, limits: unknown): Promise<string> } };
+    return { allowance: await deps.consume(ORG_A, "tech-a", "wo", service.settings.config), calls };
+  } finally { Object.assign(redis, { command: real.command }); Object.assign(repository, { listYards: real.listYards }); }
+}
+
+test("NAV-SRV-17: a ligação de produção leva ao contador o teto por pátio multiplicado e o teto global do ambiente", async () => {
+  const { allowance, calls } = await productionReserve(async () => ({ total: 3 }));
+  assert.equal(allowance, "granted");
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0]!.slice(6, 8), ["30", "7"], "10 por pátio × 3 pátios; global 7");
+  assert.equal(calls[0]![9], String(env.MOBILE_NAVIGATION_MIN_INTERVAL_SECONDS));
+});
+
+test("NAV-SRV-18: falha ao contar os pátios não libera nem chega ao contador", async () => {
+  const { allowance, calls } = await productionReserve(async () => { throw new Error("banco fora"); });
+  assert.equal(allowance, "unavailable");
+  assert.equal(calls.length, 0);
+});
+
+const stepAnswer = (step: Record<string, unknown>, notices: { top?: unknown; leg?: unknown } = {}) => ({
+  ...(notices.top === undefined ? {} : { Notices: notices.top }),
+  Routes: [{ Summary: { Distance: 200, Duration: 20 }, Legs: [{
+    Geometry: { LineString: [[-46, -23], [-46.1, -23.1]] },
+    VehicleLegDetails: { TravelSteps: [{ Distance: 100, Duration: 10, GeometryOffset: 0, ...step }], ...(notices.leg === undefined ? {} : { Notices: notices.leg }) },
+  }] }],
+});
+
+test("NAV-SRV-19: curva sem sentido informado recusa a rota em vez de mandar seguir em frente", () => {
+  for (const step of [{ Type: "Turn" }, { Type: "Turn", TurnStepDetails: {} }, { Type: "Turn", TurnStepDetails: { TurnIntensity: "Sharp" } }, { Type: "Turn", TurnStepDetails: { SteeringDirection: "Up" } }]) {
+    assert.throws(() => normalizeAwsRoute(stepAnswer(step)), { statusCode: 503, reason: "navigation_unavailable" }, JSON.stringify(step));
+  }
+  assert.equal(normalizeAwsRoute(stepAnswer({ Type: "Turn", TurnStepDetails: { SteeringDirection: "Left" } })).steps[0]!.modifier, "left");
+  assert.equal(normalizeAwsRoute(stepAnswer({ Type: "Turn", TurnStepDetails: { SteeringDirection: "Straight" } })).steps[0]!.modifier, "straight");
+});
+
+test("NAV-SRV-20: entrada e saída de rotatória não falam o número da placa", () => {
+  const sign = { ExitNumber: [{ Value: "42" }] };
+  for (const type of ["RoundaboutEnter", "RoundaboutExit"]) {
+    assert.equal(normalizeAwsRoute(stepAnswer({ Type: type, ...sign })).steps[0]!.exit_number, null, type);
+    assert.equal(normalizeAwsRoute(stepAnswer({ Type: type, ...sign, [`${type}StepDetails`]: { RelativeExit: 3 } })).steps[0]!.exit_number, 3, type);
+  }
+  assert.equal(normalizeAwsRoute(stepAnswer({ Type: "Exit", ...sign })).steps[0]!.exit_number, 42, "na rodovia a placa vale");
+});
+
+test("NAV-SRV-21: aviso da AWS vai ao log só com o código, e aviso malformado não derruba nem vaza", async () => {
+  const { config } = await createDefaultNavigationSettings();
+  const logged: unknown[][] = [];
+  const answer = stepAnswer({ Type: "Depart" }, {
+    top: [{ Code: "MainLanguageNotFound", Impact: "Low" }],
+    leg: [
+      { Code: "ViolatedTurnRestriction", Impact: "High", Details: [{ Title: "Rua Secreta -23.5505" }] },
+      { Code: "ViolatedTurnRestriction", Impact: "High" },
+      { Code: `chave ${ROUTE_KEY} -23.5505` }, { Code: 7 }, null, "x",
+    ],
+  });
+  const calculate = createNavigationProvider(config, (async () => Response.json(answer)) as unknown as typeof fetch, codes => { logged.push([...codes]); });
+  const route = await calculate("aws", [-46, -23], [-46.1, -23.1]);
+  assert.equal(route.steps.length, 1, "a documentação não classifica o código como rota proibida: a rota segue");
+  assert.deepEqual(logged, [["MainLanguageNotFound", "ViolatedTurnRestriction", "unrecognized"]]);
+  assert.equal(JSON.stringify(route).includes("Violated"), false);
+
+  logged.length = 0;
+  const quiet = createNavigationProvider(config, (async () => Response.json(stepAnswer({ Type: "Depart" }, { leg: "x" }))) as unknown as typeof fetch, codes => { logged.push([...codes]); });
+  await quiet("aws", [-46, -23], [-46.1, -23.1]);
+  assert.deepEqual(logged, [], "sem aviso, sem log");
 });

@@ -33,7 +33,7 @@ export class NavigationService {
     await this.deps.authorize(actor, workOrderId);
     const input = parseNavigationRequest(raw);
     const destination = point(await this.deps.loadDestination(actor, workOrderId, input.leg));
-    const { mode } = await this.settings.bootstrap(actor.tenantId);
+    const mode = await this.settings.modeForTenant(actor.tenantId);
     if (mode === "off") throw new NavigationError(409, "navigation_disabled", "A navegação está desligada. Use Abrir no GPS.");
     // A reserva vem ANTES da chamada paga, e só `granted` passa. O app trata 429 como definitivo (para de recalcular) e
     // 503 como temporário: por isso só o teto do dia responde 429.

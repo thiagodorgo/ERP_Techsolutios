@@ -3993,7 +3993,9 @@ tabela nova.
   `navigation_limit_reached` (teto do dia, definitivo até a virada), 503 `navigation_retry_later` (pedido antes do intervalo
   mínimo, temporário) e 503 `navigation_unavailable` (fornecedor ou contador fora do ar). Sem reserva no contador, o
   fornecedor não é chamado. Posição e endereço não vão para log nem auditoria.
-- O modo `aws` depende de `MOBILE_NAVIGATION_AWS_ENABLED` e `MOBILE_NAVIGATION_AWS_SERVER_KEY`, próprias da navegação do app.
+- O modo `aws` depende de `MOBILE_NAVIGATION_AWS_ENABLED` e `MOBILE_NAVIGATION_AWS_SERVER_KEY`, próprias da navegação do app,
+  e a organização precisa estar em `MOBILE_NAVIGATION_AWS_TENANT_IDS`. Fora da lista, mesmo com o grupo ligado: `off`, sem
+  endereço de mapa, e 409 `navigation_disabled` na rota.
   Ele não liga `POST /operations/map/routes` nem `GET /work-orders/:id/route`, que seguem em `AWS_LOCATION_ROUTES_ENABLED`.
 - `GET /platform/mobile-navigation` e `PUT /platform/mobile-navigation/:groupId` (Admin Plataforma com
   `platform:modules:manage`). Erros: 400 `invalid_group_id` e `invalid_navigation_setting`, 404 `economic_group_not_found`,

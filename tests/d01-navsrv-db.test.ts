@@ -43,7 +43,7 @@ test("T-NAV-db-01: versão e auditoria crítica são atômicas no Postgres", { s
       import("../src/modules/mobile-navigation/navigation-settings.js"), import("../src/modules/mobile-navigation/navigation.types.js"),
     ]);
     const failing = new PrismaNavigationSettingsStore(prisma, async () => { throw new NavigationError(503, "navigation_audit_unavailable"); });
-    const settings = new NavigationSettingsService(failing, { openRoutingBaseUrl: "http://routing:8002", awsServerKey: "", awsMobileMapKey: "", awsRegion: "sa-east-1", awsRoutesEnabled: false, dailyTenantCap: 5, dailyGlobalCap: 10, minIntervalSeconds: 30 });
+    const settings = new NavigationSettingsService(failing, { openRoutingBaseUrl: "http://routing:8002", awsServerKey: "", awsMobileMapKey: "", awsRegion: "sa-east-1", awsRoutesEnabled: false, awsTenantIds: [], dailyTenantCap: 5, dailyGlobalCap: 10, minIntervalSeconds: 30 });
     const app = express(); app.use(express.json()); app.use(attachAuthenticatedActor());
     app.use("/api/v1/platform", createNavigationSettingsRouter(async () => settings));
     const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
@@ -136,6 +136,55 @@ test("T-NAV-db-03: associação vigente determina o grupo; organização vizinha
       await prisma.$executeRaw`DELETE FROM economic_group_navigation_settings WHERE group_id=${id}::uuid`;
       await prisma.economicGroup.deleteMany({ where: { id } });
     }
+    for (const id of tenants) await prisma.tenant.delete({ where: { id } });
+    await prisma.$disconnect();
+  }
+});
+
+test("T-NAV-db-04: organização nova posta no grupo ligado fica sem mapa e sem rota até entrar na lista do servidor", { skip: !connection && "Janela: exige NAVIGATION_TEST_DATABASE_URL descartável." }, async () => {
+  const url = new URL(connection!);
+  assert.ok(["127.0.0.1", "localhost", "postgres"].includes(url.hostname));
+  assert.ok(url.port !== "5432" || process.env.CI === "true");
+  const [{ withTenantRls }, { NavigationSettingsService }, { NavigationService }] = await Promise.all([
+    import("../src/database/rls.js"), import("../src/modules/mobile-navigation/navigation-settings.js"), import("../src/modules/mobile-navigation/navigation.service.js"),
+  ]);
+  const prisma = new PrismaClient({ adapter: createPgAdapter(connection!) });
+  const suffix = randomUUID(), group = randomUUID();
+  const tenants: string[] = [];
+  const join = async (label: string) => {
+    const { id } = await prisma.tenant.create({ data: { name: `Navigation ${label}`, slug: `nav-${label}-${suffix}` } });
+    tenants.push(id);
+    await withTenantRls(prisma, id, tx => tx.economicGroupMember.create({ data: { tenant_id: id, group_id: group, valid_from: new Date("2000-01-01T00:00:00Z") } }));
+    return id;
+  };
+  try {
+    await prisma.economicGroup.create({ data: { id: group, name: `navigation-${group}` } });
+    const allowed = await join("liberada");
+    const store = new PrismaNavigationSettingsStore(prisma);
+    await store.put(group, { mode: "aws", version: 0, reason: "Navegação da organização liberada", actorId: randomUUID() });
+    const settings = new NavigationSettingsService(store, { openRoutingBaseUrl: "", awsServerKey: "falsa-rota", awsMobileMapKey: "falsa-mapa", awsRegion: "sa-east-1", awsRoutesEnabled: true, awsTenantIds: [allowed], dailyTenantCap: 5, dailyGlobalCap: 10, minIntervalSeconds: 30 });
+    let reserves = 0, calls = 0;
+    const service = new NavigationService(settings, {
+      authorize: async () => undefined, loadDestination: async () => [-46, -23],
+      consume: async () => { reserves++; return "granted"; },
+      calculate: async () => { calls++; return { route_id: "r", distance_meters: 1, duration_seconds: 1, geometry: [[-46, -23], [-46, -23]], steps: [], attribution: "teste" }; },
+    });
+    const ask = (tenantId: string) => service.route({ tenantId, userId: randomUUID(), roles: [], permissions: [] }, "wo", { leg: "pickup", position: { latitude: -23, longitude: -46 }, reason: "start" });
+
+    const added = await join("nova");
+    assert.equal(await store.forTenant(added), "aws", "controle: pelo grupo ela estaria ligada");
+    assert.deepEqual(await settings.bootstrap(added), { mode: "off", map_style_url: null });
+    await assert.rejects(ask(added), { statusCode: 409, reason: "navigation_disabled" });
+    assert.deepEqual([reserves, calls], [0, 0]);
+
+    assert.equal((await settings.bootstrap(allowed)).mode, "aws");
+    await ask(allowed);
+    assert.deepEqual([reserves, calls], [1, 1]);
+  } finally {
+    for (const id of tenants) await withTenantRls(prisma, id, tx => tx.economicGroupMember.deleteMany({ where: { tenant_id: id } }));
+    await prisma.platformAuditLog.deleteMany({ where: { entity: "economic_group_navigation", entity_id: group } });
+    await prisma.$executeRaw`DELETE FROM economic_group_navigation_settings WHERE group_id=${group}::uuid`;
+    await prisma.economicGroup.deleteMany({ where: { id: group } });
     for (const id of tenants) await prisma.tenant.delete({ where: { id } });
     await prisma.$disconnect();
   }

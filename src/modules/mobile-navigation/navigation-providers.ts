@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { createLogger } from "../../infra/logging/logger.js";
 import type { NavigationConfig } from "./navigation-settings.js";
 import { NavigationError, point, type NavigationRoute, type NavigationStep, type NavModifier, type NavPoint, type NavStepType } from "./navigation.types.js";
 
@@ -36,6 +37,25 @@ function localized(value: unknown): string | null {
   if (!Array.isArray(value) || !value.length) return null;
   return name(obj(value[0]).Value);
 }
+/**
+ * Códigos dos avisos da AWS, sem repetir e SEM o resto do aviso (os detalhes podem trazer lugar). A documentação
+ * (RouteVehicleNotice, lida em 02/01/2027) não classifica código nenhum como rota proibida; só manda avaliar os de
+ * impacto alto. Por isso eles vão ao log e não recusam a rota.
+ */
+export function awsNoticeCodes(raw: unknown): string[] {
+  const field = (value: unknown, key: string): unknown => value && typeof value === "object" ? (value as JsonObject)[key] : undefined;
+  const list = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
+  const legs = list(field(list(field(raw, "Routes"))[0], "Legs"));
+  const notices = [raw, ...legs.flatMap(leg => ["VehicleLegDetails", "FerryLegDetails", "PedestrianLegDetails"].map(key => field(leg, key)))]
+    .flatMap(holder => list(field(holder, "Notices")));
+  return [...new Set(notices.map(notice => {
+    const code = field(notice, "Code");
+    return typeof code === "string" && /^[A-Za-z]{1,60}$/.test(code) ? code : "unrecognized";
+  }))];
+}
+function logNoticeCodes(codes: readonly string[]): void {
+  createLogger().warn({ codes }, "navegação do app: avisos do serviço de rotas");
+}
 export function normalizeAwsRoute(raw: unknown): NavigationRoute {
   const route = obj(array(obj(raw).Routes, 10)[0]);
   const summary = obj(route.Summary);
@@ -52,10 +72,14 @@ export function normalizeAwsRoute(raw: unknown): NavigationRoute {
       const type = typeof step.Type === "string" ? step.Type : "Other";
       const maneuver = step[`${type}StepDetails`];
       const nextRoad = step.NextRoad ? obj(step.NextRoad) : null;
-      // `ExitNumber` é a placa da saída da rodovia; na rotatória atravessada só o número relativo serve.
-      const exit = type === "RoundaboutPass" ? null : localized(step.ExitNumber);
-      const relativeExit = (type === "RoundaboutExit" || type === "RoundaboutPass") && maneuver ? obj(maneuver).RelativeExit : null;
-      steps.push({ index: steps.length, type: awsTypes[type] ?? "other", modifier: awsModifier(maneuver),
+      const modifier = awsModifier(maneuver);
+      // O app não tem frase neutra: sem lado ele diria "Siga em frente" numa curva. Recusar é melhor que inventar o sentido.
+      if (type === "Turn" && modifier === null) throw new NavigationError(503, "navigation_unavailable");
+      // `ExitNumber` é a placa da saída da rodovia; na rotatória só o número relativo serve.
+      const roundabout = type.startsWith("Roundabout");
+      const exit = roundabout ? null : localized(step.ExitNumber);
+      const relativeExit = roundabout && maneuver ? obj(maneuver).RelativeExit : null;
+      steps.push({ index: steps.length, type: awsTypes[type] ?? "other", modifier,
         road_name: nextRoad ? localized(nextRoad.RoadName) : null,
         exit_number: typeof relativeExit === "number" && Number.isInteger(relativeExit) && relativeExit > 0 ? relativeExit : exit && /^\d+$/.test(exit) ? Number(exit) : null,
         distance_meters: number(step.Distance), duration_seconds: number(step.Duration), geometry_offset: base + offset(step.GeometryOffset, line.length) });
@@ -130,7 +154,7 @@ async function readJson(response: Response): Promise<unknown> {
     return JSON.parse(text + decoder.decode()) as unknown;
   } finally { await reader.cancel(); }
 }
-export function createNavigationProvider(config: NavigationConfig, fetchImpl: typeof fetch = fetch) {
+export function createNavigationProvider(config: NavigationConfig, fetchImpl: typeof fetch = fetch, onNotices: (codes: readonly string[]) => void = logNoticeCodes) {
   return async (mode: "open" | "aws", origin: NavPoint, destination: NavPoint): Promise<NavigationRoute> => {
     const url = mode === "open" ? new URL("route", config.openRoutingBaseUrl.replace(/\/?$/, "/")) : new URL(`https://routes.geo.${config.awsRegion}.amazonaws.com/v2/routes`);
     if (mode === "aws") url.searchParams.set("key", config.awsServerKey);
@@ -141,7 +165,10 @@ export function createNavigationProvider(config: NavigationConfig, fetchImpl: ty
     try {
       const response = await fetchImpl(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(8_000), redirect: "error" });
       const raw = await readJson(response);
-      return mode === "open" ? normalizeValhallaRoute(raw) : normalizeAwsRoute(raw);
+      if (mode === "open") return normalizeValhallaRoute(raw);
+      const codes = awsNoticeCodes(raw);
+      if (codes.length > 0) onNotices(codes);
+      return normalizeAwsRoute(raw);
     } catch { throw new NavigationError(503, "navigation_unavailable"); }
   };
 }

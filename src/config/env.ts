@@ -27,6 +27,11 @@ export const DEFAULT_CHECKLIST_STORAGE_ALLOWED_MIME_TYPES = SNIFFABLE_MIME_TYPES
  * então a string `"false"` (não-vazia) vira `true` — um footgun que já ligou geocoding por engano.
  * Aqui só `true`/`1`/`yes`/`on` (case-insensitive) contam como verdadeiro; qualquer outra coisa é falso.
  */
+/** Lista separada por vírgula, sem espaços nem itens vazios. */
+function commaSeparated(value: string): string[] {
+  return value.split(",").map((item) => item.trim()).filter(Boolean);
+}
+
 export function booleanFlag(defaultValue: boolean) {
   return z
     .union([z.boolean(), z.string()])
@@ -365,6 +370,8 @@ export const envSchema = z.object({
   // Rota do app pela AWS: chave e liga/desliga próprios, separados das rotas do mapa web e da chave de endereço.
   MOBILE_NAVIGATION_AWS_ENABLED: booleanFlag(false),
   MOBILE_NAVIGATION_AWS_SERVER_KEY: z.string().trim().default(""),
+  // Organizações que podem usar "Tudo AWS": UUIDs separados por vírgula. Vazia = nenhuma, mesmo com o grupo ligado.
+  MOBILE_NAVIGATION_AWS_TENANT_IDS: z.string().default(""),
   MOBILE_NAVIGATION_CAP_PER_TENANT_DAY: z.coerce.number().int().nonnegative().default(0),
   MOBILE_NAVIGATION_CAP_GLOBAL_DAY: z.coerce.number().int().nonnegative().default(0),
   MOBILE_NAVIGATION_MIN_INTERVAL_SECONDS: z.coerce.number().int().min(5).max(3600).default(30),
@@ -812,6 +819,15 @@ export const envSchema = z.object({
     });
   }
 
+  // Em QUALQUER ambiente: um item errado na lista nunca pode virar "todas" nem sumir em silêncio. Nunca ecoa o valor.
+  if (commaSeparated(value.MOBILE_NAVIGATION_AWS_TENANT_IDS).some((id) => !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id))) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["MOBILE_NAVIGATION_AWS_TENANT_IDS"],
+      message: "MOBILE_NAVIGATION_AWS_TENANT_IDS aceita só UUIDs separados por vírgula.",
+    });
+  }
+
   // A navegação do app só liga em produção completa: chave de rotas, chave de mapa do app, região e os dois tetos
   // positivos. Rota, mapa e endereço usam chaves distintas, para uma chave vazada não servir a outra coisa.
   if (value.NODE_ENV === "production" && value.MOBILE_NAVIGATION_AWS_ENABLED) {
@@ -1184,6 +1200,8 @@ const parsedEnv = envSchema.parse(process.env);
 
 export const env = {
   ...parsedEnv,
+  // Lista vazia = nenhuma organização. Minúsculas para comparar com o UUID do banco.
+  MOBILE_NAVIGATION_AWS_TENANT_IDS: commaSeparated(parsedEnv.MOBILE_NAVIGATION_AWS_TENANT_IDS).map((id) => id.toLowerCase()),
   // Allowlist derivada (CSV → array). Vazio em dev/test → app.ts usa `origin: true` (permissivo);
   // em produção o superRefine garante array não-vazio e sem curinga.
   CORS_ORIGINS: parsedEnv.CORS_ORIGIN.split(",")

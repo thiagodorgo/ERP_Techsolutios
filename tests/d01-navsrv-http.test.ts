@@ -26,7 +26,7 @@ test("T-NAV-HTTP: JWT, bootstrap seguinte, atribuição real da OS, destino, off
   const user = registry.createUser({ tenantId: tenant.id, name: "Técnico", email: "navigation@example.test", roles: ["technician"] });
   const group = randomUUID();
   const settings = new NavigationSettingsService(new MemoryNavigationSettingsStore([{ id: group, name: "Grupo" }], { [tenant.id]: group }), {
-    openRoutingBaseUrl: "http://routing:8002", awsServerKey: "never-public", awsMobileMapKey: "only-map", awsRoutesEnabled: true, awsRegion: "sa-east-1", dailyTenantCap: 5, dailyGlobalCap: 15, minIntervalSeconds: 30,
+    openRoutingBaseUrl: "http://routing:8002", awsServerKey: "never-public", awsMobileMapKey: "only-map", awsRoutesEnabled: true, awsTenantIds: [tenant.id], awsRegion: "sa-east-1", dailyTenantCap: 5, dailyGlobalCap: 15, minIntervalSeconds: 30,
   });
   const repo = new InMemoryWorkOrderRepository();
   const wo = await repo.create({ tenantId: tenant.id, code: "NAV-1", title: "Navegação", priority: "medium", yardId: "yard-a", assignedOperatorId: user.id, assignedUserId: user.id, serviceLatitude: -23, serviceLongitude: -46, destinationLatitude: -24, destinationLongitude: -47 });

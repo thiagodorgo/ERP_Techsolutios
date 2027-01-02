@@ -7,7 +7,7 @@ import { consumeNavigationAllowance } from "../src/modules/mobile-navigation/nav
 
 const admin = { tenantId: "platform", userId: "admin", roles: ["platform_admin"], permissions: [] };
 const tech = { tenantId: "org-a", userId: "tech-a", roles: ["technician"], permissions: ["work_orders:update"] };
-const config: NavigationConfig = { openRoutingBaseUrl: "http://routing:8002", awsServerKey: "server-only-secret", awsMobileMapKey: "map-only", awsRegion: "sa-east-1", awsRoutesEnabled: true, dailyTenantCap: 3, dailyGlobalCap: 9, minIntervalSeconds: 30 };
+const config: NavigationConfig = { openRoutingBaseUrl: "http://routing:8002", awsServerKey: "server-only-secret", awsMobileMapKey: "map-only", awsRegion: "sa-east-1", awsRoutesEnabled: true, awsTenantIds: ["org-a", "org-b"], dailyTenantCap: 3, dailyGlobalCap: 9, minIntervalSeconds: 30 };
 function fixture(overrides: Partial<NavigationConfig> = {}) {
   const store = new MemoryNavigationSettingsStore([{ id: "group-a", name: "Grupo A" }, { id: "group-b", name: "Grupo B" }], { "org-a": "group-a", "org-b": "group-b" });
   const settings = new NavigationSettingsService(store, { ...config, ...overrides });
