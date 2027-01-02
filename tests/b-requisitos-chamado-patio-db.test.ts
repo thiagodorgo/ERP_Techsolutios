@@ -293,7 +293,7 @@ if (!databaseUrl) {
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { data: {
       items: [{ id: m.p1, name: "Pátio 1" }, { id: second, name: "Pátio auxiliar da unidade" }],
-      defaultYardId: m.p1,
+      defaultYardId: m.p1, canUploadPhotos: false,
     } });
 
     const selected = placa();

@@ -145,7 +145,7 @@ if (!databaseUrl) {
       assert.equal(accepted.status, 204);
       const response = await fetch(`${url}/yards`, { headers });
       assert.deepEqual({ status: response.status, body: await response.json() }, {
-        status: 200, body: { data: { items: [{ id: w.a.yard, name: "Pátio a" }], defaultYardId: w.a.yard } },
+        status: 200, body: { data: { items: [{ id: w.a.yard, name: "Pátio a" }], defaultYardId: w.a.yard, canUploadPhotos: false } },
       });
     };
 
