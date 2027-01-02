@@ -339,6 +339,41 @@ if (!connectionString) {
     }));
   }
 
+  for (const entry of ["rest", "sync"]) test(`P01-A8-DB · ${entry}: A aceita, troca para B, OS anda e B aceita sem herdar carimbo`, async () => comCenario(async c => {
+    const d = await c.despachar(c.tecnicoA);
+    const os = (await c.linha(d)).work_order_id;
+    assert.equal((await c.decidir(c.tecnicoA, { dispatchId: d, decision: "accept" })).status, "applied");
+    const oldTime = new Date(Date.now() - 60_000);
+    await c.admin.fieldDispatch.update({ where: { id: d }, data: { accepted_at: oldTime } });
+    await c.h.despachos.reassign(c.gestao, d, { operatorUserId: c.tecnicoB, reason: "Troca antes do atendimento" });
+    assert.equal((await c.linha(d)).accepted_at!.getTime(), oldTime.getTime(), "histórico preservado");
+    await c.h.ordens.changeStatus(c.gestao, os, { status: "accepted" });
+    await c.h.ordens.changeStatus(c.gestao, os, { status: "on_route" });
+    assert.equal((await c.linha(d)).accepted_at!.getTime(), oldTime.getTime(), "escritório não cria aceite de B");
+    const vehicle = await c.admin.vehicle.create({ data: { tenant_id: c.tenantId, plate: `B${randomUUID().slice(0, 6).toUpperCase()}`, type: "tow_truck", model: "Guincho sintético" } });
+    await c.admin.fieldDispatch.update({ where: { id: d }, data: { tow_vehicle_id: vehicle.id } });
+    const before = await c.admin.workOrder.findUniqueOrThrow({ where: { id: os } });
+    const events = await c.eventos(d);
+    const { findOperatorsForVehicleAt } = await import("../src/modules/field-dispatch/field-dispatch-prisma.repository.js");
+    const at = (time: Date) => c.admin.$transaction(tx => findOperatorsForVehicleAt(tx, { tenantId: c.tenantId, vehicleId: vehicle.id, at: time }));
+    assert.deepEqual(await at(new Date()), { kind: "history_ambiguous" }, "aceite de A não autoriza B");
+    const run = async () => entry === "sync"
+      ? (await c.decidir(c.tecnicoB, { dispatchId: d, decision: "accept", expected: "reassigned" })).status
+      : (await c.h.despachos.changeStatus({ tenantId: c.tenantId, userId: c.tecnicoB, roles: ["field_technician"],
+        permissions: c.h.resolvePermissionsForRoles(["field_technician"]) } as never, d, { status: "accepted" }), "ok");
+    assert.equal(await run(), entry === "sync" ? "applied" : "ok");
+    const accepted = await c.linha(d);
+    assert.equal(accepted.status, "on_route");
+    assert.ok(accepted.accepted_at && accepted.accepted_at > oldTime && accepted.accepted_at >= accepted.operator_assigned_at!);
+    assert.deepEqual(await at(new Date(accepted.accepted_at!.getTime() - 1)), { kind: "none" });
+    assert.deepEqual(await at(accepted.accepted_at!), { kind: "single", operatorUserId: c.tecnicoB });
+    assert.deepEqual(await c.admin.workOrder.findUniqueOrThrow({ where: { id: os } }), before);
+    assert.equal(await c.eventos(d), events + 1);
+    assert.equal(await run(), entry === "sync" ? "applied" : "ok");
+    assert.deepEqual(await c.linha(d), accepted);
+    assert.equal(await c.eventos(d), events + 1);
+  }));
+
   test("P01-A2-DB · sem usuário identificado preserva etapas na atribuição", async () => {
     for (const stage of ["accepted", "on_route", "on_site", "in_progress", "paused"]) for (const identified of ["none", "user", "profile"]) await comCenario(async c => {
       const order = await c.h.ordens.create(c.gestao, { title: "Etapa preservada", serviceDetails: { is_vehicle: false, plate: "ABC1D23" } });
@@ -664,7 +699,7 @@ if (!connectionString) {
       },
       async linha(dispatchId: string): Promise<Record<string, any>> {
         const [linha] = await sql(
-          "SELECT work_order_id::text, status, operator_user_id::text, reason, accepted_at, on_route_at, failed_at, updated_at FROM field_dispatches WHERE tenant_id = $1::uuid AND id = $2::uuid",
+          "SELECT work_order_id::text, status, operator_user_id::text, reason, operator_assigned_at, accepted_at, on_route_at, failed_at, updated_at FROM field_dispatches WHERE tenant_id = $1::uuid AND id = $2::uuid",
           [tenantId, dispatchId],
         );
         return linha;

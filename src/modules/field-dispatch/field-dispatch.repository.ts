@@ -61,8 +61,7 @@ export function classifyOperatorsAtFixTime(candidates: readonly OperatorAtFixTim
       (candidate) =>
         candidate.vehicleAssignedAfterFix === true ||
         candidate.vehicleAssignedAt === null ||
-        candidate.operatorAssignedAt === null ||
-        candidate.operatorAssignedAt.getTime() > candidate.acceptedAt.getTime(),
+        !hasCurrentOperatorAcceptance(candidate),
     )
   ) {
     return { kind: "history_ambiguous" };
@@ -71,6 +70,11 @@ export function classifyOperatorsAtFixTime(candidates: readonly OperatorAtFixTim
   if (operators.size === 0) return { kind: "none" };
   if (operators.size > 1) return { kind: "ambiguous" };
   return { kind: "single", operatorUserId: [...operators][0]! };
+}
+
+export function hasCurrentOperatorAcceptance(dispatch: { readonly acceptedAt?: Date | null; readonly operatorAssignedAt?: Date | null }): boolean {
+  return dispatch.acceptedAt != null && dispatch.operatorAssignedAt != null
+    && dispatch.acceptedAt.getTime() >= dispatch.operatorAssignedAt.getTime();
 }
 
 export interface FieldDispatchRepository {
@@ -219,6 +223,7 @@ export class InMemoryFieldDispatchRepository implements FieldDispatchRepository 
       metadata: input.dispatch.metadata ?? {},
       createdAt: now,
       updatedAt: now,
+      operatorAssignedAt: now,
     };
     const event = buildEvent(dispatch, input.event, now);
 
@@ -312,13 +317,14 @@ export class InMemoryFieldDispatchRepository implements FieldDispatchRepository 
     return this.withDispatchLock(input.dispatchId, async () => {
       const current = await this.findById(input.tenantId, input.dispatchId);
       if (!current) return { kind: "not_found" } as const;
+      if (input.patch.kind === "accept" && hasCurrentOperatorAcceptance(current)
+        && current.status === input.patch.status && current.operatorUserId === input.expected.operatorUserId) {
+        if (hooks?.beforeCommit) await hooks.beforeCommit(current, { dispatches: this });
+        return { kind: "noop" } as const;
+      }
       if (current.status !== input.expected.status || current.operatorUserId !== input.expected.operatorUserId
         || (input.expected.towVehicleId !== undefined && current.towVehicleId !== input.expected.towVehicleId)) {
         return { kind: "conflict" } as const;
-      }
-      if (input.patch.kind === "accept" && current.acceptedAt) {
-        if (hooks?.beforeCommit) await hooks.beforeCommit(current, { dispatches: this });
-        return { kind: "noop" } as const;
       }
       if (input.validateOnly) return { kind: "noop" } as const;
       const now = new Date();
@@ -414,7 +420,7 @@ function applyTransitionPatch(current: FieldDispatch, patch: FieldDispatchTransi
       towVehicleId: patch.towVehicleId === undefined ? current.towVehicleId : patch.towVehicleId,
       metadata: patch.metadata ?? current.metadata,
       status: "reassigned",
-      acceptedAt: undefined,
+      operatorAssignedAt: patch.operatorUserId === current.operatorUserId ? current.operatorAssignedAt : now,
       reason: patch.reason ?? current.reason,
       observation: patch.observation ?? current.observation,
       updatedBy: patch.actorUserId ?? current.updatedBy,

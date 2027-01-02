@@ -37,6 +37,7 @@ import { FIELD_DISPATCH_GROUP_STATUSES, FIELD_DISPATCH_SYNC_RECEIPT_KEYS, FieldD
 import {
   assertNotTransitionEventType,
   classifyOperatorsAtFixTime,
+  hasCurrentOperatorAcceptance,
   summarizeFieldDispatches,
   type CreateFieldDispatchEventInput,
   type FieldDispatchRepository,
@@ -311,23 +312,37 @@ export class PrismaFieldDispatchRepository implements Omit<FieldDispatchReposito
       const current = await this.findById(input.tenantId, input.dispatchId);
       if (current?.towVehicleId) await this.assertTowVehicleAvailable(input.tenantId, current.towVehicleId, input.patch.actorUserId);
     }
-    const updated = await this.client.fieldDispatch.updateManyAndReturn({
+    // A comparação entre colunas preserva os microssegundos do PostgreSQL no CAS.
+    // O Date do JavaScript não serve como igualdade para operator_assigned_at.
+    const acceptance = input.patch.kind === "accept" ? await this.findById(input.tenantId, input.dispatchId) : undefined;
+    const updated = acceptance && hasCurrentOperatorAcceptance(acceptance) ? [] : await this.client.fieldDispatch.updateManyAndReturn({
       where: {
         tenant_id: input.tenantId,
         id: input.dispatchId,
         status: input.expected.status,
-        ...(input.patch.kind === "accept" ? { accepted_at: null } : {}),
+        ...(input.patch.kind === "accept" ? {
+          OR: [
+            { accepted_at: null },
+            { operator_assigned_at: null },
+            { accepted_at: { lt: this.client.fieldDispatch.fields.operator_assigned_at } },
+          ],
+        } : {}),
         operator_user_id: input.expected.operatorUserId,
         ...(input.expected.towVehicleId !== undefined ? { tow_vehicle_id: input.expected.towVehicleId } : {}),
       },
       data: transitionData(input.patch, new Date()),
     });
     if (!updated[0] && input.patch.kind === "accept") {
-      const current = await this.findById(input.tenantId, input.dispatchId);
-      if (current?.acceptedAt && current.status === input.expected.status && current.operatorUserId === input.expected.operatorUserId) {
-        await this.lockWorkOrderForTransition(input.tenantId, current.workOrderId);
-        if (hooks?.beforeCommit) await hooks.beforeCommit(current, this.txScope());
-        return { kind: "noop" };
+      const observed = await this.findById(input.tenantId, input.dispatchId);
+      if (observed && hasCurrentOperatorAcceptance(observed) && observed.status === input.patch.status && observed.operatorUserId === input.expected.operatorUserId) {
+        // CAS sem linha não segura o despacho. A repetição pode esperar a OS sem
+        // inverter a ordem de travas; releia o despacho depois da espera.
+        await this.lockWorkOrderForTransition(input.tenantId, observed.workOrderId, true);
+        const current = await this.findById(input.tenantId, input.dispatchId);
+        if (current && hasCurrentOperatorAcceptance(current) && current.status === input.patch.status && current.operatorUserId === input.expected.operatorUserId) {
+          if (hooks?.beforeCommit) await hooks.beforeCommit(current, this.txScope());
+          return { kind: "noop" };
+        }
       }
     }
     if (!updated[0]) {
@@ -356,10 +371,11 @@ export class PrismaFieldDispatchRepository implements Omit<FieldDispatchReposito
     return result;
   }
 
-  private async lockWorkOrderForTransition(tenantId: string, workOrderId: string): Promise<void> {
+  private async lockWorkOrderForTransition(tenantId: string, workOrderId: string, wait = false): Promise<void> {
     try {
       // NO KEY UPDATE é compatível com a FK do evento, inclusive de outro despacho da mesma OS.
-      await this.client.$queryRaw`SELECT id FROM work_orders WHERE tenant_id = ${tenantId}::uuid AND id = ${workOrderId}::uuid FOR NO KEY UPDATE NOWAIT`;
+      if (wait) await this.client.$queryRaw`SELECT id FROM work_orders WHERE tenant_id = ${tenantId}::uuid AND id = ${workOrderId}::uuid FOR NO KEY UPDATE`;
+      else await this.client.$queryRaw`SELECT id FROM work_orders WHERE tenant_id = ${tenantId}::uuid AND id = ${workOrderId}::uuid FOR NO KEY UPDATE NOWAIT`;
     } catch (error) {
       const record = error as { code?: unknown; meta?: { code?: unknown; driverAdapterError?: { cause?: { code?: unknown; originalCode?: unknown } } }; cause?: { code?: unknown; originalCode?: unknown } } | null;
       const codes = [record?.code, record?.meta?.code, record?.meta?.driverAdapterError?.cause?.code, record?.meta?.driverAdapterError?.cause?.originalCode, record?.cause?.code, record?.cause?.originalCode];
@@ -700,6 +716,7 @@ function mapFieldDispatchRecord(record: {
   readonly created_by: string | null;
   readonly updated_by: string | null;
   readonly accepted_at: Date | null;
+  readonly operator_assigned_at?: Date | null;
   readonly on_route_at: Date | null;
   readonly arrived_at: Date | null;
   readonly in_service_at: Date | null;
@@ -722,6 +739,7 @@ function mapFieldDispatchRecord(record: {
     createdBy: record.created_by ?? undefined,
     updatedBy: record.updated_by ?? undefined,
     acceptedAt: record.accepted_at ?? undefined,
+    operatorAssignedAt: record.operator_assigned_at ?? null,
     onRouteAt: record.on_route_at ?? undefined,
     arrivedAt: record.arrived_at ?? undefined,
     inServiceAt: record.in_service_at ?? undefined,
@@ -783,7 +801,6 @@ function transitionData(patch: FieldDispatchTransitionPatch, now: Date) {
       tow_vehicle_id: patch.towVehicleId,
       metadata: patch.metadata as Prisma.InputJsonObject | undefined,
       status: "reassigned",
-      accepted_at: null,
       reason: patch.reason,
       observation: patch.observation,
       updated_by: patch.actorUserId,

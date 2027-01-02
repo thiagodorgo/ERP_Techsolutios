@@ -86,6 +86,7 @@ export type FieldDispatch = {
   readonly createdBy?: string;
   readonly updatedBy?: string;
   readonly acceptedAt?: Date;
+  readonly operatorAssignedAt?: Date | null;
   readonly onRouteAt?: Date;
   readonly arrivedAt?: Date;
   readonly inServiceAt?: Date;

@@ -379,12 +379,50 @@ test("P01-T4 · reatribuir exige aceite do novo técnico e não aproveita o acei
       body: { operatorUserId: ctx.seed.tecnicoA2.id, reason: "Troca antes do atendimento." },
     });
     assert.equal(changed.status, 200, JSON.stringify(changed.body));
-    assert.equal((await ctx.detalhe(d)).acceptedAt, null, "reatribuir limpa o aceite anterior");
     assert.equal((await mobileStatus(ctx, os, "on_route", ctx.seed.tecnicoA2)).body.data.summary.accepted, 0);
     const ex = await mobileStatus(ctx, os, "on_route");
     assert.equal(ex.body.data.summary.accepted, 0);
     assert.equal((await ctx.decidir(ctx.seed.tecnicoA2, { dispatchId: d, decision: "accept", expected: "reassigned" })).item.status, "applied");
     assert.equal((await mobileStatus(ctx, os, "on_route", ctx.seed.tecnicoA2)).body.data.summary.accepted, 1);
+  });
+});
+
+for (const entry of ["rest", "sync"]) test(`P01-A8 · ${entry}: troca preserva histórico e aceite tardio pertence a B`, async () => {
+  await comApi(async ctx => {
+    const { getMemoryFieldDispatchRepositoryForTests } = await import("../src/modules/field-dispatch/field-dispatch.service.js");
+    const { getMemoryWorkOrderRepositoryForTests } = await import("../src/modules/work-orders/work-order.service.js");
+    const dr = getMemoryFieldDispatchRepositoryForTests();
+    const wr = getMemoryWorkOrderRepositoryForTests();
+    const os = await ctx.novaOs();
+    const d = await ctx.despachar(os, ctx.seed.tecnicoA);
+    await ctx.decidir(ctx.seed.tecnicoA, { dispatchId: d, decision: "accept" });
+    // Relógio do aceite anterior fixado, sem depender de espera entre requisições.
+    const original = (await dr.findById(ctx.seed.tenantA.id, d))!;
+    const oldTime = new Date(original.acceptedAt!.getTime() - 60_000);
+    Object.assign(original, { acceptedAt: oldTime });
+    const changed = await req(ctx.baseUrl, `${DESPACHOS}/${d}/reassign`, {
+      method: "PATCH", headers: h(ctx.seed.tenantA, ctx.seed.gestorA, "manager"),
+      body: { operatorUserId: ctx.seed.tecnicoA2.id, reason: "Troca antes do atendimento." },
+    });
+    assert.equal(changed.status, 200, JSON.stringify(changed.body));
+    assert.equal((await dr.findById(ctx.seed.tenantA.id, d))?.acceptedAt?.getTime(), oldTime.getTime());
+    const advancedOrder = await wr.changeStatus({ tenantId: ctx.seed.tenantA.id, workOrderId: os, expectedStatus: "assigned", status: "on_route", actorUserId: ctx.seed.gestorA.id,
+      statusEvent: { tenantId: ctx.seed.tenantA.id, workOrderId: os, eventType: "work_order_status_changed", toStatus: "on_route", actorUserId: ctx.seed.gestorA.id, message: "Avanço pelo escritório" } });
+    assert.equal(advancedOrder?.status, "on_route");
+    const before = await wr.findById(ctx.seed.tenantA.id, os);
+    const events = (await dr.listTimeline(ctx.seed.tenantA.id, d)).length;
+    const run = async () => entry === "sync"
+      ? (await ctx.decidir(ctx.seed.tecnicoA2, { dispatchId: d, decision: "accept", expected: "reassigned" })).item.status
+      : (await req(ctx.baseUrl, `${DESPACHOS}/${d}/status`, { method: "PATCH", headers: h(ctx.seed.tenantA, ctx.seed.tecnicoA2, "field_technician"), body: { status: "accepted" } })).status;
+    assert.equal(await run(), entry === "sync" ? "applied" : 200);
+    const accepted = (await dr.findById(ctx.seed.tenantA.id, d))!;
+    assert.equal(accepted.status, "on_route");
+    assert.ok(accepted.acceptedAt && accepted.acceptedAt > oldTime);
+    assert.deepEqual(await wr.findById(ctx.seed.tenantA.id, os), before);
+    assert.equal((await dr.listTimeline(ctx.seed.tenantA.id, d)).length, events + 1);
+    assert.equal(await run(), entry === "sync" ? "applied" : 200);
+    assert.deepEqual(await dr.findById(ctx.seed.tenantA.id, d), accepted);
+    assert.equal((await dr.listTimeline(ctx.seed.tenantA.id, d)).length, events + 1);
   });
 });
 
