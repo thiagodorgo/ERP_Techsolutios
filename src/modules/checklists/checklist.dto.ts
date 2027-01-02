@@ -127,10 +127,11 @@ export function toChecklistTemplateComponentDto(component: ChecklistTemplateComp
   // for resolvido (hoje o parser do envelope de /render estoura e o app cai no fallback de seeds — pré-existente,
   // afeta TODOS os tipos). Este é o DTO correto para plumbar; o fechamento fim-a-fim é da PR de render mobile.
   const options = toMobileChoiceOptions(component);
-  const instrument = collectionInstrument(component);
+  // O papel da assinatura vai junto: sem ele o app assina como vistoriador e o envio do responsável é recusado (D-56).
+  const metadata = toMobileComponentMetadata(component);
   return {
     id: component.id,
-    ...(instrument ? { metadata: { collectionInstrument: instrument } } : {}),
+    ...(metadata ? { metadata } : {}),
     tenantId: component.tenantId,
     templateId: component.templateId,
     componentKey: component.componentKey,
