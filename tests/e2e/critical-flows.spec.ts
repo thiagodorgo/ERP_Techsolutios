@@ -337,10 +337,10 @@ test("tenant admin acessa inbox interna de notificacoes sem depender de seed", a
 // J-MAPAS-10 PR-2 — reescrita para a TELA REAL. A versão anterior era da era pré-Ω1 (esperava
 // "Mapa placeholder", o painel de despacho dentro do mapa e o título antigo da tela de Despachos)
 // e já estava defasada ANTES do PR-1; como esta spec NÃO roda no CI, ninguém a via quebrar.
-// A tela de hoje (D-MAPA-PIXEL) é: palco full-bleed com o mapa, stack de 3 painéis à direita
-// (Chamados recebidos / Em Atendimento / Técnicos de campo), legenda-FILTRO no rodapé com o hint
+// A tela de hoje (D-DONO-0101-REDE-E-MAPA) é: palco com o mapa e caixas móveis (Recebidas, Atendimento,
+// Técnicos, Veículos e Despacho), legenda-FILTRO no rodapé com o hint
 // "Esc limpa a seleção…", e ZERO chip passivo no topo-esquerdo (diretiva do dono).
-test("Mapa Operacional renderiza o palco, o stack de painéis e a legenda-filtro (sem chips passivos)", async ({ page }) => {
+test("Mapa Operacional renderiza o palco, as caixas móveis e a legenda-filtro (sem chips passivos)", async ({ page }) => {
   await loginAndActivateContext(page);
 
   await page.goto("/operations/map");
@@ -351,10 +351,11 @@ test("Mapa Operacional renderiza o palco, o stack de painéis e a legenda-filtro
   await expect(page.locator(".opmap-stage")).toBeVisible();
   await expect(page.locator(".opmap-stage__map")).toBeVisible();
 
-  // Stack de 3 painéis à direita, com os títulos verbatim do protótipo.
-  await expect(page.getByRole("region", { name: "Chamados recebidos", exact: true })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Em Atendimento", exact: true })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Técnicos de campo", exact: true })).toBeVisible();
+  // Caixas móveis, com a barra que as abre e restaura.
+  await expect(page.getByRole("toolbar", { name: "Caixas do mapa" })).toBeVisible();
+  for (const name of ["Recebidas", "Atendimento", "Técnicos"]) {
+    await expect(page.getByRole("region", { name, exact: true })).toBeVisible();
+  }
 
   // Legenda-FILTRO no rodapé: 8 itens + hint verbatim. Clicar num item alterna a camada.
   await expect(page.getByText("Esc limpa a seleção · arraste uma OS até um técnico para alocar")).toBeAttached();
@@ -367,10 +368,9 @@ test("Mapa Operacional renderiza o palco, o stack de painéis e a legenda-filtro
   await expect(page.locator(".opmap-chips")).toHaveCount(0);
   await expect(page.getByText(/Atualização periódica|Fonte: /)).toHaveCount(0);
 
-  // Estado honesto (D-007): ou há chamados reais na fila, ou o vazio verbatim do protótipo.
-  await expect(
-    page.getByText(/OS-|Nenhum chamado aguardando alocação|Nenhum técnico ou chamado no mapa/).first(),
-  ).toBeVisible();
+  // Estado honesto (D-007): ou há chamados reais na fila, ou o vazio.
+  const received = page.getByRole("region", { name: "Recebidas", exact: true });
+  await expect(received.locator(".opmap-row").first().or(received.getByText("Nenhum chamado", { exact: true }))).toBeVisible();
 });
 
 // B-SAN3-10-E2E-CI (F3, §4.2 linha 5) — a tela virou "Despachos AO VIVO". As quatro propriedades seguem: a lista é a

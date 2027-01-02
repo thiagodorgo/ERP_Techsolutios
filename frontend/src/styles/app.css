@@ -7147,8 +7147,11 @@ button.opmap-os--atd {
 .opmap-row__time.late { color: var(--color-status-danger); }
 .opmap-row__time.free { color: var(--color-status-success); }
 .opmap-box .opmap-trow__go { margin-right: 6px; }
-.opmap-box .opmap-filters { padding: 2px 8px 0; min-height: 36px; gap: 4px; overflow-x: auto; }
-.opmap-box .opmap-fchip { padding: 4px 7px; }
+.opmap-box .opmap-filters { padding: 2px 8px 0; min-height: 36px; gap: 3px; flex-wrap: wrap; row-gap: 4px; }
+.opmap-box .opmap-fchip { padding: 3px 6px; font-size: 10.5px; }
+.opmap-box .opmap-sort { max-width: 100%; }
+/* O aviso de chamado novo fica acima do zoom, que continua clicável. */
+.opmap-page .operations-map-toasts { bottom: 96px; }
 .opmap-filter-active { display: flex; flex: none; padding: 4px 8px 0; }
 .opmap-box__warn { margin: 6px 10px 0; font-size: 11.5px; font-weight: 700; color: var(--color-status-warning); }
 

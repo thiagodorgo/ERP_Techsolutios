@@ -799,47 +799,48 @@ export function OperationsMapPage() {
           <OperationsTechnicianDetailPopover location={detailLocation} currentWorkOrder={detailLocation.currentWorkOrder ?? null} onClose={() => setDetailId(undefined)} />
         ) : null}
 
-        <OperationsDispatchWindows
-          key={pendingWindow ? `${pendingWindow.callId}:${pendingWindow.kind}` : "none"}
-          window={buildWindow()}
-          call={windowCall ? boxCallOf(windowCall) : null}
-          vehicles={vehicles.items}
-          close={closeWindow}
-          changedElsewhere={changedElsewhere}
-          onAcknowledge={() => setPendingWindow((current) => (current ? { ...current, seen: windowDispatch ?? undefined } : current))}
-        />
-        {windowTechnician ? (
-          <OperationsTechnicianWindow
-            name={windowTechnician.displayName}
-            statusLabel={TECHNICIAN_STATE_LABEL[technicianState(windowTechnician)]}
-            fixedVehicleLabel={canListVehicles ? (fixedVehicleOfTechnician ? `${fixedVehicleOfTechnician.plate} · ${fixedVehicleOfTechnician.model}` : null) : undefined}
-            positionAgeMinutes={Math.max(0, (Date.now() - Date.parse(windowTechnician.capturedAt)) / 60_000)}
-            calls={fichaCalls((dispatch) => dispatch.operatorUserId === windowTechnicianUserId, (call) => call.customerName)}
-            allocateCode={technicianCallCode}
-            onAllocate={() => { if (selectedCall && windowTechnicianUserId) openDispatchConfirmation(selectedCall.id, windowTechnicianUserId); }}
-            onLocate={() => { setTechnicianWindowId(undefined); bumpPan({ lat: windowTechnician.latitude, lng: windowTechnician.longitude }, DRIVER_FOCUS_MINIMUM_ZOOM); }}
-            onOpenCall={openCallFromFicha}
-            onClose={() => setTechnicianWindowId(undefined)}
-          />
-        ) : null}
-        {windowVehicle ? (
-          <OperationsVehicleFicha
-            key={windowVehicle.id}
-            context={dispatchContext}
-            vehicle={windowVehicle}
-            positions={vehiclePositions}
-            technicians={[...(technicianOptions ?? new Map<string, string>())].map(([userId, name]) => ({ userId, name }))}
-            calls={fichaCalls((dispatch) => dispatch.towVehicleId === windowVehicle.id, (call) => call.technicianName)}
-            onChanged={() => void reloadAll()}
-            onOpenCall={openCallFromFicha}
-            onClose={() => setVehicleWindowId(undefined)}
-            onPan={(lat, lng) => setPanTarget({ lat, lng, minimumZoom: DRIVER_FOCUS_MINIMUM_ZOOM })}
-          />
-        ) : null}
-
         {/* Toast de alocação bottom-center (copy honesta; erro real do backend em vermelho). */}
         <OperationsAllocationToast toll={chosenRoute?.toll} message={allocToast?.message ?? null} tone={allocToast?.tone ?? "success"} />
       </main>
+
+      {/* As janelas ficam fora do palco: o palco isola a pilha e as caixas passariam por cima delas. */}
+      <OperationsDispatchWindows
+        key={pendingWindow ? `${pendingWindow.callId}:${pendingWindow.kind}` : "none"}
+        window={buildWindow()}
+        call={windowCall ? boxCallOf(windowCall) : null}
+        vehicles={vehicles.items}
+        close={closeWindow}
+        changedElsewhere={changedElsewhere}
+        onAcknowledge={() => setPendingWindow((current) => (current ? { ...current, seen: windowDispatch ?? undefined } : current))}
+      />
+      {windowTechnician ? (
+        <OperationsTechnicianWindow
+          name={windowTechnician.displayName}
+          statusLabel={TECHNICIAN_STATE_LABEL[technicianState(windowTechnician)]}
+          fixedVehicleLabel={canListVehicles ? (fixedVehicleOfTechnician ? `${fixedVehicleOfTechnician.plate} · ${fixedVehicleOfTechnician.model}` : null) : undefined}
+          positionAgeMinutes={Math.max(0, (Date.now() - Date.parse(windowTechnician.capturedAt)) / 60_000)}
+          calls={fichaCalls((dispatch) => dispatch.operatorUserId === windowTechnicianUserId, (call) => call.customerName)}
+          allocateCode={technicianCallCode}
+          onAllocate={() => { if (selectedCall && windowTechnicianUserId) openDispatchConfirmation(selectedCall.id, windowTechnicianUserId); }}
+          onLocate={() => { setTechnicianWindowId(undefined); bumpPan({ lat: windowTechnician.latitude, lng: windowTechnician.longitude }, DRIVER_FOCUS_MINIMUM_ZOOM); }}
+          onOpenCall={openCallFromFicha}
+          onClose={() => setTechnicianWindowId(undefined)}
+        />
+      ) : null}
+      {windowVehicle ? (
+        <OperationsVehicleFicha
+          key={windowVehicle.id}
+          context={dispatchContext}
+          vehicle={windowVehicle}
+          positions={vehiclePositions}
+          technicians={[...(technicianOptions ?? new Map<string, string>())].map(([userId, name]) => ({ userId, name }))}
+          calls={fichaCalls((dispatch) => dispatch.towVehicleId === windowVehicle.id, (call) => call.technicianName)}
+          onChanged={() => void reloadAll()}
+          onOpenCall={openCallFromFicha}
+          onClose={() => setVehicleWindowId(undefined)}
+          onPan={(lat, lng) => setPanTarget({ lat, lng, minimumZoom: DRIVER_FOCUS_MINIMUM_ZOOM })}
+        />
+      ) : null}
 
       {/* D6 — legenda-FILTRO no rodapé, fora do palco: as caixas nunca a cobrem. */}
       <OperationsMapLegendFooter entries={legend.entries} onToggle={legend.toggle} showsVehicles={vehiclePositions.enabled} />
