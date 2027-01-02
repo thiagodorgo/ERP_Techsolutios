@@ -40,7 +40,7 @@ test("T-24 estados das cinco caixas: carregando, erro com tentar de novo, sem pe
   assert.equal(PAGE.match(/loading && !calls\.length \? <Skeleton/g)?.length, 2);
   assert.equal(PAGE.match(/callsWarning\(callGroups\.(received|inService)\.length\)/g)?.length, 2);
   assert.match(PAGE, /Não foi possível consultar os chamados\.<\/p>\s*<Button[^>]*onClick=\{\(\) => void refresh\(\)\}>Tentar novamente/);
-  assert.match(PAGE, /role="status">Dados desatualizados/);
+  assert.match(PAGE, /ordersUnknown \? <div className="opmap-box__stale"><StaleDataBanner /);
   // Técnicos: esqueleto, erro com repetição e, sem a permissão, a tela diz que não permite.
   assert.match(PAGE, /panelSkeleton \? \(\s*<Skeleton/);
   assert.match(PAGE, /Não foi possível carregar os técnicos\.<\/p>\s*<Button[^\n]*>Tentar novamente/);

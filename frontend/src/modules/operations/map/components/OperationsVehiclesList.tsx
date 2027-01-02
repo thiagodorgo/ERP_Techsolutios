@@ -1,6 +1,7 @@
 import { Truck } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
+import { StaleDataBanner } from "../../../../components/patterns";
 import { Button, Skeleton } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import type { OperationsMapApiContext } from "../operations-map.types";
@@ -82,7 +83,7 @@ export function OperationsVehiclesList({ state, positionsError, onOpen }: {
   return (
     <>
       <BoxFilters options={FILTERS.map(({ key, label, test }) => ({ key, label, count: items.filter(test).length }))} value={filter} onChange={setFilter} />
-      {status === "error" ? <p className="opmap-box__warn" role="status">Dados desatualizados</p> : null}
+      {status === "error" ? <div className="opmap-box__stale"><StaleDataBanner lastUpdatedAt={null} onRetry={state.reload} /></div> : null}
       {positionsError ? <p className="opmap-box__warn" role="alert">{positionsError}</p> : null}
       {visible.length === 0 ? <div className="opmap-empty">Nenhum veículo</div> : (
         <ul className="opmap-rows" aria-label="Veículos">

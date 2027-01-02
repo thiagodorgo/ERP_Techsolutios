@@ -7182,6 +7182,8 @@ button.opmap-os--atd {
 }
 .opmap-car-chip:focus-visible { outline: 2px solid var(--tela-info); outline-offset: 2px; }
 
+.opmap-box__stale .pat-banner { margin: 6px 8px; flex-wrap: wrap; font-size: 12px; }
+
 /* ── Legenda-FILTRO no rodapé (8 itens, tooltip com contagem, hint verbatim) ── */
 .opmap-legend {
   position: absolute;

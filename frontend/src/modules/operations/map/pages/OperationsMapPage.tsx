@@ -542,7 +542,7 @@ export function OperationsMapPage() {
       <p>Não foi possível consultar os chamados.</p>
       <Button type="button" size="sm" variant="secondary" onClick={() => void refresh()}>Tentar novamente</Button>
     </div>
-  ) : ordersUnknown ? <p className="opmap-box__warn" role="status">Dados desatualizados</p>
+  ) : ordersUnknown ? <div className="opmap-box__stale"><StaleDataBanner lastUpdatedAt={refreshedAt ?? null} onRetry={() => void refresh()} /></div>
     : canReadDispatches && dispatchesKnown === false ? <p className="opmap-box__warn" role="status">Não foi possível conferir os despachos</p>
     : null;
   const barItems: FloatingBoxBarItem[] = [
