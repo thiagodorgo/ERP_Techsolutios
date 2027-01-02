@@ -1,4 +1,3 @@
-import { env } from "../../config/env.js";
 import type { Prisma } from "@prisma/client";
 import type { AuctionEligibilityCandidateData } from "./auction.service.js";
 import { buildAccrualParams, computeDuePeriods, localDateStr, type AccrualSuspension } from "../charging/charge.accrual.js";
@@ -186,7 +185,6 @@ export type AuctionLotWriteScope = {
   readonly eventBranch: string | null;
   readonly readiness?: {
     readonly candidates: ReadonlyMap<string, AuctionEligibilityCandidateData>;
-    readonly fromEntryEnabled: boolean;
   };
 };
 
@@ -1694,7 +1692,7 @@ export class InMemoryAuctionRepository implements AuctionRepository, AuctionResu
       getMemoryNotificationRepositoryForTests().listNotifications(input),
       createMemoryNotificationService().dispatchService!.getOwnerArSummary(input.tenantId, input.processId),
     ]);
-    const legalBasis = assertRecyclingTerm({ enteredAt: process.enteredAt, ownerNotified: isOwnerInitialSatisfied(notices), ownerArAt: ar.deliveryOrAttemptAt, registeredNotice: hasRegisteredOwnerNotice(notices), fromEntryEnabled: env.AUCTION_TERM_FROM_ENTRY_ENABLED }, input.legalAct, input.occurredAt);
+    const legalBasis = assertRecyclingTerm({ enteredAt: process.enteredAt, ownerNotified: isOwnerInitialSatisfied(notices), ownerArAt: ar.deliveryOrAttemptAt, registeredNotice: hasRegisteredOwnerNotice(notices) }, input.legalAct, input.occurredAt);
     await this.thawLegacyFreezeAtomic(input.tenantId, input.processId);
     const chargeService = createMemoryChargeService();
     const closing = await chargeService.accrueProcess(input.tenantId, input.processId, input.occurredAt, input.actorId);
@@ -1863,10 +1861,15 @@ export class InMemoryAuctionRepository implements AuctionRepository, AuctionResu
     const linked = await this.eventRepository?.findActiveLotForProcess(tenantId, processId);
     const linkedEventId = eventId ?? linked?.eventId ?? seededLot?.eventId;
     const event = linkedEventId ? await this.getEvent(tenantId, linkedEventId) : undefined;
+    const attempts = this.attemptsFor(tenantId, processId);
+    const defaultedRounds = new Set(attempts.filter((row) => row.outcome === "NO_PAYMENT").map((row) => row.defaultedSaleRound));
+    const previousSaleOn = attempts.filter((row) => row.outcome === "SOLD" && defaultedRounds.has(row.roundNumber))
+      .flatMap((row) => row.auctionedOn ? [row.auctionedOn] : []).sort().at(-1);
     return {
       timezone: context?.timezone ?? "America/Sao_Paulo",
       enteredAt: context?.enteredAt ?? process?.enteredAt,
       eventDate: event?.auctionOn.toISOString().slice(0, 10),
+      previousSaleOn,
     };
   }
 

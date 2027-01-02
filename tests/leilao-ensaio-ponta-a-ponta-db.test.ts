@@ -27,9 +27,6 @@ test("L13: do lote ao resultado final no PostgreSQL, com correio falso e dinheir
   assert.ok(connectionString, "DATABASE_URL é obrigatória");
   const { desmontarSessaoReal, entrar, montarSessaoReal, novaOrganizacao, novoUsuario } = await import("./helpers/users-seg-desativado-sessao.js");
   const { env } = await import("../src/config/env.js");
-  const previous = env.AUCTION_TERM_FROM_ENTRY_ENABLED;
-  env.AUCTION_TERM_FROM_ENTRY_ENABLED = true;
-  t.after(() => { env.AUCTION_TERM_FROM_ENTRY_ENABLED = previous; });
   const h = await montarSessaoReal(connectionString);
   t.after(() => desmontarSessaoReal(h));
   // Só depois da montagem: o cliente do banco destes módulos nasce com o papel sem bypass.

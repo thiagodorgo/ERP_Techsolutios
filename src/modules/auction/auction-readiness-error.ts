@@ -39,12 +39,11 @@ const markReasonAliases: Readonly<Record<string, string>> = {
 export function markAuctionReadinessError(
   processId: string,
   reasons: readonly string[],
-  fromEntryEnabled: boolean,
 ): AuctionLotsNotEligibleError {
   // O código primário do dossiê mantém os consumidores antigos. Os itens carregam a ordem da régua.
   const legacyPrecedence = [
     "auction_scope_not_public",
-    ...(fromEntryEnabled ? ["owner_notice_missing"] : []),
+    "owner_notice_missing",
     "notification_incomplete",
     "auction_owner_initial_missing",
   ];

@@ -24,12 +24,10 @@ const DAY = 86_400_000;
 test("regua: sem AR so com aviso registrado", async (t) => {
   const now = new Date();
   t.mock.timers.enable({ apis: ["Date"], now });
-  const originalFlag = env.AUCTION_TERM_FROM_ENTRY_ENABLED;
   const slug = `regua-sem-ar-${randomUUID()}`;
   const tenant = await prisma.tenant.create({ data: { name: slug, slug } });
   const tenantId = tenant.id;
   t.after(async () => {
-    env.AUCTION_TERM_FROM_ENTRY_ENABLED = originalFlag;
     try {
       await prisma.$transaction(async (tx) => {
         await tx.processNotificationDispatch.deleteMany({ where: { tenant_id: tenantId } });
@@ -144,17 +142,16 @@ test("regua: sem AR so com aviso registrado", async (t) => {
   }
   const ar59 = await seed(120, { status: "ISSUED", channel: "POSTAL" }, 59);
   const ar60 = await seed(120, { status: "ISSUED", channel: "POSTAL" }, 60);
-  for (const enabled of [false, true]) {
-    env.AUCTION_TERM_FROM_ENTRY_ENABLED = enabled;
+  {
     for (const row of candidates) {
-      assert.deepEqual((await list(row.id)).reasons, enabled && row.days === 60 ? [] : ["deadline_not_reached"]);
+      assert.deepEqual((await list(row.id)).reasons, row.days === 60 ? [] : ["deadline_not_reached"]);
     }
     for (const id of withoutNotice) {
       const result = await list(id);
       assert.equal(result.eligible, false);
       assert.ok(result.reasons.includes("owner_notice_missing"));
     }
-    assert.deepEqual((await list(ar59)).reasons, ["deadline_not_reached"]);
+    assert.deepEqual((await list(ar59)).reasons, []);
     assert.equal((await list(ar60)).eligible, true);
   }
 
@@ -178,7 +175,6 @@ test("regua: sem AR so com aviso registrado", async (t) => {
   }
 
   await t.test("T-L2-SELECAO · CA-E14/CA-E15 · régua sem AR, bloqueio e vistoria na mesma seleção", async () => {
-    env.AUCTION_TERM_FROM_ENTRY_ENABLED = true;
     const eligibleId = await seed(60, registered[0]);
     const earlyId = await seed(59, registered[0]);
     const blockedId = await seed(60, registered[0]);

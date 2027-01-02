@@ -96,6 +96,8 @@ export function auctionActionErrorMessage(reason: string | null | undefined, sta
       return "A trilha de notificações legais precisa estar completa antes do leilão.";
     case "auction_owner_initial_missing":
       return "A notificação inicial ao proprietário precisa ter sido emitida (ou dispensada) antes do leilão.";
+    case "owner_notice_missing": // LEIDIA:aviso
+      return "Falta o aviso ao proprietário.";
     case "auction_chain_broken":
       return "A cadeia de integridade da custódia precisa verificar antes de prosseguir no leilão.";
     case "auction_release_in_progress":
@@ -123,7 +125,7 @@ export function auctionActionErrorMessage(reason: string | null | undefined, sta
     case "recycling_owner_not_notified":
       return "Registre a notificação inicial ao proprietário ou a dispensa fundamentada.";
     case "recycling_term_not_reached":
-      return "O prazo legal da hipótese escolhida ainda não foi atingido. Confira a entrada e o aviso de recebimento.";
+      return "O prazo legal da hipótese escolhida ainda não foi atingido. Para irrecuperável, aguarde 60 dias desde a entrada do veículo no pátio; para a outra hipótese, mais de um ano.";
     case "recycling_authority_missing":
       return "Informe a referência do ato da autoridade responsável pelo leilão.";
     case "winner_reason_required":

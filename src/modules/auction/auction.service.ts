@@ -359,7 +359,6 @@ export class AuctionService {
       this.eligibilityFacts?.debtsSettled(actor.tenantId, normalizedId),
     ]);
     const now = new Date();
-    const fromEntryEnabled = env.AUCTION_TERM_FROM_ENTRY_ENABLED;
     const candidate: AuctionReadinessCandidate = {
       status: process.status,
       enteredAt: process.enteredAt,
@@ -375,15 +374,15 @@ export class AuctionService {
       custodyGap,
       debtsSettled,
     };
-    const context = { now, fromEntryEnabled };
+    const context = { now };
     const { reasons } = auctionReadiness(candidate, context);
-    if (reasons.length > 0) throw markAuctionReadinessError(normalizedId, reasons, fromEntryEnabled);
+    if (reasons.length > 0) throw markAuctionReadinessError(normalizedId, reasons);
     try {
       await this.assertDebtsNotSettled(actor.tenantId, normalizedId, "auction_debts_settled", actor.userId);
     } catch (error) {
       if (!(error instanceof AuctionError) || error.reason !== "auction_debts_settled") throw error;
       const settled = auctionReadiness({ ...candidate, debtsSettled: true }, context);
-      throw markAuctionReadinessError(normalizedId, settled.reasons, fromEntryEnabled);
+      throw markAuctionReadinessError(normalizedId, settled.reasons);
     }
     const eligibilityClosing = await this.closeDailies(actor.tenantId, normalizedId, now, actor.userId);
     if (eligibilityClosing.errors > 0) {
@@ -402,7 +401,7 @@ export class AuctionService {
       expectedFrom: process.status,
       actorId: actor.userId,
       occurredAt: now,
-      readiness: { candidate, fromEntryEnabled },
+      readiness: { candidate },
     });
     return this.toView(snapshot);
   }
@@ -528,7 +527,7 @@ export class AuctionService {
       this.notifications(actor.tenantId, normalizedId),
       this.ownerArSummary?.(actor.tenantId, normalizedId),
     ]);
-    assertRecyclingTerm({ enteredAt: process.enteredAt, ownerNotified: isOwnerInitialSatisfied(notices), ownerArAt: ar?.deliveryOrAttemptAt, registeredNotice: hasRegisteredOwnerNotice(notices), fromEntryEnabled: env.AUCTION_TERM_FROM_ENTRY_ENABLED }, legalAct, now);
+    assertRecyclingTerm({ enteredAt: process.enteredAt, ownerNotified: isOwnerInitialSatisfied(notices), ownerArAt: ar?.deliveryOrAttemptAt, registeredNotice: hasRegisteredOwnerNotice(notices) }, legalAct, now);
     const snapshot = await this.repository.reclassifyUnrecoverableAtomic({
       legalAct,
       tenantId: actor.tenantId,
@@ -2420,7 +2419,7 @@ export class AuctionEventService {
     if (!hasCharging) balanceFields = { balance_restricted: true };
 
     const readiness = auctionReadiness({ ...c, debtsSettled }, {
-      now, fromEntryEnabled: env.AUCTION_TERM_FROM_ENTRY_ENABLED, auctionOn,
+      now, auctionOn,
       timezone: c.timezone, eventBranchId: event.branchId, lotReason, projectionReason,
     });
     return { ...readiness, ...balanceFields };
@@ -2596,7 +2595,7 @@ export class AuctionEventService {
         ...(candidate ?? { status: "OUTSIDE_CUSTODY", restrictionAlerts: [], auctionEligibleDay: 0 }),
         debtsSettled: lotReason ? undefined : await this.debtsSettled?.(actor.tenantId, pid),
       }, {
-        now, fromEntryEnabled: env.AUCTION_TERM_FROM_ENTRY_ENABLED, auctionOn: auctionOnStr,
+        now, auctionOn: auctionOnStr,
         timezone: candidate?.timezone ?? "America/Sao_Paulo", eventBranchId: event.branchId, lotReason,
       });
       if (reasons.length > 0) {
@@ -2618,7 +2617,7 @@ export class AuctionEventService {
 
     const writeScope = this.accessScopes && {
       reader: this.accessScopes, yards: this.yardBranches, expectedYards, eventBranch: event.branchId,
-      readiness: { candidates: candidatesById, fromEntryEnabled: env.AUCTION_TERM_FROM_ENTRY_ENABLED },
+      readiness: { candidates: candidatesById },
     };
     return this.repository.addLots(actor.tenantId, id, processIds, actor.userId, snapMap, fields, writeScope);
   }

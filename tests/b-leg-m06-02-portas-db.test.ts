@@ -19,9 +19,6 @@ test("T-P01: fábrica de produção preserva total e páginas sem uma consulta p
   const { withTenantRls } = await import("../src/database/rls.js");
   const { env } = await import("../src/config/env.js");
   const { localDateStr } = await import("../src/utils/local-calendar.js");
-  const previous = env.AUCTION_TERM_FROM_ENTRY_ENABLED;
-  env.AUCTION_TERM_FROM_ENTRY_ENABLED = true;
-  t.after(() => { env.AUCTION_TERM_FROM_ENTRY_ENABLED = previous; });
 
   let counting = false;
   let queries = 0;

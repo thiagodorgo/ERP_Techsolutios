@@ -5,6 +5,7 @@ export type AuctionSaleCalendar = {
   readonly timezone: string;
   readonly enteredAt?: Date;
   readonly sentAt?: Date;
+  readonly previousSaleOn?: string;
   readonly eventDate?: string;
 };
 
@@ -51,9 +52,13 @@ export function resolveAuctionOn({ fileDate, eventDate, acceptedDifference }: {
 }
 
 export function requireAuctionOn(calendar: AuctionSaleCalendar, fileDate: string | undefined, acceptedDifference: boolean | undefined, now: Date): string {
-  const { timezone, eventDate, enteredAt, sentAt } = calendar;
+  const { timezone, eventDate, enteredAt, sentAt, previousSaleOn } = calendar;
   const result = resolveAuctionOn({ fileDate, eventDate, acceptedDifference });
   const candidate = "auctionOn" in result ? result.auctionOn : result.code === "AUCTION_DATE_DIFFERS" ? fileDate : undefined;
+  if (candidate && previousSaleOn && candidate < previousSaleOn // LEIDIA:n5
+  ) {
+    throw new AuctionError(422, "AUCTION_INVALID", "auction_date_invalid", "A data do leilão não pode ser anterior à venda desfeita por falta de pagamento.");
+  }
   if (candidate && (candidate > localDateStr(now, timezone)
     || (enteredAt && candidate < localDateStr(enteredAt, timezone))
     || (sentAt && candidate < localDateStr(sentAt, timezone)))) {
