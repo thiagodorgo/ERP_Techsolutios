@@ -37,10 +37,9 @@ const CALL_COORD: Coordinate = { lat: -23.5, lng: -46.6 };
 
 const SRC_DIR = new URL("../src/modules/operations/map/", import.meta.url);
 const readSrc = (rel: string) => readFileSync(fileURLToPath(new URL(rel, SRC_DIR)), "utf8");
-const ALLOCATE_HOOK_SRC = readSrc("hooks/useAllocateDispatch.ts");
+const ACTIONS_SRC = readSrc("hooks/useMapDispatchActions.ts");
 const PAGE_SRC = readSrc("pages/OperationsMapPage.tsx");
 const OPERATOR_LIST_SRC = readSrc("components/OperationsOperatorList.tsx");
-const MARKER_POPUP_SRC = readSrc("components/OperationsOsMarkerPopup.tsx");
 
 function makeLocation(overrides: Partial<FieldLocationItem> = {}): FieldLocationItem {
   return {
@@ -184,51 +183,51 @@ test("popups D/E removidos: arquivos ausentes e sem referências vivas", () => {
   assert.doesNotMatch(PAGE_SRC, /CallAllocationPopup|TechnicianAllocationPopup|MapAllocationDialog/);
 });
 
-// 11 — FIAÇÃO REAL: todos os gestos convergem em performAllocation → useAllocateDispatch.allocate
-//      com a payload {workOrderId, operatorUserId} (a MESMA verdade do #241).
-test("fiação: página → allocate({workOrderId, operatorUserId}) e hook → createDispatch", () => {
-  assert.match(PAGE_SRC, /allocation\.allocate\(\s*\{ workOrderId: workOrder\.id, operatorUserId: operatorUserIdOf\(location\), \.\.\.vehicleChoicePayload\(vehicleChoice\?\.workOrderId === workOrder\.id \? vehicleChoice\.value : ""\) \}/);
-  assert.match(ALLOCATE_HOOK_SRC, /createDispatch\(context,\s*payload\)/);
-  // Os três gestos usam o MESMO performAllocation: linha (go), drop (DnD) e popup do marker.
-  assert.match(PAGE_SRC, /onAllocate=\{\(location\) =>\s*\n?\s*selectedCall \? void performAllocation/);
-  assert.match(PAGE_SRC, /handleDropAllocate/);
-  assert.match(PAGE_SRC, /onAllocate=\{\(candidate\) => void performAllocation\(\{ id: pin\.id, code: pin\.code \}, candidate\.location\)\}/);
+// 11 — FIAÇÃO REAL: os três gestos (linha, soltar na lista e no mapa) convergem na confirmação; só o
+//      "sim" da janela chama confirmDispatch, que chega a createDispatch (a MESMA verdade do #241).
+test("fiação: gesto → confirmação → confirmDispatch → createDispatch", () => {
+  assert.match(PAGE_SRC, /onAllocate=\{\(location\) =>\s*\n?\s*selectedCall \? openDispatchConfirmation/);
+  assert.match(PAGE_SRC, /onDropAllocate=\{handleDropAllocate\}/);
+  assert.match(PAGE_SRC, /onSubmit: \(request\) => confirmDispatch\(windowCall, request\)/);
+  assert.match(PAGE_SRC, /actions\.confirmDispatch\(dispatchCreatePayload\(workOrderId, request\)/);
+  assert.equal(PAGE_SRC.match(/actions\.confirmDispatch\(/g)?.length, 1);
+  assert.match(ACTIONS_SRC, /createDispatch\(context,\s*payload\)/);
+  assert.equal(existsSync(fileURLToPath(new URL("hooks/useAllocateDispatch.ts", SRC_DIR))), false);
+  assert.equal(existsSync(fileURLToPath(new URL("components/OperationsOsMarkerPopup.tsx", SRC_DIR))), false);
 });
 
-// 12 — contrato de erro do backend intacto (404/409/422/401-403 traduzidos, nunca fabricado).
-test("useAllocateDispatch traduz 404/409/422/401-403 do backend (feedback real)", () => {
-  assert.match(ALLOCATE_HOOK_SRC, /error\.status === 404/);
-  assert.match(ALLOCATE_HOOK_SRC, /error\.status === 409/);
-  assert.match(ALLOCATE_HOOK_SRC, /error\.status === 422/);
-  assert.match(ALLOCATE_HOOK_SRC, /error\.status === 401 \|\| error\.status === 403/);
+// 12 — a recusa do servidor é traduzida pelo motivo, nunca fabricada.
+test("a ação de despacho traduz a recusa do backend (feedback real)", () => {
+  assert.match(ACTIONS_SRC, /describeDispatchRefusal\(/);
 });
 
 // 13 — TOAST honesto (D-MAPA-PIXEL div. 7): copy com estimativa ROTULADA; jamais "chegada estimada em".
 test("toast de alocação usa copy honesta (estimado, sem trânsito · linha reta); nunca 'chegada estimada'", () => {
-  assert.match(PAGE_SRC, /formatAllocationRoute\(km, candidateRoute\)/);
+  assert.match(PAGE_SRC, /formatAllocationRoute\(km, candidateRoutesByUser\.get\(request\.operatorUserId\)\)/);
   const km = 4;
   const expected = [formatEstimatedMinutes(km), formatStraightLineKm(km)].join(" · ");
   assert.equal(formatAllocationRoute(km), expected);
   assert.match(formatAllocationRoute(km), /estimado, sem trânsito.*linha reta/);
-  assert.match(PAGE_SRC, /✓ \$\{workOrder\.code\} alocada para \$\{location\.displayName\}/);
+  assert.match(PAGE_SRC, /✓ \$\{call\.code\} alocada para \$\{name\}/);
   assert.doesNotMatch(PAGE_SRC, /chegada estimada/i);
 });
 
-// 14 — GATING dos gestos: sem field_dispatch:create não há Alocar (linha/popup), drag nem drop.
-test("gating: canAllocate/canCreateDispatches condiciona Alocar, draggable e drop em todos os gestos", () => {
+// 14 — GATING dos gestos: sem field_dispatch:create não há Alocar, arrastar nem soltar.
+test("gating: canCreateDispatches condiciona Alocar, draggable, drop e a confirmação", () => {
   assert.match(PAGE_SRC, /draggableEnabled=\{canCreateDispatches\}/);
-  // A troca de viatura ainda por confirmar fecha o gesto: trava a mais, nunca no lugar da permissão.
-  assert.equal(PAGE_SRC.match(/canAllocate=\{canCreateDispatches && !vehicleConfirmationPending\}/g)?.length, 2);
-  assert.match(PAGE_SRC, /if \(!canCreateDispatches\) return/);
-  assert.match(OPERATOR_LIST_SRC, /canAllocate && selectedCallId \?/);
-  assert.match(MARKER_POPUP_SRC, /canAllocate \?/);
+  assert.match(PAGE_SRC, /canAllocate=\{canCreateDispatches\}/);
+  assert.match(PAGE_SRC, /canDropWorkOrder=\{canCreateDispatches\}/);
+  assert.match(PAGE_SRC, /if \(!canCreateDispatches \|\| !call\?\.canDispatch\) return false;/);
+  assert.match(PAGE_SRC, /if \(!call \|\| !canAllocateTo\(call, operatorUserId\)\) return;/);
+  assert.match(OPERATOR_LIST_SRC, /canAllocate && selectedCallId && \(canAllocateLocation\?\.\(location\) \?\? true\) \?/);
 });
 
-// 15 — técnico pausado/offline/bloqueado nunca recebe alocação (guarda na página); sem status
+// 15 — técnico pausado/offline/bloqueado nunca recebe alocação (lista e mapa); sem status
 //      (`unknown`) recebe e o backend decide (diagnóstico da operação, 02/11, item 2).
-test("técnico indisponível não recebe alocação (guarda na página); popup também filtra pelo mesmo predicado", () => {
-  assert.match(PAGE_SRC, /if \(!isAllocatableFieldLocationStatus\(location\.status\)\) return/);
-  assert.match(PAGE_SRC, /workOrderContextLocations\.filter\(\(location\) => isAllocatableFieldLocationStatus\(location\.status\)\)/);
+test("técnico indisponível não recebe alocação nem pela lista nem pelo mapa", () => {
+  assert.match(OPERATOR_LIST_SRC, /const isOff = !isAllocatableFieldLocationStatus\(location\.status\);/);
+  assert.match(OPERATOR_LIST_SRC, /disabled=\{isOff\}/);
+  assert.match(readSrc("map/dnd.ts"), /if \(!canDropOnTechnician\(location\.status, canAllocate\)\) return null;/);
 });
 
 // B-MAPA-OPERADOR-ALOCA (D-DONO-1512-OPERADOR-ALOCA; D-DONO-1312-SEM-PERMISSAO-NAO-APARECE) — o Operador passa a
@@ -238,14 +237,14 @@ test("B-MAPA-OPERADOR-ALOCA: sem field_dispatch:create todos os gestos de aloca�
   // Um predicado só, com a mesma chave da rota POST /operations/dispatches.
   assert.equal(PAGE_SRC.match(/const canCreateDispatches = can\("field_dispatch:create"\);/g)?.length, 1);
   // Todo gesto da página consome esse predicado (nenhum gesto ligado a outra chave).
-  const gestos = [...PAGE_SRC.matchAll(/(canAllocate|draggableEnabled)=\{([^}]+)\}/g)].map((m) => `${m[1]}=${m[2]}`);
+  const gestos = [...PAGE_SRC.matchAll(/(canAllocate|draggableEnabled|canDropWorkOrder)=\{([^}]+)\}/g)].map((m) => `${m[1]}=${m[2]}`);
   assert.ok(gestos.length >= 3, `gestos encontrados: ${JSON.stringify(gestos)}`);
-  for (const gesto of gestos) assert.match(gesto, /=canCreateDispatches(?: && !vehicleConfirmationPending)?$/, `gesto ligado a outro predicado: ${gesto}`);
-  // Lista e popup NÃO renderizam (null), em vez de desabilitar.
+  for (const gesto of gestos) assert.match(gesto, /=canCreateDispatches$/, `gesto ligado a outro predicado: ${gesto}`);
+  // A lista NÃO renderiza (null), em vez de desabilitar.
   assert.match(OPERATOR_LIST_SRC, /canAllocate = false,/, "a lista nasce sem o gesto por padrão");
   assert.match(OPERATOR_LIST_SRC, /\{canAllocate \? <option value="indice">Índice de conclusão<\/option> : null\}/);
   assert.match(OPERATOR_LIST_SRC, /const dropEnabled = canAllocate && Boolean\(onDropAllocate\);/);
-  assert.doesNotMatch(`${OPERATOR_LIST_SRC}\n${MARKER_POPUP_SRC}`, /disabled=\{!canAllocate\}/);
+  assert.doesNotMatch(OPERATOR_LIST_SRC, /disabled=\{!canAllocate\}/);
 });
 
 test("B-MAPA-OPERADOR-ALOCA: menu usa field_location:read e gesto usa field_dispatch:create", () => {

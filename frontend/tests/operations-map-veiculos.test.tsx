@@ -4,7 +4,7 @@ import { getLatestFieldLocations } from "../src/modules/operations/map/operation
 import { adaptVehiclePositionLayer } from "../src/modules/operations/map/vehicle-assignments.service";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
-import { OperationsVehiclesPanel } from "../src/modules/operations/map/components/OperationsVehiclesPanel";
+import { canListAllocationVehicles, OperationsVehiclesList } from "../src/modules/operations/map/components/OperationsVehiclesList";
 import { fixVehicle, getOpenVehicleCalls, releaseVehicle } from "../src/modules/operations/map/vehicle-assignments.service";
 import { vehicleChoicePayload, vehicleHolderWarning } from "../src/modules/operations/dispatches/components/DispatchVehiclePicker";
 
@@ -18,9 +18,9 @@ test("T-16 carro com outro técnico exige aviso nominal; detentor oculto não re
 
 test("T-16 fixar, passar, soltar e alocar com o carro: corpo real e ações ocultas", async () => {
   process.env.VITE_USE_MOCKS = "false";
-  const props = { positions: { enabled: false, items: [] }, onPan: () => {}, onChanged: () => {} };
-  assert.equal(renderToString(createElement(OperationsVehiclesPanel, { ...props, context: { permissions: ["field_location:read"] } })), "");
-  const loading = renderToString(createElement(OperationsVehiclesPanel, { ...props, context: { permissions: ["field_dispatch:create"] } }));
+  assert.equal(canListAllocationVehicles({ permissions: ["field_location:read"] }), false);
+  assert.equal(canListAllocationVehicles({ permissions: ["field_dispatch:create"] }), true);
+  const loading = renderToString(createElement(OperationsVehiclesList, { state: { items: [], status: "loading", reload: () => {} }, onOpen: () => {} }));
   assert.match(loading, /Carregando veículos/); assert.doesNotMatch(loading, /Salvar fixo|Soltar fixo|Ver histórico/);
   assert.deepEqual(vehicleChoicePayload(""), {}); assert.deepEqual(vehicleChoicePayload("none"), { towVehicleId: null });
   assert.deepEqual(vehicleChoicePayload("car"), { towVehicleId: "car" });

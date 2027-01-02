@@ -128,16 +128,13 @@ test("CSS do popover: width 270 / right 344 / top 64 / blur(14px) / grade 1fr 1f
   assert.match(grid![1], /gap:\s*1px/);
 });
 
-// 8 — página: abre no clique da linha/marker, fecha no ✕ e no Esc (atalho verbatim).
-test("página: popover abre por openTechnicianDetail e Esc limpa seleção + fecha popover", () => {
-  assert.match(PAGE_SRC, /openTechnicianDetail/);
+// 8 — página: o hover mostra o detalhe e o Esc o fecha; o clique (linha ou marcador) abre a ficha.
+test("página: popover no hover, ficha no clique e Esc limpa seleção + fecha popover", () => {
   assert.match(PAGE_SRC, /onOpenDetail=\{\(location\) => openTechnicianDetail\(location, DRIVER_FOCUS_MINIMUM_ZOOM\)\}/);
   assert.match(PAGE_SRC, /onSelect=\{openTechnicianDetail\}/); // marker do técnico
+  assert.match(PAGE_SRC, /setTechnicianWindowId\(location\.id\)/);
   assert.match(PAGE_SRC, /event\.key !== "Escape"/);
   assert.match(PAGE_SRC, /setDetailId\(undefined\)/);
-  // Diretiva do dono (2026-08-06): o detalhe abre por HOVER (efêmero) e por CLIQUE (fixo, fecha
-  // manual). O fechamento passa pelo handler que desfixa; o hover nunca rouba um detalhe fixado.
-  assert.match(PAGE_SRC, /onClose=\{closeTechnicianDetail\}/);
   assert.match(PAGE_SRC, /onHoverTechnician=\{hoverTechnicianDetail\}/);
-  assert.match(PAGE_SRC, /detailPinnedRef/);
+  assert.match(PAGE_SRC, /onHoverDetail=\{hoverTechnicianDetail\}/);
 });

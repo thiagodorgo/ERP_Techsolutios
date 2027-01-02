@@ -198,7 +198,7 @@ test("caixa: contador de Recebidas ganha opmap-cnt--new e aria de novos", () => 
 // 12 — página: região viva do toast preservada (role=status/aria-live=polite; código+prioridade;
 //      cor por token; sem coordenada no bloco do toast).
 test("página: toast M-5 intacto (região viva polite, código+prioridade via token, sem coordenada)", () => {
-  assert.match(PAGE, /useNewWorkOrderAlert\(\{ calls: incomingCalls \}\)/);
+  assert.match(PAGE, /useNewWorkOrderAlert\(\{ calls: callGroups\.received as unknown as OperationsIncomingCall\[\] \}\)/);
   assert.match(PAGE, /className="operations-map-toasts"/);
   assert.match(PAGE, /role="status"/);
   assert.match(PAGE, /aria-live="polite"/);

@@ -121,7 +121,10 @@ test("página: modelo antigo removido (heading/SummaryCards/Filters/Stage) e com
     "OperationsMapLegendFooter",
     "OperationsTechnicianDetailPopover",
     "OperationsAllocationToast",
-    "OperationsOsMarkerPopup",
+    "OperationsDispatchBox",
+    "OperationsVehiclesList",
+    "OperationsTechnicianWindow",
+    "useNewWorkOrderAlert",
     "useLegendFilter",
     "useMapViewMemory",
     "workOrderId",
@@ -159,5 +162,13 @@ test("CSS: classes do modelo antigo (rails/kpis/filters/alloc/detail) não exist
     ".operations-calls-list {",
   ]) {
     assert.ok(!CSS.includes(dead), `regra morta ainda no CSS: ${dead}`);
+  }
+});
+
+// T-25 — o que o mapa já fazia não some com as caixas.
+test("o que já existia no mapa continua", () => {
+  assert.match(PAGE, /nextParams\.delete\("workOrderId"\);/);
+  for (const alive of ["useNewWorkOrderAlert", "viewMemory.handleMoveEnd", "viewMemory.initialView", "useLegendFilter", "OperationsAllocationToast", "routes={routes}", "panTarget={panTarget}", "maintenanceVehicleIds", "insuredVehicleIds"]) {
+    assert.ok(PAGE.includes(alive), `sumiu do mapa: ${alive}`);
   }
 });

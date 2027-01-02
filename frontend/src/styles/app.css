@@ -7098,6 +7098,87 @@ button.opmap-os--atd {
   cursor: not-allowed;
 }
 
+/* ── Linhas das caixas do mapa: uma linha de 40px, sem botão de ação além de "Alocar". ── */
+.opmap-box .opmap-rows { list-style: none; margin: 0; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
+.opmap-box .opmap-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: none;
+  box-shadow: none;
+}
+.opmap-box .opmap-row:hover { background: var(--surface-panel-muted); }
+.opmap-box .opmap-row.sel { background: var(--tela-info-fundo); border-color: var(--tela-info); }
+.opmap-box .opmap-row.droptarget {
+  background: color-mix(in srgb, var(--color-status-success) 16%, transparent);
+  border-color: var(--color-status-success);
+}
+.opmap-box .opmap-row__hit {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 7px;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.opmap-row__hit:focus-visible { outline: 2px solid var(--tela-info); outline-offset: -2px; }
+.opmap-row__bar { flex: none; width: 4px; height: 24px; border-radius: 3px; background: var(--text-muted); }
+.opmap-row.p-urgente .opmap-row__bar { background: var(--color-status-danger); }
+.opmap-row.p-alta .opmap-row__bar { background: var(--color-status-warning); }
+.opmap-row.p-media .opmap-row__bar { background: var(--color-status-info); }
+.opmap-row__code { flex: none; font-size: 12.5px; font-weight: 800; color: var(--text-strong); font-variant-numeric: tabular-nums; }
+.opmap-row__mark { flex: none; display: inline-flex; color: var(--text-secondary); }
+.opmap-row__mark[data-tone="info"] { color: var(--color-status-info); }
+.opmap-row__mark[data-tone="warning"] { color: var(--color-status-warning); }
+.opmap-row__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--text-primary); }
+.opmap-row__time { flex: none; font-size: 11.5px; font-weight: 700; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.opmap-row__time.late { color: var(--color-status-danger); }
+.opmap-row__time.free { color: var(--color-status-success); }
+.opmap-box .opmap-trow__go { margin-right: 6px; }
+.opmap-box .opmap-filters { padding: 2px 8px 0; min-height: 36px; gap: 4px; overflow-x: auto; }
+.opmap-box .opmap-fchip { padding: 4px 7px; }
+.opmap-filter-active { display: flex; flex: none; padding: 4px 8px 0; }
+.opmap-box__warn { margin: 6px 10px 0; font-size: 11.5px; font-weight: 700; color: var(--color-status-warning); }
+
+/* ── Soltar o chamado no técnico, no próprio mapa, e viaturas no esquema. ── */
+.operations-map-libre .opmap-droptarget {
+  position: absolute;
+  z-index: 5;
+  width: 52px;
+  height: 52px;
+  margin: -26px 0 0 -26px;
+  border: 3px solid var(--color-status-success);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--color-status-success) 18%, transparent);
+  pointer-events: none;
+}
+.operations-map-marker.is-droptarget { outline: 3px solid var(--color-status-success); outline-offset: 3px; }
+.opmap-car-chip {
+  border: 1px solid var(--border-subtle);
+  border-radius: 99px;
+  background: var(--surface-panel);
+  color: var(--text-primary);
+  padding: 2px 8px;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.opmap-car-chip:focus-visible { outline: 2px solid var(--tela-info); outline-offset: 2px; }
+
 /* ── Legenda-FILTRO no rodapé (8 itens, tooltip com contagem, hint verbatim) ── */
 .opmap-legend {
   position: absolute;
