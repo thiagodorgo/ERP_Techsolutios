@@ -168,15 +168,17 @@ if (!connectionString) {
     });
   });
 
-  test("[status] OS fora de open mantém o status ao ser reatribuída pelo despacho; OS encerrada recusa com 409", async () => {
+  test("[status] outro técnico precisa aceitar a OS reatribuída; OS encerrada recusa com 409", async () => {
     await comCenario(connection, async (c) => {
       const os1 = await c.criarOs();
       await c.ordens.assignFromDispatch(c.gestao as never, { workOrderId: os1, operatorUserId: c.tecnicoA, dispatchId: randomUUID(), source: "field_dispatch" });
       await c.ordens.changeStatus(c.campo(c.tecnicoA) as never, os1, { status: "accepted" });
       await c.ordens.assignFromDispatch(c.gestao as never, { workOrderId: os1, operatorUserId: c.tecnicoC, dispatchId: randomUUID(), source: "field_dispatch_reassign" });
       const linha = await c.os(os1);
-      assert.equal(linha.status, "accepted");
+      assert.equal(linha.status, "assigned");
       assert.equal(linha.assigned_user_id, c.tecnicoC);
+      await c.ordens.changeStatus(c.campo(c.tecnicoC) as never, os1, { status: "accepted" });
+      assert.equal((await c.os(os1)).status, "accepted");
 
       const os2 = await c.criarOs();
       await c.sql("UPDATE work_orders SET status = 'completed' WHERE tenant_id = $1::uuid AND id = $2::uuid", [c.tenantId, os2]);

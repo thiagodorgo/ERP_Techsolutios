@@ -51,10 +51,10 @@ test("[A3] accepted→accepted: 200, 0 evento novo, accepted_at igual; cancelled
   await withMemoryServices(async (m) => {
     const os = await m.workOrders.create(m.manager, { service_details: { is_vehicle: false }, title: "OS no-op" });
     const dispatch = await m.dispatches.create(m.manager, { workOrderId: os.id, operatorUserId: m.techA });
-    const accepted = await m.dispatches.changeStatus(m.manager, dispatch.id, { status: "accepted" });
+    const accepted = await m.dispatches.changeStatus({ ...m.manager, userId: m.techA }, dispatch.id, { status: "accepted" });
     const eventsBefore = (await m.dispatches.timeline(m.manager, dispatch.id)).length;
 
-    const again = await m.dispatches.changeStatus(m.manager, dispatch.id, { status: "accepted" });
+    const again = await m.dispatches.changeStatus({ ...m.manager, userId: m.techA }, dispatch.id, { status: "accepted" });
     assert.equal(again.status, "accepted");
     assert.equal(again.acceptedAt?.getTime(), accepted.acceptedAt?.getTime(), "accepted_at foi reescrito");
     assert.equal((await m.dispatches.timeline(m.manager, dispatch.id)).length, eventsBefore, "a transição X→X gravou evento");
@@ -71,22 +71,22 @@ test("[R2-03] accepted→accepted com observação → 422, 0 evento; sem observ
   await withMemoryServices(async (m) => {
     const os = await m.workOrders.create(m.manager, { service_details: { is_vehicle: false }, title: "OS mesmo status com texto" });
     const dispatch = await m.dispatches.create(m.manager, { workOrderId: os.id, operatorUserId: m.techA });
-    await m.dispatches.changeStatus(m.manager, dispatch.id, { status: "accepted" });
+    await m.dispatches.changeStatus({ ...m.manager, userId: m.techA }, dispatch.id, { status: "accepted" });
     const eventsBefore = (await m.dispatches.timeline(m.manager, dispatch.id)).length;
 
     await assert.rejects(
-      m.dispatches.changeStatus(m.manager, dispatch.id, { status: "accepted", observation: "Status atualizado pela operação." }),
+      m.dispatches.changeStatus({ ...m.manager, userId: m.techA }, dispatch.id, { status: "accepted", observation: "Status atualizado pela operação." }),
       (error: any) => error.statusCode === 422 && error.code === "FIELD_DISPATCH_STATUS_UNCHANGED",
     );
     await assert.rejects(
-      m.dispatches.changeStatus(m.manager, dispatch.id, { status: "accepted", reason: "motivo qualquer" }),
+      m.dispatches.changeStatus({ ...m.manager, userId: m.techA }, dispatch.id, { status: "accepted", reason: "motivo qualquer" }),
       (error: any) => error.statusCode === 422 && error.code === "FIELD_DISPATCH_STATUS_UNCHANGED",
     );
     assert.equal((await m.dispatches.timeline(m.manager, dispatch.id)).length, eventsBefore, "o 422 gravou evento");
     const current = await m.dispatches.get(m.manager, dispatch.id);
     assert.equal(current.observation, undefined, "o 422 gravou a observação");
 
-    const noop = await m.dispatches.changeStatus(m.manager, dispatch.id, { status: "accepted" });
+    const noop = await m.dispatches.changeStatus({ ...m.manager, userId: m.techA }, dispatch.id, { status: "accepted" });
     assert.equal(noop.status, "accepted");
     assert.equal((await m.dispatches.timeline(m.manager, dispatch.id)).length, eventsBefore);
   });

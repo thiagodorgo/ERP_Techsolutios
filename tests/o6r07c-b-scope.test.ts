@@ -45,6 +45,7 @@ const LOTE_OS = "/api/v1/mobile/sync/work-order-actions";
 const LOTE_DESPACHO = "/api/v1/mobile/sync/dispatch-actions";
 const PAR_DECISAO = `PAR ${LOTE_DESPACHO} · field_dispatch_decision`;
 const PAR_ETAPA = `PAR ${LOTE_OS} · field_dispatch.status_change`;
+const ROTA_ACEITE = "ROTA PATCH /api/v1/operations/dispatches/:dispatchId/status";
 const CONFLITO = "assignment_changed_pending_review";
 // B-SAN3-26 (só fixture) — o "No local" do técnico confere os 2 últimos caracteres da placa da OS.
 const PLACA_ARNES = "ABC1D23";
@@ -165,6 +166,12 @@ for (const entrada of ENTRADAS_G) {
           provado = true;
           break;
         }
+        if (entrada.chave === ROTA_ACEITE) {
+          assert.equal(wide.status, 403, `G-WIDE ${entrada.chave} (${papel}): aceite por terceiro`);
+          assert.equal(wide.reason, "not_assigned_to_actor");
+          provado = true;
+          break;
+        }
         if (entrada.chave === PAR_ETAPA) assert.equal(wide.acao, "accepted", `G-WIDE ${entrada.chave} (${papel}): ação ${wide.acao} ${wide.reason}`);
         assert.notEqual(wide.reason, "not_assigned_to_actor", `G-WIDE ${entrada.chave} (${papel}): caiu no escopo`);
         assert.notEqual(wide.conflictType, CONFLITO, `G-WIDE ${entrada.chave} (${papel}): caiu no conflito de troca de técnico`);
@@ -226,7 +233,7 @@ test("CA2 — reatribuir o despacho move a atribuição: o antigo cai em conflit
   });
 });
 
-test("CA3 — despachar uma OS que não está em open não dá 409 e preserva o status; OS encerrada é recusada; rascunho passa", async () => {
+test("CA3 — novo técnico exige novo aceite; OS encerrada é recusada; rascunho passa", async () => {
   await withApi(async (ctx) => {
     const { seed } = ctx;
     const s = await ctx.semente(seed.tecnicoA);
@@ -240,8 +247,13 @@ test("CA3 — despachar uma OS que não está em open não dá 409 e preserva o 
     const segundo = await ctx.despachar(s.workOrderId, seed.tecnicoC);
     assert.equal(segundo.status, 201, `segundo despacho de OS em accepted: ${JSON.stringify(segundo.body)}`);
     const os = await ctx.os(s.workOrderId);
-    assert.equal(os.status, "accepted", "o despacho rebaixou o status da OS");
+    assert.equal(os.status, "assigned", "o aceite do técnico anterior não vale para o novo técnico");
     assert.equal(os.assignedUserId, seed.tecnicoC.id);
+    const novoAceite = await ctx.req(`/api/v1/operations/dispatches/${segundo.body.data.id}/status`, {
+      method: "PATCH", headers: ctx.h(seed.tecnicoC, "field_technician"), body: { status: "accepted" },
+    });
+    assert.equal(novoAceite.status, 200, JSON.stringify(novoAceite.body));
+    assert.equal((await ctx.os(s.workOrderId)).status, "accepted");
 
     // OS encerrada: o despacho que atribuiria é recusado ANTES de qualquer escrita; o rascunho não atribui e passa.
     const encerrada = await ctx.criarOs();
@@ -305,7 +317,7 @@ test("CA5 — quem nunca foi técnico recebe rejected (não conflito) nas 4 fam�
   });
 });
 
-test("CA8 — o alvo de um despacho ativo segue mudando o PRÓPRIO despacho mesmo quando a OS passou a outro (Traccar)", async () => {
+test("CA8 — ex-técnico não aceita despacho antigo depois de a OS passar a outro", async () => {
   await withApi(async (ctx) => {
     const { seed } = ctx;
     const s = await ctx.semente(seed.tecnicoA);
@@ -316,8 +328,13 @@ test("CA8 — o alvo de um despacho ativo segue mudando o PRÓPRIO despacho mesm
 
     const hA = ctx.h(seed.tecnicoA, "field_technician");
     const aceitar = await ctx.req(`/api/v1/operations/dispatches/${s.dispatchId}/status`, { method: "PATCH", headers: hA, body: { status: "accepted" } });
-    assert.equal(aceitar.status, 200, `o alvo não aceitou o próprio despacho: ${JSON.stringify(aceitar.body)}`);
-    assert.ok(aceitar.body.data.acceptedAt, "accepted_at não gravado (é o que o Traccar lê)");
+    assert.equal(aceitar.status, 409, JSON.stringify(aceitar.body));
+    assert.equal(aceitar.body.error.reason, "assignment_changed_pending_review");
+    const antigo = await ctx.req(`/api/v1/operations/dispatches/${s.dispatchId}`, { headers: ctx.h(seed.gestorA, "manager") });
+    assert.equal(antigo.status, 200, JSON.stringify(antigo.body));
+    assert.equal(antigo.body.data.status, "assigned");
+    assert.ok(!antigo.body.data.acceptedAt);
+    assert.equal((await ctx.os(s.workOrderId)).assignedUserId, seed.tecnicoC.id);
 
     // Mas na OS ele já não escreve: é ex-técnico.
     const vistoria = await ctx.lote(LOTE_VISTORIA, hA, "checklist.item_answer", ctx.payloadVistoria("checklist.item_answer", s));
@@ -329,7 +346,7 @@ test("CA8 — o alvo de um despacho ativo segue mudando o PRÓPRIO despacho mesm
   });
 });
 
-test("CA9 — a união manager+field_technician não sofre o recorte (vistoria e despacho alheios)", async () => {
+test("CA9 — manager+field_technician mantém gestão da vistoria mas só aceita o próprio despacho", async () => {
   await withApi(async (ctx) => {
     const { seed } = ctx;
     const s = await ctx.semente(seed.tecnicoA);
@@ -337,7 +354,13 @@ test("CA9 — a união manager+field_technician não sofre o recorte (vistoria e
     const vistoria = await ctx.req(`/api/v1/mobile/checklist-runs/${s.runId}/complete`, { method: "POST", headers: duplo, body: { hasDivergence: false } });
     assert.notEqual(vistoria.body?.error?.reason, "not_assigned_to_actor", JSON.stringify(vistoria.body));
     const despacho = await ctx.req(`/api/v1/operations/dispatches/${s.dispatchId}/status`, { method: "PATCH", headers: duplo, body: { status: "accepted" } });
-    assert.equal(despacho.status, 200, JSON.stringify(despacho.body));
+    assert.equal(despacho.status, 403, JSON.stringify(despacho.body));
+    assert.equal(despacho.body.error.reason, "not_assigned_to_actor");
+    assert.equal((await ctx.os(s.workOrderId)).status, "assigned");
+    const proprio = await ctx.req(`/api/v1/operations/dispatches/${s.dispatchId}/status`, {
+      method: "PATCH", headers: ctx.h(seed.tecnicoA, "field_technician,manager"), body: { status: "accepted" },
+    });
+    assert.equal(proprio.status, 200, JSON.stringify(proprio.body));
   });
 });
 

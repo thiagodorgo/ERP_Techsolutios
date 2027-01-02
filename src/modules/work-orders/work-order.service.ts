@@ -335,6 +335,20 @@ type ServiceCatalogTypeInfo = {
   readonly isVehicleService?: boolean;
 } | null;
 
+// Every work-order status must explicitly define the effect of a dispatch acceptance.
+const DISPATCH_ACCEPTANCE_BY_STATUS: Readonly<Record<WorkOrderStatus, "advance" | "preserve" | "refuse">> = {
+  open: "refuse",
+  assigned: "advance",
+  accepted: "preserve",
+  on_route: "preserve",
+  on_site: "preserve",
+  in_progress: "preserve",
+  paused: "preserve",
+  completed: "refuse",
+  cancelled: "refuse",
+  rejected: "refuse",
+};
+
 export class WorkOrderService {
   constructor(
     private readonly repository: WorkOrderRepository,
@@ -1244,11 +1258,7 @@ export class WorkOrderService {
     // não escolhidos, então colisão entre user id e perfil de outrem não é vetor. Fail-closed
     // preservado: sem match nos DOIS ramos → 403; cross-tenant segue 404 (o guard só roda depois do
     // `findById` tenant-scoped). O write continua torto e é do `Ω6R-QUA-004`, que segue ABERTO.
-    const atribuidoPorPerfil =
-      Boolean(operatorProfileId) && workOrder.assignedOperatorId === operatorProfileId;
-    const atribuidoPorUsuario = workOrder.assignedOperatorId === actor.userId;
-
-    if (!atribuidoPorPerfil && !atribuidoPorUsuario) {
+    if (!matchesAssignedToActor(workOrder, { userId: actor.userId, operatorProfileId })) {
       // B-O6R-07c-b1 (D2-07c (d), `D-07CB-EMENDA-RECOMENDACOES`) — a recusa é a MESMA (403
       // `not_assigned_to_actor`) e o critério é o mesmo casamento duplo acima; o que muda é a MARCA que a
       // recusa carrega: o ator JÁ FOI técnico desta OS (tem linha em `work_order_assignments`, que desde
@@ -2186,6 +2196,39 @@ export class WorkOrderService {
     return outcome;
   }
 
+  /** P01: the caller owns the dispatch transaction; never opens another one. */
+  async acceptFromDispatch(
+    actor: WorkOrderActorContext,
+    workOrderId: string,
+    dispatchId: string,
+    repository: Pick<WorkOrderRepository, "findById" | "findActorOperatorProfileId" | "changeStatus" | "createEvent"> = this.repository,
+    options?: { readonly preserveStatus: boolean },
+  ): Promise<void> {
+    const current = await repository.findById(actor.tenantId, workOrderId);
+    const operatorProfileId = repository.findActorOperatorProfileId
+      ? await repository.findActorOperatorProfileId(actor.tenantId, actor.userId)
+      : await this.references.resolveActorOperatorProfileId?.(actor);
+    if (!current || !matchesAssignedToActor(current, { userId: actor.userId, operatorProfileId })) {
+      throw new WorkOrderError(409, "WORK_ORDER_STATUS_INVALID", "assignment_changed_pending_review", "The work order is no longer assigned to this technician.");
+    }
+    const acceptance = DISPATCH_ACCEPTANCE_BY_STATUS[current.status];
+    if (acceptance === "refuse") {
+      throw new WorkOrderError(409, "WORK_ORDER_STATUS_INVALID", "invalid_status_transition", `Cannot transition work order from ${current.status} to accepted.`);
+    }
+    if (acceptance === "preserve" || options?.preserveStatus) return;
+    assertStatusTransition(current.status, "accepted");
+    const updated = await repository.changeStatus({
+      tenantId: actor.tenantId, workOrderId, expectedStatus: current.status, status: "accepted", expectedAssignedOperatorId: current.assignedOperatorId,
+      actorUserId: actor.userId, message: "Ordem de serviço aceita pelo técnico.",
+      statusEvent: {
+        tenantId: actor.tenantId, workOrderId, eventType: "work_order_status_changed",
+        fromStatus: current.status, toStatus: "accepted", actorUserId: actor.userId,
+        message: "Ordem de serviço aceita pelo técnico.", metadata: { source: "field_dispatch", dispatchId },
+      },
+    });
+    if (!updated) throw new WorkOrderError(409, "WORK_ORDER_STATUS_INVALID", "assignment_changed_pending_review", "The work order changed; reload and try again.");
+  }
+
   async changeStatus(
     actor: WorkOrderActorContext,
     workOrderId: string,
@@ -2230,7 +2273,11 @@ export class WorkOrderService {
       );
     }
 
-    assertStatusTransition(current.status, nextStatus);
+    const mayRecover = async (order: WorkOrder) => nextStatus === "on_route" && order.status === "assigned"
+      && order.assignedUserId === actor.userId
+      && await this.repository.hasAcceptedDispatch(actor.tenantId, order.id, actor.userId);
+    let recoverDispatchAcceptance = await mayRecover(current);
+    assertStatusTransition(recoverDispatchAcceptance ? "accepted" : current.status, nextStatus);
 
     // B-SAN3-14 (R-A4) — a OS com vistoria de ENTREGA em aberto não conclui por nenhum caminho (console, app, sync):
     // sem isso, a entrega vazia iria para o dossiê de custódia, que é prova. Depois da transição, para a transição
@@ -2291,14 +2338,16 @@ export class WorkOrderService {
             checkin: requireCheckinVerdict(verdict),
             checkinEvent: statusEvent(expectedStatus, message, verdict),
           }
-        : { ...statusInputBase, message, expectedStatus, status: nextStatus };
+        : { ...statusInputBase, message, expectedStatus, status: nextStatus, recoverDispatchAcceptance,
+            statusEvent: statusEvent(recoverDispatchAcceptance ? "accepted" : expectedStatus, message, verdict) };
     };
     let fromStatus = current.status;
     let write = statusWrite(checkin, fromStatus);
     let updated = await this.repository.changeStatus(write);
     if (!updated) {
       const reread = await this.rereadAfterStatusMiss(actor, current.id); // B-SAN3-23:releitura-status
-      await this.revalidateStatusChange(actor, reread, nextStatus); // B-SAN3-23:revalida-status
+      recoverDispatchAcceptance = await mayRecover(reread);
+      await this.revalidateStatusChange(actor, recoverDispatchAcceptance ? { ...reread, status: "accepted" } : reread, nextStatus); // B-SAN3-23:revalida-status
       // B-SAN3-14 (Emenda 3, E3.1) — a trava R-A4 da entrada, de novo e na mesma ordem, sobre a OS relida: entre a
       // 1ª leitura e a escrita pode ter nascido uma vistoria de entrega em aberto.
       if (nextStatus === "completed" && (await this.hasOpenDeliveryChecklistRun(actor, reread))) { // B-SAN3-14:trava-na-releitura
@@ -2320,7 +2369,7 @@ export class WorkOrderService {
       if (!updated) throw await this.statusWriteMissError(actor, current.id, nextStatus); // B-SAN3-23:segunda-falha-status
     }
     // A conclusão e a chegada já gravaram o evento na transação do status.
-    if (write.status !== "on_site" && write.status !== "completed") {
+    if (write.status !== "on_site" && write.status !== "completed" && !write.statusEvent) {
       await this.repository.createEvent(statusEvent(fromStatus, write.message, checkin));
     }
 
@@ -2900,6 +2949,8 @@ export class WorkOrderService {
     const currentTechnician = current.assignedUserId ?? current.assignedOperatorId;
     if (!currentTechnician) return;
     if (currentTechnician === target.userId || currentTechnician === target.operatorId) return;
+    // Preflight dispatch callers know the user; resolve that user's own profile before classifying a change.
+    if (target.userId && currentTechnician === await this.resolveDispatchOperatorId(_actor, target.userId)) return;
 
     const resolver = this.references.hasActiveDispatchAtSite;
     const started =

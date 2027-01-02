@@ -86,6 +86,7 @@ export type FieldDispatch = {
   readonly createdBy?: string;
   readonly updatedBy?: string;
   readonly acceptedAt?: Date;
+  readonly operatorAssignedAt?: Date | null;
   readonly onRouteAt?: Date;
   readonly arrivedAt?: Date;
   readonly inServiceAt?: Date;
@@ -239,6 +240,7 @@ export type FieldDispatchTransitionExpected = {
 };
 
 export type FieldDispatchTransitionPatch =
+  | { readonly kind: "accept"; readonly status: FieldDispatchStatus; readonly actorUserId: string; readonly reason?: string; readonly observation?: string }
   | {
       readonly kind: "vehicle";
       readonly towVehicleId: string | null;

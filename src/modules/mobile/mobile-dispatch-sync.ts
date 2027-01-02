@@ -11,6 +11,7 @@ import {
 import {
   ASSIGNMENT_CHANGED_CONFLICT_TYPE,
   ASSIGNMENT_CHANGED_NEXT_ACTION,
+  WorkOrderError,
 } from "../work-orders/work-order.types.js";
 
 // B-APP-ACEITE-DESPACHO — o técnico aceita ou recusa, pelo app, a OS que a central lhe enviou (o despacho).
@@ -196,6 +197,10 @@ async function processAction(
 
     switch (outcome.kind) {
       case "applied":
+        if (outcome.changed === false) {
+          const raced = await replayFromReceipt(actor, service, clientActionId, type, fingerprint);
+          if (raced) return raced;
+        }
         return { client_action_id: clientActionId, type, status: "applied", dispatch: toSummary(outcome.dispatch) };
       case "not_found":
         return rejected(clientActionId, type, "dispatch_not_found", "Dispatch was not found.");
@@ -211,6 +216,10 @@ async function processAction(
       }
     }
   } catch (error) {
+    if (error instanceof WorkOrderError && error.statusCode === 409
+      && (error.reason === ASSIGNMENT_CHANGED_CONFLICT_TYPE || error.reason === "invalid_status_transition")) {
+      return assignmentChanged(clientActionId, type);
+    }
     if (error instanceof FieldDispatchError && error.statusCode < 500) {
       if (error.statusCode === 404) return rejected(clientActionId, type, "dispatch_not_found", "Dispatch was not found.");
       return assignmentChanged(clientActionId, type);
