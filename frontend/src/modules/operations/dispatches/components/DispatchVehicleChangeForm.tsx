@@ -9,6 +9,7 @@ import { DispatchVehiclePicker } from "./DispatchVehiclePicker";
 
 export function DispatchVehicleChangeForm({ context, dispatchId, onChanged, currentDispatch }: { context: DispatchesApiContext; dispatchId: string; onChanged: () => void; currentDispatch?: DispatchListItem }) {
   const [open, setOpen] = useState(false);
+  const [confirmation, setConfirmation] = useState<DispatchListItem | null>(null);
   const [vehicle, setVehicle] = useState("");
   const [error, setError] = useState<string>();
   const [vehicleConfirmation, setVehicleConfirmation] = useState(false);
@@ -38,19 +39,19 @@ export function DispatchVehicleChangeForm({ context, dispatchId, onChanged, curr
   return <>
     <Button size="sm" variant="secondary" disabled={!seen || locked || terminal}
       title={locked ? "Atendimento iniciado" : terminal ? "Despacho encerrado" : !seen ? "Aguardando conferência do despacho" : undefined}
-      onClick={() => { if (seen && !locked && !terminal) setOpen(true); }}>Trocar viatura deste chamado</Button>
+      onClick={() => { if (seen && !locked && !terminal) { setConfirmation({ ...seen }); setOpen(true); } }}>Trocar viatura deste chamado</Button>
     {snapshot?.scope === scope && snapshot.problem ? <p role="alert">{snapshot.problem}</p> : null}
     {open ? <DispatchActionDialog title="Trocar viatura do chamado" submitLabel="Salvar viatura" busyLabel="Salvando…"
       close={() => setOpen(false)} blocked={!seen || locked || terminal || !vehicle || vehicleConfirmation || selected === (seen.towVehicleId ?? null)} issue={error ? <p role="alert">{error}</p> : null}
       submit={async () => {
         setError(undefined);
-        if (!seen || locked || terminal) return;
+        if (!confirmation || !seen || locked || terminal) return;
         const fresh = await getDispatchFromApi(context, dispatchId, { enrich: false });
         if (currentScope.current !== scope) return;
         if (!fresh.dispatch) { setError(fresh.fallbackReason ?? "O despacho não foi encontrado."); return; }
         setSnapshot({ scope, value: fresh.dispatch });
         if (dispatchAssignmentLocked(fresh.dispatch)) { setError("Atendimento iniciado. Não é possível trocar a viatura."); return; }
-        if (changedSince(seen, fresh.dispatch)) { setError("Atualizado por outra pessoa. Confira o despacho antes de gravar."); return; }
+        if (changedSince(confirmation, fresh.dispatch)) { setError("Atualizado por outra pessoa. Confira o despacho antes de gravar."); return; }
         try {
           const dispatch = await changeDispatchVehicle(context, dispatchId, { towVehicleId: selected });
           if (currentScope.current !== scope) return;
