@@ -370,7 +370,9 @@ test("Mapa Operacional renderiza o palco, as caixas móveis e a legenda-filtro (
 
   // Estado honesto (D-007): ou há chamados reais na fila, ou o vazio.
   const received = page.getByRole("region", { name: "Recebidas", exact: true });
-  await expect(received.locator(".opmap-row").first().or(received.getByText("Nenhum chamado", { exact: true }))).toBeVisible();
+  await expect(received.getByRole("list", { name: "Chamados recebidos" }).or(received.getByText("Nenhum chamado", { exact: true }))).toBeVisible();
+  const team = page.getByRole("region", { name: "Técnicos", exact: true });
+  await expect(team.getByRole("list", { name: "Técnicos de campo" }).or(team.getByText("Nenhum técnico", { exact: false }))).toBeVisible();
 });
 
 // B-SAN3-10-E2E-CI (F3, §4.2 linha 5) — a tela virou "Despachos AO VIVO". As quatro propriedades seguem: a lista é a
