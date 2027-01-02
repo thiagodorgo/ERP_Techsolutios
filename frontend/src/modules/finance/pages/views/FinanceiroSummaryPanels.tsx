@@ -2,7 +2,7 @@ import { BalanceBridge, ColumnBars, DayBars, ReconcileDonut, type ColumnBarTone,
 import { StatePanel, StatePanelAction } from "../../../../components/patterns/StatePanel";
 import type { FinancialAccount } from "../../accounts/financial-accounts.types";
 import { formatBRL, formatCompactBRL } from "../../titles/financial-titles.adapter";
-import { AGGREGATE_KEYS, fourteenDayDates, localIsoDate, monthName, sixMonthCompetencias, type FinanceState, type PendingAgeKey } from "../financeiro.state";
+import { AGGREGATE_KEYS, aggregateCount, fourteenDayDates, localIsoDate, monthName, sixMonthCompetencias, type FinanceState, type PendingAgeKey } from "../financeiro.state";
 import type { FinanceiroViewModel } from "./FinanceiroViewA";
 import { AnalyticCard } from "./financeiro.shared";
 
@@ -31,10 +31,7 @@ export function FinanceAccountSummary({ model, selected, go, showReconciliation 
 }) {
   const balance = model.balances[selected.id] ?? null;
   const months = model.aggregates[AGGREGATE_KEYS.accountMonths(selected.id)];
-  const count = (key: string) => {
-    const aggregate = model.aggregates[key];
-    return aggregate?.items.length === 1 ? aggregate.items[0].count : null;
-  };
+  const count = (key: string) => aggregateCount(model.aggregates[key]);
   const pressed = (Object.entries(DONUT_TARGET).find(([, target]) => model.state.target === target)?.[0] as ReconcileDonutFilter | undefined) ?? null;
   const monthByBucket = new Map((months?.items ?? []).map((item) => [item.bucket, item]));
   const monthColumns = sixMonthCompetencias().map((competencia) => {
@@ -125,8 +122,7 @@ export function FinanceReconciliationSummary({ model, canOpenStatement, go }: {
       ? null
       : daily.items.flatMap((item) => (item.bucket ? [{ date: item.bucket, inflow: item.inflow, outflow: item.outflow, count: item.count, pendingCount: pendingDaily === null || pendingDaily === undefined ? null : (pendingByDay.get(item.bucket) ?? 0) }] : []));
   const ageItems = AGES.map((age) => {
-    const aggregate = model.aggregates[AGGREGATE_KEYS.routineAge(age.key, accountId)];
-    const n = aggregate?.items.length === 1 ? aggregate.items[0].count : null;
+    const n = aggregateCount(model.aggregates[AGGREGATE_KEYS.routineAge(age.key, accountId)]);
     return {
       key: `idade:${age.key}`,
       label: age.label,
