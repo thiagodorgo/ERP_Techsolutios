@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { returnErrorMessage } from "../frontend/src/modules/patios/auction/auction-return.adapter.js";
 
 import { auctionDailyStop } from "../src/modules/auction/auction-daily-stop.js";
 import { AuctionResultDifferenceService } from "../src/modules/auction/auction-result-difference.service.js";
+import { AuctionService } from "../src/modules/auction/auction.service.js";
 import { InMemoryAuctionRepository, type AuctionSaleAccrual } from "../src/modules/auction/auction.repository.js";
 import type { AuctionOutcome, AuctionResultDifferenceDecision } from "../src/modules/auction/auction.types.js";
 import { dailyNetCents } from "../src/modules/charging/charge.repository.js";
@@ -53,7 +55,8 @@ async function scenario(afterAccrual?: (processId: string) => void) {
       tenantId, serviceOrderId: randomUUID(), profileId, originAuthority: "Autoridade", unidentifiedReason: "Sem placa", completedAt: entry,
     });
   }
-  async function propose(process: Awaited<ReturnType<typeof vehicle>>, from: AuctionOutcome, day: string) {
+  async function propose(process: Awaited<ReturnType<typeof vehicle>>, from: AuctionOutcome, day: string,
+    proposed?: { outcome: AuctionOutcome; soldAmount?: string; winnerRef?: string; saleNoteReference?: string }) {
     const processId = process.id;
     const to = from === "SOLD" ? "DESERTED" : "SOLD";
     impound.seedProcessForTests({
@@ -68,7 +71,7 @@ async function scenario(afterAccrual?: (processId: string) => void) {
     });
     return repository.createPending({
       tenantId, processId, eventId, roundNumber: 1, saved: { outcome: from, soldAmount },
-      proposed: { outcome: to, soldAmount: to === "SOLD" ? "120.00" : undefined },
+      proposed: proposed ?? { outcome: to, soldAmount: to === "SOLD" ? "120.00" : undefined },
       changedFields: ["outcome", "sold_amount"], proposedAt: atDay(5),
     });
   }
@@ -88,7 +91,7 @@ async function scenario(afterAccrual?: (processId: string) => void) {
   const confirm = (ids: string[]) => service.decide({ tenantId, userId: actorId }, eventId, undefined, {
     differenceIds: ids, decision: "confirm", reason: decision.reason,
   });
-  return { tenantId, actorId, book, repository, vehicle, propose, accrue, decision, snapshot, pending, ledger, net, confirm };
+  return { tenantId, actorId, eventId, impound, book, repository, vehicle, propose, accrue, decision, snapshot, pending, ledger, net, confirm };
 }
 
 test("CA-E08 falha depois de gravar diárias desfaz a troca toda e a repetição lança uma vez", async (t) => {
@@ -201,4 +204,136 @@ test("valor da venda corrigida some da linha do tempo de quem não vê valores",
   assert.deepEqual(sides(toCustodyEventDto(event).payload), hidden);
   assert.deepEqual(sides(toCustodyEventDto(event, true).payload), hidden, "ver a cobrança não abre o valor da venda");
   assert.deepEqual(sides(toCustodyEventDto(event, false, true).payload), { ...hidden, to: { outcome: "SOLD", sold_amount: "120.00" } });
+});
+
+// LEILAO-DIARIA-REGRAS, Fatia C: a venda vigente da rodada 3 não pertence à correção da rodada 1.
+for (const [label, proposed] of [
+  ["T-C1 sem lance", { outcome: "DESERTED" as const }],
+  ["T-C2 valor", { outcome: "SOLD" as const, soldAmount: "150.00" }],
+  ["T-C2 arrematante", { outcome: "SOLD" as const, soldAmount: "100.00", winnerRef: "Outro" }],
+  ["T-C2 nota", { outcome: "SOLD" as const, soldAmount: "100.00", saleNoteReference: "NF-outra" }],
+] as const) {
+  test(`${label} · CA-C1/C2 rodada superada recusa 409 e preserva inclusive diárias no dia 20`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: atDay(20) });
+    const f = await scenario();
+    const vehicle = await f.vehicle();
+    const row = await f.propose(vehicle, "SOLD", "2026-01-11", proposed);
+    await f.accrue(f.tenantId, vehicle.id, atDay(10), f.actorId);
+    for (const [roundNumber, outcome, soldAmount] of [[2, "NO_PAYMENT", undefined], [3, "SOLD", "300.00"]] as const) {
+      f.repository.seedAttemptForTests({ id: randomUUID(), tenantId: f.tenantId, processId: vehicle.id,
+        roundNumber, outcome, soldAmount, auctionedOn: "2026-01-13", createdAt: atDay(12), updatedAt: atDay(12) });
+    }
+    f.impound.seedProcessForTests({ ...vehicle, enteredAt: entry, status: "AUCTIONED", frozenAt: stop("2026-01-13") });
+    await f.accrue(f.tenantId, vehicle.id, atDay(12), f.actorId);
+    assert.equal((await f.net(vehicle.id)).length, 12);
+    const before = structuredClone({ product: await f.snapshot(vehicle.id), pending: await f.pending() });
+    await assert.rejects(f.confirm([row.id]), { statusCode: 409, reason: "vehicle_moved_on" });
+    assert.deepEqual({ product: await f.snapshot(vehicle.id), pending: await f.pending() }, before);
+    await f.accrue(f.tenantId, vehicle.id, atDay(20), f.actorId);
+    assert.deepEqual({ product: await f.snapshot(vehicle.id), pending: await f.pending() }, before);
+  });
+}
+
+for (const [label, from, proposed] of [
+  ["vendido para sem lance", "SOLD", { outcome: "DESERTED" }],
+  ["sem lance para vendido", "DESERTED", { outcome: "SOLD", soldAmount: "150.00" }],
+  ["valor", "SOLD", { outcome: "SOLD", soldAmount: "150.00" }],
+  ["arrematante", "SOLD", { outcome: "SOLD", soldAmount: "100.00", winnerRef: "Outro" }],
+  ["nota", "SOLD", { outcome: "SOLD", soldAmount: "100.00", saleNoteReference: "NF-outra" }],
+] as const) {
+  test(`T-C4 · CA-C4 última rodada aceita ${label}`, async () => {
+    const f = await scenario();
+    const row = await f.propose(await f.vehicle(), from, early, proposed);
+    await f.confirm([row.id]);
+    assert.equal((await f.repository.listByIds(f.tenantId, [row.id]))[0]?.status, "CONFIRMED");
+    const attempt = (await f.repository.getState(f.tenantId, row.processId))!.attempts[0]!;
+    assert.equal(attempt.outcome, proposed.outcome);
+    assert.equal(attempt.soldAmount, "soldAmount" in proposed ? proposed.soldAmount : undefined);
+    assert.equal(attempt.winnerRef, "winnerRef" in proposed ? proposed.winnerRef : undefined);
+    assert.equal(attempt.saleNoteReference, "saleNoteReference" in proposed ? proposed.saleNoteReference : undefined);
+  });
+}
+
+test("T-C3 · rejeitar diferença superada continua permitido", async () => {
+  const f = await scenario();
+  const row = await f.propose(await f.vehicle(), "SOLD", early);
+  f.repository.seedAttemptForTests({ id: randomUUID(), tenantId: f.tenantId, processId: row.processId,
+    roundNumber: 2, outcome: "NO_PAYMENT", createdAt: atDay(3), updatedAt: atDay(3) });
+  const before = structuredClone(await f.snapshot(row.processId));
+  await f.repository.decideAllTx([row], { ...f.decision, decision: "reject" });
+  assert.deepEqual(await f.snapshot(row.processId), before);
+  assert.equal((await f.repository.listByIds(f.tenantId, [row.id]))[0]?.status, "REJECTED");
+});
+
+for (const superseded of [false, true]) {
+  test(`T-C7 · CA-C7 importação ${superseded ? "superada não cria pendência" : "da última rodada continua criando pendência"}`, async (t) => {
+    const f = await scenario();
+    const row = await f.propose(await f.vehicle(), "SOLD", early);
+    await f.repository.decideAllTx([row], { ...f.decision, decision: "reject" });
+    if (superseded) {
+      f.repository.seedAttemptForTests({ id: randomUUID(), tenantId: f.tenantId, processId: row.processId,
+        roundNumber: 2, outcome: "NO_PAYMENT", defaultedSaleRound: 1, createdAt: atDay(3), updatedAt: atDay(3) });
+      f.repository.seedAttemptForTests({ id: randomUUID(), tenantId: f.tenantId, processId: row.processId,
+        roundNumber: 3, outcome: "SOLD", soldAmount: "300.00", createdAt: atDay(4), updatedAt: atDay(4) });
+    }
+    // Só as portas de leitura do evento/lote são semeadas; importação, comparação e criação são reais.
+    t.mock.method(f.repository, "getEvent", async () => ({ id: f.eventId, tenantId: f.tenantId, status: "PUBLISHED" }));
+    t.mock.method(f.repository, "findActiveLotInEvent", async () => ({ processId: row.processId }));
+    const differences = new AuctionResultDifferenceService(f.repository, { processYard: async () => undefined });
+    const service = new AuctionService(f.repository, f.impound, async () => undefined, async () => [],
+      async () => undefined, async () => false, async () => ({ examined: true, accrued: 0, errors: 0 }),
+      async () => undefined, async () => true, async () => true, undefined,
+      { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" as const }] },
+      undefined, undefined, undefined, undefined, differences);
+    const result = await service.importResults({ tenantId: f.tenantId, userId: f.actorId }, f.eventId, {
+      content: `outcome,round_number,sold_amount,process_id\nSOLD,1,150.00,${row.processId}\n`,
+    });
+    assert.equal(result.status, "PARTIAL");
+    assert.equal((result.rows[0] as { code: string }).code, "RESULT_DIFFERS", JSON.stringify(result));
+    assert.equal((await f.pending()).length, superseded ? 0 : 1);
+  });
+}
+
+for (const kind of ["manual", "quitação automática"] as const) {
+  test(`P-LEILAO-MEMORIA-RETIRADA-SEM-DESFAZER · ${kind}: transição recusada preserva suspensão`, async (t) => {
+    const f = await scenario();
+    const vehicle = await f.vehicle();
+    f.impound.seedProcessForTests({ ...vehicle, enteredAt: entry, status: "AUCTION_ELIGIBLE", frozenAt: atDay(1) });
+    await f.impound.openDailySuspension(f.tenantId, vehicle.id, atDay(1), "AUCTION");
+    const before = structuredClone({ process: await f.impound.findProcessById(f.tenantId, vehicle.id),
+      periods: await f.impound.listDailySuspensions(f.tenantId, vehicle.id) });
+    const injected = new Error("transição recusada");
+    t.mock.method(f.impound, "applyTransition", async () => { throw injected; });
+    const input = { tenantId: f.tenantId, processId: vehicle.id, actorId: f.actorId, occurredAt: atDay(3) };
+    await assert.rejects(kind === "manual"
+      ? f.repository.withdrawSettledAtomic({ ...input, expectedFrom: "AUCTION_ELIGIBLE" })
+      : f.repository.withdrawAfterFullSettlementAtomic(input), error => error === injected);
+    assert.deepEqual({ process: await f.impound.findProcessById(f.tenantId, vehicle.id),
+      periods: await f.impound.listDailySuspensions(f.tenantId, vehicle.id) }, before);
+  });
+}
+
+test("T-C-notas · falta de pagamento informa que usa a rodada seguinte", () => {
+  for (const reason of ["default_round_not_new", "auction_round_conflict", "auction_reading_stale"]) {
+    assert.match(returnErrorMessage(reason, 409), /rodada seguinte/);
+  }
+});
+
+test("T-C-notas · venda encerrada na planilha recebe mensagem em português", async (t) => {
+  const f = await scenario();
+  const vehicle = await f.vehicle();
+  await f.propose(vehicle, "SOLD", early);
+  f.impound.seedProcessForTests({ ...vehicle, enteredAt: entry, status: "AUCTION_CLOSED", frozenAt: stop(early) });
+  t.mock.method(f.repository, "getEvent", async () => ({ id: f.eventId, tenantId: f.tenantId, status: "PUBLISHED" }));
+  t.mock.method(f.repository, "findActiveLotInEvent", async () => ({ processId: vehicle.id }));
+  const service = new AuctionService(f.repository, f.impound, async () => undefined, async () => [],
+    async () => undefined, async () => false, async () => ({ examined: true, accrued: 0, errors: 0 }),
+    async () => undefined, async () => true, async () => true, undefined,
+    { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" as const }] });
+  const result = await service.importResults({ tenantId: f.tenantId, userId: f.actorId }, f.eventId, {
+    content: `outcome,round_number,process_id\nNO_PAYMENT,2,${vehicle.id}\n`,
+  });
+  assert.equal(result.status, "PARTIAL");
+  assert.equal((result.rows[0] as { reason: string }).reason,
+    "A venda deste veículo já foi encerrada. Confira o processo antes de enviar outro resultado.");
 });

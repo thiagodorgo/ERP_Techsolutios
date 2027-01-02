@@ -2458,6 +2458,9 @@ export class InMemoryAuctionRepository implements AuctionRepository, AuctionResu
     const { tenantId, processId, roundNumber } = difference;
     const from = attempt.outcome;
     const to = difference.proposedOutcome;
+    if (this.attemptsFor(tenantId, processId).some((row) => row.roundNumber > roundNumber)) {
+      throw new AuctionError(409, "AUCTION_CONFLICT", "vehicle_moved_on", "A newer round was recorded; the correction cannot be confirmed.");
+    }
     if (to !== "SOLD" && !(from === "SOLD" && to === "DESERTED")) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "result_difference_unsupported", "This correction is not supported; resend the sheet.");
     }
@@ -2485,7 +2488,6 @@ export class InMemoryAuctionRepository implements AuctionRepository, AuctionResu
       const otherLot = [...this.lotsById.values()].some((lot) => lot.tenantId === tenantId && lot.processId === processId
         && lot.eventId !== difference.eventId && lot.status === "PLANNED" && !lot.withdrawnAt);
       if (!statusAllowsSale || process.frozenAt || otherLot || (activeLot && activeLot.eventId !== difference.eventId)
-        || this.attemptsFor(tenantId, processId).some((row) => row.roundNumber > roundNumber)
         || await this.hasActiveReleaseCheck(tenantId, processId)) {
         throw new AuctionError(409, "AUCTION_CONFLICT", "vehicle_moved_on", "The vehicle moved on; the correction cannot be confirmed.");
       }

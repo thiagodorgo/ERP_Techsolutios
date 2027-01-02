@@ -183,6 +183,12 @@ class TxRepository extends PrismaAuctionSettledWithdrawal {
     }
     const from = row.saved_outcome;
     const to = row.proposed_outcome;
+    const [newer] = await this.client.$queryRaw<Array<{ n: bigint }>>`
+      SELECT count(*)::bigint AS n FROM auction_attempts
+      WHERE tenant_id = ${tenantId}::uuid AND process_id = ${row.process_id}::uuid AND round_number > ${row.round_number}`;
+    if (Number(newer?.n ?? 0) > 0) {
+      throw new AuctionError(409, "AUCTION_CONFLICT", "vehicle_moved_on", "A newer round was recorded; the correction cannot be confirmed.");
+    }
     const chargeInput = {
       tenantId,
       processId: row.process_id,
@@ -225,12 +231,6 @@ class TxRepository extends PrismaAuctionSettledWithdrawal {
           AND status = 'PLANNED' AND withdrawn_at IS NULL AND event_id <> ${row.event_id}::uuid`;
       if (Number(elsewhere?.n ?? 0) > 0) {
         throw new AuctionError(409, "AUCTION_CONFLICT", "vehicle_moved_on", "The vehicle is in another lot; the correction cannot be confirmed.");
-      }
-      const [newer] = await this.client.$queryRaw<Array<{ n: bigint }>>`
-        SELECT count(*)::bigint AS n FROM auction_attempts
-        WHERE tenant_id = ${tenantId}::uuid AND process_id = ${row.process_id}::uuid AND round_number > ${row.round_number}`;
-      if (Number(newer?.n ?? 0) > 0) {
-        throw new AuctionError(409, "AUCTION_CONFLICT", "vehicle_moved_on", "A newer round was recorded; the correction cannot be confirmed.");
       }
       const auctionedOn = attempt.auctioned_on ?? await this.eventAuctionOn(tenantId, row.event_id);
       if (!auctionedOn) {
