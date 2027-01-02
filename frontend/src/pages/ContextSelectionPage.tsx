@@ -165,7 +165,7 @@ export function ContextSelectionPage() {
                         {blocked ? "Bloqueada" : "Ativa"}
                       </span>
                     </div>
-                    <div style={{ fontSize: 12.5, color: "var(--text-secondary)" }}>{context.branchName} · {context.role}</div>
+                    <div style={{ fontSize: 12.5, color: "var(--text-secondary)" }}>{context.branchName} · {context.roleName ?? context.role}</div>
                   </div>
                   <span style={{ fontSize: 13, fontWeight: 700, color: blocked ? "var(--text-muted)" : "var(--color-status-info)", whiteSpace: "nowrap", flexShrink: 0 }}>
                     {busy ? "Acessando…" : blocked ? "Indisponível" : "Acessar →"}

@@ -67,8 +67,8 @@ async function montar(qual: Qual, cenario: {
       if (resposta.espera) await resposta.espera;
       return resposta.status ? json({ error: { message: "falhou" } }, resposta.status) : json({ data: resposta.items });
     }
-    // Renovação de sessão indisponível (não é recusa): o 401 chega à tela com a sessão ainda guardada.
-    if (url.startsWith("/api/v1/auth/")) return json({ error: { message: "indisponível" } }, 503);
+    // O 401 só encerra a sessão quando a renovação também é recusada; renovação fora do ar mantém a sessão.
+    if (url.startsWith("/api/v1/auth/")) return json({ error: { message: "sessão encerrada" } }, 401);
     return json({ error: { message: "rota não prevista" } }, 404);
   }) as unknown as typeof fetch;
 

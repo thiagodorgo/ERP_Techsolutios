@@ -1,5 +1,6 @@
 import { readFrontendEnv } from "../../config/env";
 import { readPersonalData } from "../personal-data/personal-data";
+import { ACCESS_PROFILE_LABELS } from "../users/access-profile-labels";
 import type { AuthSession, AuthTenant, AuthTokenUpdate, AuthUser, LoginCredentials, SecondFactorChallenge, SecondFactorEnrollment, UserRole } from "./types";
 
 type LoginApiResponse = {
@@ -191,22 +192,45 @@ export async function confirmForcedEnrollment(challengeToken: string, code: stri
   return { session: mapLoginResponse(body), recoveryCodes: body.data.recovery_codes ?? [] };
 }
 
-export async function refreshWithJwt(refreshToken: string): Promise<AuthTokenUpdate> {
-  const response = await fetch(`${apiBaseUrl()}/auth/refresh`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      refreshToken,
-    }),
-  });
+/** Prazo da renovação: vencido, ela solta a vez para as outras abas e a sessão fica como está. */
+export const SESSION_RENEWAL_TIMEOUT_MS = 30_000;
+export const SYSTEM_BUSY_MESSAGE = "O sistema está ocupado. Tente de novo.";
 
-  if (!response.ok) {
-    throw new Error("Sessão expirada. Faça login novamente.");
+/** A renovação não teve resposta que valha (servidor ocupado, rede ou prazo). Não diz nada sobre a sessão: ela fica. */
+export class SessionRenewalUnavailableError extends Error {
+  constructor() {
+    super(SYSTEM_BUSY_MESSAGE);
+    this.name = "SessionRenewalUnavailableError";
+  }
+}
+
+/** Só 400, 401 e 403 são recusa da sessão; todo o resto é `SessionRenewalUnavailableError`. */
+export async function refreshWithJwt(refreshToken: string): Promise<AuthTokenUpdate> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), SESSION_RENEWAL_TIMEOUT_MS);
+
+  try {
+    const response = await fetch(`${apiBaseUrl()}/auth/refresh`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        refreshToken,
+      }),
+      signal: controller.signal,
+    });
+
+    if (response.ok) return mapTokenUpdate((await response.json()) as RefreshApiResponse);
+    if (![400, 401, 403].includes(response.status)) throw new SessionRenewalUnavailableError();
+  } catch {
+    // Rede caída, prazo vencido, servidor ocupado ou resposta ilegível.
+    throw new SessionRenewalUnavailableError();
+  } finally {
+    clearTimeout(timer);
   }
 
-  return mapTokenUpdate((await response.json()) as RefreshApiResponse);
+  throw new Error("Sessão expirada. Faça login novamente.");
 }
 
 export async function logoutWithJwt(refreshToken: string): Promise<void> {
@@ -830,3 +854,19 @@ const frontendPermissionAliases: Record<string, string[]> = {
   ],
   "os.read": ["work-orders:view"],
 };
+
+// Quem tem mais de um perfil aparece com o principal, na mesma precedência do menu (`roleKindFor`); depois os perfis de
+// pátio, do maior para o menor. Complementos e acessos por módulo só somam permissões: nunca dão nome à pessoa.
+const MAIN_PROFILES = [
+  "finance", "legacy_finance", "inventory", "support", "field_dispatcher", "operator", "field_technician", "technician",
+  "super_admin", "platform_admin", "manager", "tenant_admin", "auditor", "viewer",
+  "legacy_unit_manager", "legacy_unit_authority_manager", "legacy_yard_supervisor", "legacy_release_operator",
+  "legacy_yard_operator", "legacy_management_consultation", "legacy_consultation",
+] as const;
+
+/** O nome do perfil principal, como no cadastro de usuários. `undefined` quando nenhum perfil conhecido veio. */
+export function accessProfileName(backendRoles: readonly string[]): string | undefined {
+  const keys = new Set(backendRoles.map((role) => role.trim().toLowerCase()));
+  const main = MAIN_PROFILES.find((key) => keys.has(key));
+  return main && ACCESS_PROFILE_LABELS[main];
+}

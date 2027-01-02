@@ -1,6 +1,7 @@
 import "dotenv/config";
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import test, { after, before } from "node:test";
 
@@ -212,6 +213,8 @@ if (!connectionString) {
     contas.set("base", { userId: base.userId, email: base.email, password: "" });
     await admin.$executeRawUnsafe(`UPDATE tenants SET modules = $1::text[] WHERE id = $2::uuid`, [...TODOS_OS_MODULOS], org);
     // Perfil pedido pela rota é resolvido pela linha GLOBAL; num banco só migrado ela não existe.
+    // Ela precisa existir COM as permissões: o T-08 passa a usar a do administrador. O provisionamento é o do deploy, idempotente.
+    execFileSync(process.execPath, ["--import", "tsx", "scripts/provision-rbac.ts"], { env: process.env, stdio: "pipe", timeout: 900_000 });
     for (const key of ["operator", "viewer", "support", "legacy_consultation", "legacy_unit_manager", "tenant_admin"]) {
       const papel = await ensureSharedGlobalRole(admin, { key });
       if (papel.created) h.createdGlobalRoleIds.push(papel.id);
