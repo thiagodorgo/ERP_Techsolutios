@@ -234,7 +234,9 @@ test("T-05 · o resumo mantém recebimentos e reconhece o saldo temporário", as
   assert.equal(projection.totals.confirmedIn, "50.00");
   assert.equal(projection.totals.confirmedOut, "50.00");
   const close = data(await f.request(`/financial-periods/${period}/close`, "POST", {}), 200);
-  assert.deepEqual(close.snapshot.entries, { in: { count: 1, sumAmount: 50 }, out: { count: 1, sumAmount: 50 }, net: 0 });
+  // B-61: o par lançado e estornado no mesmo mês não soma nos totais; os dois seguem no retrato.
+  assert.deepEqual(close.snapshot.entries, { in: { count: 0, sumAmount: 0 }, out: { count: 0, sumAmount: 0 }, net: 0 });
+  assert.deepEqual(close.snapshot.material.entries, { in: { count: 1, sumAmount: 50 }, out: { count: 1, sumAmount: 50 }, net: 0 });
 });
 
 test("T-07A-02-db: conciliação exige chave de tela e ação na sessão real", async () => {
