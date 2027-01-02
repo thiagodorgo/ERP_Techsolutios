@@ -121,6 +121,22 @@ export function useOperationsMap() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { permissions } = usePermissions();
+  const context = useMemo(
+    () => ({
+      token: session?.accessToken,
+      tenantId: activeContext?.tenantId,
+      branchId: activeContext?.branchId,
+      role: activeContext?.role,
+      permissions,
+    }),
+    [activeContext, session?.accessToken, permissions],
+  );
+
+  return useOperationsMapSnapshot(context, Boolean(activeContext));
+}
+
+/** Leitura do mapa separada dos provedores, com contexto e sequência conferidos antes de publicar. */
+export function useOperationsMapSnapshot(context: OperationsMapApiContext, enabled = true) {
   // D-007: estado inicial SEMPRE vazio — modo mock nunca semeia pins fabricados.
   const initialData = useMemo<OperationsMapData>(
     () => ({ locations: [], source: isMockMode() ? "mock" : "api" }),
@@ -135,30 +151,27 @@ export function useOperationsMap() {
   });
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [reconnectAttempt, setReconnectAttempt] = useState(0);
-  const refreshingRef = useRef(false);
+  const refreshingRef = useRef<{ context: OperationsMapApiContext; sequence: number } | undefined>(undefined);
+  const pendingRefreshRef = useRef<OperationsMapApiContext | undefined>(undefined);
+  const latestSequenceRef = useRef(0);
+  const refreshRef = useRef<(background?: boolean) => Promise<void>>(async () => {});
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-
-  const context = useMemo(
-    () => ({
-      token: session?.accessToken,
-      tenantId: activeContext?.tenantId,
-      branchId: activeContext?.branchId,
-      role: activeContext?.role,
-      permissions,
-    }),
-    [activeContext, session?.accessToken, permissions],
-  );
 
   const vehiclePositions = useVehiclePositions(context);
   const currentContextRef = useRef(context);
   currentContextRef.current = context;
   const refresh = useCallback(async (background = false) => {
-    if (!activeContext || currentContextRef.current !== context) return;
-    if (background && refreshingRef.current) return;
+    if (!enabled || currentContextRef.current !== context) return;
+    if (background && refreshingRef.current?.context === context) {
+      pendingRefreshRef.current = context;
+      return;
+    }
 
-    refreshingRef.current = true;
+    const sequence = ++latestSequenceRef.current;
+    refreshingRef.current = { context, sequence };
     setState((current) => {
-      const hasExistingData = current.locations.length > 0;
+      const hasExistingData = current.scope === context && (current.refreshedAt !== undefined ||
+        current.workOrderPins !== undefined || current.workOrdersWithoutLocation !== undefined);
       return {
         ...current,
         loading: !background && !hasExistingData,
@@ -167,7 +180,13 @@ export function useOperationsMap() {
       };
     });
 
-    const data = await getLatestFieldLocations(context);
+    let data: OperationsMapData;
+    try {
+      data = await getLatestFieldLocations(context);
+    } catch {
+      data = { locations: [], source: "fallback", fallbackReason: "Não foi possível atualizar o mapa.", workOrdersKnown: false, dispatchesKnown: false };
+    }
+    if (sequence !== latestSequenceRef.current) return;
     if (currentContextRef.current !== context) return;
     setState((current) => {
       const merged = mergeOperationsMapRefresh(current.scope === context ? current : initialData, data);
@@ -177,17 +196,30 @@ export function useOperationsMap() {
         scope: context,
         loading: false,
         isRefreshing: false,
-        error: data.source === "fallback" ? data.fallbackReason : undefined,
+        error: data.source === "fallback" ? data.fallbackReason
+          : data.workOrdersKnown === false ? "Não foi possível consultar os chamados."
+          : data.dispatchesKnown === false && context.permissions?.includes("field_dispatch:read") ? "Não foi possível consultar os despachos." : undefined,
         // Falha de atualização preserva o "Atualizado às HH:MM" verdadeiro do último dado real.
-        refreshedAt: preservedExisting ? current.refreshedAt : new Date().toISOString(),
+        refreshedAt: preservedExisting || data.workOrdersKnown === false ||
+          (data.dispatchesKnown === false && context.permissions?.includes("field_dispatch:read")) ? current.refreshedAt : new Date().toISOString(),
         realtime: current.realtime,
       };
     });
-    refreshingRef.current = false;
-  }, [activeContext, context, initialData]);
+    refreshingRef.current = undefined;
+    if (pendingRefreshRef.current === context) {
+      pendingRefreshRef.current = undefined;
+      await refreshRef.current(true);
+    }
+  }, [enabled, context, initialData]);
+  refreshRef.current = refresh;
 
   useEffect(() => {
     void refresh();
+    return () => {
+      ++latestSequenceRef.current;
+      refreshingRef.current = undefined;
+      pendingRefreshRef.current = undefined;
+    };
   }, [refresh]);
 
   useEffect(() => {
@@ -205,12 +237,12 @@ export function useOperationsMap() {
       return;
     }
 
-    if (!activeContext || !context.permissions?.includes("field_location:read")) {
+    if (!enabled || !context.permissions?.includes("field_location:read")) {
       setState((current) => ({
         ...current,
         realtime: createRealtimeState(
           "unavailable",
-          !activeContext
+          !enabled
             ? "Selecione um contexto para habilitar realtime."
             : "Permissão field_location:read necessária para consumir realtime.",
         ),
@@ -280,7 +312,7 @@ export function useOperationsMap() {
       unsubscribe();
       if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
     };
-  }, [activeContext, context, reconnectAttempt, refresh]);
+  }, [enabled, context, reconnectAttempt, refresh]);
 
   return {
     ...(state.scope === context ? state : { ...initialData, loading: !isMockMode(), isRefreshing: false, realtime: createRealtimeState("unavailable") }),
@@ -319,28 +351,29 @@ function useVehiclePositions(context: OperationsMapApiContext): VehiclePositionL
 // se apaga o que a fonte real já entregou. A UI sinaliza a fonte indisponível e que
 // os dados podem estar desatualizados. Refresh bem-sucedido substitui tudo.
 export function mergeOperationsMapRefresh(current: OperationsMapData, incoming: OperationsMapData): OperationsMapData {
-  if (incoming.source === "fallback" && incoming.locations.length === 0 && current.locations.length > 0) {
-    return {
-      locations: current.locations,
-      source: "fallback",
-      fallbackReason: incoming.fallbackReason,
-      maintenanceVehicleIds: current.maintenanceVehicleIds,
-      insuredVehicleIds: current.insuredVehicleIds,
-      // Ω1b (R14) — preserva os pins de chamado no estado "dados desatualizados", como os badges de Frota.
-      workOrderPins: current.workOrderPins,
-      workOrdersWithoutLocation: current.workOrdersWithoutLocation,
-      workOrdersTruncated: current.workOrdersTruncated,
-    };
-  }
-
-  return incoming;
+  const locationFailed = incoming.source === "fallback" && incoming.locations.length === 0 && current.locations.length > 0;
+  const ordersFailed = incoming.workOrdersKnown === false;
+  const dispatchesFailed = incoming.dispatchesKnown === false && current.dispatchesByWorkOrder !== undefined;
+  const namesFailed = incoming.technicianOptionsKnown === false && current.technicianOptions !== undefined;
+  if (!locationFailed && !ordersFailed && !dispatchesFailed && !namesFailed) return incoming;
+  return {
+    ...incoming,
+    locations: locationFailed ? current.locations : incoming.locations,
+    maintenanceVehicleIds: locationFailed ? current.maintenanceVehicleIds : incoming.maintenanceVehicleIds,
+    insuredVehicleIds: locationFailed ? current.insuredVehicleIds : incoming.insuredVehicleIds,
+    workOrderPins: ordersFailed || (locationFailed && incoming.workOrdersKnown === undefined) ? current.workOrderPins : incoming.workOrderPins,
+    workOrdersWithoutLocation: ordersFailed || (locationFailed && incoming.workOrdersKnown === undefined) ? current.workOrdersWithoutLocation : incoming.workOrdersWithoutLocation,
+    workOrdersTruncated: ordersFailed || (locationFailed && incoming.workOrdersKnown === undefined) ? current.workOrdersTruncated : incoming.workOrdersTruncated,
+    dispatchesByWorkOrder: dispatchesFailed ? current.dispatchesByWorkOrder : incoming.dispatchesByWorkOrder,
+    technicianOptions: namesFailed ? current.technicianOptions : incoming.technicianOptions,
+  };
 }
 
 export function shouldUseOperationsMapPollingFallback(
   autoRefresh: boolean,
-  realtimeStatus: OperationsMapRealtimeStatus,
+  _realtimeStatus: OperationsMapRealtimeStatus,
 ): boolean {
-  return autoRefresh && realtimeStatus !== "connected";
+  return autoRefresh;
 }
 
 function createRealtimeState(

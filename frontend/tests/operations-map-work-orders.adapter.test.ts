@@ -192,14 +192,15 @@ test("buildInServiceCalls projeta só as OS em curso, resolve o técnico e não 
   }
 });
 
-// 9 — descarta OS aberta sem coord E sem endereço (nada a mostrar).
-test("selectMappableWorkOrders descarta OS sem coord e sem endereço", () => {
+// CA-8: mesmo sem coordenada e endereço a ordem deve permanecer na fila.
+test("selectMappableWorkOrders mantém OS sem coord e sem endereço", () => {
   const { withLocation, withoutLocation } = selectMappableWorkOrders([
     makeWO({ id: "nada", serviceLatitude: null, serviceLongitude: null, serviceAddress: null }),
     makeWO({ id: "vazio", serviceLatitude: null, serviceLongitude: null, serviceAddress: "   " }),
   ]);
   assert.equal(withLocation.length, 0);
-  assert.equal(withoutLocation.length, 0);
+  assert.equal(withoutLocation.length, 2);
+  assert.deepEqual(withoutLocation.map((item) => item.id), ["nada", "vazio"]);
 });
 
 // 10 — preserva prioridade/código no pin (base das cores do losango).

@@ -1,5 +1,6 @@
 import type { WorkOrderPriority, WorkOrderStatus } from "../../work-orders/work-orders.types";
 import type { DispatchStatus } from "../dispatches/dispatches.types";
+import type { MapDispatchIndex } from "./map-calls.logic";
 
 export type FieldLocationStatus =
   | "available"
@@ -51,6 +52,7 @@ export type FieldLocationItem = {
 };
 
 export type OperationsMapWorkOrder = {
+  readonly neighborhood?: string | null;
   readonly id: string;
   readonly code: string;
   readonly title: string;
@@ -65,6 +67,7 @@ export type OperationsMapWorkOrder = {
 
 // Ω1b — chamado (OS aberta) posicionável como pin no Mapa Operacional.
 export type OperationsMapWorkOrderPin = {
+  readonly neighborhood?: string | null;
   readonly id: string;
   readonly code: string;
   readonly title: string;
@@ -89,6 +92,7 @@ export type OperationsMapWorkOrderPin = {
 
 // Ω1b — OS aberta com endereço mas SEM coordenada válida (vai para o painel "Sem localização").
 export type OperationsMapWorkOrderWithoutLocation = {
+  readonly neighborhood?: string | null;
   readonly id: string;
   readonly code: string;
   readonly title: string;
@@ -112,6 +116,7 @@ export type OperationsMapWorkOrderWithoutLocation = {
 // prioridade e as datas do SLA-PROXY. LGPD §12: NUNCA carrega latitude/longitude — coordenada não trafega
 // para a lista nem para log. `hasLocation` diz se o chamado tem pin no mapa (clique → pan) ou é "sem GPS".
 export type OperationsIncomingCall = {
+  readonly neighborhood?: string | null;
   readonly id: string;
   readonly code: string;
   readonly title: string;
@@ -142,6 +147,7 @@ export type OperationsInServiceCall = {
 };
 
 export type OperationsMapDispatch = {
+  readonly towVehicleId?: string | null;
   readonly towVehicle?: { readonly plate: string; readonly model: string } | null;
   readonly id: string;
   readonly workOrderId: string;
@@ -154,6 +160,11 @@ export type OperationsMapDispatch = {
 };
 
 export type OperationsMapData = {
+  readonly dispatchesByWorkOrder?: MapDispatchIndex;
+  readonly dispatchesKnown?: boolean;
+  readonly workOrdersKnown?: boolean;
+  readonly technicianOptions?: ReadonlyMap<string, string>;
+  readonly technicianOptionsKnown?: boolean;
   readonly locations: FieldLocationItem[];
   readonly source: OperationsMapSource;
   readonly fallbackReason?: string;
