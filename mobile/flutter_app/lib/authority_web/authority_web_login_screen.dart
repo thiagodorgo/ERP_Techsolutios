@@ -7,7 +7,7 @@ import '../core/network/connectivity_repository.dart';
 import '../features/authority/data/authority_codec.dart';
 import '../features/authority/state/authority_auth_notifier.dart';
 import '../features/authority/ui/authority_layout.dart';
-import '../shared/brand/patiosul_brand.dart';
+import '../shared/brand/patiosul_logo.dart';
 import '../shared/theme/ps_cores.dart';
 import '../shared/ui/mobile_kit.dart';
 import '../shared/ui/ps_componentes.dart';
@@ -112,36 +112,17 @@ class _AuthorityWebLoginScreenState
                   _card(
                     c,
                     padding: 16,
-                    child: Row(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Image.asset(
-                          patiosulIconeAsset,
-                          width: 44,
-                          height: 44,
-                          fit: BoxFit.contain,
-                          excludeFromSemantics: true,
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                patiosulNome,
-                                style: TextStyle(
-                                  fontSize: PsLetra.corpo,
-                                  fontWeight: FontWeight.w800,
-                                  color: c.texto,
-                                ),
-                              ),
-                              Text(
-                                'Pedido de remoção para autoridades',
-                                style: TextStyle(
-                                  fontSize: PsLetra.rotulo,
-                                  color: c.textoMudo,
-                                ),
-                              ),
-                            ],
+                        Center(child: PatiosulLogo(fundo: c.superficie)),
+                        const SizedBox(height: 8),
+                        Text(
+                          'Pedido de remoção para autoridades',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: PsLetra.rotulo,
+                            color: c.textoMudo,
                           ),
                         ),
                       ],

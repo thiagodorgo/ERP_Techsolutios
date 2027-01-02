@@ -5,7 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/auth/auth_notifier.dart';
 import '../../core/auth/auth_repository.dart';
 import '../../core/network/connectivity_repository.dart';
-import '../../shared/brand/patiosul_brand.dart';
+import '../../shared/brand/patiosul_logo.dart';
 import '../../shared/theme/ps_cores.dart';
 import '../../shared/theme/ps_letra.dart';
 
@@ -375,37 +375,15 @@ class _BrandCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
+      width: double.infinity,
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: context.psCores.superficie,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: context.psCores.borda),
       ),
-      child: Row(
-        children: [
-          Image.asset(
-            patiosulIconeAsset,
-            width: 44,
-            height: 44,
-            fit: BoxFit.contain,
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  patiosulNome,
-                  style: TextStyle(
-                    fontSize: PsLetra.rotulo,
-                    fontWeight: FontWeight.w800,
-                    color: context.psCores.texto,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
+      child: Column(
+        children: [PatiosulLogo(fundo: context.psCores.superficie)],
       ),
     );
   }

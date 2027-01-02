@@ -2,7 +2,6 @@ import { Activity, Bell, ChevronDown, Server } from "lucide-react";
 import { useState } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 
-import { PATIOSUL_MARCA_CURTA } from "../brand/patiosul";
 import { CommandPalette, openableNav, useCommandPalette, type CommandDestination } from "../components/command-palette";
 import { RecordBoundary, Sidebar, activeSidebarPath, type SidebarGroup } from "../components/shell";
 import { PlatformGuard } from "../guards/PlatformGuard";
@@ -15,7 +14,7 @@ import { platformAccessAllows, platformMenuGroups, type PlatformMenuGroup } from
 import { canOpenAppMapSettings } from "../modules/platform/navigation-settings.service";
 
 // B-PLAT-SIDEBAR-NOVA (F1) — o console da plataforma monta a MESMA sidebar do ERP (components/shell/Sidebar), com os itens,
-// as permissões e os rótulos próprios dele (`platformMenuGroups`). Marca só da fonte única (`PATIOSUL_MARCA_CURTA`).
+// as permissões e os rótulos próprios dele (`platformMenuGroups`). O logo é o da `Sidebar`, da fonte única.
 // Modelo: layouts/AppShell.tsx. Nenhuma segunda sidebar nasce aqui (guarda: tests/b-plat-sidebar-nova.test.ts).
 
 function currentTitle(pathname: string, navigation: readonly PlatformMenuGroup[]): string {
@@ -55,7 +54,6 @@ export function PlatformLayout() {
           {/* Sem sino na sidebar do console: ele não tem central de notificações. A busca abre a paleta com os destinos do console. */}
           <Sidebar
             navLabel="Menu principal"
-            brand={PATIOSUL_MARCA_CURTA}
             groups={groups}
             activePath={location.pathname === PLATFORM_ACCOUNT_PATH ? PLATFORM_ACCOUNT_PATH : activeSidebarPath(groups, location.pathname, location.search)}
             userName={nickname ?? session?.user?.name}

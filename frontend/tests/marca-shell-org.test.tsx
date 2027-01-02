@@ -265,14 +265,15 @@ test("T-S6 as guardas do shell: sem sessão vai para /login; sem organização v
   }
 });
 
-test("T-S8 sem ficção: o nome vem da sessão (sem nome, o perfil), e o cabeçalho mostra só Pátio Sul", async () => {
+test("T-S8 sem ficção: o nome vem da sessão (sem nome, o perfil), e o cabeçalho mostra só o logo", async () => {
   seed({ roles: ["Administrador"], name: "Alice Prado" });
   let view = await mount("/dashboard");
   try {
     const all = text(view.container);
     assert.match(all, /Alice Prado/, "o nome vem da sessão");
     assert.match(all, /Administrador/, "o perfil aparece");
-    assert.match(all, /Pátio Sul/, "a marca");
+    assert.ok(byTag(view.container, "img").some((el) => el.getAttribute("alt") === "Pátio Sul Brasil"), "a marca vem no logo");
+    assert.doesNotMatch(all, /Pátio Sul/, "sem legenda ao lado do logo");
     assert.doesNotMatch(all, /Organização Exemplo/, "o nome da organização ativa não aparece no cabeçalho");
     for (const fiction of ["TechSolutions", "PLATAFORMA ERP", "Rafael Souza"]) assert.doesNotMatch(all, new RegExp(fiction), `${fiction} não aparece`);
   } finally {

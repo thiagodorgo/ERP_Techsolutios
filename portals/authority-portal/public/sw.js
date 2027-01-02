@@ -1,11 +1,11 @@
 // Ω5P PR-18a — service worker À MÃO (sem vite-plugin-pwa / D-Ω5P-PORTAL-06). Offline-tolerante: cacheia o shell
 // (runtime caching, robusto a nomes de asset com hash do Vite) e NUNCA cacheia as chamadas do BFF (POST /portal/*
 // — login/challenge). Sem precache de lista fixa → sobrevive a rebuilds sem manifest de precache.
-const CACHE = "authority-portal-shell-v1";
+const CACHE = "authority-portal-shell-v2";
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(["/", "/index.html", "/manifest.webmanifest", "/icon.svg"]).catch(() => undefined)));
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(["/", "/index.html", "/manifest.webmanifest", "/icon-192.png"]).catch(() => undefined)));
 });
 
 self.addEventListener("activate", (event) => {

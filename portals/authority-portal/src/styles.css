@@ -110,8 +110,9 @@ body {
 }
 
 .brand-mark {
-  color: var(--brand);
-  font-size: 20px;
+  flex: 0 0 110px;
+  height: 39px;
+  background: url("../../../frontend/src/brand/patiosul-logo.png") no-repeat center / contain;
 }
 
 .screen {
