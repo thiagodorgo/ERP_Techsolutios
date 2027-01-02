@@ -37,6 +37,8 @@ const { mockSession } = await import("../src/mocks/auth/context");
 const { PATIOSUL_CAMINHONETE } = await import("../src/brand/patiosul");
 const { updateYard } = await import("../src/modules/patios/yards/yards.service");
 const { PatioDetailPage } = await import("../src/modules/patios/yards/pages/PatioDetailPage");
+const { useSidebarPlaceName } = await import("../src/modules/context/useSidebarPlaceName");
+const { useAnnounceOpenYard } = await import("../src/modules/patios/yards/openYard");
 
 const { fixtureNavigationMenu } = await import("./helpers/fixture-menu");
 
@@ -47,7 +49,7 @@ const settle = () => act(async () => { for (let i = 0; i < 10; i += 1) await new
 
 const CONTEXT_KEY = "erp-techsolutions.active-context";
 
-type Org = { id: string; name: string; onlyYard: { name: string } | null; yards: Record<string, string> };
+type Org = { id: string; name: string; onlyYard: { id: string; name: string } | null; yards: Record<string, string> };
 const ORG_A: Org = { id: "org-a", name: "Organização Alfa", onlyYard: null, yards: { p1: "Pátio Primeiro", p2: "Pátio Segundo" } };
 const ORG_B: Org = { id: "org-b", name: "Organização Beta", onlyYard: null, yards: {} };
 
@@ -158,7 +160,7 @@ test("A2 falha ao ler o pátio: só a caminhonete, nunca o nome do anterior nem 
 });
 
 test("A3 quem só alcança um pátio vê sempre o nome dele, também sem a permissão de ver pátios", async (t) => {
-  const org: Org = { ...ORG_A, onlyYard: { name: "Pátio Único" } };
+  const org: Org = { ...ORG_A, onlyYard: { id: "p1", name: "Pátio Único" } };
   server(t, () => org);
   for (const permissions of [["dashboard:view", "yard:read"], ["dashboard:view"]]) {
     seed(org, permissions);
@@ -172,15 +174,37 @@ test("A3 quem só alcança um pátio vê sempre o nome dele, também sem a permi
 });
 
 test("A3 pátio único renomeado: o menu relê sem recarregar a página", async (t) => {
-  const org: Org = { ...ORG_A, onlyYard: { name: "Pátio Único" }, yards: { p1: "Pátio Único" } };
+  const org: Org = { ...ORG_A, onlyYard: { id: "p1", name: "Pátio Único" }, yards: { p1: "Pátio Único" } };
   server(t, () => org);
   seed(org);
   const view = await mount("/dashboard");
   try {
-    org.onlyYard = { name: "Pátio Renomeado" };
+    org.onlyYard = { id: "p1", name: "Pátio Renomeado" };
     await act(async () => { await updateYard({ token: "t", tenantId: org.id }, "p1", { name: "Pátio Renomeado" }); });
     await settle();
     assert.equal(view.name(), "Pátio Renomeado");
+  } finally { await view.unmount(); }
+});
+
+test("A3 pátio único renomeado em outra sessão: a ficha dá o nome novo, e ele fica ao sair dela, sem reler o /me", async (t) => {
+  const org: Org = { ...ORG_A, onlyYard: { id: "p1", name: "Nome antigo" }, yards: { p1: "Nome antigo", p2: "Pátio Inativo" } };
+  let reads = 0;
+  server(t, () => org, { me: () => { reads += 1; return Response.json({ data: { tenant: { id: org.id }, onlyYard: org.onlyYard } }); } });
+  seed(org);
+  const view = await mount("/dashboard");
+  try {
+    assert.equal(view.name(), "Nome antigo");
+    org.yards.p1 = "Nome atualizado";
+    await view.go("/patios/patios/p1");
+    assert.equal(view.name(), "Nome atualizado", "na ficha vale o nome que a ficha leu");
+    await view.go("/dashboard");
+    assert.equal(view.name(), "Nome atualizado", "ao sair não volta ao nome antigo");
+    // Outro pátio aberto (um inativo): a barra mostra a página, mas o pátio único não muda de nome.
+    await view.go("/patios/patios/p2");
+    assert.equal(view.name(), "Pátio Inativo");
+    await view.go("/dashboard");
+    assert.equal(view.name(), "Nome atualizado");
+    assert.equal(reads, 1, "nenhuma leitura do /me a mais por navegação");
   } finally { await view.unmount(); }
 });
 
@@ -305,3 +329,41 @@ function contrast(first: string, second: string): number {
   const [high, low] = [luminance(first), luminance(second)].sort((a, b) => b - a);
   return (high + 0.05) / (low + 0.05);
 }
+
+/** O hook sozinho, com a página anunciando o pátio: para o que a tela inteira não deixa montar. */
+type HookProps = Parameters<typeof useSidebarPlaceName>[0] & { announce?: { tenantId: string; yard: { id: string; name: string } } };
+
+async function hookView(initial: HookProps) {
+  const root = createRoot(dom.doc.createElement("div") as unknown as Element);
+  const seen: Array<string | null> = [];
+  function Hook(props: HookProps) {
+    useAnnounceOpenYard(props.announce?.tenantId, props.announce?.yard);
+    seen.push(useSidebarPlaceName(props));
+    return null;
+  }
+  const render = async (props: HookProps) => { await act(async () => root.render(h(Hook, props))); await settle(); };
+  await render(initial);
+  return { render, seen, value: () => seen[seen.length - 1], unmount: () => act(async () => root.unmount()) };
+}
+
+const HOOK_PROPS = { owner: "alice|org-a", context: { tenantId: "org-a", token: "t" }, organizationName: "Org A" };
+
+test("A6 anúncio de pátio de outra organização não vale, mesmo com o mesmo id", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => Response.json({ data: { tenant: { id: "org-a" }, onlyYard: null } }));
+  const view = await hookView({ ...HOOK_PROPS, pathname: "/patios/patios/p1", announce: { tenantId: "org-b", yard: { id: "p1", name: "Nome de B" } } });
+  try { assert.equal(view.value(), null); } finally { await view.unmount(); }
+});
+
+test("A6 troca de pessoa: com a nova resposta pendente, o nome lido pela anterior não aparece", async (t) => {
+  let hold = false;
+  t.mock.method(globalThis, "fetch", async () => hold ? new Promise<Response>(() => undefined) : Response.json({ data: { tenant: { id: "org-a" }, onlyYard: { id: "p1", name: "Pátio de Alice" } } }));
+  const props = { ...HOOK_PROPS, pathname: "/dashboard" };
+  const view = await hookView(props);
+  try {
+    assert.equal(view.value(), "Pátio de Alice");
+    hold = true;
+    view.seen.length = 0;
+    await view.render({ ...props, owner: "bob|org-a" });
+    assert.ok(view.seen.length > 0 && view.seen.every((name) => name === null), JSON.stringify(view.seen));
+  } finally { await view.unmount(); }
+});

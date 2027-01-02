@@ -34,15 +34,15 @@ test("onlyYard: um pátio alcançável dá o nome; nenhum ou vários, null; nada
   scopes.set(`${ORG_B}|${whole}`, [{ scope_type: "ORGANIZATION" }]);
 
   assert.equal(await service.onlyReachableYard(actor(ORG_A, whole)), null, "dois pátios ativos: vale o nome da organização");
-  assert.deepEqual(await service.onlyReachableYard(actor(ORG_A, restricted)), { name: "Pátio A1" });
+  assert.deepEqual(await service.onlyReachableYard(actor(ORG_A, restricted)), { id: first.id, name: "Pátio A1" });
   assert.equal(await service.onlyReachableYard(actor(ORG_A, none)), null);
   assert.equal(await service.onlyReachableYard(actor(ORG_A, foreign)), null, "o alcance gravado num pátio de outra organização não o revela");
   assert.equal(await service.onlyReachableYard(actor(ORG_B, restricted)), null, "o alcance de uma organização não vale na outra");
-  assert.deepEqual(await service.onlyReachableYard(actor(ORG_B, whole)), { name: "Pátio B1" });
+  assert.deepEqual(await service.onlyReachableYard(actor(ORG_B, whole)), { id: other.id, name: "Pátio B1" });
 });
 
 test("me: onlyYard sai como foi lido, e não sai quando a leitura falha", async () => {
-  assert.deepEqual(meOnlyYardField(await resolveOnlyYardActor(async () => ({ name: "Pátio A1" }), ORG_A, "u")), { onlyYard: { name: "Pátio A1" } });
+  assert.deepEqual(meOnlyYardField(await resolveOnlyYardActor(async () => ({ id: "y1", name: "Pátio A1" }), ORG_A, "u")), { onlyYard: { id: "y1", name: "Pátio A1" } });
   assert.deepEqual(meOnlyYardField(await resolveOnlyYardActor(async () => null, ORG_A, "u")), { onlyYard: null });
   assert.deepEqual(meOnlyYardField(await resolveOnlyYardActor(async () => { throw new Error("offline"); }, ORG_A, "u")), {});
   assert.deepEqual(meOnlyYardField(await resolveOnlyYardActor(undefined, ORG_A, "u")), {});
@@ -74,9 +74,10 @@ test("GET /me (app montado): cada organização recebe o próprio pátio único,
     for (const { label, tenant, admin } of organizations) {
       const response = await fetch(`http://127.0.0.1:${address.port}/api/v1/me`, { headers: { "x-user-id": admin.id, "x-tenant-id": tenant.id, "x-role": "tenant_admin" } });
       assert.equal(response.status, 200);
-      const { data } = (await response.json()) as { data: { tenant: { id: string }; onlyYard?: { name: string } | null } };
+      const { data } = (await response.json()) as { data: { tenant: { id: string }; onlyYard?: { id: string; name: string } | null } };
       assert.equal(data.tenant.id, tenant.id);
-      assert.deepEqual(data.onlyYard, { name: `Pátio ${label}` });
+      assert.equal(data.onlyYard?.name, `Pátio ${label}`);
+      assert.ok(data.onlyYard.id);
     }
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));

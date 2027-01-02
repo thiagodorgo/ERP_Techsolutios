@@ -20,7 +20,7 @@ export type AccessScopeMeResolver = (
   userId: string,
 ) => Promise<{ readonly organizationWide: boolean }>;
 
-type OnlyYardMeResolver = (tenantId: string, userId: string) => Promise<{ readonly name: string } | null>;
+type OnlyYardMeResolver = (tenantId: string, userId: string) => Promise<{ readonly id: string; readonly name: string } | null>;
 
 export function createMeRouter(
   service: ICoreSaasService,
@@ -212,7 +212,7 @@ export async function resolveOnlyYardActor(
   resolver: OnlyYardMeResolver | undefined,
   tenantId: string,
   userId: string,
-): Promise<{ readonly name: string } | null | undefined> {
+): Promise<{ readonly id: string; readonly name: string } | null | undefined> {
   try {
     return await resolver?.(tenantId, userId);
   } catch {
@@ -221,8 +221,8 @@ export async function resolveOnlyYardActor(
 }
 
 export function meOnlyYardField(
-  onlyYard: { readonly name: string } | null | undefined,
-): { readonly onlyYard?: { readonly name: string } | null } {
+  onlyYard: { readonly id: string; readonly name: string } | null | undefined,
+): { readonly onlyYard?: { readonly id: string; readonly name: string } | null } {
   return onlyYard === undefined ? {} : { onlyYard };
 }
 
