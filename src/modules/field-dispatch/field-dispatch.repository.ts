@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { dispatchStageForWorkOrder } from "../work-orders/work-order-dispatch-stage.js";
 import type { MobileStageReceiptInput, MobileStageResult } from "./mobile-stage-receipt.js";
 
 import type {
@@ -21,7 +22,7 @@ import type {
   FindFieldDispatchByIdempotencyKeyInput,
   TransitionFieldDispatchInput,
 } from "./field-dispatch.types.js";
-import { WORK_ORDER_PRIORITIES } from "../work-orders/work-order.types.js";
+import { matchesAssignedToActor, WORK_ORDER_PRIORITIES } from "../work-orders/work-order.types.js";
 import { FIELD_DISPATCH_GROUP_STATUSES, FIELD_DISPATCH_SYNC_RECEIPT_KEYS, FieldDispatchError, FieldDispatchIdempotencyKeyTakenError } from "./field-dispatch.types.js";
 
 // B-O6R-09 (R-A12 ii do plano v2; R2-06 da crítica r2) — os 4 tipos de evento OBRIGATÓRIOS só nascem na transação que
@@ -60,8 +61,7 @@ export function classifyOperatorsAtFixTime(candidates: readonly OperatorAtFixTim
       (candidate) =>
         candidate.vehicleAssignedAfterFix === true ||
         candidate.vehicleAssignedAt === null ||
-        candidate.operatorAssignedAt === null ||
-        candidate.operatorAssignedAt.getTime() > candidate.acceptedAt.getTime(),
+        !hasCurrentOperatorAcceptance(candidate),
     )
   ) {
     return { kind: "history_ambiguous" };
@@ -70,6 +70,11 @@ export function classifyOperatorsAtFixTime(candidates: readonly OperatorAtFixTim
   if (operators.size === 0) return { kind: "none" };
   if (operators.size > 1) return { kind: "ambiguous" };
   return { kind: "single", operatorUserId: [...operators][0]! };
+}
+
+export function hasCurrentOperatorAcceptance(dispatch: { readonly acceptedAt?: Date | null; readonly operatorAssignedAt?: Date | null }): boolean {
+  return dispatch.acceptedAt != null && dispatch.operatorAssignedAt != null
+    && dispatch.acceptedAt.getTime() >= dispatch.operatorAssignedAt.getTime();
 }
 
 export interface FieldDispatchRepository {
@@ -218,6 +223,7 @@ export class InMemoryFieldDispatchRepository implements FieldDispatchRepository 
       metadata: input.dispatch.metadata ?? {},
       createdAt: now,
       updatedAt: now,
+      operatorAssignedAt: now,
     };
     const event = buildEvent(dispatch, input.event, now);
 
@@ -278,6 +284,27 @@ export class InMemoryFieldDispatchRepository implements FieldDispatchRepository 
     };
   }
 
+  /** P01: synchronous commit alongside the memory OS writer; no recursive transition hooks. */
+  async syncWorkOrderStage(workOrder: import("../work-orders/work-order.types.js").WorkOrder, actorUserId?: string): Promise<void> {
+    const { getMemoryOperatorProfileRepositoryForTests } = await import("../operator-profiles/operator-profile.service.js");
+    for (const current of this.dispatches.values()) {
+      if (current.tenantId !== workOrder.tenantId || current.workOrderId !== workOrder.id) continue;
+      const profile = await getMemoryOperatorProfileRepositoryForTests().findByUserId(workOrder.tenantId, current.operatorUserId);
+      if (!matchesAssignedToActor(workOrder, { userId: current.operatorUserId, operatorProfileId: profile?.id })) continue;
+      const status = dispatchStageForWorkOrder(workOrder.status, current.status);
+      if (!status) continue;
+      const now = new Date();
+      const updated = applyTransitionPatch(current, { kind: "status", status, actorUserId }, now);
+      const event = buildEvent(updated, {
+        eventType: "field_dispatch_status_changed",
+        fromStatus: current.status, toStatus: status, actorUserId,
+        message: "Despacho atualizado pela evolução da ordem de serviço.", metadata: { source: "work_order" },
+      }, now);
+      this.dispatches.set(updated.id, updated);
+      this.events.set(event.id, event);
+    }
+  }
+
   async findById(tenantId: string, dispatchId: string): Promise<FieldDispatch | undefined> {
     const dispatch = this.dispatches.get(dispatchId);
     return dispatch?.tenantId === tenantId ? dispatch : undefined;
@@ -290,6 +317,11 @@ export class InMemoryFieldDispatchRepository implements FieldDispatchRepository 
     return this.withDispatchLock(input.dispatchId, async () => {
       const current = await this.findById(input.tenantId, input.dispatchId);
       if (!current) return { kind: "not_found" } as const;
+      if (input.patch.kind === "accept" && hasCurrentOperatorAcceptance(current)
+        && current.status === input.patch.status && current.operatorUserId === input.expected.operatorUserId) {
+        if (hooks?.beforeCommit) await hooks.beforeCommit(current, { dispatches: this });
+        return { kind: "noop" } as const;
+      }
       if (current.status !== input.expected.status || current.operatorUserId !== input.expected.operatorUserId
         || (input.expected.towVehicleId !== undefined && current.towVehicleId !== input.expected.towVehicleId)) {
         return { kind: "conflict" } as const;
@@ -379,6 +411,7 @@ function idempotencyIdOf(tenantId: string, createdBy: string | undefined, idempo
 }
 
 function applyTransitionPatch(current: FieldDispatch, patch: FieldDispatchTransitionPatch, now: Date): FieldDispatch {
+  if (patch.kind === "accept") return { ...current, status: patch.status, acceptedAt: now, reason: patch.reason ?? current.reason, observation: patch.observation ?? current.observation, updatedBy: patch.actorUserId, updatedAt: now };
   if (patch.kind === "vehicle") return { ...current, towVehicleId: patch.towVehicleId, metadata: patch.metadata, updatedBy: patch.actorUserId, updatedAt: now };
   if (patch.kind === "reassign") {
     return {
@@ -387,6 +420,7 @@ function applyTransitionPatch(current: FieldDispatch, patch: FieldDispatchTransi
       towVehicleId: patch.towVehicleId === undefined ? current.towVehicleId : patch.towVehicleId,
       metadata: patch.metadata ?? current.metadata,
       status: "reassigned",
+      operatorAssignedAt: patch.operatorUserId === current.operatorUserId ? current.operatorAssignedAt : now,
       reason: patch.reason ?? current.reason,
       observation: patch.observation ?? current.observation,
       updatedBy: patch.actorUserId ?? current.updatedBy,

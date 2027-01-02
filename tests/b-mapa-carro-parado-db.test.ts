@@ -53,7 +53,7 @@ test("B-MAPA F6 — último ponto sem chamado", { skip: !process.env.DATABASE_UR
         const workOrder = await h.workOrder();
         const response = await h.request("POST", "/operations/dispatches", { workOrderId: workOrder.id, operatorUserId, towVehicleId: car.id });
         assert.equal(response.status, 201, JSON.stringify(response.json));
-        assert.equal((await h.request("PATCH", `/operations/dispatches/${response.json.data.id}/status`, { status: "accepted" })).status, 200);
+        assert.equal((await h.request("PATCH", `/operations/dispatches/${response.json.data.id}/status`, { status: "accepted" }, operatorUserId, "field_technician")).status, 200);
         return response.json.data.id as string;
       };
       const firstCall = await accept(tech);

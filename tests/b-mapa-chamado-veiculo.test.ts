@@ -38,7 +38,7 @@ test("B-MAPA F2 — decisões de viatura exercitam o serviço real em memória",
     });
     await t.test("T-13 troca preserva aceite/estado e não altera fixo", async () => {
       const { dispatch } = await create();
-      const accepted = await dispatches.changeStatus(actor, dispatch.id, { status: "accepted" });
+      const accepted = await dispatches.changeStatus({ ...actor, userId: a.id }, dispatch.id, { status: "accepted" });
       const changed = await dispatches.changeVehicle(actor, dispatch.id, { towVehicleId: carB.id });
       assert.equal(changed.dispatch.status, "accepted"); assert.equal(changed.dispatch.acceptedAt?.getTime(), accepted.acceptedAt?.getTime());
       assert.equal(changed.dispatch.towVehicleId, carB.id); assert.equal((await assignments.fixedForOperator(org.id, a.id))?.vehicleId, carA.id);
