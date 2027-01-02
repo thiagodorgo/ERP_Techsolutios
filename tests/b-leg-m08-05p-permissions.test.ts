@@ -299,10 +299,11 @@ const cartaBase = (processId: string, notificationId: string) => `/impound-proce
 const cartaItemsOf = (reply: CartaReply): any[] => reply.json?.items ?? reply.json?.data?.items ?? reply.json?.data ?? [];
 const cartaHoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
 
+// O número tem letra fora do hexadecimal: só com dígitos, coincidia às vezes com um trecho de UUID do registro.
 const CARTA_SENTINELS = {
   name: "Sentinela Nominal Carta05P",
   street: "Rua Sentinela Carta05P",
-  number: "5015",
+  number: "5015S",
   neighborhood: "Bairro Sentinela Carta05P",
   city: "Cidade Sentinela Carta05P",
   postalCode: "98765-050",
