@@ -1007,6 +1007,19 @@ export class AuctionService {
       ...(input.processId ? { processId: parseRequiredUuid(input.processId, "process_id").toLowerCase() } : {}),
     };
     let eventLot = await this.repository.findActiveLotInEvent(actor.tenantId, eventId, ref.lotId ? { lotId: ref.lotId } : ref);
+    // Venda antiga de lote devolvido só consulta o histórico para recusar a diferença; nunca reabre o lote.
+    if (!eventLot && returnBody?.outcome === "SOLD") {
+      const historical = await this.repository.findActiveLotInEvent(actor.tenantId, eventId, { ...ref, includeClosed: true });
+      if (historical && (!ref.processId || ref.processId === historical.processId)) {
+        await this.assertAuctionProcessScope(actor, historical.processId);
+        const state = await this.repository.getState(actor.tenantId, historical.processId);
+        const roundNumber = Number(returnBody.round_number ?? returnBody.roundNumber);
+        const attempt = state?.attempts.find((candidate) => candidate.roundNumber === roundNumber);
+        if (state && attempt?.outcome === "SOLD" && standingResult(attempt, state.attempts).outcome !== "SOLD") {
+          throw resultDiffersError({ outcome: "NO_PAYMENT" }, { outcome: "SOLD" });
+        }
+      }
+    }
     if (!eventLot && returnBody && ["NO_PAYMENT", "DESERTED"].includes(String(returnBody.outcome))) {
       const historical = await this.repository.findActiveLotInEvent(actor.tenantId, eventId, { ...ref, includeClosed: true });
       if (historical) {
@@ -1165,7 +1178,7 @@ export class AuctionService {
           auction_on: readAuctionDate(item),
           accept_auction_date: item.accept_auction_date,
         };
-        if (outcome === "SOLD") await this.assertSameOutcome(actor.tenantId, resolvedProcessId, roundNumber, outcome as AuctionOutcome);
+        await this.assertSameOutcome(actor.tenantId, resolvedProcessId, roundNumber, outcome as AuctionOutcome);
         let result: unknown;
         let created = true;
         if (outcome === "SOLD") {
@@ -1357,7 +1370,7 @@ export class AuctionService {
           accept_auction_date: getCol(cols, "accept_auction_date")?.toLowerCase() === "true",
         };
         targetProcessId = resolvedProcessId;
-        if (outcome !== "NO_PAYMENT") await this.assertSameOutcome(actor.tenantId, resolvedProcessId, roundNumber, outcome as AuctionOutcome);
+        await this.assertSameOutcome(actor.tenantId, resolvedProcessId, roundNumber, outcome as AuctionOutcome);
         let attemptId: string | undefined;
         let replayed = false;
         if (outcome === "SOLD") {
