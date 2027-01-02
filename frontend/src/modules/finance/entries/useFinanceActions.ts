@@ -23,7 +23,7 @@ export const BAIXA_PAYMENT_METHODS: readonly { readonly value: BaixaPaymentMetho
 ];
 
 const PAYMENT_LABELS: Readonly<Record<string, string>> = {
-  counter_received: "Recebido no balcão",
+  counter_received: "Balcão, sem meio informado",
   pix: "Pix",
   transfer: "Transferência",
   boleto: "Boleto",
