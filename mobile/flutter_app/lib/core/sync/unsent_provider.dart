@@ -120,12 +120,7 @@ final unsentProvider =
         }
       }
       // As fotos da entrada do pátio têm fila própria.
-      final entryPhotos = ref.watch(yardEntryPhotoServiceProvider);
-      final photoChanges = entryPhotos.changes.listen(
-        (_) => ref.invalidateSelf(),
-      );
-      ref.onDispose(photoChanges.cancel);
-      photos += await entryPhotos.pendingCount(tenantId);
+      photos += await ref.watch(pendingEntryPhotosProvider(tenantId).future);
       photos += await ref.watch(unsentRepairPhotosProvider(tenantId).future);
       return (count: mine.length + photos, refs: refs);
     }, retry: (_, _) => null);

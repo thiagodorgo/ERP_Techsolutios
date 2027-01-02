@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -354,6 +356,7 @@ class _YardOperationHomeScreenState
             ),
           ),
         );
+        await _refreshList();
       case 'inspection':
         if (_rotuloVistoria(backend, item) != null) await _inspect(item);
       case 'compare':
@@ -374,6 +377,7 @@ class _YardOperationHomeScreenState
       networkStatusProvider,
       (_, status) => _refresh.setOnline(status == NetworkStatus.online),
     );
+    ref.listen(yardSentSignalProvider, (_, _) => unawaited(_refreshList()));
     if (!access.enabled) {
       return const Scaffold(
         body: Center(child: Text('Sem acesso à operação do pátio.')),

@@ -418,7 +418,10 @@ class _SyncSoAMao extends AutoSyncCoordinator {
   Future<void> syncAutomatic() async {}
 
   @override
-  Future<void> syncIfPending({bool positions = true}) async {}
+  Future<void> syncIfPending({
+    bool positions = true,
+    bool tired = false,
+  }) async {}
 }
 
 class _OpenLocationGate extends LocationGateNotifier {

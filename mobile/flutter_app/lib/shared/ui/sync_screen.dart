@@ -17,6 +17,7 @@ import '../../core/sync/sync_providers.dart';
 import '../../core/sync/sync_resolution_side_effects.dart';
 import '../../core/sync/sync_stalled_resolver.dart';
 import '../../core/sync/sync_user_scope.dart';
+import '../../features/checklists/data/yard_entry_photo_upload.dart';
 import '../../features/work_orders/data/work_order_conflict_resolution_service.dart';
 import '../../features/work_orders/data/work_order_repository.dart';
 import '../../features/work_orders/data/work_order_vehicle.dart';
@@ -261,6 +262,14 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
     final queue = ref.watch(syncQueueRepositoryProvider);
     final userId = ref.watch(currentSyncUserIdProvider);
     final channelOff = ref.watch(expenseSyncChannelOffProvider);
+    final entryPhotos = session == null
+        ? 0
+        : ref
+                  .watch(
+                    pendingEntryPhotosProvider(session.activeTenant.tenantId),
+                  )
+                  .value ??
+              0;
     SyncPresentation present(SyncAction a) =>
         presentSyncAction(a, expenseChannelOff: channelOff);
 
@@ -358,9 +367,10 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                       if (counts.pending +
                               counts.synced +
                               counts.errors +
-                              counts.conflicts >
+                              counts.conflicts +
+                              entryPhotos >
                           0) ...[
-                        _SummaryRow(counts: counts),
+                        _SummaryRow(counts: counts, entryPhotos: entryPhotos),
                         const SizedBox(height: 12),
                       ],
 
@@ -670,7 +680,14 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                       const SizedBox(height: 20),
 
                       // ── Domain groups ─────────────────────────────────────────────
-                      if (part.mine.isEmpty &&
+                      if (entryPhotos > 0)
+                        _GroupHeader(
+                          title: 'Fotos da chegada',
+                          icon: Icons.photo_camera_outlined,
+                          pending: entryPhotos,
+                        ),
+                      if (entryPhotos == 0 &&
+                          part.mine.isEmpty &&
                           othersAwaiting.isEmpty &&
                           legacyAwaiting.isEmpty)
                         const Center(child: Text('Tudo enviado'))
@@ -1021,17 +1038,19 @@ class _BackendPendingNotice extends StatelessWidget {
 // ── Summary KPI row ──────────────────────────────────────────────────────────
 
 class _SummaryRow extends StatelessWidget {
-  const _SummaryRow({required this.counts});
+  const _SummaryRow({required this.counts, required this.entryPhotos});
 
   final SyncPresentationCounts counts;
+  final int entryPhotos;
 
   @override
   Widget build(BuildContext context) {
+    final pending = counts.pending + entryPhotos;
     final chips = <Widget>[
-      if (counts.pending > 0)
+      if (pending > 0)
         _KpiChip(
           label: 'A enviar',
-          value: counts.pending,
+          value: pending,
           color: context.psCores.atencao,
         ),
       if (counts.synced > 0)
@@ -1203,68 +1222,92 @@ class _DomainGroup extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          // Sem largura para tudo, as contagens descem para a linha de baixo.
-          child: SizedBox(
-            width: double.infinity,
-            child: Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      _domainIcon(domain),
-                      size: 16,
-                      color: context.psCores.textoMudo,
-                    ),
-                    const SizedBox(width: 6),
-                    Flexible(
-                      child: Text(
-                        domain,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: PsLetra.tituloCartao,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                Wrap(
-                  spacing: 4,
-                  runSpacing: 4,
-                  children: [
-                    if (pending > 0)
-                      _StatusPill(
-                        label: '$pending a enviar',
-                        color: context.psCores.atencao,
-                      ),
-                    if (failed > 0)
-                      _StatusPill(
-                        label: failed == 1 ? '1 erro' : '$failed erros',
-                        color: context.psCores.erro,
-                      ),
-                    if (conflicts > 0)
-                      _StatusPill(
-                        label: conflicts == 1
-                            ? '1 conflito'
-                            : '$conflicts conflitos',
-                        color: context.psCores.erro,
-                      ),
-                  ],
-                ),
-              ],
-            ),
-          ),
+        _GroupHeader(
+          title: domain,
+          icon: _domainIcon(domain),
+          pending: pending,
+          failed: failed,
+          conflicts: conflicts,
         ),
         for (final action in actions)
           _ActionRow(action: action, presentation: present(action)),
         const SizedBox(height: 8),
       ],
+    );
+  }
+}
+
+/// O nome do grupo e quantos itens dele estão em cada situação.
+class _GroupHeader extends StatelessWidget {
+  const _GroupHeader({
+    required this.title,
+    required this.icon,
+    this.pending = 0,
+    this.failed = 0,
+    this.conflicts = 0,
+  });
+
+  final String title;
+  final IconData icon;
+  final int pending;
+  final int failed;
+  final int conflicts;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      // Sem largura para tudo, as contagens descem para a linha de baixo.
+      child: SizedBox(
+        width: double.infinity,
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 16, color: context.psCores.textoMudo),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    title,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: PsLetra.tituloCartao,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            Wrap(
+              spacing: 4,
+              runSpacing: 4,
+              children: [
+                if (pending > 0)
+                  _StatusPill(
+                    label: '$pending a enviar',
+                    color: context.psCores.atencao,
+                  ),
+                if (failed > 0)
+                  _StatusPill(
+                    label: failed == 1 ? '1 erro' : '$failed erros',
+                    color: context.psCores.erro,
+                  ),
+                if (conflicts > 0)
+                  _StatusPill(
+                    label: conflicts == 1
+                        ? '1 conflito'
+                        : '$conflicts conflitos',
+                    color: context.psCores.erro,
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
