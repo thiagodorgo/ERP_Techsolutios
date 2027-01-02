@@ -9,6 +9,7 @@ import { getStoredAuthSession, getStoredToken, setStoredAuthSession } from "../a
 import type { AuthSession } from "../auth/types";
 import { readPersonalData } from "../personal-data/personal-data";
 import { readSecondFactorChallenge, SecondFactorChallengeError } from "../auth/auth.adapter";
+import { accessProfileName } from "./access-profile-name";
 import type { TenantContext } from "./types";
 
 type MeTenantsMembership = {
@@ -158,6 +159,7 @@ function membershipToContext(m: MeTenantsMembership): TenantContext {
     branchId: m.tenant.id,
     branchName: m.tenant.name,
     role: roles[0] ?? "Operador Logistico",
+    roleName: accessProfileName(backendRoles),
     permissions,
     enabledModules: resolveEnabledModules(permissions),
     scope: "tenant",
@@ -172,6 +174,7 @@ function sessionToContext(session: AuthSession): TenantContext {
     branchId: session.tenant!.id,
     branchName: session.tenant!.name,
     role: session.user.roles[0] ?? "Operador Logistico",
+    roleName: accessProfileName(session.user.backendRoles ?? []),
     permissions: session.user.permissions,
     enabledModules: resolveEnabledModules(session.user.permissions),
     scope: "tenant",

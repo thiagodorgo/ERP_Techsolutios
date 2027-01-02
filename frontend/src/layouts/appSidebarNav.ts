@@ -1,5 +1,6 @@
 import { FINANCE_TITLE_SCREENS, hasFinanceTitleScreen } from "../modules/finance/screen-access";
 import { FLEET_PROFILE_SCREENS } from "../../../src/modules/core-saas/permissions/fleet-profile-policy";
+import { accessProfileName } from "../modules/context/access-profile-name";
 import { canAccessGovernedMenuPath, BILLING_REPORT_NAVIGATION, NOTICE_EDICT_NAVIGATION, STOCK_CUSTODY_NAVIGATION, isReportNavigationVisible, reportNavigationItem, type ReportNavigationSession } from "../modules/navigation/report-navigation.access";
 import { PlugZap,
   UserCheck,
@@ -460,6 +461,9 @@ const DISPATCHER_FAMILY_PROFILES: readonly (readonly [string, string])[] = [
 
 /** O perfil escrito no menu. O auditor usa o menu do gestor, mas não é gestor. */
 export function roleSubtitleFor(roles: readonly string[], backendRoles: readonly string[] = []): string {
+  // Perfil de pátio sem rótulo próprio na sessão: `roleKindFor` cai no menu do gestor, mas a pessoa não é gestora.
+  const yardProfile = roles.length === 0 ? accessProfileName(backendRoles) : undefined;
+  if (yardProfile) return yardProfile;
   const kind = roleKindFor(roles);
   // O menu "dispatcher" junta três perfis diferentes; o texto mostrado é o do perfil verdadeiro da pessoa.
   const profile = kind === "dispatcher"
