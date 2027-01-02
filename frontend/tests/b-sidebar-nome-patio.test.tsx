@@ -26,6 +26,7 @@ after(() => {
 });
 
 const React = await import("react");
+const { useRef } = React;
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter, Route, Routes, useNavigate } = await import("react-router-dom");
 const { AppShell } = await import("../src/layouts/AppShell");
@@ -38,7 +39,7 @@ const { PATIOSUL_CAMINHONETE } = await import("../src/brand/patiosul");
 const { updateYard } = await import("../src/modules/patios/yards/yards.service");
 const { PatioDetailPage } = await import("../src/modules/patios/yards/pages/PatioDetailPage");
 const { useSidebarPlaceName } = await import("../src/modules/context/useSidebarPlaceName");
-const { useAnnounceOpenYard } = await import("../src/modules/patios/yards/openYard");
+const { stampRequest, useAnnounceOpenYard } = await import("../src/modules/patios/yards/openYard");
 
 const { fixtureNavigationMenu } = await import("./helpers/fixture-menu");
 
@@ -331,14 +332,19 @@ function contrast(first: string, second: string): number {
 }
 
 /** O hook sozinho, com a página anunciando o pátio: para o que a tela inteira não deixa montar. */
-type HookProps = Parameters<typeof useSidebarPlaceName>[0] & { announce?: { tenantId: string; yard: { id: string; name: string } } };
+type HookProps = Parameters<typeof useSidebarPlaceName>[0] & { announce?: { tenantId: string; seq?: number; yard: { id: string; name: string } } };
 
 async function hookView(initial: HookProps) {
   const root = createRoot(dom.doc.createElement("div") as unknown as Element);
   const seen: Array<string | null> = [];
   function Hook(props: HookProps) {
-    useAnnounceOpenYard(props.announce?.tenantId, props.announce?.yard);
-    seen.push(useSidebarPlaceName(props));
+    // Sem carimbo dado, a ficha "pede" o pátio no primeiro desenho dela, depois do menu.
+    const own = useRef(0);
+    const name = useSidebarPlaceName(props);
+    if (props.announce && !own.current) own.current = stampRequest();
+    const { announce } = props;
+    useAnnounceOpenYard(announce ? { tenantId: announce.tenantId, seq: announce.seq ?? own.current } : null, announce?.yard);
+    seen.push(name);
     return null;
   }
   const render = async (props: HookProps) => { await act(async () => root.render(h(Hook, props))); await settle(); };
@@ -365,5 +371,84 @@ test("A6 troca de pessoa: com a nova resposta pendente, o nome lido pela anterio
     view.seen.length = 0;
     await view.render({ ...props, owner: "bob|org-a" });
     assert.ok(view.seen.length > 0 && view.seen.every((name) => name === null), JSON.stringify(view.seen));
+  } finally { await view.unmount(); }
+});
+
+/** Respostas do /me presas na ordem dos pedidos, soltas quando o teste mandar. */
+function heldMe() {
+  const held: Array<(onlyYard: string | null, tenantId?: string) => Promise<void>> = [];
+  const me = () => new Promise<Response>((resolve) => {
+    held.push(async (name, tenantId = "org-a") => {
+      await act(async () => resolve(Response.json({ data: { tenant: { id: tenantId }, onlyYard: name ? { id: "p1", name } : null } })));
+      await settle();
+    });
+  });
+  return { held, me };
+}
+
+test("A3 resposta do /me pedida antes da ficha chega depois: não sobrescreve o nome novo", async (t) => {
+  const org: Org = { ...ORG_A, yards: { p1: "Nome antigo" } };
+  const { held, me } = heldMe();
+  server(t, () => org, { me });
+  seed(org);
+  const view = await mount("/dashboard");
+  try {
+    await held[0]("Nome antigo");
+    assert.equal(view.name(), "Nome antigo");
+    await act(async () => { dom.win.dispatchEvent(new Event("yards:changed")); });
+    org.yards.p1 = "Nome atualizado";
+    await view.go("/patios/patios/p1");
+    assert.equal(view.name(), "Nome atualizado");
+    await held[1]("Nome antigo");
+    assert.equal(view.name(), "Nome atualizado", "na ficha");
+    await view.go("/dashboard");
+    assert.equal(view.name(), "Nome atualizado", "e ao sair dela");
+    // Um pedido feito DEPOIS da ficha é mais novo que ela.
+    await act(async () => { dom.win.dispatchEvent(new Event("yards:changed")); });
+    await held[2]("Nome ainda mais novo");
+    assert.equal(view.name(), "Nome ainda mais novo");
+  } finally { await view.unmount(); }
+});
+
+test("A6 resposta atrasada de outra organização ou de outra pessoa não entra", async (t) => {
+  const { held, me } = heldMe();
+  t.mock.method(globalThis, "fetch", me);
+  const props = { ...HOOK_PROPS, pathname: "/dashboard" };
+  const view = await hookView(props);
+  try {
+    const orgB = { owner: "alice|org-b", context: { tenantId: "org-b", token: "t" }, organizationName: "Org B", pathname: "/dashboard" };
+    await view.render(orgB);
+    await held[1](null, "org-b");
+    await held[0]("Pátio da organização anterior");
+    assert.equal(view.value(), "Org B");
+    await view.render({ ...orgB, owner: "bob|org-b", context: { tenantId: "org-b", token: "u" } });
+    await view.render({ ...orgB, owner: "carol|org-b", context: { tenantId: "org-b", token: "v" } });
+    await held[3](null, "org-b");
+    await held[2]("Pátio de Bob", "org-b");
+    assert.equal(view.value(), "Org B");
+  } finally { await view.unmount(); }
+});
+
+test("A3 ficha pedida antes do /me mais novo, ou antes da troca de pessoa, não vence", async (t) => {
+  let onlyYard: { id: string; name: string } | null = { id: "p1", name: "Nome do me" };
+  t.mock.method(globalThis, "fetch", async () => Response.json({ data: { tenant: { id: "org-a" }, onlyYard } }));
+  const old = stampRequest();
+  const announce = { tenantId: "org-a", seq: old, yard: { id: "p1", name: "Nome da ficha antiga" } };
+  const props = { ...HOOK_PROPS, pathname: "/patios/patios/p1" };
+  const view = await hookView(props);
+  try {
+    assert.equal(view.value(), "Nome do me");
+    view.seen.length = 0;
+    await view.render({ ...props, announce });
+    await view.render({ ...props, pathname: "/dashboard" });
+    assert.ok(view.seen.every((name) => name === "Nome do me"), JSON.stringify(view.seen));
+    // Ficha pedida depois do /me vale; trocada a pessoa, a leitura dela não vale mais.
+    const page = { ...announce, seq: stampRequest(), yard: { id: "p1", name: "Nome da ficha" } };
+    await view.render({ ...props, announce: page });
+    assert.equal(view.value(), "Nome da ficha");
+    onlyYard = null; // a outra pessoa não alcança um pátio só: nada da ficha lida pela anterior
+    view.seen.length = 0;
+    await view.render({ ...props, owner: "bob|org-a", announce: page });
+    assert.ok(view.seen.every((name) => name === null), JSON.stringify(view.seen));
   } finally { await view.unmount(); }
 });

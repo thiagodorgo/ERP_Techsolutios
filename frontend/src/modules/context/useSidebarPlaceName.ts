@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { isMockMode } from "../../config/env";
 import { apiRequest } from "../../services/api/client";
-import { useOpenYard } from "../patios/yards/openYard";
+import { stampRequest, useOpenYard } from "../patios/yards/openYard";
 import type { YardsApiContext } from "../patios/yards/yards.types";
 
 // B-SIDEBAR-NOME-PATIO (D-DONO-0101-SIDEBAR-NOME-DO-PATIO) — o nome ao lado da caminhonete, no menu lateral:
@@ -11,6 +11,9 @@ import type { YardsApiContext } from "../patios/yards/yards.types";
 //   · o resto: o nome da organização ativa.
 // `null` = só a caminhonete: carregando, falhou ou a resposta é de outra organização. Cada leitura fica presa à pessoa e à
 // organização que a pediram, então o nome anterior nunca sobra na troca. Nenhum nome é escrito aqui.
+//
+// Ordem: todo nome de pátio leva o carimbo do PEDIDO que o trouxe (`/me` ou a ficha) e vale o do pedido mais novo. Resposta
+// atrasada nunca sobrescreve: nada é gravado por cima, o nome é escolhido a cada desenho.
 
 const YARD_PATH = /^\/patios\/patios\/([^/]+)/;
 
@@ -20,12 +23,14 @@ export function yardIdOfPath(pathname: string): string | null {
 
 type Me = { readonly data?: { readonly tenant?: { readonly id?: string }; readonly onlyYard?: Reach["onlyYard"] } };
 /** `onlyYard` já conferido: o único pátio da pessoa, ou `null` quando ela alcança nenhum ou vários. */
-type Reach = { readonly onlyYard: { readonly id?: string; readonly name?: string } | null };
+type Reach = { readonly onlyYard: { readonly id?: string; readonly name?: string } | null; readonly seq: number };
+type Named = { readonly name?: string; readonly seq: number };
 
 async function readReach(context: YardsApiContext): Promise<Reach | null> {
+  const seq = stampRequest();
   const data = (await apiRequest<Me>("/me", context)).data;
   if (!data || data.onlyYard === undefined || data.tenant?.id !== context.tenantId) return null;
-  return { onlyYard: data.onlyYard };
+  return { onlyYard: data.onlyYard, seq };
 }
 
 export function useSidebarPlaceName({ owner, context, organizationName, pathname }: {
@@ -37,27 +42,42 @@ export function useSidebarPlaceName({ owner, context, organizationName, pathname
 }): string | null {
   const mock = isMockMode();
   const yardId = yardIdOfPath(pathname);
-  const [reach, setReach] = useOwned(owner, mock ? null : context, () => readReach(context!));
+  const reach = useOwned(owner, mock ? null : context, () => readReach(context!));
   const openYard = useOpenYard();
-  const pageName = openYard && openYard.id === yardId && openYard.tenantId === context?.tenantId ? openYard.name : null;
-  const onlyId = reach?.onlyYard?.id;
+  // Ficha lida antes desta pessoa/organização chegar não vale para ela.
+  const since = useMemo(() => stampRequest(), [owner]);
+  const page = openYard && openYard.tenantId === context?.tenantId && openYard.seq > since ? openYard : null;
 
-  // A ficha do pátio único leu um nome mais novo que o do `/me` (renomeado em outra sessão): guarda o dela, para o menu
-  // não voltar ao antigo ao sair da página. Sem nova leitura; outro pátio aberto (um inativo) não renomeia o único.
+  // O que as fichas já leram, por pátio, para o nome novo continuar valendo depois de sair delas. Sem nova leitura.
+  const [seen, setSeen] = useState<{ owner: string; yards: Readonly<Record<string, Named>> } | null>(null);
   useEffect(() => {
-    if (pageName && onlyId === yardId) setReach({ onlyYard: { id: onlyId, name: pageName } });
-  }, [pageName, onlyId]);
+    if (!page) return;
+    setSeen((previous) => {
+      const yards = previous?.owner === owner ? previous.yards : {};
+      return (yards[page.id]?.seq ?? 0) >= page.seq ? previous : { owner, yards: { ...yards, [page.id]: page } };
+    });
+  }, [page?.id, page?.seq, owner]);
+
+  /** Entre o que o `/me` e as fichas disseram deste pátio, o nome do pedido mais novo. */
+  const newestName = (id: string): string | null => {
+    const known: Array<Named | null | undefined> = [
+      reach?.onlyYard?.id === id ? { name: reach.onlyYard.name, seq: reach.seq } : null,
+      seen?.owner === owner ? seen.yards[id] : null,
+      page?.id === id ? page : null,
+    ];
+    return known.reduce<Named | null>((best, next) => (next && (!best || next.seq > best.seq) ? next : best), null)?.name ?? null;
+  };
 
   if (!context) return null;
   if (mock) return organizationName;
   if (!reach) return null;
-  if (pageName) return pageName;
-  if (reach.onlyYard) return reach.onlyYard.name ?? null;
+  if (yardId && page?.id === yardId) return newestName(yardId);
+  if (reach.onlyYard) return reach.onlyYard.id ? newestName(reach.onlyYard.id) : (reach.onlyYard.name ?? null);
   return yardId ? null : organizationName;
 }
 
 /** Uma leitura que só vale para o dono que a pediu. Relê quando um pátio é gravado (`yards:changed`). */
-function useOwned<T>(owner: string, context: YardsApiContext | null, read: () => Promise<T | null>): readonly [T | null, (value: T) => void] {
+function useOwned<T>(owner: string, context: YardsApiContext | null, read: () => Promise<T | null>): T | null {
   const [state, setState] = useState<{ owner: string; value: T | null } | null>(null);
 
   useEffect(() => {
@@ -80,5 +100,5 @@ function useOwned<T>(owner: string, context: YardsApiContext | null, read: () =>
     // `read` é recriada a cada desenho; o que ela lê está todo em `owner` e `context`.
   }, [owner, context]);
 
-  return [context && state?.owner === owner ? state.value : null, (value) => setState({ owner, value })];
+  return context && state?.owner === owner ? state.value : null;
 }
