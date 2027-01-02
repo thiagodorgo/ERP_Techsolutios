@@ -62,7 +62,7 @@ export function classifyTrackDisplay(source: TelemetrySource, count: number, loa
 }
 
 function formatAccuracy(accuracyM: number | null): string {
-  return accuracyM === null ? "—" : `${accuracyM} m`;
+  return accuracyM === null ? "—" : `${Math.round(accuracyM)} m`;
 }
 
 function describePeriod(period: TelemetryPeriod): string {

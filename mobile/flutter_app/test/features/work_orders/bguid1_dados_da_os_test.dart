@@ -506,7 +506,10 @@ void main() {
           expect(find.byKey(const Key('plate-input')), findsOneWidget);
           final dica = find.byKey(const Key('plate-masked-hint'));
           expect(dica, findsOneWidget);
-          expect(t.widget<Text>(dica).data, isNot(contains('ZQ')));
+          // A placa à vista; só os 2 finais, a digitar, são asteriscos.
+          expect(t.widget<Text>(dica).data, 'ABC1D');
+          expect(find.text('**'), findsOneWidget);
+          expect(find.textContaining('•'), findsNothing);
           semFim('diálogo');
 
           await t.enterText(find.byKey(const Key('plate-input')), 'ZQ');

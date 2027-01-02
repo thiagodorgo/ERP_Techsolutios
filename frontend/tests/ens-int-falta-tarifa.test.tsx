@@ -18,7 +18,8 @@ const { adaptStatement } = await import("../src/modules/patios/charges/charges.a
 const { GuiaDebitos } = await import("../src/modules/patios/charges/components/GuiaDebitos");
 const { QuitacaoPanel } = await import("../src/modules/patios/release/components/QuitacaoPanel");
 const { CASH_METHOD_LABELS } = await import("../src/modules/patios/cash/components/CaixaBlocos");
-const { receiptMethodLabel } = await import("../src/modules/patios/release/release.adapter");
+const { deriveReleaseGate, receiptMethodLabel } = await import("../src/modules/patios/release/release.adapter");
+const { ResumoLiberacao } = await import("../src/modules/patios/release/components/ResumoLiberacao");
 const { paymentMethodLabel } = await import("../src/modules/finance/entries/useFinanceActions");
 
 const h = React.createElement;
@@ -62,6 +63,35 @@ for (const [name, render] of SCREENS) {
     }
   });
 }
+
+// Uma diária lançada e paga e outra sem tarifa: saldo zero não é "quitado".
+const PAID = {
+  lines: [{ id: "22222222-2222-4222-8222-222222222222", kind: "DAILY", description: "Diária", quantity: "1.00", unitAmount: "50.00", totalAmount: "50.00", occurredAt: "2027-01-01T12:00:00.000Z", settledAt: "2027-01-01T13:00:00.000Z" }],
+  total: "50.00", paidTotal: "50.00", balance: "0.00",
+};
+test("B-69: com diária sem tarifa a quitação não diz que o veículo está quitado nem trava o botão", () => {
+  const settled = "Este veículo já está quitado";
+  const render = SCREENS[1][1];
+  assert.ok(render(statement(PAID)).includes(settled), "controle: sem pendência, quitado");
+  const html = render(statement({ ...PAID, dailyPending: NO_TARIFF }));
+  assert.ok(html.includes(NO_TARIFF.message));
+  assert.ok(!html.includes(settled));
+});
+test("B-69: o resumo e a lista da liberação mostram o débito pendente pela frase do servidor", () => {
+  const release = { kind: "OWNER", legacyPaidInFull: false } as unknown as Parameters<typeof deriveReleaseGate>[0];
+  const debts = (extra: Record<string, unknown>) => {
+    const gate = deriveReleaseGate(release, [], statement({ ...PAID, ...extra }));
+    return { gate, item: gate.find((entry) => entry.key === "debts_unsettled")! };
+  };
+  const summary = (gate: ReturnType<typeof deriveReleaseGate>) => wrap(h(ResumoLiberacao, { preconditions: gate, onlyPending: false, onTogglePending: noop, onGoTo: noop }));
+  const clean = debts({});
+  assert.equal(clean.item.satisfied, true);
+  assert.match(summary(clean.gate), /Quitados/);
+  const pending = debts({ dailyPending: NO_TARIFF });
+  assert.equal(pending.item.satisfied, false);
+  assert.equal(pending.item.detail, NO_TARIFF.message);
+  assert.doesNotMatch(summary(pending.gate), /Quitados/);
+});
 
 test("C-33: o meio do balcão tem o mesmo nome no caixa, no recibo e no Financeiro", () => {
   assert.equal(paymentMethodLabel("counter_received"), "Balcão, sem meio informado");

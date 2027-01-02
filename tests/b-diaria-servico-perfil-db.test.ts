@@ -444,7 +444,9 @@ if (!historicalYardFixture) test("CA-1a e CA-1b: quita a remoção sem parar a c
   const preview = await f.preview();
   assert.equal(preview.status, 200, JSON.stringify(preview.json));
   assert.equal(preview.json.data.dailyPending.code, "NO_CURRENT_TARIFF");
-  const missing = (await f.statement()).json.data.dailyPending; // B-69: a composição avisa com a mesma frase
+  const statement = await f.statement();
+  assert.equal(statement.status, 200, JSON.stringify(statement.json));
+  const missing = statement.json.dailyPending; // B-69: a composição avisa com a mesma frase
   assert.match(missing.message, /^Falta tarifa para \d+ diárias?\.$/);
   assert.equal(missing.message, preview.json.data.dailyPending.message);
   const paid = await f.pay();

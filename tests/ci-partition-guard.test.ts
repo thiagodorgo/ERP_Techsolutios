@@ -183,6 +183,21 @@ for (const job of ["backend", "postgres"] as const) {
   });
 }
 
+// Papel e permissão vivem em tabela: sem provisionar, o resultado depende de qual arquivo caiu antes na mesma fatia.
+for (const [job, command, suite] of [
+  ["backend-part", "npm run db:provision-rbac", "scripts/run-backend-tests.mjs --part"],
+  ["backend-postgres-part", "npm run db:seed", "scripts/run-postgres-tests.mjs"],
+] as const) {
+  test(`ci.yml · ${job}: cada fatia provisiona os papéis depois das migrações e antes dos testes`, () => {
+    const workflow = readFileSync(path.join(repoRoot, ".github/workflows/ci.yml"), "utf8").replace(/\r\n/g, "\n");
+    const body = workflow.match(new RegExp(`^  ${job}:\\n([\\s\\S]*?)(?=^  [a-zA-Z][a-zA-Z0-9_-]*:)`, "m"))?.[1] ?? "";
+    const migrate = body.indexOf("        run: npx prisma migrate deploy\n");
+    const provision = body.indexOf(`        run: ${command}\n`);
+    const tests = body.indexOf(suite);
+    assert.ok(migrate >= 0 && provision > migrate && tests > provision, `${job}: migrar (${migrate}), provisionar (${provision}), testar (${tests})`);
+  });
+}
+
 // Localização do arquivo de pesos, para quem for depurar a CI: o agregador usa o mesmo DEFAULT.
 test("DEFAULT_WEIGHTS_FILE aponta dentro de scripts/", () => {
   assert.ok(DEFAULT_WEIGHTS_FILE.endsWith(path.join("scripts", "ci-test-weights.json")));

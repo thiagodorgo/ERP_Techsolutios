@@ -380,7 +380,8 @@ export function deriveReleaseGate(
   const chargesPosted = statement != null && (statement.lines.some((line) => line.kind !== "ADJUSTMENT") || release.legacyPaidInFull === true || statement.exemption !== undefined);
   const reconciliationConsistent = statement != null && !statement.reconciliationPending && statement.overAccruedDailies <= 0;
   // Débito exigível = qualquer linha que NÃO seja ADJUSTMENT ainda sem settledAt (espelha o ledger do backend).
-  const debtsSettled = statement != null && !statement.lines.some((line) => line.kind !== "ADJUSTMENT" && !line.settledAt);
+  // Diária sem tarifa também é débito: o servidor recusa a saída enquanto ela não for lançada.
+  const debtsSettled = statement != null && !statement.dailyPending && !statement.lines.some((line) => line.kind !== "ADJUSTMENT" && !line.settledAt);
   const requirementsMet = !checks.some((check) => check.required && !check.satisfied);
   const authorityRegistered = Boolean(release.authorityApprovedAt);
   const recipientIdentified = Boolean(release.recipientName);
@@ -425,7 +426,7 @@ export function deriveReleaseGate(
           ? `${AMOUNT_NOT_AVAILABLE_MESSAGE}.`
           : statement == null
             ? "Guia de débitos indisponível — não é possível confirmar a quitação."
-            : "Há débitos exigíveis em aberto. Registre a quitação.",
+            : statement.dailyPending?.message ?? "Há débitos exigíveis em aberto. Registre a quitação.",
       satisfied: debtsSettled,
       ...(hidden ? { hidden } : {}),
     },

@@ -84,7 +84,7 @@ test("debito nao abre valor declarado nem dinheiro do leilao", async () => {
     document("JUDICIAL_RELEASE_TERM", { courtCaseNumber: "0001", debtOpenAmount: "99.90" }),
   ];
   const impound = {
-    getDetail: async () => ({ process: impoundProcess, legalRestrictions: [], operationalProfile: profile }),
+    getDetail: async () => ({ process: impoundProcess, legalRestrictions: [], operationalProfile: profile, place: { yardName: null, vehicleTypeName: null, currentSpot: null } }),
     listEvents: async () => events,
   };
   const documentService = { listDocuments: async () => documents, getDocument: async () => sale, listDocumentVersions: async () => [sale] };

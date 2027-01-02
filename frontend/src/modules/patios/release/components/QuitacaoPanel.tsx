@@ -47,6 +47,7 @@ export function QuitacaoPanel({
     statement !== null &&
     !underReconciliation &&
     !statement.exemption &&
+    !statement.dailyPending &&
     statement.balance !== null && !/[1-9]/.test(statement.balance) &&
     /[1-9]/.test(statement.paidTotal) &&
     !statement.lines.some((line) => line.kind !== "ADJUSTMENT" && !line.settledAt);

@@ -8,6 +8,7 @@ import '../core/network/api_error.dart';
 import '../features/auth/auth_models.dart';
 import '../shared/brand/patiosul_logo.dart';
 import '../shared/theme/ps_cores.dart';
+import '../shared/ui/password_reveal.dart';
 import 'field_web_session.dart';
 
 String fieldWebLoginMessage(Object error) => switch (error) {
@@ -202,17 +203,21 @@ class _FieldWebLoginScreenState extends State<FieldWebLoginScreen> {
                             ),
                           ),
                           const SizedBox(height: 14),
-                          TextField(
-                            key: const Key('field-password'),
-                            controller: _password,
+                          PasswordReveal(
                             enabled: !session.busy,
-                            obscureText: true,
-                            autofillHints: null,
-                            autocorrect: false,
-                            enableSuggestions: false,
-                            onSubmitted: canEnter ? (_) => _enter() : null,
-                            decoration: const InputDecoration(
-                              labelText: 'Senha',
+                            builder: (obscured, eye) => TextField(
+                              key: const Key('field-password'),
+                              controller: _password,
+                              enabled: !session.busy,
+                              obscureText: obscured,
+                              autofillHints: null,
+                              autocorrect: false,
+                              enableSuggestions: false,
+                              onSubmitted: canEnter ? (_) => _enter() : null,
+                              decoration: InputDecoration(
+                                labelText: 'Senha',
+                                suffixIcon: eye,
+                              ),
                             ),
                           ),
                           const SizedBox(height: 18),
