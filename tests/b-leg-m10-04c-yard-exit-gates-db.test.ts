@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 // B-LEG-M10-04c (servidor) no PostgreSQL, sob papel NOSUPERUSER NOBYPASSRLS: a saída do veículo percorrida pelas ROTAS, com
 // sessão viva. Cada trava (vistoria, documento, liberação, cobrança) recusa com o motivo, sem efeito nenhum, e só o percurso
 // completo tira o veículo do pátio.
@@ -70,6 +71,7 @@ if (!connectionString) {
     await role?.drop();
     for (const tenantId of tenants) {
       await admin.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
         // A trilha de custódia é só-inserção (gatilho): a limpeza roda em modo réplica, só nesta transação.
         await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
         await sweepTenant(tx as never, tenantId, []);

@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -263,6 +264,7 @@ if (!connectionString) {
       const identities = (await rows("SELECT DISTINCT identity_id::text AS id FROM auth_identity_links WHERE tenant_id = $1::uuid", tenantId)).map((row) => row.id as string);
       await admin.$transaction(
         async (tx: any) => {
+          await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
           await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
           await sweepTenant(tx, tenantId, roleIds);
           await tx.$executeRawUnsafe("DELETE FROM auth_identities WHERE id = ANY($1::uuid[])", identities);

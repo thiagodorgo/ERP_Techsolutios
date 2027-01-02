@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -336,6 +337,7 @@ if (!connectionString) {
         ORDER BY c.table_name`,
     );
     await admin.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
       await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
       for (const { table_name } of tabelas) {
         await tx.$executeRawUnsafe(`DELETE FROM "${table_name}" WHERE tenant_id = $1::uuid`, tenantId);

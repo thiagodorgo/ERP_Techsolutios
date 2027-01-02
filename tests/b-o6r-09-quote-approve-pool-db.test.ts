@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 import { completeQuoteFields } from "./helpers/service-quote-complete.js";
 import "dotenv/config";
 
@@ -146,6 +147,7 @@ async function teardown(client: { $queryRawUnsafe: any; $transaction: any }, ten
       ORDER BY c.table_name`,
   );
   await client.$transaction(async (tx: { $executeRawUnsafe: (sql: string, ...p: unknown[]) => Promise<number> }) => {
+    await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
     await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
     for (const { table_name } of tabelas) {
       await tx.$executeRawUnsafe(`DELETE FROM "${table_name}" WHERE tenant_id = $1::uuid`, tenantId);

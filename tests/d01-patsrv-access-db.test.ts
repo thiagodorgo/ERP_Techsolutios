@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 import type { JurisdictionProfile } from "@prisma/client";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -216,6 +217,7 @@ test("D01-DB-MIG: migração 52 concede exatamente seis pares globais e é idemp
     const source = await readFile(new URL("../prisma/migrations/20270120520100_yard_operator_grants/migration.sql", import.meta.url), "utf8");
     const statements = source.replace(/--[^\n]*/g, "").split(";").map((sql) => sql.trim()).filter((sql) => sql && !/^(BEGIN|COMMIT)$/i.test(sql));
     await assert.rejects(admin.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
       // Garante os dois papéis canônicos sem depender do seed do ambiente.
       for (const key of ["operator", "legacy_yard_operator"]) {
         if (!await tx.role.findFirst({ where: { tenant_id: null, key } })) {

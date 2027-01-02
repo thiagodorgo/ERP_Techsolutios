@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -85,7 +86,8 @@ if (!databaseUrl) {
       assert.equal(Number((await admin.financialTitle.findUniqueOrThrow({ where: { id: title.id } })).amount), 300);
     } finally {
       if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
-      if (tenantId) await admin.$transaction(async (tx) => { await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'"); await sweepTenant(tx, tenantId!, []); }, { timeout: 60_000 });
+      if (tenantId) await admin.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL); await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'"); await sweepTenant(tx, tenantId!, []); }, { timeout: 60_000 });
       await role?.drop();
       await admin.$disconnect();
       delete (globalThis as { prisma?: unknown }).prisma;

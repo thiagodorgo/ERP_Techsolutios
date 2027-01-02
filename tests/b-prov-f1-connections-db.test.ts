@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -16,6 +17,7 @@ test("F1 cadastro, máscara, histórico, trilha e rollback de rotação", async 
   try {
 
     await assert.rejects(db.$transaction(async tx => {
+      await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
       await setTenantRlsContext(tx, tenantId);
       await tx.tenant.create({ data: { id: tenantId, name: "F1", slug: tenantId } });
       async function createActor(id: string, key: "tenant_admin" | "auditor") {

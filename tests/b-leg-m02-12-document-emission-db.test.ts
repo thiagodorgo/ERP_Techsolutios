@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 // B-LEG-M02-12a (§7.1) — emissão/reimpressão de termos contra o Postgres 16 real (job `backend-postgres`).
 //
 // O que este arquivo prova: a emissão FRESH grava UMA versão imutável + UMA impressão ligada pelo
@@ -159,6 +160,7 @@ if (!connectionString) {
       for (const tenantId of [fx.tenantA, fx.tenantB]) {
         if (!tenantId) continue;
         await prisma.$transaction(async (tx) => {
+          await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
           await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
           await tx.$executeRawUnsafe("DELETE FROM process_document_prints WHERE tenant_id = $1::uuid", tenantId);
           await tx.$executeRawUnsafe("DELETE FROM impound_presentation_versions WHERE tenant_id = $1::uuid", tenantId);

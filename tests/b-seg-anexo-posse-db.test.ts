@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -282,6 +283,7 @@ test("T-ANX-DB-01 papel sem bypass: custódia e ofício de outro pátio ou organ
   } finally {
     if (server) await closeServer(server);
     for (const tenant of tenants) await admin.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
       await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
       await sweepTenant(tx, tenant.id, [tenant.roleId]);
     }, { timeout: 60_000 });

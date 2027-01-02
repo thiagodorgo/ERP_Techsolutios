@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -187,6 +188,7 @@ test("T-12A-13: release:process basta; a chave delegada sozinha recebe 403", asy
     (globalThis as { prisma?: unknown }).prisma = undefined;
     try {
       await admin.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
         await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
         await tx.$executeRawUnsafe("DELETE FROM audit_logs WHERE tenant_id = $1::uuid", tenantId);
         await tx.$executeRawUnsafe("DELETE FROM user_permission_grants WHERE tenant_id = $1::uuid", tenantId);

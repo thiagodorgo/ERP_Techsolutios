@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import "dotenv/config";
 
@@ -26,6 +27,7 @@ if (!databaseUrl) {
       try {
         for (const tenantId of organizations) {
           await prisma.$transaction(async (tx) => {
+            await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
             await tx.impoundRelease.deleteMany({ where: { tenant_id: tenantId } });
             await tx.processCharge.deleteMany({ where: { tenant_id: tenantId } });
             await tx.impoundProcess.deleteMany({ where: { tenant_id: tenantId } });

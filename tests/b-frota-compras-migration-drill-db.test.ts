@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -229,6 +230,7 @@ if (connectionString) {
       accessRls: true,
     });
     await db.$transaction([
+    db.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL),
       db.$executeRaw`DROP TABLE purchase_quote_share_access`,
       db.$executeRaw`DROP POLICY purchase_quotes_share_lookup_select ON purchase_quotes`,
       db.$executeRaw`DROP POLICY purchase_quotes_share_lookup_update ON purchase_quotes`,

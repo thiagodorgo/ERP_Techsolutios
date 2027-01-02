@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 // B-LEG-M03-03r (fatia 03r) — recorte de pátio nas 11 rotas da cobrança, pela ROTA REAL no PostgreSQL, sob papel
 // efêmero NOSUPERUSER NOBYPASSRLS (o dono do banco atravessa a RLS e não provaria nada).
 //
@@ -580,6 +581,7 @@ async function purgeTenants(admin: any, tenantIds: readonly string[]): Promise<v
         AND table_name IN (SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE')`,
   )) as Array<{ table_name: string }>;
   await admin.$transaction(async (tx: any) => {
+    await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
     await tx.$executeRawUnsafe(`SET LOCAL session_replication_role = 'replica'`);
     for (const { table_name } of tables) {
       await tx.$executeRawUnsafe(`DELETE FROM "${table_name}" WHERE tenant_id = ANY($1::uuid[])`, tenantIds);

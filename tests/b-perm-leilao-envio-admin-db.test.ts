@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 // B-PERM-LEILAO-ENVIO-ADMIN — camada -db: quem envia lote ao leiloeiro, pela ROTA real e pelo banco real.
 // Decisão do dono 18 (`auction:send_lot`: "admin e gestor e quem mais tiver acesso"), confirmada em 19/12 ("O
 // administrador da organização deve poder enviar lote para leilão"), com as respostas Q-LEILAO-1 (gestor: manager e
@@ -309,6 +310,7 @@ if (!connectionString) {
     } finally {
       if (server) await new Promise<void>((resolve, reject) => server!.close((error) => (error ? reject(error) : resolve())));
       await admin.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
         await tx.$executeRaw`SET LOCAL session_replication_role = 'replica'`;
         for (const tenantId of [tenantA, tenantB]) {
           for (const table of [

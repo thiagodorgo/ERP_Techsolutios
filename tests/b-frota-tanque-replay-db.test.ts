@@ -1,3 +1,4 @@
+import { RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -32,6 +33,7 @@ test("[FI-02-tanque-db] mesma chave com outro tanque recusa sem alterar o estoqu
       const tenantId = seededTenantId;
       if (tenantId) {
         await admin.$transaction(async (tx) => {
+          await tx.$executeRawUnsafe(RBAC_WRITE_LOCK_SQL);
           await tx.$executeRaw`SET LOCAL session_replication_role = 'replica'`;
           await sweepTenant(tx, tenantId, []);
         }, { timeout: 60_000 });

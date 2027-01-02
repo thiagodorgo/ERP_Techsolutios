@@ -6,6 +6,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { databaseErrorCodes } from "../src/database/transient-db-error.js";
 import { reapplyOwnRows } from "./helpers/migration-own-rows.js";
+import { RBAC_MIGRATION_LOCK_SQL, RBAC_WRITE_LOCK_SQL } from "./helpers/rbac-table-locks.js";
 
 const input = { grants: {}, scope: "global", statements: [] } as const;
 type Tx = Prisma.TransactionClient;
@@ -20,85 +21,108 @@ function intercept(db: PrismaClient, wrap: (tx: Tx) => Tx): PrismaClient {
   });
 }
 
-test("own rows: duas conexões forçam o nó roles/permissions antes da fotografia, 20 rodadas", { timeout: 120_000 }, async (t) => {
-  assert.ok(process.env.DATABASE_URL, "exige banco descartável migrado");
-  const db = createPrismaClient(process.env.DATABASE_URL, { max: 1 });
-  const other = new pg.Client({ connectionString: process.env.DATABASE_URL });
-  await other.connect();
-  try {
-    for (let round = 1; round <= 20; round++) {
-      await t.test(`rodada ${round}`, async () => {
-        let attempts = 0;
-        let snapshots = 0;
-        let deadlocks = 0;
-        let signalReady!: (pid: number) => void;
-        const ready = new Promise<number>((resolve) => { signalReady = resolve; });
-        const subject = intercept(db, (tx) => new Proxy(tx, {
-          get(target, key, receiver) {
-            if (key === "$queryRawUnsafe") return (...args: Parameters<Tx["$queryRawUnsafe"]>) => {
-              snapshots++;
-              return target.$queryRawUnsafe(...args);
-            };
-            if (key !== "$executeRaw") return Reflect.get(target, key, receiver);
-            return async (...args: Parameters<Tx["$executeRaw"]>) => {
-              attempts++;
-              if (attempts === 1) {
-                // Expõe a primeira aquisição do LOCK composto; a outra conexão já segura roles.
-                await target.$executeRawUnsafe("SET LOCAL deadlock_timeout = '20ms'");
-                const [{ pid }] = (await target.$queryRawUnsafe<Array<{ pid: number }>>("SELECT pg_backend_pid() AS pid")) as [{ pid: number }];
-                await target.$executeRawUnsafe("LOCK TABLE permissions IN SHARE ROW EXCLUSIVE MODE");
-                signalReady(pid);
-              }
-              try {
-                return await target.$executeRaw(...args);
-              } catch (error) {
-                deadlocks++;
-                assert.equal(snapshots, 0, "a vítima ainda não leu nenhuma fotografia");
-                throw error;
-              }
-            };
-          },
-        }));
+// LOCK composto adquire relações da esquerda para a direita. A barreira expõe
+// essa fronteira sem mudar modo, ordem ou transação do participante real.
+function acquisitions(sql: string): string[] {
+  const match = /^LOCK TABLE (.+) IN (.+) MODE$/.exec(sql);
+  assert.ok(match, sql);
+  return match[1]!.split(", ").map((table) => "LOCK TABLE " + table + " IN " + match[2] + " MODE");
+}
 
-        await other.query("BEGIN");
-        await other.query("SET LOCAL deadlock_timeout = '10s'");
-        await other.query("SET LOCAL statement_timeout = '5s'");
-        await other.query("LOCK TABLE roles IN SHARE ROW EXCLUSIVE MODE");
-        const result = reapplyOwnRows(subject, input).then(
-          (report) => ({ report, error: undefined }), (error: unknown) => ({ report: undefined, error }),
-        );
-        try {
-          const pid = await Promise.race([ready, result.then(() => { throw new Error("ajudante terminou antes da barreira"); })]);
-          const deadline = performance.now() + 2_000;
-          let waiting = false;
-          do {
-            const state = await other.query<{ waiting: boolean }>(
-              "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE pid = $1 AND relation = 'roles'::regclass AND NOT granted) AS waiting", [pid],
+for (const [kind, sql] of [
+  ["antiga", "LOCK TABLE roles, permissions, role_permissions IN ROW EXCLUSIVE MODE"],
+  ["escritor", RBAC_WRITE_LOCK_SQL],
+  ["migração", RBAC_MIGRATION_LOCK_SQL],
+] as const) {
+  test("own rows: ordem " + kind + ", duas conexões e uma tentativa, 20 rodadas", { timeout: 120_000 }, async (t) => {
+    assert.ok(process.env.DATABASE_URL, "exige banco descartável migrado");
+    const db = createPrismaClient(process.env.DATABASE_URL, { max: 1 });
+    const other = new pg.Client({ connectionString: process.env.DATABASE_URL });
+    await other.connect();
+    try {
+      for (let round = 1; round <= 20; round++) {
+        await t.test("rodada " + round, async () => {
+          let attempts = 0;
+          let snapshots = 0;
+          let signalReady!: (pid: number) => void;
+          const ready = new Promise<number>((resolve) => { signalReady = resolve; });
+          const subject = intercept(db, (tx) => {
+            attempts++;
+            return new Proxy(tx, {
+              get(target, key, receiver) {
+                if (key === "$queryRawUnsafe") return (...args: Parameters<Tx["$queryRawUnsafe"]>) => {
+                  snapshots++;
+                  return target.$queryRawUnsafe(...args);
+                };
+                if (key !== "$executeRawUnsafe") return Reflect.get(target, key, receiver);
+                return async (...args: Parameters<Tx["$executeRawUnsafe"]>) => {
+                  if (args[0] === RBAC_MIGRATION_LOCK_SQL) {
+                    await target.$executeRawUnsafe("SET LOCAL deadlock_timeout = '20ms'");
+                    const [{ pid }] = await target.$queryRawUnsafe<Array<{ pid: number }>>("SELECT pg_backend_pid() AS pid");
+                    signalReady(pid!);
+                  }
+                  return target.$executeRawUnsafe(...args);
+                };
+              },
+            });
+          });
+          const steps = acquisitions(sql);
+          await other.query("BEGIN");
+          await other.query("SET LOCAL deadlock_timeout = '10s'");
+          await other.query("SET LOCAL statement_timeout = '5s'");
+          let result: Promise<{ report?: Awaited<ReturnType<typeof reapplyOwnRows>>; error?: unknown }> | undefined;
+          let waiting: string[] = [];
+          let held: string[] = [];
+          try {
+            await other.query(steps[0]!);
+            result = reapplyOwnRows(subject, input).then(
+              (report) => ({ report }), (error: unknown) => ({ error }),
             );
-            waiting = state.rows[0]!.waiting;
-          } while (!waiting && performance.now() < deadline);
-          assert.ok(waiting, "barreira: o ajudante segura permissions e espera roles");
-          // Completa o ciclo. Só o ajudante detecta o nó primeiro (20ms contra 10s).
-          await other.query("LOCK TABLE permissions IN SHARE ROW EXCLUSIVE MODE");
-        } finally {
-          await other.query("ROLLBACK");
-        }
-        const outcome = await result;
-        assert.ifError(outcome.error);
-        assert.deepEqual(outcome.report, { before: [], after: [], lost: [], unexpected: [] });
-        assert.equal(deadlocks, 1);
-        assert.equal(attempts, 2, "uma transação nova depois do 40P01 da trava");
-        assert.equal(snapshots, 3, "somente antes, papéis e depois da tentativa que adquiriu a trava");
-        t.diagnostic(`rodada ${round}: nó real, 1 vítima antes da fotografia, 2 tentativas, relatório limpo`);
-      });
+            const pid = await Promise.race([ready, result.then(() => { throw new Error("ajudante terminou antes da barreira"); })]);
+            const deadline = performance.now() + 2_000;
+            do {
+              const state = await other.query<{ rel: string; granted: boolean }>(
+                "SELECT relation::regclass::text AS rel, granted FROM pg_locks WHERE pid = $1 AND relation IN ('permissions'::regclass, 'roles'::regclass, 'role_permissions'::regclass)", [pid],
+              );
+              waiting = state.rows.filter((row) => !row.granted).map((row) => row.rel);
+              held = state.rows.filter((row) => row.granted).map((row) => row.rel);
+            } while (waiting.length === 0 && performance.now() < deadline);
+            assert.equal(waiting.length, 1, "barreira depende da trava observada, não de sleep");
+            for (const step of steps.slice(1)) await other.query(step);
+            // Escritas reais do arranjo roles → permissions → role_permissions.
+            // O portão anterior mantém a ordem exigida pelas FKs.
+            await other.query("INSERT INTO roles (key, name, scope) VALUES ('own_rows_order_probe', 'Prova de ordem', 'system')");
+            await other.query("INSERT INTO permissions (key, description) VALUES ('test:own_rows_order_probe', 'Prova de ordem')");
+            await other.query("INSERT INTO role_permissions (role_id, permission_id) SELECT r.id, p.id FROM roles r CROSS JOIN permissions p WHERE r.key = 'own_rows_order_probe' AND p.key = 'test:own_rows_order_probe'");
+          } finally {
+            await other.query("ROLLBACK");
+            if (result) await result;
+          }
+          const outcome = await result!;
+          assert.equal(attempts, 1, "nenhuma aquisição ou transação é repetida");
+          if (kind === "antiga") {
+            assert.deepEqual(waiting, ["roles"]);
+            assert.ok(held.includes("permissions"));
+            assert.ok(databaseErrorCodes(outcome.error).includes("40P01"));
+            assert.equal(snapshots, 0);
+          } else {
+            assert.ifError(outcome.error);
+            assert.deepEqual(waiting, ["permissions"]);
+            assert.deepEqual(held, [], "não toma roles nem role_permissions antes de permissions");
+            assert.deepEqual(outcome.report, { before: [], after: [], lost: [], unexpected: [] });
+            assert.equal(snapshots, 3);
+          }
+          t.diagnostic(kind + " " + round + ": " + (kind === "antiga" ? "40P01 confirmado" : "sem ciclo") + "; tentativas=" + attempts + "; fotografias=" + snapshots);
+        });
+      }
+    } finally {
+      await other.end();
+      await db.$disconnect();
     }
-  } finally {
-    await other.end();
-    await db.$disconnect();
-  }
-});
+  });
+}
 
-test("own rows: limita a três aquisições e não repete erro de arranjo, fotografia ou migração", async () => {
+test("own rows: propaga erro de aquisição, arranjo, fotografia ou migração sem repetir", async () => {
   assert.ok(process.env.DATABASE_URL, "exige banco descartável migrado");
   const db = createPrismaClient(process.env.DATABASE_URL, { max: 1 });
   try {
@@ -111,25 +135,27 @@ test("own rows: limita a três aquisições e não repete erro de arranjo, fotog
       let attempts = 0;
       const subject = intercept(db, (tx) => new Proxy(tx, {
         get(target, key, receiver) {
-          if (key === "$executeRaw") return async () => { attempts++; throw error; };
+          if (key === "$executeRawUnsafe") return async () => { attempts++; throw error; };
           return Reflect.get(target, key, receiver);
         },
       }));
       await assert.rejects(reapplyOwnRows(subject, input), (caught) => caught === error);
-      assert.equal(attempts, 3, "40P01 persistente devolve o erro original ao esgotar o limite");
+      assert.equal(attempts, 1, "40P01 devolve o erro original na primeira aquisição");
     }
     for (const phase of ["lock-other", "arrange", "snapshot", "body"] as const) {
       let attempts = 0;
       const error = { code: phase === "lock-other" ? "55P03" : "40P01" };
       const subject = intercept(db, (tx) => new Proxy(tx, {
         get(target, key, receiver) {
-          if (key === "$executeRaw") return async (...args: Parameters<Tx["$executeRaw"]>) => {
-            attempts++;
-            if (phase === "lock-other") throw error;
-            return target.$executeRaw(...args);
+          if (key === "$executeRawUnsafe") return async (...args: Parameters<Tx["$executeRawUnsafe"]>) => {
+            if (args[0] === RBAC_MIGRATION_LOCK_SQL) {
+              attempts++;
+              if (phase === "lock-other") throw error;
+              return target.$executeRawUnsafe(...args);
+            }
+            throw error;
           };
           if (key === "$queryRawUnsafe" && phase === "snapshot") return async () => { throw error; };
-          if (key === "$executeRawUnsafe") return async () => { throw error; };
           return Reflect.get(target, key, receiver);
         },
       }));
