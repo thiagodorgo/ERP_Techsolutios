@@ -57,6 +57,7 @@ export function OperationsDispatchesPage() {
 }
 
 function DispatchesScreen() {
+  const { session } = useAuth();
   const [searchParams] = useSearchParams();
   const { activeContext } = useTenantContext();
   const { can, permissions } = usePermissions();
@@ -439,6 +440,8 @@ function DispatchesScreen() {
                           currentStatus={item.status}
                           canUpdate={canUpdateStatus}
                           canCancel={canCancel}
+                          canCreate={canCreate}
+                          viewerIsAssigned={session?.user.id === item.operatorUserId}
                           close={() => closePanel(item.id)}
                           issue={errorFor(`${item.id}:status`)}
                           onSubmit={(payload) => send(`${item.id}:status`, () => updateDispatchStatus(context, item.id, payload), () => closePanel(item.id))}

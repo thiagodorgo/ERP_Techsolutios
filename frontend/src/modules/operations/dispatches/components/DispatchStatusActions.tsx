@@ -2,26 +2,31 @@ import { useState, type ReactNode } from "react";
 
 import { Select } from "../../../../components/ui";
 import { getDispatchStatusLabel } from "../dispatches.adapter";
-import { DISPATCH_STATUSES, type DispatchStatus } from "../dispatches.types";
+import type { DispatchStatus } from "../dispatches.types";
+import { nextDispatchStatuses } from "../dispatches-view.logic";
 import { DispatchActionDialog } from "./DispatchActionDialog";
 
 export function DispatchStatusActions({
-  currentStatus, canUpdate, canCancel, close, issue, onSubmit,
+  currentStatus, canUpdate, canCancel, canCreate = false, viewerIsAssigned = false, close, issue, onSubmit,
 }: {
   readonly currentStatus: DispatchStatus;
   readonly canUpdate: boolean;
   readonly canCancel: boolean;
+  readonly canCreate?: boolean;
+  readonly viewerIsAssigned?: boolean;
   readonly close: () => void;
   readonly issue: ReactNode;
   readonly onSubmit: (payload: { status: DispatchStatus; observation: string; reason?: string }) => Promise<void>;
 }) {
   const [status, setStatus] = useState<string>(() => {
     if (!canUpdate) return "cancelled";
-    return currentStatus === "cancelled" && !canCancel ? "" : currentStatus;
+    return "";
   });
-  const [observation, setObservation] = useState("Situação atualizada pela operação.");
+  const [observation, setObservation] = useState("");
   const [reason, setReason] = useState("");
-  const options = DISPATCH_STATUSES.filter((item) => item === "cancelled" ? canCancel : canUpdate);
+  const options: DispatchStatus[] = canUpdate && (currentStatus !== "draft" || canCreate)
+    ? nextDispatchStatuses(currentStatus, { viewerIsAssigned }) : [];
+  if (canCancel && !["completed", "cancelled", "failed"].includes(currentStatus)) options.push("cancelled");
   const chosen = options.find((option) => option === status);
   const cancelled = chosen === "cancelled";
   const blocked = !chosen || (cancelled && !reason.trim());

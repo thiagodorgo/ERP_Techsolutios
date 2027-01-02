@@ -67,3 +67,40 @@ export function describeDispatchWriteError(error: unknown): string {
   if (status === 400 || status === 422) return "Confira os dados informados e tente de novo. Nada foi gravado.";
   return "Não foi possível confirmar a alteração. Veja na lista se ela já aparece antes de tentar de novo.";
 }
+
+/** Espelho das transições do servidor; cancelar e reatribuir têm ações próprias. */
+export function nextDispatchStatuses(status: DispatchStatus, { viewerIsAssigned }: { readonly viewerIsAssigned: boolean }): DispatchStatus[] {
+  const transitions: Record<DispatchStatus, readonly DispatchStatus[]> = {
+    draft: ["assigned"], assigned: ["accepted", "on_route", "failed"],
+    accepted: ["on_route", "arrived", "failed"], on_route: ["arrived", "failed"],
+    arrived: ["in_service", "failed"], in_service: ["completed", "failed"],
+    reassigned: ["accepted", "on_route", "failed"], completed: [], cancelled: [], failed: [],
+  };
+  return transitions[status].filter(next => {
+    if (next === "accepted") return viewerIsAssigned;
+    return true;
+  });
+}
+
+export function describeDispatchRefusal(error: unknown): string {
+  if (!(error instanceof ApiError)) return describeDispatchWriteError(error);
+  if (error.code === "FIELD_DISPATCH_WORK_ORDER_TERMINAL") return "A ordem de serviço está encerrada e não permite este despacho.";
+  const messages: Readonly<Record<string, string>> = {
+    not_assigned_to_actor: "Só o próprio técnico deste despacho pode realizar esta ação.",
+    dispatch_activation_requires_dispatcher: "O seu perfil não permite ativar este rascunho.",
+    active_dispatch_exists: "Este chamado já tem um despacho aberto. Confira o despacho atual.",
+    invalid_status_transition: "Esta transição de situação não é permitida. Confira a situação atual.",
+    status_unchanged: "O despacho já está nesta situação. Escolha a próxima situação.",
+    terminal_dispatch: "Este despacho está encerrado e não permite alterações.",
+    dispatch_changed_concurrently: "Atualizado por outra pessoa. Confira o despacho atual antes de gravar.",
+    technician_change_requires_authorization: "Atendimento iniciado. A troca de técnico exige autorização.",
+    vehicle_choice_required: "Escolha uma viatura ou Sem viatura para confirmar a troca de técnico.",
+    tow_vehicle_unavailable: "Esta viatura não está disponível. Escolha outra viatura.",
+    tow_vehicle_required: "Escolha uma viatura ou Sem viatura.",
+    target_not_field_technician: "A pessoa escolhida não é um Técnico de Campo válido.",
+    cancel_reason_required: "Informe o motivo do cancelamento.",
+    idempotency_key_reused: "Os dados desta tentativa mudaram. Confira o despacho antes de tentar novamente.",
+    sync_busy: "Não foi possível confirmar a alteração. A sincronização está em andamento; confira o despacho.",
+  };
+  return (error.reason && messages[error.reason]) || describeDispatchWriteError(error);
+}

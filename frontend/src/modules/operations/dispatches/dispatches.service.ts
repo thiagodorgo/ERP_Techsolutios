@@ -96,14 +96,14 @@ export type DispatchDetailResult = {
   readonly forbidden?: boolean;
 };
 
-export async function getDispatchFromApi(context: DispatchesApiContext, dispatchId: string): Promise<DispatchDetailResult> {
+export async function getDispatchFromApi(context: DispatchesApiContext, dispatchId: string, options: { readonly enrich?: boolean } = {}): Promise<DispatchDetailResult> {
   if (isMockMode()) return { dispatch: getMockDispatchDetail(dispatchId), source: "mock" };
 
   try {
     const response = await apiRequest<unknown>(`/operations/dispatches/${dispatchId}`, context);
     const dispatch = adaptDispatchResponse(response);
     if (!dispatch) return { dispatch: null, source: "fallback", fallbackReason: "A resposta não trouxe um despacho válido." };
-    const [enriched] = await enrichWithWorkOrdersIfAllowed(context, [dispatch]);
+    const [enriched] = options.enrich === false ? [dispatch] : await enrichWithWorkOrdersIfAllowed(context, [dispatch]);
     return { dispatch: { ...dispatch, ...enriched }, source: "api" };
   } catch (err) {
     if (err instanceof ApiError) {
@@ -143,6 +143,15 @@ export async function reassignDispatch(context: DispatchesApiContext, dispatchId
     ...context,
     method: "PATCH",
     body: payload,
+  });
+  return requireDispatch(response);
+}
+
+/** A troca exige escolha explícita: automático só é válido na criação. */
+export async function changeDispatchVehicle(context: DispatchesApiContext, dispatchId: string, choice: { readonly towVehicleId: string | null }): Promise<DispatchDetail> {
+  if (isMockMode()) return { ...getMockDispatchDetail(dispatchId), towVehicleId: choice.towVehicleId };
+  const response = await apiRequest<unknown>(`/operations/dispatches/${encodeURIComponent(dispatchId)}/vehicle`, {
+    ...context, method: "PATCH", body: { towVehicleId: choice.towVehicleId },
   });
   return requireDispatch(response);
 }
