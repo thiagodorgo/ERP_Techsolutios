@@ -16,8 +16,8 @@ test("pagamento em massa conserva a segunda pessoa, responde por lote e repete s
   const make = async (author: string) => {
     const id = randomUUID(), lotId = randomUUID();
     impound.seedProcessForTests({ id, tenantId, profileId: randomUUID(), vehicleUnidentified: true, originAuthority: "Autoridade", status: "AUCTION_ELIGIBLE", enteredAt, frozenAt, custodySeqHead: 0, createdAt: enteredAt, updatedAt: enteredAt });
-    repository.seedAttemptForTests({ id: randomUUID(), tenantId, processId: id, roundNumber: 1, outcome: "SOLD", recordedBy: author, soldAmount: "1500.00", createdAt: enteredAt, updatedAt: enteredAt });
     await repository.registerEdictAtomic({ tenantId, processId: id, roundNumber: 1, occurredAt: enteredAt });
+    repository.seedAttemptForTests({ id: randomUUID(), tenantId, processId: id, roundNumber: 1, outcome: "SOLD", recordedBy: author, soldAmount: "1500.00", createdAt: enteredAt, updatedAt: enteredAt });
     impound.seedProcessForTests({ ...(await impound.findProcessById(tenantId, id))!, status: "AUCTIONED" });
     repository.mutateEdictForTests(tenantId, id, 1, { eventId, conduct: "AUCTIONEER" });
     repository.addLotForTests({ id: lotId, tenantId, eventId, processId: id, status: "PLANNED", createdAt: enteredAt, updatedAt: enteredAt } as never);
