@@ -14280,3 +14280,74 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+/* início opmap-dsp: caixa Despacho e janelas do Mapa Operacional (B-MAPA-DESPACHO) */
+.opmap-dsp-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; margin: 0; font-size: 12.5px; }
+.opmap-dsp-body { flex: 1; min-height: 0; overflow-y: auto; display: grid; gap: var(--space-8); align-content: start; margin: 0; padding: var(--space-8) var(--space-12) 0; border: 0; min-width: 0; }
+.opmap-dsp-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+.opmap-dsp-props { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 12px; margin: 0; align-content: start; }
+.opmap-dsp-props--three { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 18px; }
+.opmap-dsp-props--four { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 18px; }
+.opmap-dsp-props > div { min-width: 0; }
+.opmap-dsp-props dt, .opmap-dsp-sec { font-size: 10.5px; font-weight: 700; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.03em; }
+.opmap-dsp-props dd { margin: 1px 0 0; font-weight: 600; color: var(--text-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.opmap-dsp-props > .opmap-dsp-wide, .opmap-dsp-fields > .opmap-dsp-wide { grid-column: 1 / -1; }
+.opmap-dsp-sec { margin: 0 0 var(--space-4); font-weight: 800; }
+.opmap-dsp-techs, .opmap-dsp-history { border: 1px solid var(--border-subtle); border-radius: 9px; overflow-y: auto; max-height: 152px; }
+.opmap-dsp-techs label { display: flex; align-items: center; gap: var(--space-8); height: 38px; padding: 0 var(--space-10); cursor: pointer; }
+.opmap-dsp-techs label + label, .opmap-dsp-history li + li { border-top: 1px solid var(--border-subtle); }
+.opmap-dsp-techs label:hover { background: var(--surface-panel-muted); }
+.opmap-dsp-techs label:has(input:checked) { background: var(--tela-info-fundo); }
+.opmap-dsp-techs label:has(:focus-visible) { outline: 2px solid var(--tela-info); outline-offset: -2px; }
+.opmap-dsp-techs input { width: 15px; height: 15px; margin: 0; accent-color: var(--tela-acao); }
+.opmap-dsp-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--text-secondary); }
+.opmap-dsp-dot[data-status="available"] { background: var(--ps-ok); }
+.opmap-dsp-dot[data-status="route"] { background: var(--color-status-info); }
+.opmap-dsp-dot[data-status="service"] { background: var(--color-status-pending); }
+.opmap-dsp-techname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; color: var(--text-primary); }
+.opmap-dsp-travel { flex: none; font-size: 11.5px; font-weight: 700; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.opmap-dsp-travel[data-tone="good"] { color: var(--color-status-success); }
+.opmap-dsp-travel[data-tone="mid"] { color: var(--color-status-warning); }
+.opmap-dsp-fields { display: grid; grid-template-columns: 1.5fr 1fr 1.5fr; gap: var(--space-12); align-items: start; }
+.opmap-dsp-fields--two { grid-template-columns: 1fr 1fr; }
+.opmap-dsp-fields--one { grid-template-columns: 1fr; }
+.opmap-dsp-fields .ui-field { gap: var(--space-4); min-width: 0; }
+.opmap-dsp-fields .ui-field > span:first-child { font-size: 11.5px; }
+.opmap-dsp-fields select, .opmap-dsp-fields input { width: 100%; min-height: 38px; font-size: 12.5px; text-overflow: ellipsis; }
+.opmap-dsp-vehicle { display: grid; gap: var(--space-4); min-width: 0; }
+.opmap-dsp-holder { justify-self: start; background: color-mix(in srgb, var(--color-status-warning) 18%, var(--surface-panel)); color: var(--text-strong); }
+.opmap-dsp-foot { flex: none; display: flex; align-items: center; gap: var(--space-6); margin-top: var(--space-8); padding: 7px var(--space-12); border-top: 1px solid var(--border-subtle); background: var(--surface-panel); }
+.opmap-dsp-foot .ui-button { min-height: 36px; font-size: 12.5px; }
+.opmap-dsp-spacer { flex: 1; }
+.opmap-dsp-foot .opmap-dsp-danger { color: var(--color-status-danger); }
+.opmap-dsp-stages { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(6, 1fr); }
+.opmap-dsp-stages li { position: relative; padding-top: 20px; text-align: center; font-size: 11px; font-weight: 700; color: var(--text-secondary); }
+.opmap-dsp-stages li::before { content: ""; position: absolute; z-index: 1; top: 4px; left: 50%; width: 12px; height: 12px; margin-left: -6px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--border-strong); background: var(--surface-panel); }
+.opmap-dsp-stages li + li::after { content: ""; position: absolute; top: 9px; right: 50%; width: 100%; height: 2px; background: var(--border-strong); }
+.opmap-dsp-stages li.done { color: var(--text-strong); }
+.opmap-dsp-stages li.done::before { border-color: var(--color-status-success); background: var(--color-status-success); }
+.opmap-dsp-stages li.done::after { background: var(--color-status-success); }
+.opmap-dsp-stages li.current::before { box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-status-success) 25%, transparent); }
+.opmap-dsp-stages small { display: block; min-height: 14px; font-size: 11px; font-weight: 600; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.opmap-dsp-history { list-style: none; margin: 0; padding: 0; max-height: 132px; }
+.opmap-dsp-history li { display: flex; align-items: center; gap: var(--space-8); min-height: 32px; padding: 0 var(--space-10); font-size: 12px; }
+.opmap-dsp-history time { flex: none; font-weight: 700; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.opmap-dsp-history span:not(.pat-pill) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.opmap-dsp-history button { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-8); min-height: 32px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.opmap-dsp-heading { display: inline-flex; align-items: center; gap: var(--space-6); min-width: 0; font-variant-numeric: tabular-nums; }
+.opmap-dsp-pill { background: var(--tela-info-fundo); color: var(--tela-info-forte); }
+.opmap-dsp-pill[data-tone="danger"] { background: color-mix(in srgb, var(--color-status-danger) 14%, var(--surface-panel)); color: var(--color-status-danger); }
+.opmap-dsp-pill[data-tone="warning"] { background: color-mix(in srgb, var(--color-status-warning) 16%, var(--surface-panel)); color: var(--text-strong); }
+.opmap-dsp-pill[data-tone="success"] { background: color-mix(in srgb, var(--color-status-success) 16%, var(--surface-panel)); color: var(--text-strong); }
+.opmap-dsp-pill[data-tone="pending"] { background: color-mix(in srgb, var(--color-status-pending) 14%, var(--surface-panel)); color: var(--text-strong); }
+.opmap-dsp-empty { margin: 0; padding: var(--space-8) var(--space-10); text-align: center; color: var(--text-secondary); font-size: 12.5px; }
+.opmap-dsp-blank { padding: 22px var(--space-10); }
+.opmap-dsp-note { display: flex; align-items: center; justify-content: space-between; gap: var(--space-8); margin: 0; padding: var(--space-6) var(--space-12); font-weight: 700; color: var(--text-strong); background: color-mix(in srgb, var(--color-status-warning) 14%, var(--surface-panel)); }
+.opmap-dsp-error { margin: 0; font-size: 12px; font-weight: 700; color: var(--color-status-danger); }
+.opmap-dsp-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.opmap-dsp-window { display: grid; gap: var(--space-16); min-width: 0; }
+.dispatch-action-fields > .opmap-dsp-window { grid-column: 1 / -1; }
+.ui-modal.ui-modal--landscape:has(.opmap-dsp-window) { width: min(760px, 90vw); }
+.ui-modal.ui-modal--landscape:has(.opmap-dsp-ficha) { width: min(880px, 90vw); }
+.ui-modal:has(.opmap-dsp-window--cancel) .dispatch-action-dialog__footer .ui-button:last-child { border-color: var(--color-status-danger); background: var(--color-status-danger); }
+/* fim opmap-dsp */
