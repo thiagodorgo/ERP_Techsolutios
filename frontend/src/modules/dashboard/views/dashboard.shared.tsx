@@ -260,12 +260,6 @@ export function DashStatusStrip({ model }: { readonly model: DashboardViewModel 
 }
 
 /** "Acesso não permitido" DENTRO de um bloco (403 de uma fonte secundária). */
-export function BlockForbidden({ children }: { readonly children: ReactNode }) {
-  return (
-    <StatePanel embedded tone="forbidden" title="Acesso não permitido." detail={children} />
-  );
-}
-
 export function BlockEmpty({ children, state = "empty" }: { readonly children: ReactNode; readonly state?: "empty" | "error" }) {
   if (state === "error") return <StatePanel embedded tone="error" title="Não foi possível carregar" detail={children} />;
   return <StatePanel embedded tone="empty" title="Nenhum registro" detail={children} />;
@@ -591,10 +585,18 @@ export function VolumeBars({
   );
 }
 
-/** O corpo do bloco de volume por estado: acesso não permitido, carregando, erro, vazio ou as barras. */
+/** Quadros que o perfil pode abrir: sem a permissão, ou recusado pelo servidor, o quadro não aparece. Falha de carga continua à vista. */
+export function visibleBlocks(model: Pick<DashboardViewModel, "access" | "series" | "dispatches" | "locations">) {
+  return {
+    volume: model.access.readWorkOrders && model.series.status !== "forbidden",
+    dispatches: model.access.readDispatches && model.dispatches.status !== "forbidden",
+    field: model.access.readLocations && model.locations.status !== "forbidden",
+  };
+}
+
+/** O corpo do bloco de volume por estado: carregando, erro, vazio ou as barras. */
 export function volumeBody(model: DashboardViewModel, points: readonly WorkOrderTimeseriesPoint[], render: () => ReactNode): ReactNode {
   const { series } = model;
-  if (!model.access.readWorkOrders || series.status === "forbidden") return <BlockForbidden>Seu perfil não tem permissão para ver o volume de ordens de serviço.</BlockForbidden>;
   if (series.status === "loading") return <span className="pat-skel" data-state="loading" style={{ display: "block", height: 150 }} />;
   if (series.status === "error")
     return (
@@ -607,6 +609,7 @@ export function volumeBody(model: DashboardViewModel, points: readonly WorkOrder
 }
 
 export function VolumeCard({ model, className, subtitle, children }: { readonly model: DashboardViewModel; readonly className?: string; readonly subtitle?: string; readonly children?: ReactNode }) {
+  if (!visibleBlocks(model).volume) return null;
   return (
     <section className={className ? `pat-card ${className}` : "pat-card"}>
       <div className="pat-dash-chart-head">
@@ -750,9 +753,9 @@ const DISPATCH_PRIORITY_LABEL: Record<string, string> = { urgent: "Urgente", hig
 
 export function DispatchesCard({ model }: { readonly model: DashboardViewModel }) {
   const { dispatches } = model;
+  if (!visibleBlocks(model).dispatches) return null;
   let body: ReactNode;
-  if (!model.access.readDispatches || dispatches.status === "forbidden") body = <BlockForbidden>Seu perfil não acompanha despachos.</BlockForbidden>;
-  else if (dispatches.status === "loading") body = <SkeletonRows cols={5} />;
+  if (dispatches.status === "loading") body = <SkeletonRows cols={5} />;
   else if (dispatches.status === "error") body = <BlockEmpty state="error">Não foi possível carregar os despachos.</BlockEmpty>;
   else {
     const rows = deriveActiveDispatchRows(dispatches.items, 5);
@@ -839,9 +842,9 @@ export const fieldLabel = (location: FieldLocationItem) => fieldStatusMeta(locat
 
 export function FieldCard({ model, filter = null, onClearFilter }: { readonly model: DashboardViewModel; readonly filter?: string | null; readonly onClearFilter?: () => void }) {
   const { locations } = model;
+  if (!visibleBlocks(model).field) return null;
   let body: ReactNode;
-  if (!model.access.readLocations || locations.status === "forbidden") body = <BlockForbidden>Seu perfil não vê a localização dos operadores.</BlockForbidden>;
-  else if (locations.status === "loading") body = <SkeletonRows cols={3} />;
+  if (locations.status === "loading") body = <SkeletonRows cols={3} />;
   else if (locations.status === "error") body = <BlockEmpty state="error">Não foi possível carregar as localizações.</BlockEmpty>;
   else {
     const visible = filter ? locations.items.filter((location) => fieldLabel(location) === filter) : locations.items;

@@ -85,7 +85,7 @@ test("[DB5] detalhe da linha: endereço e técnico vêm do GET /work-orders/:id 
   assert.match(detail, /Av\. Industrial, 1\.240 — Santo André\/SP/);
   assert.match(visibleText(detail), /Técnico ?: Atribuído /, "sem nome inventado: a OS não traz o nome (P-WO-LIST-TECH-NAME)");
   assert.match(detail, /Atividade recente desta OS/);
-  assert.match(visibleText(detail), /OS atribuída — Ordem de servico atribuida\./);
+  assert.match(visibleText(detail), /OS atribuída — Ordem de serviço atribuída\./);
   assert.match(detail, />Abrir OS</);
   const unassigned = render({ state: { linha: "crit:OS-2026-0418" }, rowDetail: { "wo-0418": { status: "ready", workOrder: { ...workOrder, assignedOperatorId: null } as unknown as WorkOrderDetail } } });
   assert.match(unassigned, /A atribuir/);
@@ -93,14 +93,14 @@ test("[DB5] detalhe da linha: endereço e técnico vêm do GET /work-orders/:id 
   assert.match(error, /data-state="error">Não foi possível carregar/);
 });
 
-test("[DB6] 'Campo agora' (5 situações) filtra o 'Status de campo'; sem localização, o bloco diz 'Acesso não permitido'", () => {
+test("[DB6] 'Campo agora' (5 situações) filtra o 'Status de campo'; sem localização, o bloco não aparece", () => {
   const html = render();
   assert.match(visibleText(section(html, "Campo agora")), /5 operadores/);
   const filtered = render({ state: { campo: "Sem sinal recente" } });
   const field = section(filtered, "Status de campo");
   assert.match(field, /Filtro: Sem sinal recente/);
   assert.deepEqual(rowKeys(field), ["loc:l1"]);
-  assert.match(section(render({}, ["dashboard:read", "work_orders:read"]), "Campo agora"), /data-state="forbidden"/);
+  assert.doesNotMatch(render({}, ["dashboard:read", "work_orders:read"]), /Campo agora|Status de campo/);
 });
 
 test("[DB7] estados §7: carregando sem número · vazio · erro com 'Tentar novamente' · acesso não permitido · desatualizado", () => {
