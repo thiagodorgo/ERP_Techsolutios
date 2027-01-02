@@ -14327,7 +14327,8 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .opmap-dsp-error { margin: 0; font-size: 12px; font-weight: 700; color: var(--color-status-danger); }
 .opmap-dsp-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .opmap-dsp-window { display: grid; gap: var(--space-16); min-width: 0; }
-.ui-modal--landscape:has(.opmap-dsp-window) { width: min(760px, 90vw); }
-.ui-modal--landscape:has(.opmap-dsp-ficha) { width: min(880px, 90vw); }
-.ui-modal:has(.opmap-dsp-window--cancel) button[type="submit"] { border-color: var(--color-status-danger); background: var(--color-status-danger); }
+.dispatch-action-fields > .opmap-dsp-window { grid-column: 1 / -1; }
+.ui-modal.ui-modal--landscape:has(.opmap-dsp-window) { width: min(760px, 90vw); }
+.ui-modal.ui-modal--landscape:has(.opmap-dsp-ficha) { width: min(880px, 90vw); }
+.ui-modal:has(.opmap-dsp-window--cancel) .dispatch-action-dialog__footer .ui-button:last-child { border-color: var(--color-status-danger); background: var(--color-status-danger); }
 /* fim opmap-dsp */

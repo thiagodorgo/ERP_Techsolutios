@@ -45,6 +45,8 @@ export type DispatchDraft = {
   readonly vehicle: string;
   readonly status: "assigned" | "draft";
   readonly observation: string;
+  /** Depois de uma impossibilidade: a viatura tem de ser escolhida, sem a automática (que repetiria a que não serviu). */
+  readonly vehicleRequired?: boolean;
 };
 
 export const EMPTY_DISPATCH_DRAFT: DispatchDraft = { vehicle: "", status: "assigned", observation: "" };
@@ -164,7 +166,7 @@ export function OperationsDispatchForm({
       className="opmap-dsp-panel"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!canDispatch || busy || !draft.operatorUserId) return;
+        if (!canDispatch || busy || !draft.operatorUserId || (draft.vehicleRequired && !draft.vehicle)) return;
         onRequestDispatch({ ...draft, operatorUserId: draft.operatorUserId });
       }}
     >
@@ -216,7 +218,7 @@ export function OperationsDispatchForm({
         </div>
         {canDispatch ? (
           <div className="opmap-dsp-fields">
-            <DispatchVehicleSelect vehicles={vehicles} value={draft.vehicle} onChange={(vehicle) => onDraftChange({ ...draft, vehicle })} operatorUserId={draft.operatorUserId} orderVehicleId={call.orderVehicleId} />
+            <DispatchVehicleSelect vehicles={vehicles} value={draft.vehicle} onChange={(vehicle) => onDraftChange({ ...draft, vehicle })} operatorUserId={draft.operatorUserId} orderVehicleId={call.orderVehicleId} allowAutomatic={!draft.vehicleRequired} />
             <Select label="Situação inicial" value={draft.status} onChange={(event) => onDraftChange({ ...draft, status: event.target.value as DispatchDraft["status"] })}>
               <option value="assigned">Atribuído</option>
               <option value="draft">Rascunho</option>
@@ -230,7 +232,7 @@ export function OperationsDispatchForm({
         {call.canLocate && onLocate ? <Button type="button" variant="secondary" size="sm" onClick={onLocate} disabled={busy}>Localizar no mapa</Button> : null}
         <span className="opmap-dsp-spacer" />
         {onBack ? <Button type="button" variant="secondary" size="sm" onClick={onBack} disabled={busy}>Voltar</Button> : null}
-        {canDispatch ? <Button type="submit" size="sm" disabled={busy || !draft.operatorUserId}>{call.agency ? "Designar guincho" : "Despachar"}</Button> : null}
+        {canDispatch ? <Button type="submit" size="sm" disabled={busy || !draft.operatorUserId || Boolean(draft.vehicleRequired && !draft.vehicle)}>{call.agency ? "Designar guincho" : "Despachar"}</Button> : null}
       </div>
     </form>
   );

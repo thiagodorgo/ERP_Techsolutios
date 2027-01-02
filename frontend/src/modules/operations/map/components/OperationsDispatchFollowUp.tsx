@@ -139,7 +139,9 @@ export function OperationsDispatchFollowUp({
         {!closed && permissions.cancel ? <Button type="button" size="sm" variant="ghost" className="ui-button ui-button--ghost ui-button--sm opmap-dsp-danger" disabled={busy} onClick={() => onAction("cancel")}>Cancelar despacho</Button> : null}
         {onOpenOrder ? <Button type="button" size="sm" variant="ghost" onClick={onOpenOrder}>Abrir a ordem</Button> : null}
         <span className="opmap-dsp-spacer" />
-        {!closed && permissions.create ? <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => onAction("vehicle")}>Trocar viatura</Button> : null}
+        {!closed && permissions.create ? (
+          <Button type="button" size="sm" variant="secondary" disabled={busy || ARRIVED.includes(dispatch.status)} title={ARRIVED.includes(dispatch.status) ? "Atendimento iniciado" : undefined} onClick={() => onAction("vehicle")}>Trocar viatura</Button>
+        ) : null}
         {!closed && permissions.reassign && dispatch.status !== "draft" ? (
           <Button type="button" size="sm" variant="secondary" disabled={busy || ARRIVED.includes(dispatch.status)} title={ARRIVED.includes(dispatch.status) ? "Atendimento iniciado" : undefined} onClick={() => onAction("technician")}>Trocar técnico</Button>
         ) : null}

@@ -123,7 +123,11 @@ export function OperationsDispatchBox(props: OperationsDispatchBoxProps) {
         tracking={props.tracking}
         permissions={props.permissions}
         onAction={props.onAction}
-        onRedispatch={() => setRedispatchOf(dispatch.id)}
+        onRedispatch={() => {
+          // Falhou (impossibilidade): nada de viatura pré-escolhida.
+          changeDraft({ ...(all[call.workOrderId] ?? EMPTY_DISPATCH_DRAFT), vehicle: "", vehicleRequired: dispatch.status === "failed" });
+          setRedispatchOf(dispatch.id);
+        }}
         onOpenOrder={props.onOpenOrder}
         historyError={props.historyError}
         onRetryHistory={props.onRetryHistory}

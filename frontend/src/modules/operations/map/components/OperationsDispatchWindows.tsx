@@ -135,7 +135,7 @@ function ConfirmWindow(props: WindowProps & { readonly spec: Extract<DispatchWin
         <div className={draft ? "opmap-dsp-fields opmap-dsp-fields--one" : "opmap-dsp-fields"}>
           {draft ? null : (
             <>
-              <DispatchVehicleSelect vehicles={vehicles} value={request.vehicle} onChange={(vehicle) => setRequest({ ...request, vehicle })} operatorUserId={request.operatorUserId} orderVehicleId={call.orderVehicleId} />
+              <DispatchVehicleSelect vehicles={vehicles} value={request.vehicle} onChange={(vehicle) => setRequest({ ...request, vehicle })} operatorUserId={request.operatorUserId} orderVehicleId={call.orderVehicleId} allowAutomatic={!request.vehicleRequired} />
               <Select label="Situação inicial" value={request.status} onChange={(event) => setRequest({ ...request, status: event.target.value as DispatchConfirmRequest["status"] })}>
                 <option value="assigned">Atribuído</option>
                 <option value="draft">Rascunho</option>
