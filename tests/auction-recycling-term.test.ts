@@ -54,5 +54,5 @@ test("§ 18 sem AR usa a entrada só com outro aviso registrado sem chave juríd
   const facts = { enteredAt, ownerNotified: true, registeredNotice: true };
   assert.equal(assertRecyclingTerm(facts, act, now), "UNRECOVERABLE");
   assert.throws(() => assertRecyclingTerm({ ...facts, registeredNotice: false }, act, now), { reason: "recycling_owner_not_notified" });
-  assert.equal(assertRecyclingTerm(facts, act, now), "UNRECOVERABLE");
+  assert.throws(() => assertRecyclingTerm(facts, act, new Date(enteredAt.getTime() + 59 * 86_400_000)), { reason: "recycling_term_not_reached" });
 });
