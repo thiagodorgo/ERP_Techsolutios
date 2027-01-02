@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { installMiniDom } from "./helpers/mini-dom";
+import { elements, installMiniDom, propsOf } from "./helpers/mini-dom";
 import type { DispatchDetail, DispatchesApiContext } from "../src/modules/operations/dispatches/dispatches.types";
 
 process.env.VITE_USE_MOCKS = "false";
@@ -9,6 +9,8 @@ const { createElement: h, act, StrictMode } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { createMapDispatchActions, useMapDispatchActions } = await import("../src/modules/operations/map/hooks/useMapDispatchActions");
 const { useDispatchFollowUp } = await import("../src/modules/operations/map/hooks/useDispatchFollowUp");
+const { DispatchActionDialog } = await import("../src/modules/operations/dispatches/components/DispatchActionDialog");
+const { DispatchVehicleChangeForm } = await import("../src/modules/operations/dispatches/components/DispatchVehicleChangeForm");
 const originalFetch = globalThis.fetch;
 test.afterEach(() => { globalThis.fetch = originalFetch; });
 const now = "2027-01-02T02:00:00.000Z";
@@ -144,5 +146,52 @@ test("T-14/T-21 acompanhamento: resposta velha não substitui detalhe novo; 403 
     await act(async () => { refresh = hook.refresh(); });
     await act(async () => { requests[2]!.resolve(refuse(403, "permission_required")); await refresh; });
     assert.equal(hook.detail, null); assert.match(hook.problem!, /permissão/);
+  } finally { await act(async () => root.unmount()); dom.doc.body.removeChild(container); }
+});
+
+test("T-26 diálogo gravando: um envio, campos travados e Escape consumido sem fechar", async () => {
+  const gate = deferred<void>();
+  let writes = 0; let closes = 0;
+  const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+  const root = createRoot(container as unknown as Element);
+  try {
+    await act(async () => root.render(h(DispatchActionDialog, { title: "Confirmar despacho", close() { closes++; }, issue: null,
+      children: h("input", { defaultValue: "Digitado" }), submit: async () => { writes++; await gate.promise; }, submitLabel: "Salvar", busyLabel: "Salvando", blocked: false, landscape: true })));
+    const save = elements(container, el => el.localName === "button" && el.textContent === "Salvar")[0]!;
+    await act(async () => { save.click(); save.click(); });
+    assert.equal(writes, 1);
+    assert.equal(propsOf(elements(container, el => el.localName === "fieldset")[0]!).disabled, true);
+    let prevented = false; let stopped = false;
+    const escape = { key: "Escape", preventDefault() { prevented = true; }, stopPropagation() { stopped = true; } };
+    for (const listener of dom.doc.listeners.get("keydown") ?? []) listener(escape);
+    assert.equal(closes, 0); assert.equal(prevented, true); assert.equal(stopped, true);
+    await act(async () => gate.resolve());
+    for (const listener of dom.doc.listeners.get("keydown") ?? []) listener(escape);
+    assert.equal(closes, 1);
+  } finally { gate.resolve(); await act(async () => root.unmount()); dom.doc.body.removeChild(container); }
+});
+
+test("T-18 viatura: chegada durante confirmação bloqueia PATCH e mantém janela e escolha", async () => {
+  let arrived = false; let writes = 0;
+  globalThis.fetch = (async (input, init) => {
+    if (String(input).includes("/vehicle-assignments")) return json({ items: [{ id: "v2", plate: "AAA0A00", model: "Viatura exemplo", holder: null }] });
+    if (init?.method === "PATCH") writes++;
+    return json({ data: detail({ status: arrived ? "arrived" : "assigned" }) });
+  }) as typeof fetch;
+  const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+  const root = createRoot(container as unknown as Element);
+  try {
+    await act(async () => root.render(h(DispatchVehicleChangeForm, { context, dispatchId: "d1", onChanged() {} })));
+    const opener = elements(container, el => el.localName === "button" && el.textContent === "Trocar viatura deste chamado")[0]!;
+    assert.equal(Boolean(propsOf(opener).disabled), false);
+    await act(async () => opener.click());
+    const select = elements(container, el => el.localName === "select")[0]!;
+    await act(async () => { (propsOf(select).onChange as (event: { target: { value: string } }) => void)({ target: { value: "v2" } }); });
+    arrived = true;
+    await act(async () => elements(container, el => el.localName === "button" && el.textContent === "Salvar viatura")[0]!.click());
+    assert.equal(writes, 0);
+    assert.match(container.textContent, /Atendimento iniciado/);
+    assert.ok(elements(container, el => el.getAttribute("role") === "dialog").length);
+    assert.equal(propsOf(select).value, "v2");
   } finally { await act(async () => root.unmount()); dom.doc.body.removeChild(container); }
 });

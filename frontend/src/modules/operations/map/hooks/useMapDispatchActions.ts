@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "../../../../services/api/client";
-import { describeDispatchRefusal, nextDispatchStatuses } from "../../dispatches/dispatches-view.logic";
+import { describeDispatchRefusal, dispatchAssignmentLocked, nextDispatchStatuses } from "../../dispatches/dispatches-view.logic";
 import { changeDispatchVehicle, createDispatch, getDispatchFromApi, listDispatchesFromApi, reassignDispatch, updateDispatchStatus } from "../../dispatches/dispatches.service";
 import type { DispatchCreatePayload, DispatchDetail, DispatchListItem, DispatchReassignPayload, DispatchStatusPayload, DispatchesApiContext } from "../../dispatches/dispatches.types";
 import { createDispatchIntentKeySource } from "../../dispatches/useDispatchIntentKey";
@@ -44,10 +44,9 @@ export function mapDispatchPermissions(context: DispatchesApiContext, seen?: Dis
     follow: can("field_dispatch:read") && can("field_location:read"),
     redispatch: Boolean(seen && canRedispatch(seen.status)) && can("field_dispatch:create"),
     canCancel: Boolean(seen && !terminal) && can("field_dispatch:cancel"),
-    canChangeVehicle: Boolean(seen && !terminal) && can("field_dispatch:create"),
+    canChangeVehicle: Boolean(seen && !terminal && !dispatchAssignmentLocked(seen)) && can("field_dispatch:create"),
     // Oculto no rascunho; a tela pode apresentar a trava "Atendimento iniciado" nos demais.
-    canReassign: Boolean(seen && !terminal && seen.status !== "draft" && !seen.arrivedAt
-      && !["arrived", "in_service"].includes(seen.status)) && can("field_dispatch:reassign"),
+    canReassign: Boolean(seen && !terminal && seen.status !== "draft" && !dispatchAssignmentLocked(seen)) && can("field_dispatch:reassign"),
     nextStatuses: seen && can("field_dispatch:update") && (seen.status !== "draft" || can("field_dispatch:create"))
       ? nextDispatchStatuses(seen.status, { viewerIsAssigned: Boolean(viewerUserId && seen.operatorUserId === viewerUserId) }) : [],
   };
@@ -127,6 +126,7 @@ export function createMapDispatchActions(options: MapDispatchActionOptions, noti
   });
 
   const changeVehicle = (seen: DispatchListItem, towVehicleId: string | null) => exclusive(async () => {
+    if (dispatchAssignmentLocked(seen)) return refusal("Atendimento iniciado. Não é possível trocar a viatura.");
     if ((seen.towVehicleId ?? null) === towVehicleId) return refusal("A viatura escolhida já é a atual.", "towVehicleId");
     if (towVehicleId === "") return refusal("Escolha uma viatura ou Sem viatura.", "towVehicleId");
     return mutate(seen, mapDispatchPermissions(context, seen).canChangeVehicle,

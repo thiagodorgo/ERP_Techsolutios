@@ -4,6 +4,7 @@ import { createMapDispatchActions, canRedispatch, mapDispatchPermissions } from 
 import { dispatchFollowUpModel } from "../src/modules/operations/map/hooks/useDispatchFollowUp";
 import { getDispatchFromApi, changeDispatchVehicle } from "../src/modules/operations/dispatches/dispatches.service";
 import type { DispatchDetail, DispatchesApiContext } from "../src/modules/operations/dispatches/dispatches.types";
+import type { FieldLocationItem, OperationsRouteResult } from "../src/modules/operations/map/operations-map.types";
 
 process.env.VITE_USE_MOCKS = "false";
 const originalFetch = globalThis.fetch;
@@ -140,6 +141,18 @@ test("T-18 viatura igual nunca grava; troca explícita preserva situação e ace
   assert.deepEqual(calls.at(-1)!.body, { towVehicleId: null });
 });
 
+test("T-17/T-18 decisão nova: técnico e viatura travam no local, em atendimento e com chegada já registrada", async () => {
+  const calls = server(() => json({ data: detail() }));
+  const writer = actions();
+  for (const seen of [detail({ status: "arrived" }), detail({ status: "in_service" }), detail({ status: "reassigned", arrivedAt: now })]) {
+    const p = writer.permissions(seen);
+    assert.equal(p.canReassign, false); assert.equal(p.canChangeVehicle, false);
+    assert.equal((await writer.changeVehicle(seen, "v2")).kind, "refused");
+  }
+  assert.equal(calls.length, 0);
+  assert.equal(writer.permissions(detail({ status: "reassigned" })).canChangeVehicle, true);
+});
+
 test("T-19 despachar de novo: cancelado e falhou; concluído não; atendimento iniciado mantém recusa", async () => {
   const calls = server(call => call.method === "POST" ? error(409, "technician_change_requires_authorization") : json({ data: [] }));
   const writer = actions();
@@ -233,4 +246,19 @@ test("T-12 criação de rascunho com resposta perdida repete POST com a mesma ch
   assert.equal(calls.filter(call => call.method === "PATCH").length, 0);
   const attempts = calls.filter(call => call.method === "POST");
   assert.equal(attempts[0]!.body.idempotencyKey, attempts[1]!.body.idempotencyKey);
+});
+
+test("T-14 posição antiga, rota e última troca usam os dados do servidor e somem ao chegar", () => {
+  const location: FieldLocationItem = { id: "l1", userId: "u1", operatorId: "op1", displayName: "Técnico exemplo", status: "on_route", latitude: -23, longitude: -46, capturedAt: now, isStale: false };
+  const route: OperationsRouteResult = { workOrderId: "w1", mode: "road", distanceMeters: 120_000, durationSeconds: 7_200, geometry: [], computedAt: now };
+  const seen = detail({ status: "reassigned", timeline: [{ id: "e1", dispatchId: "d1", workOrderId: "w1", eventType: "reassign", toStatus: "reassigned", message: "Troca", createdAt: "2027-01-02T02:10:00.000Z" }] });
+  const options = { locations: [location], destination: { lat: -22, lng: -46 }, route };
+  const model = dispatchFollowUpModel(seen, options, Date.parse(now) + 30 * 60_000);
+  assert.ok(model.distanceKm! > 111 && model.distanceKm! < 112);
+  assert.equal(model.positionAgeMs, 30 * 60_000); assert.equal(model.positionStale, true);
+  assert.equal(model.route, route); assert.match(model.routeLabel!, /120 km/);
+  assert.equal(model.waitingMs, 20 * 60_000); assert.equal(model.timeline, seen.timeline);
+  const arrived = dispatchFollowUpModel({ ...seen, status: "arrived", arrivedAt: now }, options);
+  assert.equal(arrived.routeLabel, null); assert.equal(arrived.distanceKm, null); assert.equal(arrived.location, null);
+  assert.equal(arrived.stages[3]!.time, now);
 });
