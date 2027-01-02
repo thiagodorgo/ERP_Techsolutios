@@ -243,6 +243,13 @@ test("tabelas: ocupação por pátio, processos por fase, arrecadação por bene
   assert.match(html, / · vencido/);
 });
 
+test("ocupação: a barra mede as vagas do próprio pátio, não o maior pátio", () => {
+  const yard = (yardId: string, totalSpots: number, occupiedSpots: number) => ({ yardId, yardName: yardId, totalSpots, occupiedSpots, freeSpots: totalSpots - occupiedSpots, blockedSpots: 0 });
+  const html = renderPainel({ summary: { ...SUMMARY, occupancy: [yard("a", 4, 1), yard("b", 10, 10), yard("c", 0, 0)] } });
+  const widths = [...html.matchAll(/data-alvo="[abc]"[\s\S]*?ui-proportion-bars__fill" style="width:([^;"]+)/g)].map((match) => match[1]);
+  assert.deepEqual(widths, ["25%", "100%", "0%"]);
+});
+
 test("D-007: tabelas mostram empty honesto quando as listas do resumo vêm vazias (não inventa linha)", () => {
   const html = renderPainel({
     summary: {
@@ -492,6 +499,7 @@ test("dashboard_visual_click_and_states · cartões legados e 12 meses vêm do s
   for (const label of ["Entradas em 12 meses", "Entradas no mês", "Em pátio", "Retirados"]) {
     assert.ok(cardButton(html, label), `o cartão legado ${label} precisa ser clicável`);
   }
+  assert.match(html, /custódia ativa, em liberação ou apto a leilão/, "o cartão Em pátio diz o que conta");
   assert.match(html, /aria-label="Entradas de veículos nos últimos 12 meses"/);
   assert.equal(countMatches(html, /class="ui-column-bars__column"/), 12);
   assert.match(html, /Janeiro de 2026: 2 entradas/);
