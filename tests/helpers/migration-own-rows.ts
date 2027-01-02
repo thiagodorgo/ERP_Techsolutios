@@ -1,4 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
+import { databaseErrorCodes } from "../../src/database/transient-db-error.js";
 
 // -----------------------------------------------------------------------------------------------
 // P-DRILL-CONTAGEM-GLOBAL — idempotência de migração de grant medida SÓ no que a migração escreve.
@@ -10,7 +11,8 @@ import type { PrismaClient } from "@prisma/client";
 // Aqui o que se compara é o CONJUNTO DE LINHAS da chave da migração (a permissão e as concessões dela, com o id de
 // cada linha), dentro de uma transação REPEATABLE READ: o instantâneo é um só, então escrita de outro teste, feita
 // depois do início, não existe nem para o "antes" nem para o "depois". A transação termina sempre em ROLLBACK, de
-// modo que o teste não deixa nada para trás. Sem espera, sem repetição, sem tolerância numérica.
+// modo que o teste não deixa nada para trás. Sem espera nem tolerância numérica. Só o 40P01 da aquisição
+// da trava, antes do instantâneo, permite recomeçar numa transação nova (até três tentativas).
 //
 // A única adição aceita é a que o contrato da migração manda fazer: dar a um papel que JÁ existia no instantâneo, no
 // alcance da migração e na lista DAQUELA permissão, a concessão que ele ainda não tinha (papel criado por outro teste
@@ -60,7 +62,7 @@ const ROWS_SQL = `
 const rowKey = (row: OwnRow): string => `${row.kind}|${row.id}|${row.roleId ?? ""}|${row.permissionKey}`;
 const pairKey = (roleId: string | null, permissionKey: string): string => `${roleId ?? ""}|${permissionKey}`;
 
-export async function reapplyOwnRows(
+async function reapplyOwnRowsAttempt(
   db: Db,
   input: {
     /** Permissão da migração → chaves de papel que ela pode conceder. */
@@ -86,8 +88,15 @@ export async function reapplyOwnRows(
 
         // A fotografia nasce depois da trava. Outra suíte pode atualizar a permissão ou criar a mesma concessão
         // sem escrever em roles; nesse caso só travar roles não impede o 40001 do ON CONFLICT do replay.
-        // A ordem é a do provisionamento do catálogo. O modo já permite as escritas deste próprio ensaio.
-        await tx.$executeRaw`LOCK TABLE permissions, roles, role_permissions IN SHARE ROW EXCLUSIVE MODE`;
+        // O provisionamento escreve permissions antes de roles; já o drill M09-06 trava roles antes de
+        // escrever permissions. O LOCK com três tabelas não é atômico: pode formar um ciclo entre eles.
+        // Só esta aquisição pode ser repetida, ainda sem fotografia, arranjo ou corpo executados.
+        try {
+          await tx.$executeRaw`LOCK TABLE permissions, roles, role_permissions IN SHARE ROW EXCLUSIVE MODE`;
+        } catch (error) {
+          if (databaseErrorCodes(error).includes("40P01")) throw new LockDeadlock(error);
+          throw error;
+        }
         for (const statement of input.arrange ?? []) await tx.$executeRawUnsafe(statement);
 
         const before = await read();
@@ -125,4 +134,21 @@ export async function reapplyOwnRows(
     throw error;
   }
   throw new Error("reapplyOwnRows: a transação terminou sem relatório");
+}
+
+class LockDeadlock extends Error {
+  constructor(readonly original: unknown) {
+    super("deadlock antes da fotografia");
+  }
+}
+
+export async function reapplyOwnRows(...args: Parameters<typeof reapplyOwnRowsAttempt>): Promise<OwnRowsReport> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await reapplyOwnRowsAttempt(...args);
+    } catch (error) {
+      if (!(error instanceof LockDeadlock)) throw error;
+      if (attempt === 3) throw error.original;
+    }
+  }
 }

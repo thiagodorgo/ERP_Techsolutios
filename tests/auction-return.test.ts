@@ -163,16 +163,27 @@ test("retorno: dois lançamentos ao mesmo tempo: o idêntico repete o gravado; o
   const race = async (second: { key?: string; amount?: string }) => {
     const { itemId } = await s.lot("1", "ABC1D23");
     const key = randomUUID();
-    const results = await Promise.allSettled([launch(itemId, key, "1500.00"), launch(itemId, second.key ?? key, second.amount ?? "1500.00")]);
+    const inputs = [{ key, amount: "1500.00" }, { key: second.key ?? key, amount: second.amount ?? "1500.00" }];
+    const results = await Promise.allSettled(inputs.map((input) => launch(itemId, input.key, input.amount)));
     const pending = (await s.returns.listItems(s.tenantId, s.eventId)).find((item) => item.itemId === itemId)!;
-    return { results, entryId: pending.entry!.id };
+    return { results, inputs, entry: pending.entry! };
   };
 
   const same = await race({});
-  assert.deepEqual(same.results.map((row) => row.status === "fulfilled" && row.value), [{ entryId: same.entryId, created: true }, { entryId: same.entryId, created: false }]);
+  assert.deepEqual(same.results.map((row) => row.status === "fulfilled" && row.value)
+    .sort((a, b) => Number(a && a.created) - Number(b && b.created)), [
+    { entryId: same.entry.id, created: false }, { entryId: same.entry.id, created: true },
+  ]);
+  assert.equal(same.entry.clientActionId, same.inputs[0]!.key);
+  assert.equal(same.entry.saleAmount, same.inputs[0]!.amount);
   for (const [second, reason] of [[{ amount: "1600.00" }, "idempotency_conflict"], [{ key: randomUUID() }, "return_entry_pending"]] as const) {
-    const { results } = await race(second);
-    assert.deepEqual(results.map((row) => (row.status === "fulfilled" ? "ok" : (row.reason as { reason: string }).reason)), ["ok", reason]);
+    const { results, inputs, entry } = await race(second);
+    assert.deepEqual(results.map((row) => (row.status === "fulfilled" ? "ok" : (row.reason as { reason: string }).reason)).sort(), ["ok", reason].sort());
+    const winner = results.findIndex((row) => row.status === "fulfilled");
+    const saved = results[winner]! as PromiseFulfilledResult<{ entryId: string; created: boolean }>;
+    assert.deepEqual(saved.value, { entryId: entry.id, created: true });
+    assert.equal(entry.clientActionId, inputs[winner]!.key);
+    assert.equal(entry.saleAmount, inputs[winner]!.amount);
   }
 });
 
