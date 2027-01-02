@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { Button } from "../../../../components/ui";
-import { ApiError, apiRequest } from "../../../../services/api/client";
+import { describeDispatchRefusal } from "../dispatches-view.logic";
+import { changeDispatchVehicle } from "../dispatches.service";
 import type { DispatchesApiContext } from "../dispatches.types";
 import { DispatchActionDialog } from "./DispatchActionDialog";
-import { DispatchVehiclePicker, vehicleChoicePayload } from "./DispatchVehiclePicker";
+import { DispatchVehiclePicker } from "./DispatchVehiclePicker";
 
 export function DispatchVehicleChangeForm({ context, dispatchId, onChanged }: { context: DispatchesApiContext; dispatchId: string; onChanged: () => void }) {
   const [open, setOpen] = useState(false);
@@ -17,8 +18,8 @@ export function DispatchVehicleChangeForm({ context, dispatchId, onChanged }: { 
       close={() => setOpen(false)} blocked={!vehicle || vehicleConfirmation} issue={error ? <p role="alert">{error}</p> : null}
       submit={async () => {
         setError(undefined);
-        try { await apiRequest(`/operations/dispatches/${encodeURIComponent(dispatchId)}/vehicle`, { ...context, method: "PATCH", body: vehicleChoicePayload(vehicle) }); setOpen(false); onChanged(); }
-        catch (failure) { setError(failure instanceof ApiError ? failure.safeMessage : "Não foi possível trocar a viatura."); }
+        try { await changeDispatchVehicle(context, dispatchId, { towVehicleId: vehicle === "none" ? null : vehicle }); setOpen(false); onChanged(); }
+        catch (failure) { setError(describeDispatchRefusal(failure)); }
       }}>
       <DispatchVehiclePicker context={context} value={vehicle} onChange={setVehicle} onConfirmationChange={setVehicleConfirmation} />
       <p>O aceite e a situação do chamado são preservados.</p>
