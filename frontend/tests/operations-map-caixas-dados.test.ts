@@ -138,6 +138,10 @@ test("T-24 nome: localização, opções de despacho, falta real; Bairro nunca v
   assert.equal(resolveMapTechnicianName("other", [], names), "Nome indisponível");
   const location = { operatorId: "tech", userId: "tech", displayName: "Nome da localização" } as FieldLocationItem;
   assert.equal(resolveMapTechnicianName("tech", [location], names), "Nome da localização");
+  const named = buildMapCalls(data({ workOrdersWithoutLocation: [{ ...order("w1", "assigned"), assignedUserId: "tech" }], technicianOptions: names }));
+  assert.equal(named[0]!.technicianName, "Técnico das opções");
+  assert.equal(named[0]!.canDispatch, true, "ordem em andamento sem despacho continua despachável");
+  assert.equal(resolveMapTechnicianName("tech", [{ ...location, displayName: "Nome indisponível" }], names), "Técnico das opções");
   const selected = selectMappableWorkOrders([
     { ...order(), serviceAddress: "Rua Teste, Centro", neighborhood: "Bairro real" },
     { ...order("w2"), serviceAddress: "Rua Teste, Centro" },
@@ -158,6 +162,33 @@ test("T-24 nome: localização, opções de despacho, falta real; Bairro nunca v
     paths.length = 0;
     await getLatestFieldLocations({ ...context, permissions: ["field_location:read"] });
     assert.equal(paths.some((path) => path.includes("/users/options")), false);
+  });
+});
+
+test("T-10 E-04 sucesso vazio é conhecido; erro na segunda página nunca publica lista parcial", async () => {
+  let fail = false;
+  await withFetch((path) => {
+    if (path.includes("/work-orders?")) {
+      if (!fail) return json({ items: [], pagination: { total: 0 } });
+      return path.includes("offset=1") ? json({}, 503) : json({ items: [order()], pagination: { total: 2, limit: 1 } });
+    }
+    if (path.includes("/operations/dispatches?")) {
+      if (!fail) return json({ items: [], pagination: { total: 0 } });
+      return path.includes("offset=1") ? json({}, 503) : json({ items: [dispatch()], pagination: { total: 2, limit: 1 } });
+    }
+    return json({ data: [] });
+  }, async () => {
+    const empty = await getLatestFieldLocations(context);
+    assert.equal(empty.workOrdersKnown, true);
+    assert.equal(empty.dispatchesKnown, true);
+    assert.deepEqual(empty.workOrdersWithoutLocation, []);
+    assert.equal(empty.dispatchesByWorkOrder?.size, 0);
+    fail = true;
+    const failed = await getLatestFieldLocations(context);
+    assert.equal(failed.workOrdersKnown, false);
+    assert.equal(failed.dispatchesKnown, false);
+    assert.equal(failed.workOrdersWithoutLocation, undefined);
+    assert.equal(failed.dispatchesByWorkOrder, undefined);
   });
 });
 
