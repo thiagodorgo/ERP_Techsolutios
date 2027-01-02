@@ -11,6 +11,7 @@ import '../../shared/theme/ps_cores.dart';
 import '../../shared/theme/ps_letra.dart';
 import '../../shared/ui/mobile_kit.dart';
 import '../../shared/ui/organization_avatar.dart';
+import '../../shared/ui/password_reveal.dart';
 import 'auth_models.dart';
 
 /// B-APP-ORG (Q4): o e-mail que "Entrar em outra organização" deixa
@@ -426,16 +427,22 @@ class _EntrarCard extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           const _FieldLabel('Senha'),
-          TextField(
-            controller: passwordController,
-            obscureText: true,
-            textInputAction: TextInputAction.done,
+          PasswordReveal(
             enabled: !isLoading,
-            onSubmitted: canSubmit ? (_) => onSubmit() : null,
-            decoration: _fieldDecoration(
-              context.psCores,
-              hint: '••••••••',
-              prefix: Icons.lock_outline,
+            builder: (obscured, eye) => TextField(
+              controller: passwordController,
+              obscureText: obscured,
+              autocorrect: false,
+              enableSuggestions: false,
+              textInputAction: TextInputAction.done,
+              enabled: !isLoading,
+              onSubmitted: canSubmit ? (_) => onSubmit() : null,
+              decoration: _fieldDecoration(
+                context.psCores,
+                hint: '••••••••',
+                prefix: Icons.lock_outline,
+                suffix: eye,
+              ),
             ),
           ),
           const SizedBox(height: 18),
@@ -474,6 +481,7 @@ class _EntrarCard extends StatelessWidget {
     PsCores c, {
     required String hint,
     IconData? prefix,
+    Widget? suffix,
   }) {
     return InputDecoration(
       hintText: hint,
@@ -481,6 +489,7 @@ class _EntrarCard extends StatelessWidget {
       prefixIcon: prefix != null
           ? Icon(prefix, size: 18, color: c.textoMudo)
           : null,
+      suffixIcon: suffix,
       filled: true,
       fillColor: c.superficie2,
       isDense: true,

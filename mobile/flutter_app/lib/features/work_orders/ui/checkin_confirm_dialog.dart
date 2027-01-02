@@ -211,43 +211,48 @@ class _PlateDialogState extends State<_PlateDialog> {
                 ],
                 SizedBox(
                   width: 64,
-                  child: TextField(
-                    key: const Key('plate-input'),
-                    controller: _ctrl,
-                    autofocus: true,
-                    textAlign: TextAlign.center,
-                    keyboardType: TextInputType.text,
-                    maxLength: 2,
-                    textCapitalization: TextCapitalization.characters,
-                    onChanged: (_) => setState(() {}),
-                    decoration: InputDecoration(
-                      counterText: '',
-                      hintText: '**',
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
-                        borderSide: BorderSide(
-                          color: error ? context.psCores.erro : cs.outline,
-                          width: 1.5,
+                  child: Semantics(
+                    label: '2 últimos caracteres da placa',
+                    child: TextField(
+                      key: const Key('plate-input'),
+                      controller: _ctrl,
+                      autofocus: true,
+                      textAlign: TextAlign.center,
+                      keyboardType: TextInputType.text,
+                      maxLength: 2,
+                      textCapitalization: TextCapitalization.characters,
+                      onChanged: (_) => setState(() {}),
+                      decoration: InputDecoration(
+                        counterText: '',
+                        hint: const ExcludeSemantics(
+                          child: Text('**', textAlign: TextAlign.center),
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: BorderSide(
+                            color: error ? context.psCores.erro : cs.outline,
+                            width: 1.5,
+                          ),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: BorderSide(
+                            color: error ? context.psCores.erro : cs.outline,
+                            width: 1.5,
+                          ),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: BorderSide(
+                            color: error ? context.psCores.erro : cs.primary,
+                            width: 2,
+                          ),
                         ),
                       ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
-                        borderSide: BorderSide(
-                          color: error ? context.psCores.erro : cs.outline,
-                          width: 1.5,
-                        ),
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
-                        borderSide: BorderSide(
-                          color: error ? context.psCores.erro : cs.primary,
-                          width: 2,
-                        ),
-                      ),
+                      style: Theme.of(
+                        context,
+                      ).textTheme.titleLarge?.copyWith(fontFamily: 'monospace'),
                     ),
-                    style: Theme.of(
-                      context,
-                    ).textTheme.titleLarge?.copyWith(fontFamily: 'monospace'),
                   ),
                 ),
               ],

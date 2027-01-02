@@ -439,6 +439,7 @@ void main() {
       _recoveryPath: _Reply(200, _resposta(deliveryEnabled: true)),
     });
     expect(find.text('E-mail ou usuário'), findsOneWidget);
+    expect(find.byTooltip('Mostrar senha'), findsOneWidget);
     await tester.enterText(find.byType(TextField).at(0), 'agente.exemplo');
     await _abrirFolha(tester);
     final campo = find.byKey(const Key('recuperar-email'));
