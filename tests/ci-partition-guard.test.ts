@@ -15,7 +15,7 @@ import {
 } from "../scripts/partition-tests.mjs";
 import { EXCLUDED_FROM_DEFAULT_PARALLEL, expandTestFiles } from "../scripts/run-backend-tests.mjs";
 
-// GUARD DA PARTIÇÃO EM FATIAS (matriz da CI: 6 partes em `backend`, 4 em `backend-postgres`).
+// GUARD DA PARTIÇÃO EM FATIAS (matriz da CI: 8 partes em `backend`, 4 em `backend-postgres`).
 //
 // PROPRIEDADES QUE ESTE ARQUIVO TRAVA (mandato: "TODO arquivo roda em exatamente uma parte; o teste
 // prova que a união das partes é igual ao conjunto e que não há repetido; arquivo novo sem peso também
@@ -29,7 +29,7 @@ import { EXCLUDED_FROM_DEFAULT_PARALLEL, expandTestFiles } from "../scripts/run-
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 const testsDir = path.join(repoRoot, "tests");
 const PARTS = 4;
-const BACKEND_PARTS = 6; // 28/12: a suíte do servidor encostava no teto de 45 min com 4 fatias
+const BACKEND_PARTS = 8; // 02/01: a fatia do censo de leitura de OS bateu o teto de 45 min com 6
 
 /** Chave canônica "tests/<arquivo>" de um caminho absoluto ou relativo. */
 function canonical(file) {
@@ -83,7 +83,7 @@ test("arquivo de pesos existe, com reserva numérica e 637 arquivos medidos", ()
   assert.equal(weighFile("tests/nao-existe.test.ts", weights), weights.reserveNonDbMs);
 });
 
-test("P1–P5 · suíte do SERVIDOR (run-backend-tests) partida em 6", () => {
+test("P1–P5 · suíte do SERVIDOR (run-backend-tests) partida em 8", () => {
   const weights = loadWeights();
   const full = serverFileSet();
   assert.ok(full.length > 100, `suíte do servidor tem de ter 100+ arquivos, veio ${full.length}`);
@@ -156,6 +156,32 @@ for (const [job, part] of [["backend", "backend-part"], ["backend-postgres", "ba
   });
 }
 
+// O número de fatias vive em 5 lugares do ci.yml: se um ficar para trás, uma fatia some da soma ou nunca roda.
+for (const job of ["backend", "postgres"] as const) {
+  test(`ci.yml · ${job}: matriz, --part, laço, --expected-parts e lista de TAP dizem o mesmo número`, () => {
+    const workflow = readFileSync(path.join(repoRoot, ".github/workflows/ci.yml"), "utf8").replace(/\r\n/g, "\n");
+    const [matrixJob, upload, discovery] = job === "backend" ? ["backend-part", "backend-part", "backend"] : ["backend-postgres-part", "postgres-part", "postgres"];
+    const start = workflow.indexOf(`\n  ${matrixJob}:\n`);
+    const end = workflow.indexOf(`--discovery ${discovery}`, start);
+    assert.ok(start >= 0 && end > start, `${job}: blocos da matriz e do agregador não encontrados`);
+    const block = workflow.slice(start, workflow.indexOf("\n\n", end));
+    const only = (pattern: RegExp) => {
+      const found = [...block.matchAll(pattern)].map((match) => match[1]!);
+      assert.equal(found.length, 1, `${job}: ${pattern} devia aparecer uma vez`);
+      return found[0]!;
+    };
+    const parts = only(/^ {8}part: \[([\d, ]+)\]$/gm).split(", ").map(Number);
+    assert.deepEqual(parts, parts.map((_, index) => index + 1));
+    if (job === "backend") assert.equal(parts.length, BACKEND_PARTS);
+    assert.equal(Number(only(/--part \$\{\{ matrix\.part \}\}\/(\d+) /g)), parts.length);
+    assert.deepEqual(only(/for p in ([\d ]+); do/g).split(" ").map(Number), parts);
+    assert.equal(Number(only(/--expected-parts (\d+) /g)), parts.length);
+    assert.deepEqual(
+      [...block.matchAll(new RegExp(`^ {12}parts/${upload}-(\\d+)/${upload}-(\\d+)\\.tap`, "gm"))].map((match) => [Number(match[1]), Number(match[2])]),
+      parts.map((part) => [part, part]),
+    );
+  });
+}
 
 // Localização do arquivo de pesos, para quem for depurar a CI: o agregador usa o mesmo DEFAULT.
 test("DEFAULT_WEIGHTS_FILE aponta dentro de scripts/", () => {
