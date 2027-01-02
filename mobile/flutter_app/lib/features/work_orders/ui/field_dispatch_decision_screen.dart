@@ -412,9 +412,10 @@ class DispatchPill extends StatelessWidget {
       action?.lastSafeError ?? 'A central não aplicou a sua resposta.',
     ),
     FieldDispatchViewState.gone => (
-      'Esta OS não está mais com você',
-      'Ela foi cancelada ou passada para outra pessoa pela central. '
-          'Nenhuma resposta sua estava na fila.',
+      const {'cancelled', 'failed'}.contains(dispatch?.status)
+          ? 'Este envio foi encerrado'
+          : 'Confira a OS na lista',
+      'Volte à lista de OS para conferir o atendimento atual.',
     ),
   };
 }
