@@ -181,6 +181,9 @@ function rejectMalformedJson(error: unknown, _request: Request, response: Respon
 
 // Caminho de credencial nunca chega a logger/auditoria de erro, inclusive com barras/letras codificadas.
 // Preserva request.url para o roteamento; originalUrl é usado apenas como contexto de diagnóstico.
+// As rotas do Express ignoram caixa e barra final; a regra acompanha.
+const TRUSTED_BROWSER_PATH = /^\/api\/v1\/auth\/(?:login|mfa\/verify|active-tenant)\/?$/i;
+
 function redactPurchaseQuoteSharePath(request: Request, _response: Response, next: NextFunction): void {
   const original = request.originalUrl ?? request.url;
   const path = original.split("?")[0] ?? "";
@@ -235,11 +238,13 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   app.use(helmet());
   // P-SAN-CORS (Ω-INFRA-3): allowlist por ambiente. Vazio (dev/test) → `origin: true` reflete a
   // origem da requisição; em produção o gate do env.ts garante array não-vazio e sem curinga.
-  // Sem `credentials: true` — a autenticação é 100% Bearer, não usa cookie de sessão.
-  app.use(cors({
+  // A autenticação é 100% Bearer. `credentials` só nas três rotas que criam ou leem o cookie "Confiar neste navegador por
+  // 30 dias" (B-MFA-CONFIAR-30); em todas as outras o navegador não manda nem guarda cookie.
+  app.use(cors((request, callback) => callback(null, {
     origin: env.CORS_ORIGINS.length > 0 ? env.CORS_ORIGINS : true,
     exposedHeaders: ["Content-Disposition", "Date"],
-  }));
+    credentials: TRUSTED_BROWSER_PATH.test((request as Request).path),
+  })));
   // B-ASS-08b — webhook de cobrança, em `/api/v1/webhooks/billing/:provider`. Router PRÓPRIO, montado ANTES de
   // `express.json`, do `pinoHttp` e de QUALQUER `attachAuthenticatedActor` (o provedor não tem token nosso). A decisão
   // (canal desligado / provedor desconhecido / `enabled=false` / cofre indisponível) vem ANTES de qualquer parser e, quando
@@ -270,6 +275,9 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
     // aqui é a segunda linha de defesa, para qualquer caminho que chegue ao log com esses nomes.
     redact: [
       "req.headers.authorization",
+      // Segunda defesa: o serializador já não grava cabeçalho nenhum.
+      "req.headers.cookie",
+      'res.headers["set-cookie"]',
       `req.headers["${EXTERNAL_CREDENTIAL_HEADER}"]`,
       ...[...new Set([...WEBHOOK_SECRET_HEADERS, ...PROVIDER_WEBHOOK_SECRET_HEADERS])].map((name) => `req.headers["${name}"]`),
     ],
