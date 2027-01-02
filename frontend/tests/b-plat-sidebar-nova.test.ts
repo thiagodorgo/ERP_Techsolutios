@@ -332,9 +332,24 @@ test("B-PLAT-SIDEBAR-NOVA T-08: o ícone da marca não tem caixa", () => {
     assert.doesNotMatch(readFileSync(resolve(SRC, file), "utf8"), /--ps-sb-marca-(fundo|borda)/, `${file} sem os tokens da caixa`);
   }
   assert.match(css, /\.ps-sb__caminhonete\s*\{[^}]*width:\s*\d+px;\s*height:\s*auto;/, "a caminhonete sem esticar");
-  // Recolhida, o logo cabe no trilho (72 px por dentro) e começa abaixo do botão da borda (topo 22 + 24 px de altura).
-  const recolhida = /\[data-estado="recolhida"\] \.ps-sb__marca\s*\{[^}]*width:\s*(\d+)px;\s*margin-top:\s*(\d+)px/.exec(css);
-  assert.ok(recolhida && Number(recolhida[1]) <= 64 && 14 + Number(recolhida[2]) >= 22 + 24, "recolhida sem corte nem sobreposição");
+  // Recolhida (D-DONO-0201): a caminhonete fica na linha do botão da borda, no meio do espaço entre a beirada e o botão.
+  const px = (regex: RegExp, nome: string): number => {
+    const achado = regex.exec(css);
+    assert.ok(achado, `${nome} declarado`);
+    return Number(achado[1]);
+  };
+  const botaoTopo = px(/\.ps-sb__borda\s*\{[^}]*?top:\s*(\d+)px/, "topo do botão");
+  const botaoLado = px(/\.ps-sb__borda\s*\{[^}]*?width:\s*(\d+)px/, "lado do botão");
+  const botaoFora = px(/\.ps-sb__borda\s*\{[^}]*?right:\s*-(\d+)px/, "quanto o botão sai do cartão");
+  const cartao = px(/\.ps-sb\[data-estado="recolhida"\]\s*\{[^}]*?width:\s*(\d+)px/, "largura recolhida");
+  const topo = px(/\[data-estado="recolhida"\] \.ps-sb__topo\s*\{[^}]*?padding:\s*(\d+)px/, "respiro do topo");
+  const area = /\[data-estado="recolhida"\] \.ps-sb__marca\s*\{[^}]*align-self:\s*flex-start;[^}]*?width:\s*(\d+)px;\s*height:\s*(\d+)px;\s*margin-top:\s*(\d+)px/.exec(css);
+  assert.ok(area, "a área recolhida da caminhonete");
+  const caminhonete = px(/\[data-estado="recolhida"\] \.ps-sb__caminhonete\s*\{[^}]*?width:\s*(\d+)px/, "caminhonete recolhida");
+  const espaco = cartao + botaoFora - botaoLado;
+  assert.equal(topo + Number(area[3]) + Number(area[2]) / 2, botaoTopo + botaoLado / 2, "na altura do botão");
+  assert.ok(Math.abs(Number(area[1]) / 2 - espaco / 2) <= 2, "no meio do espaço livre");
+  assert.ok(Number(area[1]) / 2 + caminhonete / 2 + 4 <= espaco, "sem encostar no botão");
   // A versão por tema é escolhida dentro do logo (T-L18): aqui, nenhuma regra por tema, máscara ou filtro.
   const daMarca = [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((match) => /\.ps-sb__marca/.test(match[1]));
   assert.equal(daMarca.length, 2, "a área e a área recolhida");
