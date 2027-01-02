@@ -184,6 +184,43 @@ body {
   border-color: var(--brand);
 }
 
+.password-field {
+  position: relative;
+}
+
+.password-field .field-input {
+  padding-right: 56px;
+}
+
+.password-eye {
+  position: absolute;
+  top: 50%;
+  right: 2px;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.password-eye:hover {
+  color: var(--ink);
+}
+
+.password-eye:focus-visible {
+  outline: 3px solid var(--foco);
+}
+
+.password-eye svg {
+  width: 22px;
+  height: 22px;
+}
+
 .field-hint {
   font-size: 12.5px;
   color: var(--muted);

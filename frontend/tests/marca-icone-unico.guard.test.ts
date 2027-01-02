@@ -169,7 +169,9 @@ test("T-IU4 as telas usam o logo completo, a aba e o celular usam só a caminhon
       assert.doesNotMatch(text(`${dir}/${file}`), /icon\.svg/, `${portal}/${file}`);
       assert.match(text(`${dir}/${file}`), /\/icon-192\.png/, `${portal}/${file}`);
     }
-    assert.match(text(`${dir}/src/styles.css`), /frontend\/src\/brand\/patiosul-logo\.png"/, `${portal}: o cabeçalho usa o logo`);
+    // O portal da autoridade segue a barra do site: a caminhonete aprovada com o nome ao lado.
+    const marca = portal === "authority-portal" ? /frontend\/src\/brand\/patiosul-caminhonete\.png"/ : /frontend\/src\/brand\/patiosul-logo\.png"/;
+    assert.match(text(`${dir}/src/styles.css`), marca, `${portal}: o cabeçalho usa a marca aprovada`);
     for (const size of [192, 512]) assert.equal(sha(`${dir}/public/icon-${size}.png`), sha(`mobile/flutter_app/web/icons/icon-${size}.png`));
   }
 });

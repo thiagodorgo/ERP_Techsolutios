@@ -100,6 +100,8 @@ const ICONS = {
   painel: "M5 20V11M12 20V5M19 20v-6",
   mais: "M5 12h.01M12 12h.01M19 12h.01",
   mira: "M12 18a6 6 0 1 0 0-12 6 6 0 0 0 0 12zM12 3v4M12 17v4M3 12h4M17 12h4",
+  olho: "M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
+  olhoFechado: "M4 4l16 16M9.9 5.8A9 9 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-3 3.7M6.3 7.5A16.5 16.5 0 0 0 2.5 12S6 18.5 12 18.5a9 9 0 0 0 4.3-1.1M10 10a3 3 0 0 0 4 4",
   sair: "M14 5h5v14h-5M10 8l-4 4 4 4M6 12h9",
 } as const;
 type IconName = keyof typeof ICONS;
@@ -122,6 +124,20 @@ function icon(name: IconName): Node {
   path.setAttribute("d", ICONS[name]);
   svg.append(path);
   return svg;
+}
+
+// O campo de senha com o olho: nasce escondido; o botão mostra ou esconde o que foi digitado.
+function withEye(input: HTMLInputElement): HTMLElement {
+  const eye = el("button", { class: "password-eye", type: "button", ariaLabel: "Mostrar senha", title: "Mostrar senha" }, [icon("olho")]);
+  eye.addEventListener("click", () => {
+    const show = input.type === "password";
+    input.type = show ? "text" : "password";
+    const label = show ? "Ocultar senha" : "Mostrar senha";
+    eye.setAttribute("aria-label", label);
+    eye.title = label;
+    eye.replaceChildren(icon(show ? "olhoFechado" : "olho"));
+  });
+  return el("div", { class: "password-field" }, [input, eye]);
 }
 
 // Guarda contra resposta atrasada: cada tela pedida incrementa o contador; a resposta de uma tela que o usuário já
@@ -234,7 +250,7 @@ function renderLogin(prefillUsername = "", success = ""): void {
     el("label", { class: "field-label", htmlFor: "username" }, ["Usuário"]),
     usernameInput,
     el("label", { class: "field-label", htmlFor: "password" }, ["Senha"]),
-    passwordInput,
+    withEye(passwordInput),
     el("p", { class: "field-hint" }, ["Acesso restrito à autoridade solicitante credenciada. A verificação de segurança é automática."]),
     error,
     submit,
@@ -307,10 +323,10 @@ function renderCreatePassword(token: string): void {
   const submit = el("button", { class: "btn-primary", type: "submit" }, ["Criar senha"]);
   const form = el("form", { class: "card form", noValidate: true }, [
     el("label", { class: "field-label", htmlFor: "new-password" }, ["Nova senha"]),
-    password,
+    withEye(password),
     el("p", { class: "field-hint" }, ["10 caracteres ou mais, diferente do seu usuário."]),
     el("label", { class: "field-label", htmlFor: "repeat-password" }, ["Repetir a senha"]),
-    repeat,
+    withEye(repeat),
     error,
     submit,
   ]);

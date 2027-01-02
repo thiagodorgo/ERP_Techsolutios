@@ -61,6 +61,8 @@ export type Extras = {
   readonly mapKey?: string;
   readonly map?: unknown;
   readonly apiBase?: string;
+  /** O link de criar senha: com ele a tela não é a de acesso, e ninguém entra. */
+  readonly hash?: string;
   readonly now?: () => number;
 };
 
@@ -80,7 +82,7 @@ export async function abrir(reply: Server, extras: Extras = {}) {
     __AUTHORITY_MAP_REGION__: extras.mapKey ? "sa-east-1" : undefined,
     __AUTHORITY_API_BASE__: extras.apiBase,
     ...(extras.now ? { Date: class extends Date { static override now() { return extras.now!(); } } } : {}),
-    location: { hash: "", pathname: "/", search: "" },
+    location: { hash: extras.hash ?? "", pathname: "/", search: "" },
     history: { replaceState() {} },
     window: { addEventListener() {}, scrollY: 0, scrollTo() {} },
     setTimeout: (fn: () => void, ms: number) => { timerId += 1; timers.set(timerId, { fn, ms }); return timerId; },
@@ -102,9 +104,11 @@ export async function abrir(reply: Server, extras: Extras = {}) {
   };
   const api = run(JS[0]!, () => ({}));
   run(JS[1]!, (name) => (name === "./api.js" ? api : name === "./map.js" && extras.map ? extras.map : {}));
-  root.querySelector("#username")!.value = "usuario.orgao";
-  root.querySelector("#password")!.value = "senha-de-teste";
-  root.all((el) => el.tag === "form")[0]!.fire("submit");
+  if (!extras.hash) {
+    root.querySelector("#username")!.value = "usuario.orgao";
+    root.querySelector("#password")!.value = "senha-de-teste";
+    root.all((el) => el.tag === "form")[0]!.fire("submit");
+  }
   await settle();
   const button = (label: string | RegExp) => root.all((el) => el.tag === "button" && (typeof label === "string" ? el.textContent === label : label.test(el.attrs.get("aria-label") ?? String(el.ariaLabel ?? ""))))[0];
   return {

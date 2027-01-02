@@ -423,3 +423,29 @@ test("T-MAP-03 o mapa ocupa o quadro: a folha da biblioteca não o deixa com alt
   // `.maplibregl-map { position: relative }` chega depois da nossa folha: só um seletor mais específico segura o `absolute`.
   assert.match(portal("src/styles.css"), /\.ini-view > \.ini-map \{\s*position: absolute;\s*inset: 0;/);
 });
+
+// ── Senha ────────────────────────────────────────────────────────────────────────────────────────────────────────
+test("T-SEN-01 o olho mostra e esconde a senha no acesso e em Criar senha, cada campo por si", async () => {
+  const acesso = await portalAberto();
+  await acesso.press("Sair");
+  const criar = await portalAberto({}, { hash: "#criar-senha=codigo-de-teste" });
+  for (const [tela, ids] of [[acesso, ["password"]], [criar, ["new-password", "repeat-password"]]] as const) {
+    const tipos = () => ids.map((id) => (tela.root.querySelector(`#${id}`) as unknown as { type: string }).type);
+    const olhos = tela.root.all((el) => el.classes.includes("password-eye"));
+    const rotulo = () => olhos[0]!.getAttribute("aria-label") ?? String(olhos[0]!.ariaLabel);
+    assert.equal(olhos.length, ids.length);
+    assert.equal(String((olhos[0] as unknown as { type: string }).type), "button", "o olho não envia o formulário");
+    assert.deepEqual(tipos(), ids.map(() => "password"));
+    assert.equal(rotulo(), "Mostrar senha");
+    tela.root.querySelector(`#${ids[0]}`)!.value = "senha-digitada";
+
+    olhos[0]!.click();
+    assert.deepEqual(tipos(), ids.map((_, index) => (index === 0 ? "text" : "password")));
+    assert.equal(rotulo(), "Ocultar senha");
+    assert.equal(tela.root.querySelector(`#${ids[0]}`)!.value, "senha-digitada");
+
+    olhos[0]!.click();
+    assert.deepEqual(tipos(), ids.map(() => "password"));
+    assert.equal(rotulo(), "Mostrar senha");
+  }
+});
