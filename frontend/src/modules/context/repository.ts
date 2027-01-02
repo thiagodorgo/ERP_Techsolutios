@@ -8,8 +8,7 @@ import {
 import { getStoredAuthSession, getStoredToken, setStoredAuthSession } from "../auth/auth.storage";
 import type { AuthSession } from "../auth/types";
 import { readPersonalData } from "../personal-data/personal-data";
-import { readSecondFactorChallenge, SecondFactorChallengeError } from "../auth/auth.adapter";
-import { accessProfileName } from "./access-profile-name";
+import { accessProfileName, readSecondFactorChallenge, SecondFactorChallengeError } from "../auth/auth.adapter";
 import type { TenantContext } from "./types";
 
 type MeTenantsMembership = {

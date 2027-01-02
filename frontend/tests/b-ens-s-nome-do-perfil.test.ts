@@ -3,10 +3,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { roleSubtitleFor } from "../src/layouts/appSidebarNav";
-import { accessProfileName } from "../src/modules/context/access-profile-name";
 import { listAvailableContexts } from "../src/modules/context/repository";
 import { ACCESS_PROFILE_LABELS } from "../src/modules/users/access-profile-labels";
-import { resolveFrontendRoles } from "../src/modules/auth/auth.adapter";
+import { accessProfileName, resolveFrontendRoles } from "../src/modules/auth/auth.adapter";
 import { setStoredAuthSession } from "../src/modules/auth/auth.storage";
 import { mockSession } from "../src/mocks/auth/context";
 import { installMiniDom } from "./helpers/mini-dom";

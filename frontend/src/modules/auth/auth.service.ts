@@ -125,7 +125,7 @@ export function getCurrentAuthState(): AuthSession | null {
   return getStoredAuthSession();
 }
 
-const SESSION_RENEWAL_LOCK = "erp-techsolutions.session-renewal";
+const SESSION_RENEWAL_LOCK = "renovacao-da-sessao";
 // Maior que o prazo de uma renovação: se a aba da vez ficar sem resposta, ela solta a vez e a próxima ainda tenta.
 const SESSION_RENEWAL_WAIT_MS = SESSION_RENEWAL_TIMEOUT_MS + 5_000;
 
